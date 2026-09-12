@@ -3,39 +3,43 @@ prefix: portal
 title: Portal rescue tunnel staircase
 ---
 [portal] Portal rescue tunnel (planning)
+North star: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side of portal, reconstruct the wake through the moving encrypted board, establish the tunnel, and reach a controlled rescue workflow.
 -> r10-consumer
 > The north star is a GRUB-booted musl rescue endpoint reached through the moving encrypted board and carried by the portal library.
+> The top experience is USB boot plus desktop start, with board movement and tunnel establishment making the two sides find one another.
 @guidance text/markdown spec/README.md
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
 ---
 [r10-consumer] Operator rescue workflow (notstarted)
-Capability: an operator moves from wake to an authorized, observable troubleshooting session.
+Capability: an operator flashes the rescue side, boots the target, starts the desktop side, and moves from wake to an authorized, observable troubleshooting session.
 Artifact: the first end-to-end consumer experience over the stable library surface.
-Proof: a human repeats the workflow and sees the target identity, tunnel state, and chosen rescue operation.
+Proof: a human repeats the USB-to-desktop workflow and sees the target identity, tunnel state, and chosen rescue operation.
 Advance: add diagnostic and repair layers one rung at a time.
 -> r9-grub
 ---
 [r9-grub] GRUB endpoint (notstarted)
-Capability: GRUB starts the musl rescue environment and its portal adapter.
-Artifact: a bootable rescue image with the selected kernel, initramfs, and GRUB path.
-Proof: the booted target reaches the board-to-tunnel lifecycle from the operator desktop.
+Capability: a flashable USB lets GRUB start the musl rescue environment and its portal adapter.
+Artifact: a bootable rescue image with the selected kernel, initramfs, GRUB path, musl library, and known board endpoint set.
+Proof: after USB boot, starting the desktop portal lets the target reach the board-to-tunnel lifecycle.
 Advance: attach the operator workflow.
 -> r8-musl
+> The rescue artifact carries the musl library beside the known board endpoint set and board profile.
 @guidance text/markdown spec/runtime.md
 ---
 [r8-musl] musl target (notstarted)
-Capability: the rescue library runs in the first musl target environment.
-Artifact: a musl build and a minimal target harness.
+Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
+Artifact: a musl build, known endpoint profile, and minimal target harness.
 Proof: the target harness reaches the desktop board-to-tunnel lifecycle.
 Advance: package the target through the boot path.
 -> r7-desktop
+> The initial musl artifact carries the board profile alongside the portal library.
 @guidance text/markdown spec/runtime.md
 ---
 [r7-desktop] Desktop rescue flow (notstarted)
 Capability: board movement leads to a complete desktop-to-desktop rescue session.
 Artifact: two thin desktop consumers using the board, rendezvous, QUIC, HTTP/3, and application layers.
-Proof: a repeatable run travels from board movement to an active library session.
+Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction to an active library session.
 Advance: move the same library boundary onto the rescue target.
 -> r6-grpc
 @guidance text/markdown spec/protocol.md
@@ -66,20 +70,24 @@ Advance: carry the next protocol layer over that path.
 @guidance text/markdown spec/protocol.md
 ---
 [r3-rendezvous] Wake rendezvous (notstarted)
-Capability: a wake event gives the two roles a shared rendezvous for a tunnel attempt.
+Capability: a reconstructed wake event gives the two roles a shared rendezvous for a tunnel attempt.
 Artifact: a typed rendezvous boundary in portal.
-Proof: the endpoint and operator reach the same rendezvous state from board movement.
+Proof: the endpoint and operator reach the same rendezvous state from board reconstruction.
 Advance: connect the rendezvous to a direct transport.
 -> r2-board
+> Wake reconstruction advances the rendezvous; tunnel identity and authorization form the next boundary.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
 [r2-board] Board movement (notstarted)
-Capability: an operator role and an endpoint role observe movement on a shared encrypted board.
-Artifact: a board adapter and a movement fixture behind portal.
-Proof: both roles observe the same movement and produce a library-level wake event.
-Advance: define the wake-to-rendezvous handoff.
+Capability: an operator role and an endpoint role move a message through an initial 16-endpoint lossy reconstruction profile.
+Artifact: a board adapter, known endpoint profile, and movement fixture behind portal.
+Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake event from the usable subset.
+Advance: define the wake-to-rendezvous handoff from reconstructed movement.
 -> r1-library
+> The initial board profile uses 16 known endpoints as a lossy reconstruction channel.
+> Each board cycle posts or reads one packet at a time across the complete endpoint set.
+> The reconstruction layer reasons about loss; the 16-count is an operational profile rather than a cryptographic primitive.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---

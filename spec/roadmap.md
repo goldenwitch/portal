@@ -1,6 +1,6 @@
 # Implementation staircase
 
-The north star is a GRUB-booted musl rescue endpoint that an operator can reach through the moving encrypted board, establish over QUIC and HTTP/3, and use through the `portal` library for a controlled rescue workflow.
+The north star is a flashable USB rescue side: boot it on the machine under repair, start the desktop side of `portal`, reconstruct the wake through the moving encrypted board, establish over QUIC and HTTP/3, and reach a controlled rescue workflow.
 
 The staircase gives us a shared progress measure. Each rung adds one observable capability and carries its own artifact and repeatable proof.
 
@@ -17,7 +17,7 @@ The working states are `current`, `next`, `queued`, and `proven`. A rung changes
 
 ## R0: Shared shape
 
-State: `current`
+State: `proven`
 
 Capability: the wake board, tunnel, `portal` library, and transport priority have a shared vocabulary.
 
@@ -29,7 +29,7 @@ Advance: choose the first library boundary to make executable.
 
 ## R1: Portal library
 
-State: `next`
+State: `reviewing`
 
 Capability: one Rust library exposes the flat public surface used by both roles.
 
@@ -41,15 +41,15 @@ Advance: the library can host the first board and tunnel adapters.
 
 ## R2: Board movement
 
-State: `queued`
+State: `next`
 
-Capability: an operator role and an endpoint role observe movement on a shared encrypted board.
+Capability: an operator role and an endpoint role move a message through an initial 16-endpoint lossy reconstruction profile.
 
-Artifact: a board adapter and a movement fixture behind `portal`.
+Artifact: a board adapter, known endpoint profile, and movement fixture behind `portal`.
 
-Proof: both roles observe the same movement and produce a library-level wake event.
+Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake event from the usable subset.
 
-Advance: define the wake-to-rendezvous handoff.
+Advance: define the wake-to-rendezvous handoff from reconstructed movement.
 
 ## R3: Wake rendezvous
 
@@ -107,7 +107,7 @@ Capability: board movement leads to a complete desktop-to-desktop rescue session
 
 Artifact: two thin desktop consumers using the board, rendezvous, QUIC, HTTP/3, and application layers.
 
-Proof: a repeatable run travels from board movement to an active library session.
+Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction to an active library session.
 
 Advance: move the same library boundary onto the rescue target.
 
@@ -115,9 +115,9 @@ Advance: move the same library boundary onto the rescue target.
 
 State: `queued`
 
-Capability: the rescue library runs in the first musl target environment.
+Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
 
-Artifact: a musl build and a minimal target harness.
+Artifact: a musl build, known endpoint profile, and minimal target harness.
 
 Proof: the target harness reaches the same board-to-tunnel lifecycle as the desktop endpoint.
 
@@ -127,11 +127,11 @@ Advance: package the target through the boot path.
 
 State: `queued`
 
-Capability: GRUB starts the musl rescue environment and its `portal` adapter.
+Capability: a flashable USB lets GRUB start the musl rescue environment and its `portal` adapter.
 
-Artifact: a bootable rescue image with the selected kernel, initramfs, and GRUB path.
+Artifact: a bootable rescue image with the selected kernel, initramfs, GRUB path, musl library, and known board endpoint set.
 
-Proof: the booted target reaches the board-to-tunnel lifecycle from the operator desktop.
+Proof: after USB boot, starting the desktop portal lets the target reach the board-to-tunnel lifecycle.
 
 Advance: attach the operator's actual rescue workflow.
 
@@ -139,11 +139,11 @@ Advance: attach the operator's actual rescue workflow.
 
 State: `queued`
 
-Capability: an operator can move from wake to an authorized, observable troubleshooting session.
+Capability: an operator can flash the rescue side, boot the target, start the desktop side, and move from wake to an authorized, observable troubleshooting session.
 
 Artifact: the first end-to-end consumer experience over the stable library surface.
 
-Proof: a human can repeat the workflow and see the target identity, tunnel state, and chosen rescue operation.
+Proof: a human can repeat the USB-to-desktop workflow and see the target identity, tunnel state, and chosen rescue operation.
 
 Advance: add further diagnostic and repair layers one rung at a time.
 

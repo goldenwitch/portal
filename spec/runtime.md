@@ -14,17 +14,23 @@ The first consumers are two ordinary Rust desktop processes with distinct roles:
 
 The public API names roles and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
 
+The desktop side participates in the same 16-endpoint board profile as the rescue side. Its first visible success is the complete movement: desktop post, rescue-side reconstruction, wake handoff, and tunnel attempt.
+
 ## musl target
 
 The rescue endpoint targets `x86_64-unknown-linux-musl` first. The same library contract should compile for the target, with platform-specific boot and network adapters kept outside the consumer-facing surface.
 
 Transport and library research selects the dependency, runtime, entropy, time, filesystem, and static-link choices for the musl target.
 
+The rescue artifact packages the musl library beside the known board endpoint set and its board profile. The booted side therefore carries the initial call-home path as part of the same flashable unit.
+
 ## GRUB and rescue boot
 
 GRUB eventually loads a rescue kernel and initramfs. After userspace and networking exist, the rescue library carries the tunnel implementation.
 
 The boot image, network configuration, artifact signing, hardware scope, and persistent diagnostic policy are intentionally left as later design work.
+
+The top staircase exercise is concrete: flash the rescue artifact to a USB drive, boot the machine under repair, start the desktop portal, and observe the board-to-tunnel connection emerge.
 
 ## Diagnostic boundary
 
