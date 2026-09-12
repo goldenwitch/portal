@@ -4,6 +4,9 @@ param(
 	[string]$DiskSerial,
 	[Parameter(Mandatory)]
 	[string]$ImagePath,
+	[Parameter(Mandatory)]
+	[ValidatePattern('^[0-9a-fA-F]{64}$')]
+	[string]$ExpectedSha256,
 	[string]$Distribution = 'Ubuntu'
 )
 
@@ -21,6 +24,9 @@ $image = Get-Item -LiteralPath $ImagePath
 if ($image.PSIsContainer) { throw "ImagePath must identify a file: '$($image.FullName)'." }
 if ($image.FullName -notmatch '^[A-Za-z]:\\') { throw 'ImagePath must be on a local drive accessible through /mnt.' }
 $sourceHash = (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash
+if ($sourceHash -ine $ExpectedSha256) {
+	throw "Source SHA-256 does not match ExpectedSha256. Source: $sourceHash; Expected: $ExpectedSha256."
+}
 
 & mountvol /N | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not disable Windows automount.' }
@@ -88,11 +94,21 @@ function Get-WslDiskRecord {
 	$serialMatches = @($Devices | Where-Object {
 		$_.type -eq 'disk' -and "$($_.serial)".Trim() -eq $Serial
 	})
-	if ($serialMatches.Count -eq 1) {
-		if ($AllowedPaths -and $AllowedPaths -notcontains "$($serialMatches[0].path)") { return $null }
-		return $serialMatches[0]
-	}
 	if ($serialMatches.Count -gt 1) { throw "Multiple WSL disks matched serial '$Serial'." }
+	if ($serialMatches.Count -eq 1) {
+		$serialRecord = $serialMatches[0]
+		$normalizedModel = ([string]$Model -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+		$candidateModel = ([string]$serialRecord.model -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+		if ([int64]$serialRecord.size -ne $Size) {
+			throw "WSL disk with serial '$Serial' has size $($serialRecord.size), expected $Size."
+		}
+		if ($normalizedModel.Length -gt 0 -and $candidateModel.Length -gt 0 -and
+			-not ($candidateModel.Contains($normalizedModel) -or $normalizedModel.Contains($candidateModel))) {
+			throw "WSL disk with serial '$Serial' has model '$($serialRecord.model)', expected '$Model'."
+		}
+		if ($AllowedPaths -and $AllowedPaths -notcontains "$($serialRecord.path)") { return $null }
+		return $serialRecord
+	}
 
 	$sizeMatches = @($Devices | Where-Object {
 		$_.type -eq 'disk' -and [int64]$_.size -eq $Size
@@ -124,7 +140,8 @@ function Remove-WindowsAccessPaths {
 		[int]$DiskNumber
 	)
 
-	$partitions = @(Get-Partition -DiskNumber $DiskNumber -ErrorAction Stop)
+	$partitions = @(Get-Partition -DiskNumber $DiskNumber -ErrorAction SilentlyContinue)
+	if ($partitions.Count -eq 0) { return }
 	foreach ($partition in $partitions) {
 		$accessPaths = @($partition.AccessPaths | Where-Object { "$($_)" -match '^[A-Za-z]:\\$' })
 		foreach ($accessPath in $accessPaths) {
@@ -157,6 +174,9 @@ $disk = @(Get-Disk | Where-Object {
 })
 if ($disk.Count -ne 1) {
 	throw "Expected one USB disk with serial '$serial'; found $($disk.Count)."
+}
+if ([int64]$image.Length -gt [int64]$disk[0].Size) {
+	throw "Image is $($image.Length) bytes, larger than target disk size $($disk[0].Size) bytes."
 }
 
 $physicalDisk = "\\.\PhysicalDrive$($disk[0].Number)"
@@ -227,6 +247,7 @@ finally {
 	}
 
 	if ($unmountFailed) {
+		Set-Disk -Number $disk[0].Number -IsReadOnly $true
 		Set-Disk -Number $disk[0].Number -IsOffline $true
 		throw 'Could not unmount the WSL disk; the disk was left offline.'
 	}

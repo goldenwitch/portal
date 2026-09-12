@@ -11,7 +11,8 @@ param(
 	[string]$GrubConfigPath = '',
 	[string]$UserspaceScriptPath = '',
 	[string]$DiagnosticsScriptPath = '',
-	[string]$BootstrapScriptPath = ''
+	[string]$BootstrapScriptPath = '',
+	[string]$OnboardInstallerScriptPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +54,12 @@ if ([string]::IsNullOrWhiteSpace($BootstrapScriptPath)) {
 $bootstrapScript = Get-Item -LiteralPath $BootstrapScriptPath
 if ($bootstrapScript.PSIsContainer) { throw "BootstrapScriptPath must identify a file: '$($bootstrapScript.FullName)'." }
 
+if ([string]::IsNullOrWhiteSpace($OnboardInstallerScriptPath)) {
+	$OnboardInstallerScriptPath = Join-Path $PSScriptRoot 'void-install-onboard.sh'
+}
+$onboardInstallerScript = Get-Item -LiteralPath $OnboardInstallerScriptPath
+if ($onboardInstallerScript.PSIsContainer) { throw "OnboardInstallerScriptPath must identify a file: '$($onboardInstallerScript.FullName)'." }
+
 $sourceHash = (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash
 if ($sourceHash -ine $ExpectedSha256) {
 	throw "Source SHA-256 does not match ExpectedSha256. Source: $sourceHash; Expected: $ExpectedSha256."
@@ -72,6 +79,19 @@ function Assert-WslDevicePath {
 	if ($DevicePath -notmatch '^/dev/[A-Za-z0-9._-]+$') {
 		throw "Refusing unexpected WSL device path '$DevicePath'."
 	}
+}
+
+function ConvertTo-WslPath {
+	param(
+		[Parameter(Mandatory)]
+		[string]$WindowsPath
+	)
+
+	$fullPath = (Get-Item -LiteralPath $WindowsPath).FullName
+	if ($fullPath -notmatch '^[A-Za-z]:\\') { throw "Path must be on a local drive accessible through /mnt: '$fullPath'." }
+	$driveLetter = $fullPath.Substring(0, 1).ToLowerInvariant()
+	$relativePath = $fullPath.Substring(3).Replace('\', '/')
+	return "/mnt/$driveLetter/$relativePath"
 }
 
 function Get-WslDevices {
@@ -98,8 +118,18 @@ function Get-WslDiskRecord {
 	})
 	if ($serialMatches.Count -gt 1) { throw "Multiple WSL disks matched serial '$Serial'." }
 	if ($serialMatches.Count -eq 1) {
-		if ($AllowedPaths -and $AllowedPaths -notcontains "$($serialMatches[0].path)") { return $null }
-		return $serialMatches[0]
+		$serialRecord = $serialMatches[0]
+		$normalizedModel = ($Model -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+		$candidateModel = ([string]$serialRecord.model -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+		if ([int64]$serialRecord.size -ne $Size) {
+			throw "WSL disk with serial '$Serial' has size $($serialRecord.size), expected $Size."
+		}
+		if ($normalizedModel.Length -gt 0 -and $candidateModel.Length -gt 0 -and
+			-not ($candidateModel.Contains($normalizedModel) -or $normalizedModel.Contains($candidateModel))) {
+			throw "WSL disk with serial '$Serial' has model '$($serialRecord.model)', expected '$Model'."
+		}
+		if ($AllowedPaths -and $AllowedPaths -notcontains "$($serialRecord.path)") { return $null }
+		return $serialRecord
 	}
 
 	$sizeMatches = @($Devices | Where-Object {
@@ -166,16 +196,19 @@ $disk = @(Get-Disk | Where-Object {
 if ($disk.Count -ne 1) {
 	throw "Expected one USB disk with serial '$serial'; found $($disk.Count)."
 }
+if ([int64]$image.Length -gt [int64]$disk[0].Size) {
+	throw "Image is $($image.Length) bytes, larger than target disk size $($disk[0].Size) bytes."
+}
 
 $diskNumber = [int]$disk[0].Number
 $physicalDisk = "\\.\PhysicalDrive$diskNumber"
 $diskSize = [int64]$disk[0].Size
 $diskModel = "$($disk[0].FriendlyName)"
-$driveLetter = $image.FullName.Substring(0, 1).ToLowerInvariant()
-$wslImagePath = "/mnt/$driveLetter/$($image.FullName.Substring(3).Replace('\', '/'))"
-$wslUserspaceScriptPath = "/mnt/$driveLetter/$($userspaceScript.FullName.Substring(3).Replace('\', '/'))"
-$wslDiagnosticsScriptPath = "/mnt/$driveLetter/$($diagnosticsScript.FullName.Substring(3).Replace('\', '/'))"
-$wslBootstrapScriptPath = "/mnt/$driveLetter/$($bootstrapScript.FullName.Substring(3).Replace('\', '/'))"
+$wslImagePath = ConvertTo-WslPath -WindowsPath $image.FullName
+$wslUserspaceScriptPath = ConvertTo-WslPath -WindowsPath $userspaceScript.FullName
+$wslDiagnosticsScriptPath = ConvertTo-WslPath -WindowsPath $diagnosticsScript.FullName
+$wslBootstrapScriptPath = ConvertTo-WslPath -WindowsPath $bootstrapScript.FullName
+$wslOnboardInstallerScriptPath = ConvertTo-WslPath -WindowsPath $onboardInstallerScript.FullName
 $attached = $false
 $espMounted = $false
 $dataMounted = $false
@@ -211,6 +244,16 @@ try {
 	if (-not $record) { throw 'WSL mounted the disk but did not expose the target USB.' }
 
 	$linuxDisk = "$($record.path)"
+	Assert-WslCommand -Name '/bin/mkdir' -Arguments @('-p', $sourceMountPath)
+	wsl -d $Distribution -u root -- /bin/mount -o loop,ro $wslImagePath $sourceMountPath
+	if ($LASTEXITCODE -ne 0) { throw 'Could not mount the source Void ISO for contract validation.' }
+	$sourceMounted = $true
+	$sourceLabel = (@(wsl -d $Distribution -u root -- /usr/sbin/blkid -p -s LABEL -o value $wslImagePath) -join '').Trim()
+	if ($LASTEXITCODE -ne 0 -or $sourceLabel -ne 'VOID_LIVE') {
+		throw "Source image label is '$sourceLabel', expected 'VOID_LIVE'."
+	}
+	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-f', "$sourceMountPath/boot/vmlinuz")
+	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-f', "$sourceMountPath/boot/initrd")
 	$espPath = Get-WslPartitionPath -DiskPath $linuxDisk -PartitionNumber 1
 	$livePath = Get-WslPartitionPath -DiskPath $linuxDisk -PartitionNumber 2
 	$dataPath = Get-WslPartitionPath -DiskPath $linuxDisk -PartitionNumber 3
@@ -263,9 +306,6 @@ try {
 	Assert-WslCommand -Name '/bin/mkdir' -Arguments @('-p', "$espMountPath/void")
 	Assert-WslCommand -Name '/bin/mkdir' -Arguments @('-p', "$espMountPath/setup")
 	Assert-WslCommand -Name '/bin/cp' -Arguments @($standaloneGrubPath, "$espMountPath/EFI/BOOT/BOOTX64.EFI")
-	Assert-WslCommand -Name '/bin/mkdir' -Arguments @('-p', $sourceMountPath)
-	Assert-WslCommand -Name '/bin/mount' -Arguments @('-o', 'loop,ro', $wslImagePath, $sourceMountPath)
-	$sourceMounted = $true
 	Assert-WslCommand -Name '/bin/cp' -Arguments @("$sourceMountPath/boot/vmlinuz", "$espMountPath/void/vmlinuz")
 	Assert-WslCommand -Name '/bin/cp' -Arguments @("$sourceMountPath/boot/initrd", "$espMountPath/void/initrd")
 	wsl -d $Distribution -u root -- /bin/umount $sourceMountPath | Out-Null
@@ -274,14 +314,18 @@ try {
 	Assert-WslCommand -Name '/bin/cp' -Arguments @($wslUserspaceScriptPath, "$espMountPath/setup/void-userspace-setup.sh")
 	Assert-WslCommand -Name '/bin/cp' -Arguments @($wslDiagnosticsScriptPath, "$espMountPath/setup/void-diagnostics.sh")
 	Assert-WslCommand -Name '/bin/cp' -Arguments @($wslBootstrapScriptPath, "$espMountPath/setup/void-bootstrap.sh")
+	Assert-WslCommand -Name '/bin/cp' -Arguments @($wslOnboardInstallerScriptPath, "$espMountPath/setup/void-install-onboard.sh")
 	Assert-WslCommand -Name '/bin/chmod' -Arguments @('755', "$espMountPath/setup/void-userspace-setup.sh")
 	Assert-WslCommand -Name '/bin/chmod' -Arguments @('755', "$espMountPath/setup/void-diagnostics.sh")
 	Assert-WslCommand -Name '/bin/chmod' -Arguments @('755', "$espMountPath/setup/void-bootstrap.sh")
+	Assert-WslCommand -Name '/bin/chmod' -Arguments @('755', "$espMountPath/setup/void-install-onboard.sh")
 	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/EFI/BOOT/BOOTX64.EFI")
 	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/void/vmlinuz")
 	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/void/initrd")
 	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/setup/void-bootstrap.sh")
 	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/setup/void-diagnostics.sh")
+	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/setup/void-install-onboard.sh")
+	Assert-WslCommand -Name '/usr/bin/test' -Arguments @('-s', "$espMountPath/setup/void-userspace-setup.sh")
 	Assert-WslCommand -Name '/usr/bin/grub-file' -Arguments @('--is-x86_64-efi', "$espMountPath/EFI/BOOT/BOOTX64.EFI")
 	Assert-WslCommand -Name '/usr/bin/grub-file' -Arguments @('--is-x86-linux', "$espMountPath/void/vmlinuz")
 	Assert-WslCommand -Name '/bin/sync' -Arguments @()
@@ -311,12 +355,28 @@ try {
 	$completed = $true
 }
 finally {
-	if ($sourceMounted) { wsl -d $Distribution -u root -- /bin/umount $sourceMountPath | Out-Null }
-	if ($dataMounted) { wsl -d $Distribution -u root -- /bin/umount $dataMountPath | Out-Null }
-	if ($espMounted) { wsl -d $Distribution -u root -- /bin/umount $espMountPath | Out-Null }
-	if ($attached) { wsl --unmount $physicalDisk | Out-Null }
-	Set-Disk -Number $diskNumber -IsReadOnly $true
-	Set-Disk -Number $diskNumber -IsOffline $true
+	$cleanupErrors = @()
+	if ($sourceMounted) {
+		wsl -d $Distribution -u root -- /bin/umount $sourceMountPath | Out-Null
+		if ($LASTEXITCODE -ne 0) { $cleanupErrors += 'source ISO unmount failed' }
+	}
+	if ($dataMounted) {
+		wsl -d $Distribution -u root -- /bin/umount $dataMountPath | Out-Null
+		if ($LASTEXITCODE -ne 0) { $cleanupErrors += 'VOID_DATA unmount failed' }
+	}
+	if ($espMounted) {
+		wsl -d $Distribution -u root -- /bin/umount $espMountPath | Out-Null
+		if ($LASTEXITCODE -ne 0) { $cleanupErrors += 'EFI partition unmount failed' }
+	}
+	if ($attached) {
+		wsl --unmount $physicalDisk | Out-Null
+		if ($LASTEXITCODE -ne 0) { $cleanupErrors += 'WSL disk detach failed' }
+	}
+	try { Set-Disk -Number $diskNumber -IsReadOnly $true } catch { $cleanupErrors += "read-only failed: $($_.Exception.Message)" }
+	try { Set-Disk -Number $diskNumber -IsOffline $true } catch { $cleanupErrors += "offline failed: $($_.Exception.Message)" }
+	if ($cleanupErrors.Count -gt 0) {
+		throw "Cleanup failed: $($cleanupErrors -join '; ')"
+	}
 	if ($completed) {
 		Write-Output "UEFI adapter written and verified with a VOID_DATA userspace partition. ISO partition SHA-256: $sourceHash. USB left read-only and offline."
 	}

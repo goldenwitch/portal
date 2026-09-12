@@ -19,8 +19,12 @@ if [ ! -b "$data_device" ]; then
 fi
 
 mkdir -p "$data_mount"
-if ! grep -qs " $data_mount " /proc/mounts; then
+if ! mountpoint -q "$data_mount"; then
     mount "$data_device" "$data_mount"
+fi
+if ! mountpoint -q "$data_mount"; then
+    echo "VOID_DATA did not mount at $data_mount." >&2
+    exit 1
 fi
 
 mkdir -p \
