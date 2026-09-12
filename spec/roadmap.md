@@ -31,11 +31,11 @@ Advance: choose the first library boundary to make executable.
 
 State: `reviewing`
 
-Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
+Capability: one Rust library exposes the flat public surface used by both Portal instances and hosts a generic interaction-protocol boundary.
 
 Artifact: a compiling `portal` crate, an initial phased protocol profile, and a small root-level consumer fixture.
 
-Proof: two role-shaped consumers compile against the same public surface while the phased protocol profile remains behind it.
+Proof: two Portal consumers compile against the same public surface while the phased protocol profile remains behind it.
 
 Advance: the library can host the first board and tunnel adapters.
 
@@ -43,7 +43,7 @@ Advance: the library can host the first board and tunnel adapters.
 
 State: `next`
 
-Capability: an operator role and an endpoint role move a message through an initial 16-endpoint lossy reconstruction profile.
+Capability: two Portal instances move a message through an initial 16-endpoint lossy reconstruction profile.
 
 Artifact: a board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
 
@@ -67,7 +67,7 @@ Advance: continue the shared protocol context into a direct transport handshake.
 
 State: `queued`
 
-Capability: the two desktop roles continue the negotiated wake handshake into a point-to-point QUIC path.
+Capability: two desktop Portal instances continue the negotiated wake handshake into a point-to-point QUIC path.
 
 Artifact: a QUIC adapter behind the library surface that carries the negotiated protocol context.
 
@@ -95,7 +95,7 @@ Capability: the initial interaction-protocol profile carries its first gRPC appl
 
 Artifact: the smallest library-owned protocol profile and application contract that proves the gRPC layer.
 
-Proof: the operator and endpoint complete one authenticated application exchange through the flat `portal` surface.
+Proof: two Portal instances complete one authenticated application exchange through the flat `portal` surface.
 
 Advance: compose board movement and transport into one desktop flow.
 

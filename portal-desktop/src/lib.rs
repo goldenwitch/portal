@@ -16,7 +16,7 @@ use http::{
     Request, Response, StatusCode,
 };
 use portal::{
-    BoardMovement, Config, PingRequest, PingResponse, Portal, RendezvousContext, RendezvousProvider,
+    BoardMovement, PingRequest, PingResponse, Portal, RendezvousContext, RendezvousProvider,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -79,7 +79,7 @@ async fn run_endpoint(
     listen: SocketAddr,
     cert_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let portal = Portal::new(Config::endpoint());
+    let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
     let rendezvous = RendezvousContext::new(
@@ -151,7 +151,7 @@ async fn run_operator(
     connect: SocketAddr,
     cert_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let portal = Portal::new(Config::operator());
+    let portal = Portal::new();
     let rendezvous = LoopbackRendezvous::new(connect, cert_path).resolve()?;
     let session = BoardMovement::new()
         .negotiate(rendezvous.clone())

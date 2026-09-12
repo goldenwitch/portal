@@ -1,8 +1,7 @@
-use portal::{BoardProfile, Config, Phase, Portal, Role};
+use portal::{BoardProfile, Phase, Portal};
 
 fn main() {
-    let portal = Portal::new(Config::operator());
-    assert_eq!(portal.role(), Role::Operator);
+    let portal = Portal::new();
     assert_eq!(portal.phase(), Phase::Ready);
     assert_eq!(BoardProfile::standard().endpoints().len(), 16);
 }

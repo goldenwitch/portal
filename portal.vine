@@ -39,9 +39,9 @@ Advance: package the target through the boot path.
 > The initial musl artifact carries the board profile alongside the portal library.
 @guidance text/markdown spec/runtime.md
 ---
-[r7-desktop] Desktop rescue flow (notstarted)
-Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete desktop-to-desktop rescue session.
-Artifact: two thin desktop consumers, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
+[r7-desktop] Desktop Portal flow (notstarted)
+Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete Portal-to-Portal desktop session.
+Artifact: two thin desktop Portal consumers, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
 Proof: the process-level loopback test already proves the transport/application half; the next proof replaces its loopback provider with board reconstruction.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
@@ -51,7 +51,7 @@ Advance: move the same library and protocol boundary onto the rescue target.
 [r6-grpc] gRPC application (reviewing)
 Capability: the initial phased interaction-protocol profile carries a unary gRPC-framed Ping exchange over HTTP/3.
 Artifact: the portal-desktop Ping service and gRPC framing boundary.
-Proof: the operator sends hello from operator and receives endpoint received: hello from operator from an independent endpoint process.
+Proof: one Portal instance sends hello from operator and receives endpoint received: hello from operator from an independent Portal instance.
 Advance: compose board movement, protocol phases, and transport into one desktop flow.
 -> r5-http3
 @guidance text/markdown spec/protocol.md
@@ -65,7 +65,7 @@ Advance: attach the application protocol exchange.
 @guidance text/markdown spec/protocol.md
 ---
 [r4-quic] QUIC path (reviewing)
-Capability: the two desktop roles continue the negotiated protocol into a point-to-point QUIC path.
+Capability: two desktop Portal instances continue the negotiated protocol into a point-to-point QUIC path.
 Artifact: the portal-desktop Quinn adapter behind the library surface.
 Proof: independent endpoint and operator processes complete a loopback QUIC session.
 Advance: carry the next protocol phase over that path.
@@ -73,9 +73,9 @@ Advance: carry the next protocol phase over that path.
 @guidance text/markdown spec/protocol.md
 ---
 [r3-rendezvous] Wake rendezvous (reviewing)
-Capability: the operator and endpoint share a typed rendezvous context for a tunnel attempt.
+Capability: two Portal instances share a typed rendezvous context for a tunnel attempt.
 Artifact: the portal-desktop loopback rendezvous provider and the portal-owned phase transition boundary.
-Proof: two independent desktop processes use the provider to reach the tunnel handshake, and the portal unit tests prove invalid context rejection and consuming phase transitions.
+Proof: two independent Portal processes use the provider to reach the tunnel handshake, and the portal unit tests prove invalid context rejection and consuming phase transitions.
 Advance: let board reconstruction supply this rendezvous context.
 -> r2-board
 > The first two-process proof uses an explicit loopback rendezvous; board reconstruction will become the rendezvous source while preserving the protocol boundary.
@@ -84,7 +84,7 @@ Advance: let board reconstruction supply this rendezvous context.
 @guidance text/markdown spec/security.md
 ---
 [r2-board] Board movement (reviewing)
-Capability: an operator role and an endpoint role move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
+Capability: two Portal instances move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
 Artifact: a canonical board endpoint service, board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
@@ -92,16 +92,16 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 > The initial board profile uses 16 known endpoints as a lossy reconstruction channel.
 > Each board cycle posts or reads one packet at a time across the complete endpoint set.
 > The reconstruction layer reasons about loss; the 16-count is an operational profile rather than a cryptographic primitive.
-> The reconstructed wake carries the negotiation state needed for the two roles to establish a shared tunnel-handshake context.
+> The reconstructed wake carries the negotiation state needed for the two Portal instances to establish a shared tunnel-handshake context.
 > Each board endpoint owns one current packet; post replaces it and read returns a snapshot.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 @guidance text/markdown spec/style.md
 ---
 [r1-library] Portal library (complete)
-Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
+Capability: one Rust library exposes the flat public surface used by both Portal instances and hosts a generic interaction-protocol boundary.
 Artifact: a compiling portal crate, an initial phased protocol profile, validated rendezvous context, consuming phase transitions, and root-level consumer fixtures.
-Proof: portal tests reject invalid rendezvous construction, exercise phase transitions, and round-trip the initial Ping profile while both role-shaped consumers compile against the public surface.
+Proof: portal tests reject invalid rendezvous construction, exercise phase transitions, and round-trip the initial Ping profile while both Portal consumers compile against the public surface.
 Advance: the library can host protocol profiles, rendezvous providers, board, and tunnel adapters.
 -> r0-shape
 > The initial interaction protocol is a profile over a reusable protocol boundary rather than the shape of the portal library.

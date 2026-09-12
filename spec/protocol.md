@@ -49,7 +49,7 @@ This order is a research and compromise rule. Research establishes the QUIC and 
 
 ## Interaction protocol
 
-The wake and tunnel carry a versioned interaction protocol. The protocol describes the roles, conversation, negotiation, and transition from wake to rescue session; the board and tunnel provide the channels that carry it.
+The wake and tunnel carry a versioned interaction protocol. The protocol describes the Portal instances, conversation, negotiation, and transition from wake to rescue session; the board and tunnel provide the channels that carry it.
 
 The first rescue protocol is one profile over a reusable protocol boundary. `portal` hosts that boundary behind its flat public surface, while board, QUIC, HTTP/3, and gRPC adapters carry protocol interactions underneath it. A later profile can describe a different rescue conversation while using the same channel and transport machinery.
 
@@ -59,9 +59,9 @@ The genericity point belongs at the protocol boundary: protocol profiles express
 
 The initial rescue profile is one conversation carried across successive channels:
 
-1. **Board movement:** the operator and endpoint create and observe a moving protocol payload.
+1. **Board movement:** two Portal instances create and observe a moving protocol payload.
 2. **Wake negotiation:** reconstruction yields the shared context for the tunnel handshake.
-3. **Tunnel handshake:** the two roles continue that context into a direct QUIC path.
+3. **Tunnel handshake:** the two Portal instances continue that context into a direct QUIC path.
 4. **Rescue session:** HTTP/3 and the application layer carry the active interaction.
 
 Each phase produces typed context for the next phase. The profile therefore follows one conversation while the board, wake, QUIC, HTTP/3, and application layers provide different carriers.
@@ -70,9 +70,9 @@ Each phase produces typed context for the next phase. The profile therefore foll
 
 The eventual handoff has only this shape for now:
 
-1. The operator causes a board change carrying wake and handshake negotiation state.
-2. The endpoint reconstructs the relevant encrypted wake while preserving anonymous observation.
-3. The wake negotiation gives both roles a shared handshake context and enough rendezvous information for the tunnel attempt.
+1. One Portal instance causes a board change carrying wake and handshake negotiation state.
+2. The other Portal instance reconstructs the relevant encrypted wake while preserving anonymous observation.
+3. The wake negotiation gives both Portal instances a shared handshake context and enough rendezvous information for the tunnel attempt.
 4. QUIC continues that negotiated context into the point-to-point tunnel.
 5. HTTP/3 and the application protocol continue over the established tunnel.
 

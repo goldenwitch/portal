@@ -6,7 +6,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 - `portal` is the application boundary. Consumers import from the crate root.
 - Internal modules and adapter crates carry transport, board, codec, runtime, and platform detail behind that boundary.
-- Public types describe roles, phases, profiles, capabilities, reports, and errors in the language of the rescue system.
+- Public types describe Portal lifecycle, phases, profiles, capabilities, reports, and errors in the language of the rescue system.
 - Backend types stay behind adapter traits and protocol-owned types.
 
 ## State shape

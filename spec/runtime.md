@@ -10,7 +10,7 @@ The flat surface is a stability boundary that permits the implementation to grow
 
 ## Protocol boundary
 
-`portal` treats the interaction protocol as a point of genericity. A protocol profile describes the conversation between operator and endpoint; board, wake, QUIC, HTTP/3, and gRPC adapters carry that profile through their respective layers.
+`portal` treats the interaction protocol as a point of genericity. A protocol profile describes the conversation between Portal instances; board, wake, QUIC, HTTP/3, and gRPC adapters carry that profile through their respective layers.
 
 The first rescue profile gives the library an executable conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
 
@@ -18,11 +18,11 @@ Rendezvous providers produce the validated context consumed by those phases. The
 
 ## Desktop-first proof
 
-The first consumers are two ordinary Rust desktop processes with distinct roles: operator and endpoint. They exercise the shared library through the separate wake-board and tunnel planes. The first proof establishes the lifecycle and transport boundary; diagnostic layers follow it.
+The first consumers are two ordinary Rust desktop processes running the same Portal object. They exercise the shared library through the separate wake-board and tunnel planes. The first proof establishes the lifecycle and transport boundary; diagnostic layers follow it.
 
-The public API names roles, protocol profiles, and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
+The public API names Portal lifecycle, protocol profiles, and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
 
-The desktop side participates in the same 16-endpoint board profile as the rescue side. Its first visible success is the complete movement: desktop post, rescue-side reconstruction, wake negotiation, and tunnel attempt.
+The desktop bootstrap participates in the same 16-endpoint board profile as the rescue bootstrap. Its first visible success is the complete movement: desktop post, rescue-side reconstruction, wake negotiation, and tunnel attempt.
 
 ## musl target
 

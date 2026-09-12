@@ -102,7 +102,7 @@ The board endpoint service is transport-independent. An in-memory fixture, a hos
 The repository already proves two independent desktop processes communicating over the lower tunnel stack:
 
 - both processes instantiate the shared `portal` library;
-- the operator and endpoint use a loopback rendezvous provider;
+- the desktop and rescue-side Portal instances use a loopback rendezvous provider;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
