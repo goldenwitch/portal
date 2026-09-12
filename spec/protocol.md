@@ -9,9 +9,9 @@ The wake plane is a shared posting board that is:
 - encrypted at the content level;
 - anonymously accessible to observers and posters;
 - watched by nodes that are looking for a relevant wake;
-- connected to the point-to-point rescue tunnel through a rendezvous handoff.
+- connected to the point-to-point rescue tunnel through a rendezvous and handshake handoff.
 
-The board is a rendezvous surface carrying encrypted movement and wake information. The tunnel carries the rescue session after rendezvous. Board activity expresses nodes moving through a rendezvous; its mechanism remains an open design layer.
+The board is a rendezvous surface carrying encrypted movement, wake information, and the first negotiation state for the tunnel handshake. The tunnel carries the rescue session after that negotiation. Board activity expresses nodes moving through a rendezvous; its mechanism remains an open design layer.
 
 ## Initial reconstruction profile
 
@@ -20,15 +20,15 @@ The first board profile uses 16 known endpoints as a lossy channel:
 1. A writer posts one encrypted packet to each listed endpoint.
 2. A reader visits the complete list, one packet at a time.
 3. The reader attempts decryption across the complete returned set.
-4. Reconstruction extracts the board movement or wake from the usable subset.
+4. Reconstruction extracts board movement, the wake, and the negotiation state for the tunnel handshake from the usable subset.
 
-The 16-endpoint count is an initial operational profile chosen to make reachability, loss, and reconstruction visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
+The 16-endpoint count is an initial operational profile chosen to make reachability, loss, reconstruction, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
 
 The known endpoint list is packaged with the rescue-side library and artifact. The desktop side uses the corresponding board profile to post and observe the same movement.
 
 ## Tunnel plane
 
-The tunnel is established separately after a node recognizes a valid wake. Its priority order is:
+The tunnel is established separately after a node reconstructs a valid wake and its handshake negotiation state. Its priority order is:
 
 1. QUIC;
 2. HTTP/3 over QUIC;
@@ -40,20 +40,22 @@ This order is a research and compromise rule. Research establishes the QUIC and 
 
 The eventual handoff has only this shape for now:
 
-1. The operator causes a wake-related board change.
-2. The endpoint recognizes the relevant encrypted wake while preserving anonymous observation.
-3. The wake supplies enough rendezvous information for the two roles to attempt a separate point-to-point tunnel.
-4. The tunnel establishes its own identity and authorization.
-5. The application protocol is selected after the QUIC and HTTP/3 research gate.
+1. The operator causes a board change carrying wake and handshake negotiation state.
+2. The endpoint reconstructs the relevant encrypted wake while preserving anonymous observation.
+3. The wake negotiation gives both roles a shared handshake context and enough rendezvous information for the tunnel attempt.
+4. QUIC continues that negotiated context into the point-to-point tunnel.
+5. HTTP/3 and the application protocol continue over the established tunnel.
 
-Wake fields, polling, cadence, cryptographic construction, and gRPC service methods are later layers on this handoff.
+Wake fields, polling, cadence, handshake fields, cryptographic construction, and gRPC service methods are later layers on this handoff.
 
 ## Open questions
 
 - What reconstruction scheme carries meaning across loss in the 16-endpoint profile?
 - What does a board post contain, and how does a node recognize relevance?
 - What does "anonymous access" mean for reading, posting, and proving authority?
+- What is the smallest handshake negotiation state the board needs to carry?
 - Does the board carry a rendezvous address, a one-time capability, or a movement signal that the tunnel resolves?
+- How do the board-side handshake turns produce the shared context consumed by QUIC?
 - How are the 16 known endpoints hosted, versioned, and updated alongside rescue artifacts?
 - How is the board kept from becoming the tunnel?
 - How is the tunnel bound to the wake while keeping wake recognition and tunnel authorization distinct?

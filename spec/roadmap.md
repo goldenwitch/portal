@@ -47,7 +47,7 @@ Capability: an operator role and an endpoint role move a message through an init
 
 Artifact: a board adapter, known endpoint profile, and movement fixture behind `portal`.
 
-Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake event from the usable subset.
+Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 
 Advance: define the wake-to-rendezvous handoff from reconstructed movement.
 
@@ -55,11 +55,11 @@ Advance: define the wake-to-rendezvous handoff from reconstructed movement.
 
 State: `queued`
 
-Capability: a wake event gives the two roles a shared rendezvous for a tunnel attempt.
+Capability: a reconstructed wake event negotiates a shared handshake context and rendezvous for a tunnel attempt.
 
-Artifact: a typed rendezvous boundary in `portal`.
+Artifact: a typed wake-handshake and rendezvous boundary in `portal`.
 
-Proof: the endpoint and operator reach the same rendezvous state from board movement.
+Proof: the endpoint and operator reach the same handshake context and rendezvous state from board movement.
 
 Advance: connect the rendezvous to a direct transport.
 
@@ -67,11 +67,11 @@ Advance: connect the rendezvous to a direct transport.
 
 State: `queued`
 
-Capability: the two desktop roles establish a point-to-point QUIC path from the rendezvous.
+Capability: the two desktop roles continue the negotiated wake handshake into a point-to-point QUIC path.
 
 Artifact: a QUIC adapter behind the library surface.
 
-Proof: a repeatable desktop-to-desktop QUIC session reaches an agreed transport state.
+Proof: a repeatable desktop-to-desktop QUIC session consumes the negotiated handshake context and reaches an agreed transport state.
 
 Advance: carry the next protocol layer over that path.
 
@@ -107,7 +107,7 @@ Capability: board movement leads to a complete desktop-to-desktop rescue session
 
 Artifact: two thin desktop consumers using the board, rendezvous, QUIC, HTTP/3, and application layers.
 
-Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction to an active library session.
+Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction and handshake negotiation to an active library session.
 
 Advance: move the same library boundary onto the rescue target.
 
@@ -143,7 +143,7 @@ Capability: an operator can flash the rescue side, boot the target, start the de
 
 Artifact: the first end-to-end consumer experience over the stable library surface.
 
-Proof: a human can repeat the USB-to-desktop workflow and see the target identity, tunnel state, and chosen rescue operation.
+Proof: a human can repeat the USB-to-desktop workflow and see the target identity, negotiated handshake, tunnel state, and chosen rescue operation.
 
 Advance: add further diagnostic and repair layers one rung at a time.
 

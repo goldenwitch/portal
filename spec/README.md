@@ -19,7 +19,7 @@ The initial implementation is desktop to desktop in Rust. The staircase points t
 2. **Library-first flat surface.** Core rescue behavior ships as one Rust library crate named `portal`. Consumers use a small root-level API, with implementation modules supporting it behind the boundary. Desktop and boot executables are thin adapters.
 3. **Transport priority.** The priority order is QUIC, then HTTP/3, then gRPC. We research and prove the stack before compromising it. If a temporary compromise is necessary, gRPC is the first layer to give up; QUIC and HTTP/3 are preserved.
 4. **Separate wake and tunnel planes.** The wake is found through a shared, encrypted, anonymously accessible posting board. The board carries rendezvous movement; the tunnel carries the rescue session.
-5. **Lossy reconstruction.** The initial board profile names 16 known endpoints. A writer posts one encrypted packet to every endpoint; a reader reads the complete set one packet at a time and attempts decryption across it. Reconstruction handles loss and leaves richer channel coding for later design.
+5. **Lossy reconstruction.** The initial board profile names 16 known endpoints. A writer posts one encrypted packet to every endpoint; a reader reads the complete set one packet at a time and attempts decryption across it. Reconstruction yields the wake and the negotiation state for the tunnel handshake. Loss handling stays in the channel layer while richer coding grows later.
 6. **Packaged reachability.** The known board endpoint set travels beside the future musl `portal` library in the rescue artifact, giving the booted side a concrete way to call home.
 7. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
 8. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
@@ -31,9 +31,9 @@ The wake trust model is an open choice among a PSK, a signature, or a combinatio
 The boot chain and network service are separate layers:
 
 1. The rescue artifact carries the musl library and its known board endpoint set.
-2. The booted node reads the board set one endpoint at a time and reconstructs a relevant wake from the returned packets.
+2. The booted node reads the board set one endpoint at a time and reconstructs a relevant wake plus the negotiation state for the tunnel handshake.
 3. The desktop side posts the corresponding board movement and watches the same set.
-4. The wake gives the two roles enough rendezvous information to attempt a separate tunnel.
+4. The wake gives the two roles a shared handshake context and enough rendezvous information to attempt a separate tunnel.
 5. GRUB loads the future rescue kernel and initramfs; the userspace layer carries the tunnel.
 6. The tunnel is established with QUIC, then HTTP/3, with gRPC as the preferred application layer.
 
