@@ -34,7 +34,7 @@ The operator and rescue target are deployment contexts, not different business o
 
 - **`Portal`**: the flat public application object and live protocol participant.
 - **`BoardProfile`**: the ordered set of 16 known board endpoint identities.
-- **`BoardOrder`**: a validated permutation of the complete board profile used for a serial reader scan.
+- **`BoardOrder`**: a validated permutation of the complete board profile used for a serial write or read scan.
 - **`BoardEndpoint`**: one identity in the board profile.
 - **`BoardEndpointService`**: the canonical per-endpoint service with one current packet slot. `post` replaces the packet; `read` returns a snapshot.
 - **`BoardPacket`**: opaque material stored at one board endpoint.

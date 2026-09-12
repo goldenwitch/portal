@@ -47,7 +47,7 @@ Capability: two Portal instances move a message through an initial 16-endpoint l
 
 Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
 
-Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time across the ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Valid orders preserve consistent results; loss, empty, malformed, and conflicting payloads have explicit outcomes.
+Proof: the writer posts one packet to every listed endpoint and the reader visits all 16 one at a time across the writer/reader ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Valid write/read pairs preserve consistent results; loss, empty, malformed, and conflicting payloads have explicit outcomes.
 
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 

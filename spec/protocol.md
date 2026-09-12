@@ -39,17 +39,17 @@ The service contract is transport-independent. The current desktop proof hosts i
 
 ## Reader-order invariants
 
-Reader order is a transport choice, not board meaning. A valid reader order is a permutation of the complete known endpoint profile:
+Writer and reader order are transport choices, not board meaning. A valid write/read cycle uses a permutation of the complete known endpoint profile for each direction:
 
 - every known endpoint appears exactly once;
 - no unknown endpoint, duplicate, or missing endpoint can enter a scan;
-- each endpoint is visited serially in the requested order;
-- a consistent reconstructable payload produces the same result under every valid order;
+- each write and read visits endpoints serially in its requested order;
+- a consistent reconstructable payload produces the same result under every valid write/read order pair;
 - loss changes availability, not the result, while the reconstruction profile remains solvable;
 - conflicting decoded payloads produce no result regardless of order;
 - an empty or entirely malformed set produces no result.
 
-The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled orders. It combines those classes with loss and conflict cases. The full permutation space has $16!$ members; the invariant makes class coverage meaningful because the reconstructor's result is order-independent by contract.
+The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled orders for both writers and readers. It evaluates their cross-product with loss and conflict cases. The full write/read permutation space has $16!^2$ pairs; the invariant makes class coverage meaningful because the reconstructor's result is order-independent by contract.
 
 ## Tunnel plane
 

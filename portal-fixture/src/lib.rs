@@ -12,6 +12,7 @@ pub struct FixtureBoard {
     available: [bool; BOARD_ENDPOINT_COUNT],
     posts: usize,
     reads: usize,
+    post_order: Vec<BoardEndpoint>,
     read_order: Vec<BoardEndpoint>,
 }
 
@@ -25,6 +26,7 @@ impl FixtureBoard {
             available: [true; BOARD_ENDPOINT_COUNT],
             posts: 0,
             reads: 0,
+            post_order: Vec::new(),
             read_order: Vec::new(),
         }
     }
@@ -44,6 +46,10 @@ impl FixtureBoard {
     pub fn read_order(&self) -> &[BoardEndpoint] {
         &self.read_order
     }
+
+    pub fn post_order(&self) -> &[BoardEndpoint] {
+        &self.post_order
+    }
 }
 
 impl BoardTransport for FixtureBoard {
@@ -51,6 +57,7 @@ impl BoardTransport for FixtureBoard {
 
     fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), Self::Error> {
         self.posts += 1;
+        self.post_order.push(endpoint);
         if self.available[endpoint.index()] {
             self.services[endpoint.index()].post(packet);
         }
@@ -147,7 +154,9 @@ pub fn standard_profile() -> BoardProfile {
 
 #[cfg(test)]
 mod tests {
-    use portal::{post_all, read_all, read_all_in_order, BoardOrder, BoardOrderError};
+    use portal::{
+        post_all, post_all_in_order, read_all, read_all_in_order, BoardOrder, BoardOrderError,
+    };
 
     use super::*;
 
@@ -174,25 +183,30 @@ mod tests {
     }
 
     #[test]
-    fn reader_order_matrix_preserves_consistent_reconstruction() {
+    fn writer_and_reader_order_matrix_preserves_consistent_reconstruction() {
         let profile = standard_profile();
         let codec = FixturePacketCodec;
         let payload = ProtocolPayload::new(b"wake-handshake-context".to_vec());
+        let orders = order_matrix(&profile);
 
-        for order in reader_order_matrix(&profile) {
-            let mut board = FixtureBoard::standard();
-            post_all(&mut board, &codec, &profile, &payload).unwrap();
-            for &endpoint in profile.endpoints().iter().take(4) {
-                board.drop_endpoint(endpoint);
+        for write_order in &orders {
+            for read_order in &orders {
+                let mut board = FixtureBoard::standard();
+                post_all_in_order(&mut board, &codec, write_order, &payload).unwrap();
+                for &endpoint in profile.endpoints().iter().take(4) {
+                    board.drop_endpoint(endpoint);
+                }
+
+                let read =
+                    read_all_in_order(&mut board, &codec, read_order, FixtureReconstructor::new())
+                        .unwrap();
+
+                assert_eq!(read.reads(), BOARD_ENDPOINT_COUNT);
+                assert_eq!(read.decode_attempts(), BOARD_ENDPOINT_COUNT - 4);
+                assert_eq!(read.reconstructed(), &Some(payload.clone()));
+                assert_eq!(board.post_order(), write_order.endpoints());
+                assert_eq!(board.read_order(), read_order.endpoints());
             }
-
-            let read =
-                read_all_in_order(&mut board, &codec, &order, FixtureReconstructor::new()).unwrap();
-
-            assert_eq!(read.reads(), BOARD_ENDPOINT_COUNT);
-            assert_eq!(read.decode_attempts(), BOARD_ENDPOINT_COUNT - 4);
-            assert_eq!(read.reconstructed(), &Some(payload.clone()));
-            assert_eq!(board.read_order(), order.endpoints());
         }
     }
 
@@ -203,18 +217,22 @@ mod tests {
         let first = ProtocolPayload::new(b"first".to_vec());
         let second = ProtocolPayload::new(b"second".to_vec());
 
-        for order in reader_order_matrix(&profile).into_iter().take(12) {
-            let mut board = FixtureBoard::standard();
-            post_all(&mut board, &codec, &profile, &first).unwrap();
-            let conflicting = codec
-                .encode(profile.endpoints()[7], &second)
-                .expect("fixture codec cannot fail");
-            board.post(profile.endpoints()[7], conflicting).unwrap();
+        let orders = order_matrix(&profile);
+        for write_order in orders.iter().take(12) {
+            for read_order in orders.iter().take(12) {
+                let mut board = FixtureBoard::standard();
+                post_all_in_order(&mut board, &codec, write_order, &first).unwrap();
+                let conflicting = codec
+                    .encode(profile.endpoints()[7], &second)
+                    .expect("fixture codec cannot fail");
+                board.post(profile.endpoints()[7], conflicting).unwrap();
 
-            let read =
-                read_all_in_order(&mut board, &codec, &order, FixtureReconstructor::new()).unwrap();
+                let read =
+                    read_all_in_order(&mut board, &codec, read_order, FixtureReconstructor::new())
+                        .unwrap();
 
-            assert_eq!(read.reconstructed(), &None);
+                assert_eq!(read.reconstructed(), &None);
+            }
         }
     }
 
@@ -222,7 +240,7 @@ mod tests {
     fn reader_order_matrix_preserves_empty_and_malformed_outcomes() {
         let profile = standard_profile();
         let codec = FixturePacketCodec;
-        let order = reader_order_matrix(&profile)[3];
+        let order = order_matrix(&profile)[3];
 
         let mut empty_board = FixtureBoard::standard();
         let empty_read = read_all_in_order(
@@ -265,7 +283,7 @@ mod tests {
         ));
     }
 
-    fn reader_order_matrix(profile: &BoardProfile) -> Vec<BoardOrder> {
+    fn order_matrix(profile: &BoardProfile) -> Vec<BoardOrder> {
         let endpoints = profile.endpoints().to_vec();
         let mut orders = Vec::new();
 

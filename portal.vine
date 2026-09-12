@@ -91,7 +91,7 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 -> r1-library
 > The current network proof uses an opaque development packet codec; production encryption remains behind PacketCodec.
 > The board service hosts the canonical endpoint slots over HTTP/3 while the board client preserves serial ordering.
-> Valid reader orders are permutations of the complete profile; reconstruction outcome is invariant under order, while loss and conflict cases have explicit expected results.
+> Valid writer and reader orders are permutations of the complete profile; reconstruction outcome is invariant under their pair, while loss and conflict cases have explicit expected results.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 @guidance text/markdown spec/style.md
