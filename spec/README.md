@@ -1,6 +1,6 @@
 # Point-to-point rescue tunnel
 
-Status: draft specification. Date: 2026-09-11.
+Status: sparse draft specification. Date: 2026-09-11.
 
 This directory is the design authority for the next effort. It describes a general rescue tunnel that boots on a remote machine through a GRUB-managed rescue environment and lets an operator troubleshoot that machine point to point.
 
@@ -15,26 +15,27 @@ The initial implementation is desktop to desktop in Rust. That prototype must pr
 
 ## Design commitments
 
-1. **Rust first.** The operator and endpoint prototype share Rust protocol types and test vectors. The desktop prototype is the first executable proof.
-2. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. The target must not acquire an accidental glibc dependency; additional architectures are later work.
-3. **QUIC transport.** The active session uses QUIC with TLS 1.3 semantics. A TCP fallback is not part of the rescue protocol.
-4. **gRPC API.** Application operations use a standards-compatible gRPC mapping over the chosen QUIC/HTTP/3 stack. A custom protobuf protocol over arbitrary QUIC streams does not satisfy this requirement.
-5. **Passive wake.** Before activation, the endpoint receives and cheaply filters wake datagrams but sends no response and creates no active rescue session. A single correctly formed packet is insufficient.
-6. **PSK-authenticated continual proof.** The endpoint activates only after a configured streak of fresh frames decrypts with the pre-shared wake key and produces an admissible inner wake record. Invalid, stale, replayed, or interrupted traffic does not activate it.
-7. **Explicit authorization.** Passing the wake gate proves possession of the wake secret. It does not, by itself, authorize arbitrary commands or filesystem changes.
-8. **Point to point.** Relays, public discovery, and a general VPN are outside the first system boundary.
+1. **Rust first.** The operator and endpoint prototype share one library contract. The desktop prototype is the first executable proof.
+2. **Library-first flat surface.** Core rescue behavior ships as one Rust library crate named `portal`. Consumers use a small root-level API; implementation modules remain private. Desktop and boot executables are thin adapters.
+3. **Transport priority.** The priority order is QUIC, then HTTP/3, then gRPC. We research and prove the stack before compromising it. If a temporary compromise is necessary, gRPC is the first layer to give up; QUIC and HTTP/3 are preserved.
+4. **Separate wake and tunnel planes.** The wake is found through a shared, encrypted, anonymously accessible posting board. The board is a rendezvous surface, not the rescue tunnel.
+5. **Movement signal.** The board is intended to move only when nodes are moving through a rendezvous. This is a design intent, not yet a wire or storage mechanism.
+6. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
+7. **Point to point.** Relays, public discovery, and a general VPN are outside the first system boundary unless the network scope proves that they are required.
 
-The phrase "signed traffic" in the original direction is represented in the first protocol version by PSK-based authenticated encryption. An AEAD authentication tag proves possession of the PSK but is not a public-key digital signature. If non-repudiable signatures are required, that is a separate protocol decision and key type.
+The wake trust model, including whether it uses a PSK, a signature, or both, remains open. Wake possession and tunnel authorization are separate decisions.
 
 ## System boundary
 
 The boot chain and network service are separate layers:
 
-1. GRUB loads the signed rescue kernel and initramfs. GRUB itself is not expected to speak QUIC.
-2. The musl userspace brings up a network interface and starts the rescue agent.
-3. The rescue agent listens passively for authenticated wake frames.
-4. Only after the wake gate succeeds does it accept an active QUIC session.
-5. The active session exposes the smallest gRPC surface needed for read-only diagnosis before any mutating operation is considered.
+1. A node observes the shared wake board without requiring an anonymous board observer to know its identity.
+2. A valid wake gives the operator and endpoint enough information to attempt a separate tunnel.
+3. GRUB loads the future rescue kernel and initramfs. GRUB itself is not expected to speak QUIC.
+4. The musl userspace brings up a network interface and starts the tunnel library.
+5. The tunnel is established with QUIC, then HTTP/3, with gRPC as the preferred application layer.
+
+The library is the architectural unit. The desktop and boot images may package different binaries and platform adapters, but they must exercise the same library state machine and public contract.
 
 ## Normative documents
 
@@ -47,11 +48,11 @@ The boot chain and network service are separate layers:
 
 The following are deliberately open rather than silently guessed:
 
-- Which Rust QUIC and gRPC/HTTP/3 libraries can provide real gRPC semantics over QUIC on both desktop and musl targets.
-- The wake cadence, required valid-frame count, activation window, and resource budget.
-- PSK provisioning, rotation, revocation, and recovery when the endpoint is offline.
-- DHCP versus static network configuration in the rescue initramfs.
-- The boot-artifact signing and Secure Boot story.
-- Which diagnostics are safe to expose before a human approves a mutating action.
+- What the shared board is, how it moves, and what a wake contains.
+- How the wake is recognized without turning the board into the tunnel.
+- Which Rust QUIC, HTTP/3, and gRPC libraries actually satisfy the priority order on desktop and musl.
+- How the wake credential and tunnel identity are provisioned and separated.
+- What first network and boot scope is supported.
+- What diagnostic and repair surface belongs in the first consumer experience.
 
 Each decision becomes binding only when its acceptance evidence is recorded in this directory or in the future implementation repository.

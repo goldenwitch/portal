@@ -1,55 +1,29 @@
-# Security specification
+# Security skeleton
 
-## Assets
+This document records the security boundaries without choosing the cryptographic construction yet.
 
-The design protects:
+## Trust separation
 
-- the fact that a machine is running a rescue endpoint;
-- the PSK and any derived wake or session keys;
-- endpoint identity and operator identity;
-- diagnostic data, disk contents, and repair capability;
-- boot-artifact integrity and provenance;
-- availability of the endpoint and its limited rescue resources.
+- The wake board may be observed or accessed anonymously.
+- Board content is encrypted; anonymous access must not make the wake meaningful to every observer.
+- Recognizing a wake is not the same as authorizing the rescue tunnel.
+- The tunnel has its own identity and authorization boundary.
+- Boot-artifact integrity is a separate trust boundary from network access.
 
-## Threat model
+## Threats to keep visible
 
-Assume an unauthenticated network observer or sender can inject, replay, reorder, delay, and drop UDP packets. The attacker may scan the address, send malformed datagrams, and attempt to infer endpoint state from timing or responses. The attacker does not know the PSK in the base model.
+The design must account for board observers and posters, replay, traffic injection, loss, delay, malformed content, endpoint scanning, disclosed wake material, compromised boot media, and a broken or hostile board service.
 
-The design does not claim to survive a compromised endpoint, a disclosed PSK, firmware-level compromise, or an attacker with physical control of an unverified boot medium. Those cases require separate recovery and boot-trust decisions.
+The draft does not yet decide whether the wake uses a PSK, a signature, or both. It also does not decide whether the board is merely a movement signal or carries a one-time rendezvous capability.
 
-## Required properties
+## Security questions before the wire specification
 
-1. **Silence before proof.** Dormant and candidate states send no response and expose no protocol-specific error.
-2. **Work bounded before proof.** Packet length, source, rate, allocation, decryption, and streak work are all bounded independently of attacker-controlled input.
-3. **Replay resistance.** Sequence, epoch, nonce, and freshness rules prevent a captured valid wake frame from advancing a later proof by itself.
-4. **No wake oracle.** Invalid frames, stale frames, and almost-valid frames are indistinguishable at the network boundary within the permitted timing budget.
-5. **Separated authorization.** Wake possession is not unrestricted command authorization. Every gRPC method has an explicit capability and deadline.
-6. **Secret hygiene.** PSKs and derived material never appear in arguments, ordinary logs, diagnostics bundles, crash reports, or committed fixtures.
-7. **Artifact integrity.** The bootable kernel, initramfs, GRUB configuration, and manifest have a documented signing and verification path.
-8. **Fail closed.** Session expiry, failed authorization, malformed requests, resource exhaustion, and transport errors return to a non-mutating state.
+- What proves that a board change is relevant to one endpoint?
+- What does an observer learn from board movement?
+- What is the relationship between wake material and tunnel credentials?
+- What happens when wake material is copied, replayed, rotated, or revoked?
+- How much work may an endpoint perform while watching the board?
+- What does the endpoint reveal before the tunnel is authorized?
+- How are boot artifacts and future repair actions trusted?
 
-## Abuse controls
-
-The implementation must measure and test:
-
-- maximum packets per second and bytes per second accepted while dormant;
-- cryptographic work per source and globally;
-- memory and file-descriptor ceilings before activation;
-- maximum wake streak storage and expiry behavior;
-- maximum gRPC message, stream, and diagnostic bundle sizes;
-- session and idle deadlines;
-- behavior under loss, duplication, reordering, and deliberate invalid-frame floods.
-
-No production threshold is specified until the desktop proof supplies measurements for representative hardware and network conditions. The chosen thresholds must be versioned with the protocol profile.
-
-## Security evidence
-
-Before the boot milestone is complete, retain evidence for:
-
-- deterministic wake-frame and replay test vectors;
-- packet-capture proof of silence before activation;
-- fuzz or property tests for envelope parsing and streak logic;
-- dependency and cryptographic algorithm review for the chosen Rust stack;
-- musl artifact dependency and reproducibility checks;
-- signed boot-artifact verification on the target path;
-- an operator-visible audit trail for every mutating capability, if mutation is later added.
+These questions should be answered before fixing fields, algorithms, timing thresholds, or diagnostic capabilities.

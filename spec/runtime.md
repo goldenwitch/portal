@@ -2,66 +2,30 @@
 
 This document owns the executable shape of the rescue tunnel and the boundary between the desktop proof and the eventual bootable endpoint.
 
-## Components
+## Library boundary
 
-The future Rust repository should keep these responsibilities distinct:
+The future Rust repository should make one library crate, `portal`, the architectural unit. Its root is the supported public surface. Internal crates or modules may hold the wake board, protocol, QUIC, HTTP/3, gRPC, crypto, and platform work, but consumers should not depend on those paths directly.
 
-- `rescue-proto`: versioned protocol types, generated gRPC types, cryptographic test vectors, and shared validation rules;
-- `rescue-agent`: endpoint state machine, wake listener, QUIC server, and gRPC authorization;
-- `rescue-client`: operator desktop application and explicit session controls;
-- `rescue-boot`: kernel, initramfs, GRUB configuration, signing metadata, and target packaging;
-- `rescue-test`: deterministic protocol, replay, loss, malformed-input, and integration tests.
-
-The desktop proof may combine binaries temporarily, but it MUST preserve these ownership boundaries in the code and protocol types.
+The flat surface is a stability boundary, not a demand that all code live in one file or one physical crate. Desktop binaries and the eventual boot image are thin adapters over `portal`.
 
 ## Desktop-first proof
 
-Both endpoints in the first proof run as ordinary Rust desktop processes. They use the same protocol implementation and PSK test fixture, but each process must have a distinct role, configuration, and identity. The proof runs over a real point-to-point network path as well as loopback so that packet loss, reordering, and firewall behavior are observable.
+The first consumers are two ordinary Rust desktop processes with distinct roles: operator and endpoint. They exercise the shared library through the separate wake-board and tunnel planes. The first proof is about the lifecycle and transport boundary, not a finished diagnostic product.
 
-The desktop client MUST:
-
-- load secrets from a protected configuration mechanism or interactive input, never from a command-line argument or ordinary log;
-- display the target identity, active capabilities, session expiry, and action authorization before a diagnostic operation;
-- redact PSKs, derived keys, nonces, and decrypted wake records from logs;
-- make session close and return to dormant state explicit.
-
-The desktop endpoint MUST expose the same dormant behavior required on the booted target. A desktop shortcut that starts the QUIC server immediately is not an acceptable substitute for the wake proof.
+The public API should be small enough that the desktop consumers do not need to know which QUIC, HTTP/3, gRPC, crypto, or async implementation was selected.
 
 ## musl target
 
-The primary target is `x86_64-unknown-linux-musl`.
+The rescue endpoint targets `x86_64-unknown-linux-musl` first. The same library contract should compile for the target, with platform-specific boot and network adapters kept outside the consumer-facing surface.
 
-The target build MUST:
-
-- pass a clean musl link and dependency audit without glibc-only runtime assumptions;
-- make static versus dynamic dependencies explicit in the release artifact;
-- avoid filesystem, locale, DNS, time, and entropy assumptions unavailable in a minimal initramfs;
-- keep pre-activation memory, thread, file-descriptor, and packet budgets bounded;
-- produce a reproducible artifact manifest including source revision, Rust toolchain, target, dependency lockfile, and hash.
-
-The first musl milestone may run the agent in a minimal VM or equivalent harness. A successful musl build alone is not proof that the GRUB boot path or target networking works.
+The exact dependency, runtime, entropy, time, filesystem, and static-link choices remain open until the transport and library research is complete.
 
 ## GRUB and rescue boot
 
-GRUB is responsible for selecting and loading a signed rescue kernel, initramfs, and configuration. The rescue agent starts after the kernel has initialized userspace and networking. The design MUST NOT imply that GRUB itself carries the QUIC or gRPC implementation.
+GRUB eventually loads a rescue kernel and initramfs. The rescue library starts after userspace and networking exist; GRUB is not expected to carry the tunnel implementation.
 
-The rescue image SHOULD default to:
+The boot image, network configuration, artifact signing, hardware scope, and persistent diagnostic policy are intentionally left as later design work.
 
-- no persistent writes except an explicitly mounted diagnostic destination;
-- no listening service other than the bounded dormant wake listener;
-- no automatic mutating repair action;
-- a visible boot identity and artifact version for the operator;
-- a deterministic return to the dormant state after session expiry.
+## Diagnostic boundary
 
-The boot milestone must define how the target obtains network configuration, how the operator discovers the endpoint without a public relay, and how signed artifacts are checked. UEFI Secure Boot support is a required security decision before calling the image production-ready; it is not assumed merely because GRUB boots.
-
-## Diagnostic privilege boundary
-
-The rescue environment may need privileged access to inspect disks, logs, boot records, and hardware. That privilege is local to the endpoint process and does not automatically grant the operator every action. Operations should be divided into:
-
-- read-only inspection;
-- reversible repair preparation;
-- explicitly confirmed mutation;
-- reboot or power control.
-
-Each operation requires a declared capability, an authorization check, bounded input, an audit record, and a failure path that leaves the endpoint recoverable. The first implementation stops at read-only inspection.
+The first library proof does not decide the full troubleshooting surface. Read-only diagnostics, repair preparation, mutation, reboot, authorization, and audit behavior will be added after the wake and tunnel boundary is stable.
