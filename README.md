@@ -35,8 +35,9 @@ The operator and rescue target are deployment contexts, not different business o
 - **`Portal`**: the flat public application object and live protocol participant.
 - **`BoardProfile`**: the ordered set of 16 known board endpoint identities.
 - **`BoardOrder`**: a validated permutation of the complete board profile used for a serial write or read scan.
+- **`BoardChannelId`**: the routing identity that lets multiple encrypted protocol channels share one board endpoint service.
 - **`BoardEndpoint`**: one identity in the board profile.
-- **`BoardEndpointService`**: the canonical per-endpoint service with one current packet slot. `post` replaces the packet; `read` returns a snapshot.
+- **`BoardEndpointService`**: the canonical per-endpoint service with one current packet slot per `BoardChannelId`. `post` replaces that channel's packet; `read` returns that channel's snapshot.
 - **`BoardPacket`**: opaque material stored at one board endpoint.
 - **`ProtocolPayload`**: protocol material before or after board encoding.
 - **`BoardMovement`**: a completed board movement that can advance the conversation.
@@ -99,7 +100,7 @@ The tunnel is the active plane:
 QUIC -> HTTP/3 -> gRPC/application profile
 ```
 
-The board endpoint service is transport-independent. An in-memory fixture, a hosted QUIC/HTTP/3 service, and future board implementations all honor the same one-slot service contract.
+The board endpoint service is transport-independent. An in-memory fixture, a hosted QUIC/HTTP/3 service, and future board implementations all honor the same one-slot-per-channel contract, allowing multiple encrypted protocol channels to coexist on one board.
 
 ## Current proof
 

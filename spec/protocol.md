@@ -28,14 +28,27 @@ The known endpoint list is packaged with the rescue-side library and artifact. T
 
 ## Board endpoint service
 
-Each listed endpoint has one canonical service identity and one current packet slot. The service owns that slot:
+Each listed endpoint has one canonical service identity and one current packet slot per `BoardChannelId`. The service owns each channel slot:
 
-1. `post` replaces the current packet for that endpoint.
-2. `read` returns a snapshot of the current packet.
+1. `post` replaces the current packet for that endpoint and channel.
+2. `read` returns a snapshot of the current packet for that channel.
 3. The endpoint identity remains attached to every service instance.
-4. The board client supplies the serial order across the endpoint set.
+4. Channel routing remains outside the encrypted packet body, so the service can multiplex channels without decrypting them.
+5. The board client supplies the serial order across the endpoint set.
 
-The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. The current proof codec carries opaque rendezvous material; production encryption remains behind `PacketCodec`.
+The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. Multiple encrypted protocol channels can share the same board; production encryption remains behind `PacketCodec`.
+
+## Continuous decryption
+
+Board movement is a sequence of channel rounds. A consumer channel may require a contiguous run of successfully authenticated and decoded rounds before it yields usable wake or handshake state:
+
+1. A writer posts a fresh encrypted packet for its channel across the endpoint set.
+2. A reader scans that channel serially and attempts authenticated decryption at every endpoint.
+3. The channel reconstructor records a successful round only when its protocol payload is valid and consistent.
+4. A missing, malformed, conflicting, or wrong-key round interrupts the streak.
+5. The Portal advances wake negotiation only after the configured continuous-decryption condition is met.
+
+The board owns repeated ordered scans and channel isolation. The consumer profile owns the cryptographic codec, streak policy, and meaning of the reconstructed payload. The fixture proves a three-round streak for two different encrypted protocol channels on one shared board, plus interruption by a wrong key.
 
 ## Reader-order invariants
 
