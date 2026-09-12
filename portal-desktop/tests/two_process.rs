@@ -7,48 +7,80 @@ use std::{
 };
 
 #[test]
-fn endpoint_and_operator_complete_ping_over_loopback() {
-    let socket = UdpSocket::bind("127.0.0.1:0").expect("reserve loopback port");
-    let address = socket.local_addr().expect("read loopback port");
-    drop(socket);
-
-    let certificate_path = std::env::temp_dir().join(format!(
-        "portal-desktop-test-{}-{}.der",
+fn portal_instances_complete_ping_through_board() {
+    let board_address = reserve_loopback_address();
+    let tunnel_address = reserve_loopback_address();
+    let board_certificate_path = std::env::temp_dir().join(format!(
+        "portal-desktop-board-test-{}-{}.der",
         std::process::id(),
-        address.port()
+        board_address.port()
     ));
-    let _ = fs::remove_file(&certificate_path);
+    let tunnel_certificate_path = std::env::temp_dir().join(format!(
+        "portal-desktop-tunnel-test-{}-{}.der",
+        std::process::id(),
+        tunnel_address.port()
+    ));
+    let _ = fs::remove_file(&board_certificate_path);
+    let _ = fs::remove_file(&tunnel_certificate_path);
     let executable = env!("CARGO_BIN_EXE_portal-desktop");
-    let address_text = address.to_string();
-    let certificate_text = certificate_path.to_string_lossy().into_owned();
+    let board_address_text = board_address.to_string();
+    let tunnel_address_text = tunnel_address.to_string();
+    let board_certificate_text = board_certificate_path.to_string_lossy().into_owned();
+    let tunnel_certificate_text = tunnel_certificate_path.to_string_lossy().into_owned();
+
+    let mut board = Command::new(executable)
+        .args(["board", &board_address_text, &board_certificate_text])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn board service");
+    assert!(
+        wait_for_file(&board_certificate_path),
+        "board did not publish its certificate"
+    );
 
     let mut endpoint = Command::new(executable)
-        .args(["endpoint", &address_text, &certificate_text])
+        .args([
+            "endpoint",
+            &tunnel_address_text,
+            &tunnel_certificate_text,
+            &board_address_text,
+            &board_certificate_text,
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn endpoint");
 
-    let ready = (0..100).any(|_| {
-        if certificate_path.is_file() {
-            true
-        } else {
-            thread::sleep(Duration::from_millis(10));
-            false
-        }
-    });
-    assert!(ready, "endpoint did not publish its certificate");
+    assert!(
+        wait_for_file(&tunnel_certificate_path),
+        "endpoint did not publish its certificate"
+    );
 
     let operator = Command::new(executable)
-        .args(["operator", &address_text, &certificate_text])
+        .args([
+            "operator",
+            &tunnel_address_text,
+            &tunnel_certificate_text,
+            &board_address_text,
+            &board_certificate_text,
+        ])
         .output()
         .expect("run operator");
     if !operator.status.success() {
         let _ = endpoint.kill();
-        let _ = endpoint.wait();
+        let endpoint_output = endpoint
+            .wait_with_output()
+            .expect("wait for endpoint after operator failure");
+        let _ = board.kill();
+        let board_output = board.wait_with_output().expect("wait for board service");
         panic!(
-            "operator failed: {}",
-            String::from_utf8_lossy(&operator.stderr)
+            "operator failed: {}; endpoint stdout: {}; endpoint stderr: {}; board stdout: {}; board stderr: {}",
+            String::from_utf8_lossy(&operator.stderr),
+            String::from_utf8_lossy(&endpoint_output.stdout),
+            String::from_utf8_lossy(&endpoint_output.stderr),
+            String::from_utf8_lossy(&board_output.stdout),
+            String::from_utf8_lossy(&board_output.stderr),
         );
     }
 
@@ -61,5 +93,26 @@ fn endpoint_and_operator_complete_ping_over_loopback() {
     assert!(String::from_utf8_lossy(&operator.stdout)
         .contains("operator received: endpoint received: hello from operator"));
 
-    let _ = fs::remove_file(certificate_path);
+    let _ = board.kill();
+    let _ = board.wait();
+    let _ = fs::remove_file(board_certificate_path);
+    let _ = fs::remove_file(tunnel_certificate_path);
+}
+
+fn reserve_loopback_address() -> std::net::SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").expect("reserve loopback port");
+    let address = socket.local_addr().expect("read loopback port");
+    drop(socket);
+    address
+}
+
+fn wait_for_file(path: &std::path::Path) -> bool {
+    (0..200).any(|_| {
+        if path.is_file() {
+            true
+        } else {
+            thread::sleep(Duration::from_millis(10));
+            false
+        }
+    })
 }

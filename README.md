@@ -34,6 +34,7 @@ The operator and rescue target are deployment contexts, not different business o
 
 - **`Portal`**: the flat public application object and live protocol participant.
 - **`BoardProfile`**: the ordered set of 16 known board endpoint identities.
+- **`BoardOrder`**: a validated permutation of the complete board profile used for a serial reader scan.
 - **`BoardEndpoint`**: one identity in the board profile.
 - **`BoardEndpointService`**: the canonical per-endpoint service with one current packet slot. `post` replaces the packet; `read` returns a snapshot.
 - **`BoardPacket`**: opaque material stored at one board endpoint.
@@ -69,7 +70,7 @@ The objects carry meaning. Providers and adapters carry them through a chosen en
 - **Protocol adapter** maps a profile onto application messages.
 - **Runtime adapter** supplies desktop or musl sockets, clock, entropy, filesystem, and local capabilities.
 
-The first rendezvous provider is loopback. The next board integration supplies the same `RendezvousContext` from board reconstruction without changing the tunnel service.
+The board-backed provider now supplies the same `RendezvousContext` without changing the tunnel service. Loopback remains available as the smallest transport fixture.
 
 ## Protocol conversation
 
@@ -99,18 +100,21 @@ The board endpoint service is transport-independent. An in-memory fixture, a hos
 
 ## Current proof
 
-The repository already proves two independent desktop processes communicating over the lower tunnel stack:
+The repository now proves two independent Portal processes finding their tunnel rendezvous through a board service and communicating over the lower tunnel stack:
 
 - both processes instantiate the shared `portal` library;
-- the desktop and rescue-side Portal instances use a loopback rendezvous provider;
+- a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
+- one Portal publishes its rendezvous announcement across the board slots;
+- the other Portal reads the slots serially and reconstructs the announcement;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
 - an automated process test starts both instances and verifies the response.
 
-Run the proof from the repository root in two terminals:
+Run the board-backed proof from the repository root in three terminals:
 
 ```powershell
+cargo run -p portal-desktop -- board
 cargo run -p portal-desktop -- endpoint
 cargo run -p portal-desktop -- operator
 ```
@@ -121,7 +125,7 @@ Run the automated version with:
 cargo test -p portal-desktop --test two_process -- --nocapture
 ```
 
-The next composition step replaces the loopback rendezvous provider with a board-backed provider.
+The board service is the current local network proof. Its packet codec remains a replaceable development adapter; production encryption and richer reconstruction belong behind the same `PacketCodec` and `Reconstructor` boundaries.
 
 ## Repository map
 

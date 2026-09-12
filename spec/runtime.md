@@ -14,7 +14,7 @@ The flat surface is a stability boundary that permits the implementation to grow
 
 The first rescue profile gives the library an executable conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
 
-Rendezvous providers produce the validated context consumed by those phases. The desktop proof uses a loopback provider; the board supplies the next provider through the same library boundary.
+Rendezvous providers produce the validated context consumed by those phases. The desktop proof now uses the board service provider; a loopback provider remains as the smallest local fixture.
 
 ## Desktop-first proof
 

@@ -20,23 +20,33 @@ use portal::{
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
+mod board;
 mod rendezvous;
 
+use board::{run_board, BoardConfig, BoardRendezvousProvider};
 use rendezvous::LoopbackRendezvous;
 
 const ALPN: &[u8] = b"h3";
 const DEFAULT_LISTEN: &str = "127.0.0.1:4545";
 const DEFAULT_CERT_PATH: &str = "target/portal-desktop/server.der";
+const DEFAULT_BOARD_LISTEN: &str = "127.0.0.1:4646";
+const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 
 pub enum Command {
+    Board {
+        listen: SocketAddr,
+        cert_path: PathBuf,
+    },
     Endpoint {
         listen: SocketAddr,
         cert_path: PathBuf,
+        board: Option<BoardConfig>,
     },
     Operator {
         connect: SocketAddr,
         cert_path: PathBuf,
+        board: Option<BoardConfig>,
     },
 }
 
@@ -45,24 +55,56 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
     let role = args
         .next()
         .ok_or("role is required: endpoint or operator")?;
+
+    if role == "board" {
+        let address = args
+            .next()
+            .unwrap_or_else(|| DEFAULT_BOARD_LISTEN.to_owned())
+            .parse()?;
+        let cert_path = PathBuf::from(
+            args.next()
+                .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned()),
+        );
+        if args.next().is_some() {
+            return Err("usage: portal-desktop board [address] [certificate]".into());
+        }
+        return Ok(Command::Board {
+            listen: address,
+            cert_path,
+        });
+    }
+
     let address = args
         .next()
         .unwrap_or_else(|| DEFAULT_LISTEN.to_owned())
         .parse()?;
     let cert_path = PathBuf::from(args.next().unwrap_or_else(|| DEFAULT_CERT_PATH.to_owned()));
+    let board = args
+        .next()
+        .map(|value| value.parse())
+        .transpose()?
+        .map(|address| {
+            BoardConfig::new(
+                address,
+                args.next()
+                    .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned()),
+            )
+        });
 
     if args.next().is_some() {
-        return Err("usage: portal-desktop <endpoint|operator> [address] [certificate]".into());
+        return Err("usage: portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate]".into());
     }
 
     match role.as_str() {
         "endpoint" => Ok(Command::Endpoint {
             listen: address,
             cert_path,
+            board,
         }),
         "operator" => Ok(Command::Operator {
             connect: address,
             cert_path,
+            board,
         }),
         _ => Err("role must be endpoint or operator".into()),
     }
@@ -70,14 +112,24 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
 
 pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
     match command {
-        Command::Endpoint { listen, cert_path } => run_endpoint(listen, &cert_path).await,
-        Command::Operator { connect, cert_path } => run_operator(connect, &cert_path).await,
+        Command::Board { listen, cert_path } => run_board(listen, &cert_path).await,
+        Command::Endpoint {
+            listen,
+            cert_path,
+            board,
+        } => run_endpoint(listen, &cert_path, board).await,
+        Command::Operator {
+            connect,
+            cert_path,
+            board,
+        } => run_operator(connect, &cert_path, board).await,
     }
 }
 
 async fn run_endpoint(
     listen: SocketAddr,
     cert_path: &Path,
+    board: Option<BoardConfig>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
@@ -87,11 +139,16 @@ async fn run_endpoint(
         "localhost",
         certificate.as_ref().to_vec(),
     )?;
+    let endpoint = quinn::Endpoint::server(server_config, listen)?;
+    if let Some(board) = board {
+        let mut provider = BoardRendezvousProvider::from_config(&board)?;
+        provider.publish(&rendezvous).await?;
+        println!("endpoint published rendezvous to board");
+    }
     let session = BoardMovement::new()
         .negotiate(rendezvous)
         .begin_tunnel()
         .establish();
-    let endpoint = quinn::Endpoint::server(server_config, listen)?;
     println!("portal endpoint phase: {:?}", portal.phase());
     println!("endpoint rendezvous: {}", session.rendezvous().address());
     println!("endpoint listening on {listen}");
@@ -150,9 +207,16 @@ where
 async fn run_operator(
     connect: SocketAddr,
     cert_path: &Path,
+    board: Option<BoardConfig>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let portal = Portal::new();
-    let rendezvous = LoopbackRendezvous::new(connect, cert_path).resolve()?;
+    let rendezvous = match board {
+        Some(board) => {
+            let mut provider = BoardRendezvousProvider::from_config(&board)?;
+            provider.resolve().await?
+        }
+        None => LoopbackRendezvous::new(connect, cert_path).resolve()?,
+    };
     let session = BoardMovement::new()
         .negotiate(rendezvous.clone())
         .begin_tunnel()

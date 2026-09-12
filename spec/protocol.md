@@ -35,7 +35,21 @@ Each listed endpoint has one canonical service identity and one current packet s
 3. The endpoint identity remains attached to every service instance.
 4. The board client supplies the serial order across the endpoint set.
 
-The service contract is transport-independent. A QUIC/HTTP/3 adapter can host it remotely, while the in-memory fixture exercises the same ownership and replacement semantics locally.
+The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. The current proof codec carries opaque rendezvous material; production encryption remains behind `PacketCodec`.
+
+## Reader-order invariants
+
+Reader order is a transport choice, not board meaning. A valid reader order is a permutation of the complete known endpoint profile:
+
+- every known endpoint appears exactly once;
+- no unknown endpoint, duplicate, or missing endpoint can enter a scan;
+- each endpoint is visited serially in the requested order;
+- a consistent reconstructable payload produces the same result under every valid order;
+- loss changes availability, not the result, while the reconstruction profile remains solvable;
+- conflicting decoded payloads produce no result regardless of order;
+- an empty or entirely malformed set produces no result.
+
+The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled orders. It combines those classes with loss and conflict cases. The full permutation space has $16!$ members; the invariant makes class coverage meaningful because the reconstructor's result is order-independent by contract.
 
 ## Tunnel plane
 

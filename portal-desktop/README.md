@@ -1,12 +1,20 @@
 # Portal desktop proof
 
-This package runs the first two-process portal service proof. One process acts as the rescue endpoint and one acts as the operator. They establish a loopback QUIC connection, carry an HTTP/3 request, and exchange a unary gRPC-framed `Ping` message.
+This package runs the first Portal-to-Portal service proof. One process hosts the board endpoint service, and two Portal processes publish/read a rendezvous announcement before establishing a QUIC connection, carrying an HTTP/3 request, and exchanging a unary gRPC-framed `Ping` message.
 
 ## Run it
 
-Open two PowerShell terminals in the repository root.
+Open three PowerShell terminals in the repository root.
 
 In the first terminal:
+
+```powershell
+cargo run -p portal-desktop -- board
+```
+
+The board service listens on `127.0.0.1:4646`, owns 16 logical endpoint slots, and writes its development certificate to `target/portal-desktop/board.der`.
+
+In the second terminal:
 
 ```powershell
 cargo run -p portal-desktop -- endpoint
@@ -14,13 +22,13 @@ cargo run -p portal-desktop -- endpoint
 
 The endpoint listens on `127.0.0.1:4545` and writes its development certificate to `target/portal-desktop/server.der`.
 
-In the second terminal:
+In the third terminal:
 
 ```powershell
 cargo run -p portal-desktop -- operator
 ```
 
-The operator reads the published certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
+The endpoint publishes its tunnel rendezvous across the board slots. The operator reads the slots serially, reconstructs that rendezvous, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
 
 The same proof runs as an automated process test:
 
@@ -34,10 +42,11 @@ The endpoint prints the accepted peer and served path. A successful run ends wit
 operator received: endpoint received: hello from operator
 ```
 
-The command accepts an optional address and certificate path:
+The command accepts an optional address, certificate path, board address, and board certificate path:
 
 ```text
-portal-desktop <endpoint|operator> [address] [certificate]
+portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate]
+portal-desktop board [address] [certificate]
 ```
 
-This proof uses an explicit loopback rendezvous and a per-run development certificate. The next transport iteration can feed the same protocol conversation from the moving board rendezvous.
+The board-backed proof uses a per-run development certificate and an opaque development packet codec. The service contract is the production-shaped boundary; encryption and richer reconstruction remain replaceable layers behind it.

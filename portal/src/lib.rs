@@ -89,6 +89,36 @@ impl RendezvousContext {
     pub fn certificate_der(&self) -> &[u8] {
         &self.certificate_der
     }
+
+    pub fn encode_board_payload(&self) -> Vec<u8> {
+        RendezvousAnnouncement {
+            address: self.address.clone(),
+            server_name: self.server_name.clone(),
+            certificate_der: self.certificate_der.clone(),
+        }
+        .encode_to_vec()
+    }
+
+    pub fn decode_board_payload(payload: &[u8]) -> Result<Self, ProtocolError> {
+        let announcement =
+            RendezvousAnnouncement::decode(payload).map_err(|_| ProtocolError::InvalidMessage)?;
+        Self::new(
+            announcement.address,
+            announcement.server_name,
+            announcement.certificate_der,
+        )
+        .map_err(|_| ProtocolError::InvalidMessage)
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RendezvousAnnouncement {
+    #[prost(string, tag = "1")]
+    address: String,
+    #[prost(string, tag = "2")]
+    server_name: String,
+    #[prost(bytes, tag = "3")]
+    certificate_der: Vec<u8>,
 }
 
 pub trait RendezvousProvider {
@@ -268,6 +298,19 @@ mod tests {
     }
 
     #[test]
+    fn board_order_rejects_an_unknown_endpoint() {
+        let mut endpoints = BoardProfile::standard().endpoints().to_vec();
+        endpoints[0] = BoardEndpoint(BOARD_ENDPOINT_COUNT as u8);
+
+        assert_eq!(
+            BoardOrder::from_endpoints(&endpoints),
+            Err(BoardOrderError::UnknownEndpoint {
+                index: BOARD_ENDPOINT_COUNT
+            })
+        );
+    }
+
+    #[test]
     fn rendezvous_rejects_empty_boundary_values() {
         assert_eq!(
             RendezvousContext::new("", "localhost", vec![1]),
@@ -349,6 +392,83 @@ impl BoardProfile {
     pub fn endpoint(&self, index: usize) -> Option<BoardEndpoint> {
         self.endpoints.get(index).copied()
     }
+
+    pub fn order(&self) -> BoardOrder {
+        BoardOrder::from_endpoints(&self.endpoints).expect("standard board profile is valid")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardOrder {
+    endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardOrderError {
+    WrongLength { expected: usize, actual: usize },
+    UnknownEndpoint { index: usize },
+    DuplicateEndpoint { index: usize },
+}
+
+impl std::fmt::Display for BoardOrderError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::WrongLength { expected, actual } => {
+                write!(
+                    formatter,
+                    "board order needs {expected} endpoints, got {actual}"
+                )
+            }
+            Self::UnknownEndpoint { index } => {
+                write!(formatter, "board order contains unknown endpoint {index}")
+            }
+            Self::DuplicateEndpoint { index } => {
+                write!(formatter, "board order repeats endpoint {index}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BoardOrderError {}
+
+impl BoardOrder {
+    pub fn standard() -> Self {
+        BoardProfile::standard().order()
+    }
+
+    pub fn from_endpoints(endpoints: &[BoardEndpoint]) -> Result<Self, BoardOrderError> {
+        if endpoints.len() != BOARD_ENDPOINT_COUNT {
+            return Err(BoardOrderError::WrongLength {
+                expected: BOARD_ENDPOINT_COUNT,
+                actual: endpoints.len(),
+            });
+        }
+
+        let mut seen = [false; BOARD_ENDPOINT_COUNT];
+        for &endpoint in endpoints {
+            let index = endpoint.index();
+            if index >= BOARD_ENDPOINT_COUNT {
+                return Err(BoardOrderError::UnknownEndpoint { index });
+            }
+            if seen[index] {
+                return Err(BoardOrderError::DuplicateEndpoint { index });
+            }
+            seen[index] = true;
+        }
+
+        let endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT] =
+            endpoints
+                .try_into()
+                .map_err(|_| BoardOrderError::WrongLength {
+                    expected: BOARD_ENDPOINT_COUNT,
+                    actual: endpoints.len(),
+                })?;
+        Ok(Self { endpoints })
+    }
+
+    pub const fn endpoints(&self) -> &[BoardEndpoint; BOARD_ENDPOINT_COUNT] {
+        &self.endpoints
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,6 +530,25 @@ pub trait BoardTransport {
     fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), Self::Error>;
 
     fn read(&mut self, endpoint: BoardEndpoint) -> Result<Option<BoardPacket>, Self::Error>;
+}
+
+pub type BoardPostFuture<'a, Error> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>>;
+
+pub type BoardReadFuture<'a, Error> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<BoardPacket>, Error>> + Send + 'a>,
+>;
+
+pub trait AsyncBoardTransport {
+    type Error;
+
+    fn post<'a>(
+        &'a mut self,
+        endpoint: BoardEndpoint,
+        packet: BoardPacket,
+    ) -> BoardPostFuture<'a, Self::Error>;
+
+    fn read<'a>(&'a mut self, endpoint: BoardEndpoint) -> BoardReadFuture<'a, Self::Error>;
 }
 
 pub trait PacketCodec {
@@ -493,8 +632,35 @@ where
     T: BoardTransport,
     C: PacketCodec,
 {
+    post_all_in_order(transport, codec, &profile.order(), payload)
+}
+
+pub fn read_all<T, C, R>(
+    transport: &mut T,
+    codec: &C,
+    profile: &BoardProfile,
+    reconstructor: R,
+) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
+where
+    T: BoardTransport,
+    C: PacketCodec,
+    R: Reconstructor,
+{
+    read_all_in_order(transport, codec, &profile.order(), reconstructor)
+}
+
+pub fn post_all_in_order<T, C>(
+    transport: &mut T,
+    codec: &C,
+    order: &BoardOrder,
+    payload: &ProtocolPayload,
+) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
+where
+    T: BoardTransport,
+    C: PacketCodec,
+{
     let mut attempted = 0;
-    for &endpoint in profile.endpoints() {
+    for &endpoint in order.endpoints() {
         let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
         transport
             .post(endpoint, packet)
@@ -505,10 +671,10 @@ where
     Ok(PostReport { attempted })
 }
 
-pub fn read_all<T, C, R>(
+pub fn read_all_in_order<T, C, R>(
     transport: &mut T,
     codec: &C,
-    profile: &BoardProfile,
+    order: &BoardOrder,
     mut reconstructor: R,
 ) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
 where
@@ -519,9 +685,102 @@ where
     let mut reads = 0;
     let mut decode_attempts = 0;
 
-    for &endpoint in profile.endpoints() {
+    for &endpoint in order.endpoints() {
         reads += 1;
         let packet = transport.read(endpoint).map_err(BoardError::Transport)?;
+        let Some(packet) = packet else {
+            continue;
+        };
+
+        decode_attempts += 1;
+        let payload = codec.decode(endpoint, &packet).map_err(BoardError::Codec)?;
+        let Some(payload) = payload else {
+            continue;
+        };
+
+        reconstructor
+            .accept(endpoint, payload)
+            .map_err(BoardError::Reconstruction)?;
+    }
+
+    let reconstructed = reconstructor.finish().map_err(BoardError::Reconstruction)?;
+    Ok(ReadReport {
+        reads,
+        decode_attempts,
+        reconstructed,
+    })
+}
+
+pub async fn post_all_async<T, C>(
+    transport: &mut T,
+    codec: &C,
+    profile: &BoardProfile,
+    payload: &ProtocolPayload,
+) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
+where
+    T: AsyncBoardTransport,
+    C: PacketCodec,
+{
+    post_all_async_in_order(transport, codec, &profile.order(), payload).await
+}
+
+pub async fn post_all_async_in_order<T, C>(
+    transport: &mut T,
+    codec: &C,
+    order: &BoardOrder,
+    payload: &ProtocolPayload,
+) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
+where
+    T: AsyncBoardTransport,
+    C: PacketCodec,
+{
+    let mut attempted = 0;
+    for &endpoint in order.endpoints() {
+        let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
+        transport
+            .post(endpoint, packet)
+            .await
+            .map_err(BoardError::Transport)?;
+        attempted += 1;
+    }
+
+    Ok(PostReport { attempted })
+}
+
+pub async fn read_all_async<T, C, R>(
+    transport: &mut T,
+    codec: &C,
+    profile: &BoardProfile,
+    reconstructor: R,
+) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
+where
+    T: AsyncBoardTransport,
+    C: PacketCodec,
+    R: Reconstructor,
+{
+    read_all_async_in_order(transport, codec, &profile.order(), reconstructor).await
+}
+
+pub async fn read_all_async_in_order<T, C, R>(
+    transport: &mut T,
+    codec: &C,
+    order: &BoardOrder,
+    mut reconstructor: R,
+) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
+where
+    T: AsyncBoardTransport,
+    C: PacketCodec,
+    R: Reconstructor,
+{
+    let mut reads = 0;
+    let mut decode_attempts = 0;
+
+    for &endpoint in order.endpoints() {
+        reads += 1;
+        let packet = transport
+            .read(endpoint)
+            .await
+            .map_err(BoardError::Transport)?;
         let Some(packet) = packet else {
             continue;
         };

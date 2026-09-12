@@ -41,31 +41,31 @@ Advance: the library can host the first board and tunnel adapters.
 
 ## R2: Board movement
 
-State: `next`
+State: `reviewing`
 
 Capability: two Portal instances move a message through an initial 16-endpoint lossy reconstruction profile.
 
-Artifact: a board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
+Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
 
-Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
+Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time across the ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Valid orders preserve consistent results; loss, empty, malformed, and conflicting payloads have explicit outcomes.
 
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 
 ## R3: Wake rendezvous
 
-State: `queued`
+State: `reviewing`
 
-Capability: a reconstructed wake event negotiates a shared protocol context, handshake, and rendezvous for a tunnel attempt.
+Capability: two Portal instances share a typed rendezvous context reconstructed from the board for a tunnel attempt.
 
-Artifact: a typed protocol, wake-handshake, and rendezvous boundary in `portal`.
+Artifact: the board-backed rendezvous provider and the portal-owned protocol phase boundary.
 
-Proof: the endpoint and operator reach the same protocol context, handshake, and rendezvous state from board movement.
+Proof: two independent Portal processes read the board announcement and reach the tunnel handshake.
 
 Advance: continue the shared protocol context into a direct transport handshake.
 
 ## R4: QUIC path
 
-State: `queued`
+State: `reviewing`
 
 Capability: two desktop Portal instances continue the negotiated wake handshake into a point-to-point QUIC path.
 
@@ -77,7 +77,7 @@ Advance: carry the next protocol layer over that path.
 
 ## R5: HTTP/3 path
 
-State: `queued`
+State: `reviewing`
 
 Capability: the desktop tunnel carries HTTP/3 over the established QUIC path.
 
@@ -89,7 +89,7 @@ Advance: select and attach the application layer.
 
 ## R6: gRPC application
 
-State: `queued`
+State: `reviewing`
 
 Capability: the initial interaction-protocol profile carries its first gRPC application exchange over HTTP/3.
 
@@ -101,13 +101,13 @@ Advance: compose board movement and transport into one desktop flow.
 
 ## R7: Desktop rescue flow
 
-State: `queued`
+State: `reviewing`
 
-Capability: board movement leads to a complete desktop-to-desktop rescue session.
+Capability: board movement leads through one generic protocol profile to a complete Portal-to-Portal desktop session.
 
-Artifact: two thin desktop consumers using the board, rendezvous, QUIC, HTTP/3, and application layers.
+Artifact: a three-process local board proof with two Portal consumers, the HTTP/3 board service, a board-backed rendezvous provider, and the phased protocol/tunnel layers.
 
-Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction and handshake negotiation to an active library session.
+Proof: an automated run starts the board service, publishes a rendezvous across the 16 slots, reconstructs it serially, and completes the Portal-to-Portal Ping exchange.
 
 Advance: move the same library boundary onto the rescue target.
 

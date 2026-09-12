@@ -12,6 +12,7 @@ pub struct FixtureBoard {
     available: [bool; BOARD_ENDPOINT_COUNT],
     posts: usize,
     reads: usize,
+    read_order: Vec<BoardEndpoint>,
 }
 
 impl FixtureBoard {
@@ -24,6 +25,7 @@ impl FixtureBoard {
             available: [true; BOARD_ENDPOINT_COUNT],
             posts: 0,
             reads: 0,
+            read_order: Vec::new(),
         }
     }
 
@@ -37,6 +39,10 @@ impl FixtureBoard {
 
     pub fn reads(&self) -> usize {
         self.reads
+    }
+
+    pub fn read_order(&self) -> &[BoardEndpoint] {
+        &self.read_order
     }
 }
 
@@ -53,6 +59,7 @@ impl BoardTransport for FixtureBoard {
 
     fn read(&mut self, endpoint: BoardEndpoint) -> Result<Option<BoardPacket>, Self::Error> {
         self.reads += 1;
+        self.read_order.push(endpoint);
         if !self.available[endpoint.index()] {
             return Ok(None);
         }
@@ -140,7 +147,7 @@ pub fn standard_profile() -> BoardProfile {
 
 #[cfg(test)]
 mod tests {
-    use portal::{post_all, read_all};
+    use portal::{post_all, read_all, read_all_in_order, BoardOrder, BoardOrderError};
 
     use super::*;
 
@@ -164,5 +171,142 @@ mod tests {
         assert_eq!(read.decode_attempts(), BOARD_ENDPOINT_COUNT - 4);
         assert_eq!(read.reconstructed(), &Some(payload));
         assert_eq!(board.reads(), BOARD_ENDPOINT_COUNT);
+    }
+
+    #[test]
+    fn reader_order_matrix_preserves_consistent_reconstruction() {
+        let profile = standard_profile();
+        let codec = FixturePacketCodec;
+        let payload = ProtocolPayload::new(b"wake-handshake-context".to_vec());
+
+        for order in reader_order_matrix(&profile) {
+            let mut board = FixtureBoard::standard();
+            post_all(&mut board, &codec, &profile, &payload).unwrap();
+            for &endpoint in profile.endpoints().iter().take(4) {
+                board.drop_endpoint(endpoint);
+            }
+
+            let read =
+                read_all_in_order(&mut board, &codec, &order, FixtureReconstructor::new()).unwrap();
+
+            assert_eq!(read.reads(), BOARD_ENDPOINT_COUNT);
+            assert_eq!(read.decode_attempts(), BOARD_ENDPOINT_COUNT - 4);
+            assert_eq!(read.reconstructed(), &Some(payload.clone()));
+            assert_eq!(board.read_order(), order.endpoints());
+        }
+    }
+
+    #[test]
+    fn reader_order_matrix_preserves_conflict_failure() {
+        let profile = standard_profile();
+        let codec = FixturePacketCodec;
+        let first = ProtocolPayload::new(b"first".to_vec());
+        let second = ProtocolPayload::new(b"second".to_vec());
+
+        for order in reader_order_matrix(&profile).into_iter().take(12) {
+            let mut board = FixtureBoard::standard();
+            post_all(&mut board, &codec, &profile, &first).unwrap();
+            let conflicting = codec
+                .encode(profile.endpoints()[7], &second)
+                .expect("fixture codec cannot fail");
+            board.post(profile.endpoints()[7], conflicting).unwrap();
+
+            let read =
+                read_all_in_order(&mut board, &codec, &order, FixtureReconstructor::new()).unwrap();
+
+            assert_eq!(read.reconstructed(), &None);
+        }
+    }
+
+    #[test]
+    fn reader_order_matrix_preserves_empty_and_malformed_outcomes() {
+        let profile = standard_profile();
+        let codec = FixturePacketCodec;
+        let order = reader_order_matrix(&profile)[3];
+
+        let mut empty_board = FixtureBoard::standard();
+        let empty_read = read_all_in_order(
+            &mut empty_board,
+            &codec,
+            &order,
+            FixtureReconstructor::new(),
+        )
+        .unwrap();
+        assert_eq!(empty_read.reconstructed(), &None);
+
+        let mut malformed_board = FixtureBoard::standard();
+        malformed_board
+            .post(profile.endpoints()[0], BoardPacket::new(vec![0xff]))
+            .unwrap();
+        let malformed_read = read_all_in_order(
+            &mut malformed_board,
+            &codec,
+            &order,
+            FixtureReconstructor::new(),
+        )
+        .unwrap();
+        assert_eq!(malformed_read.reconstructed(), &None);
+    }
+
+    #[test]
+    fn board_order_rejects_missing_and_duplicate_endpoints() {
+        let profile = standard_profile();
+        let missing = &profile.endpoints()[..BOARD_ENDPOINT_COUNT - 1];
+        assert!(matches!(
+            BoardOrder::from_endpoints(missing),
+            Err(BoardOrderError::WrongLength { .. })
+        ));
+
+        let mut duplicate = profile.endpoints().to_vec();
+        duplicate[1] = duplicate[0];
+        assert!(matches!(
+            BoardOrder::from_endpoints(&duplicate),
+            Err(BoardOrderError::DuplicateEndpoint { index: 0 })
+        ));
+    }
+
+    fn reader_order_matrix(profile: &BoardProfile) -> Vec<BoardOrder> {
+        let endpoints = profile.endpoints().to_vec();
+        let mut orders = Vec::new();
+
+        orders.push(BoardOrder::from_endpoints(&endpoints).unwrap());
+
+        let mut reverse = endpoints.clone();
+        reverse.reverse();
+        orders.push(BoardOrder::from_endpoints(&reverse).unwrap());
+
+        for rotation in 1..BOARD_ENDPOINT_COUNT {
+            let mut rotated = endpoints.clone();
+            rotated.rotate_left(rotation);
+            orders.push(BoardOrder::from_endpoints(&rotated).unwrap());
+        }
+
+        let mut odd_even = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+        odd_even.extend(endpoints.iter().copied().skip(1).step_by(2));
+        odd_even.extend(endpoints.iter().copied().step_by(2));
+        orders.push(BoardOrder::from_endpoints(&odd_even).unwrap());
+
+        let mut even_odd = odd_even.clone();
+        even_odd.rotate_left(BOARD_ENDPOINT_COUNT / 2);
+        orders.push(BoardOrder::from_endpoints(&even_odd).unwrap());
+
+        let mut block_reversed = endpoints.clone();
+        for block in block_reversed.chunks_mut(4) {
+            block.reverse();
+        }
+        orders.push(BoardOrder::from_endpoints(&block_reversed).unwrap());
+
+        for seed in 0..32u64 {
+            let mut shuffled = endpoints.clone();
+            let mut state = seed.wrapping_add(0x9e37_79b9);
+            for index in (1..shuffled.len()).rev() {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let swap = (state as usize) % (index + 1);
+                shuffled.swap(index, swap);
+            }
+            orders.push(BoardOrder::from_endpoints(&shuffled).unwrap());
+        }
+
+        orders
     }
 }

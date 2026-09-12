@@ -39,12 +39,13 @@ Advance: package the target through the boot path.
 > The initial musl artifact carries the board profile alongside the portal library.
 @guidance text/markdown spec/runtime.md
 ---
-[r7-desktop] Desktop Portal flow (notstarted)
+[r7-desktop] Desktop Portal flow (reviewing)
 Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete Portal-to-Portal desktop session.
-Artifact: two thin desktop Portal consumers, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
-Proof: the process-level loopback test already proves the transport/application half; the next proof replaces its loopback provider with board reconstruction.
+Artifact: two thin desktop Portal consumers, the HTTP/3 board endpoint service, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
+Proof: an automated three-process run starts the board service, publishes a rendezvous across the 16 slots, reconstructs it serially, and completes the Portal-to-Portal Ping exchange.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
+> The board-backed local proof uses an opaque development codec; encryption and richer reconstruction remain replaceable layers behind the canonical service and PacketCodec boundaries.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
 ---
@@ -73,27 +74,24 @@ Advance: carry the next protocol phase over that path.
 @guidance text/markdown spec/protocol.md
 ---
 [r3-rendezvous] Wake rendezvous (reviewing)
-Capability: two Portal instances share a typed rendezvous context for a tunnel attempt.
-Artifact: the portal-desktop loopback rendezvous provider and the portal-owned phase transition boundary.
-Proof: two independent Portal processes use the provider to reach the tunnel handshake, and the portal unit tests prove invalid context rejection and consuming phase transitions.
-Advance: let board reconstruction supply this rendezvous context.
+Capability: two Portal instances share a typed rendezvous context reconstructed from the board for a tunnel attempt.
+Artifact: the portal-desktop board rendezvous provider and the portal-owned phase transition boundary.
+Proof: two independent Portal processes read the board announcement, reach the tunnel handshake, and complete the existing transport proof.
+Advance: carry richer wake negotiation through the same provider boundary.
 -> r2-board
-> The first two-process proof uses an explicit loopback rendezvous; board reconstruction will become the rendezvous source while preserving the protocol boundary.
-> Rendezvous providers supply the context consumed by wake negotiation and tunnel handshake phases.
+> The board-backed provider now supplies the rendezvous context used by the desktop tunnel; loopback remains a fixture provider.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
 [r2-board] Board movement (reviewing)
 Capability: two Portal instances move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
-Artifact: a canonical board endpoint service, board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
-Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
+Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
+Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time across the ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
-> The initial board profile uses 16 known endpoints as a lossy reconstruction channel.
-> Each board cycle posts or reads one packet at a time across the complete endpoint set.
-> The reconstruction layer reasons about loss; the 16-count is an operational profile rather than a cryptographic primitive.
-> The reconstructed wake carries the negotiation state needed for the two Portal instances to establish a shared tunnel-handshake context.
-> Each board endpoint owns one current packet; post replaces it and read returns a snapshot.
+> The current network proof uses an opaque development packet codec; production encryption remains behind PacketCodec.
+> The board service hosts the canonical endpoint slots over HTTP/3 while the board client preserves serial ordering.
+> Valid reader orders are permutations of the complete profile; reconstruction outcome is invariant under order, while loss and conflict cases have explicit expected results.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 @guidance text/markdown spec/style.md
