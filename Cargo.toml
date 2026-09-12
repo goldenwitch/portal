@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "portal",
+    "portal-fixture",
+]
+resolver = "2"
