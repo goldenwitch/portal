@@ -69,6 +69,14 @@ The first rescue protocol is one profile over a reusable protocol boundary. `por
 
 The genericity point belongs at the protocol boundary: protocol profiles express interaction meaning, channel adapters move protocol material, and transport adapters provide the underlying path.
 
+## Handshake protocol hint
+
+The generic Portal handshake carries a small protocol hint before the consumer conversation begins. The hint identifies the consumer protocol profile, its version, and the compatible encoding or transport features needed to bind the session.
+
+Both Portal instances already carry the protocol implementation and message types. The hint selects and confirms a shared profile; it does not download schemas, code, or message definitions. After the tunnel binds the profile, the consumer-owned protocol carries its typed messages and state transitions.
+
+The Portal core owns hint exchange and profile binding. A consumer protocol owns its message vocabulary, codec, capabilities, and handlers. A Portal tunnel therefore remains arbitrary while a bound `ProtocolSession<P>` gives the consumer a typed conversation.
+
 ## First protocol conversation
 
 The initial rescue profile is one conversation carried across successive channels:
@@ -101,6 +109,8 @@ Wake fields, polling, cadence, handshake fields, protocol profile contents, cryp
 - Does the board carry a rendezvous address, a one-time capability, or a movement signal that the tunnel resolves?
 - How do the board-side handshake turns produce the shared context consumed by QUIC?
 - How are the 16 known endpoints hosted, versioned, and updated alongside rescue artifacts?
+- What is the minimal protocol-hint identity and version shape?
+- Which compatibility facts belong in the generic hint, and which belong in the consumer protocol?
 - Which dimensions of the interaction protocol are generic: message vocabulary, state transitions, capabilities, encoding, or transport binding?
 - How is the board kept from becoming the tunnel?
 - How is the tunnel bound to the wake while keeping wake recognition and tunnel authorization distinct?

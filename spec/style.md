@@ -22,6 +22,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 ## Genericity
 
 - Protocol profiles express interaction meaning.
+- Protocol hints select compiled consumer profiles; they do not carry schemas or code.
 - Board and transport adapters move protocol material.
 - Fixtures supply deterministic implementations for proof.
 - A concrete profile never becomes the only representation of the generic boundary by accident.

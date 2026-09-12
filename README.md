@@ -45,6 +45,7 @@ The operator and rescue target are deployment contexts, not different business o
 - **`TunnelHandshake`**: the phase that consumes rendezvous context and advances into the direct transport.
 - **`RescueSession`**: the established interaction context carried by the tunnel.
 - **`ProtocolProfile`**: the generic conversation definition spanning board movement, wake negotiation, tunnel handshake, and rescue session.
+- **`ProtocolHint`**: the small handshake identity/version offer that binds both instances to a compiled consumer profile.
 
 The phases consume one another:
 
@@ -56,6 +57,8 @@ BoardMovement
 ```
 
 Private state, validated constructors, and consuming transitions keep invalid phase combinations out of the public surface.
+
+After the tunnel handshake, the hint binds a consumer-owned typed session. Both Portal instances already contain the message types and protocol implementation; the handshake selects the shared profile rather than transferring definitions.
 
 ### Replaceable providers
 

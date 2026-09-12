@@ -16,6 +16,8 @@ The first rescue profile gives the library an executable conversation across boa
 
 Rendezvous providers produce the validated context consumed by those phases. The desktop proof now uses the board service provider; a loopback provider remains as the smallest local fixture.
 
+The Portal handshake carries a small protocol hint. The consumer supplies the compiled protocol profile and binds a typed session after the tunnel is established; desktop and musl carry the same message types and protocol implementation.
+
 ## Desktop-first proof
 
 The first consumers are two ordinary Rust desktop processes running the same Portal object. They exercise the shared library through the separate wake-board and tunnel planes. The first proof establishes the lifecycle and transport boundary; diagnostic layers follow it.

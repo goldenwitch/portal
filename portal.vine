@@ -9,6 +9,7 @@ North star: flash a USB with the rescue side, boot it on the machine under repai
 > The top experience is USB boot plus desktop start, with board movement, handshake negotiation, and tunnel establishment making the two sides find one another.
 > The initial rescue interaction protocol is one profile over a reusable protocol boundary hosted by portal.
 > The first protocol profile is one conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases.
+> The generic Portal handshake carries a small protocol hint that selects a compiled consumer profile; both instances already contain the message types and protocol implementation.
 @guidance text/markdown spec/README.md
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
@@ -50,10 +51,10 @@ Advance: move the same library and protocol boundary onto the rescue target.
 @guidance text/markdown spec/runtime.md
 ---
 [r6-grpc] gRPC application (reviewing)
-Capability: the initial phased interaction-protocol profile carries a unary gRPC-framed Ping exchange over HTTP/3.
-Artifact: the portal-desktop Ping service and gRPC framing boundary.
-Proof: one Portal instance sends hello from operator and receives endpoint received: hello from operator from an independent Portal instance.
-Advance: compose board movement, protocol phases, and transport into one desktop flow.
+Capability: the initial phased interaction-protocol profile binds through a generic handshake hint and carries a unary gRPC-framed Ping exchange over HTTP/3.
+Artifact: the portal-desktop Ping service, protocol-hint binding boundary, and gRPC framing boundary.
+Proof: one Portal instance sends hello from operator and receives endpoint received: hello from operator from an independent Portal instance using the shared compiled profile.
+Advance: compose board movement, protocol-hint negotiation, protocol phases, and transport into one desktop flow.
 -> r5-http3
 @guidance text/markdown spec/protocol.md
 ---
@@ -104,6 +105,7 @@ Advance: the library can host protocol profiles, rendezvous providers, board, an
 -> r0-shape
 > The initial interaction protocol is a profile over a reusable protocol boundary rather than the shape of the portal library.
 > Rendezvous providers return validated context; protocol phases consume the previous phase to advance the conversation.
+> Portal owns protocol-hint exchange and profile binding; consumer profiles own typed messages, codecs, capabilities, and handlers.
 @guidance text/markdown spec/runtime.md
 @guidance text/markdown spec/style.md
 ---
