@@ -15,15 +15,15 @@ use http::{
     header::{HeaderMap, HeaderValue, CONTENT_TYPE},
     Request, Response, StatusCode,
 };
-use portal::{
-    BoardMovement, PingRequest, PingResponse, Portal, RendezvousContext, RendezvousProvider,
-};
+use portal::{BoardMovement, Portal, RendezvousContext, RendezvousProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 mod board;
+mod protocol;
 mod rendezvous;
 
 use board::{run_board, BoardConfig, BoardRendezvousProvider};
+use protocol::{PingProfile, PingRequest, PingResponse};
 use rendezvous::LoopbackRendezvous;
 
 const ALPN: &[u8] = b"h3";
@@ -148,8 +148,9 @@ async fn run_endpoint(
     let session = BoardMovement::new()
         .negotiate(rendezvous)
         .begin_tunnel()
-        .establish();
+        .bind(PingProfile::new()?);
     println!("portal endpoint phase: {:?}", portal.phase());
+    println!("endpoint protocol: {}", session.hint().identifier());
     println!("endpoint rendezvous: {}", session.rendezvous().address());
     println!("endpoint listening on {listen}");
     println!("endpoint certificate: {}", cert_path.display());
@@ -220,13 +221,14 @@ async fn run_operator(
     let session = BoardMovement::new()
         .negotiate(rendezvous.clone())
         .begin_tunnel()
-        .establish();
+        .bind(PingProfile::new()?);
     let client_config = client_config(&rendezvous)?;
     let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse()?)?;
     endpoint.set_default_client_config(client_config);
 
     let connection = endpoint.connect(connect, rendezvous.server_name())?.await?;
     println!("portal operator phase: {:?}", portal.phase());
+    println!("operator protocol: {}", session.hint().identifier());
     println!("operator rendezvous: {}", session.rendezvous().address());
     println!("operator connected to {}", connection.remote_address());
     let h3_connection = h3_quinn::Connection::new(connection);

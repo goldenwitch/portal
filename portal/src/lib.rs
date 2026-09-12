@@ -183,6 +183,13 @@ impl TunnelHandshake {
             rendezvous: self.rendezvous,
         }
     }
+
+    pub fn bind<P: ProtocolProfile>(self, profile: P) -> ProtocolSession<P> {
+        ProtocolSession {
+            handshake: self,
+            profile,
+        }
+    }
 }
 
 impl RescueSession {
@@ -193,84 +200,100 @@ impl RescueSession {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
-    InvalidFrame,
     InvalidMessage,
 }
 
-#[derive(Clone, PartialEq, Message)]
-pub struct PingRequest {
-    #[prost(string, tag = "1")]
-    message: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolHint {
+    identifier: String,
+    version: String,
+    encoding: String,
 }
 
-impl PingRequest {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolHintError {
+    EmptyIdentifier,
+    EmptyVersion,
+    EmptyEncoding,
+}
+
+impl std::fmt::Display for ProtocolHintError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::EmptyIdentifier => "protocol hint identifier is empty",
+            Self::EmptyVersion => "protocol hint version is empty",
+            Self::EmptyEncoding => "protocol hint encoding is empty",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for ProtocolHintError {}
+
+impl ProtocolHint {
+    pub fn new(
+        identifier: impl Into<String>,
+        version: impl Into<String>,
+        encoding: impl Into<String>,
+    ) -> Result<Self, ProtocolHintError> {
+        let identifier = identifier.into();
+        let version = version.into();
+        let encoding = encoding.into();
+        if identifier.is_empty() {
+            return Err(ProtocolHintError::EmptyIdentifier);
         }
-    }
-
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-
-    pub fn encode_grpc_frame(&self) -> Vec<u8> {
-        encode_grpc_frame(self)
-    }
-
-    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, ProtocolError> {
-        decode_grpc_frame(frame)
-    }
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct PingResponse {
-    #[prost(string, tag = "1")]
-    message: String,
-}
-
-impl PingResponse {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
+        if version.is_empty() {
+            return Err(ProtocolHintError::EmptyVersion);
         }
+        if encoding.is_empty() {
+            return Err(ProtocolHintError::EmptyEncoding);
+        }
+        Ok(Self {
+            identifier,
+            version,
+            encoding,
+        })
     }
 
-    pub fn message(&self) -> &str {
-        &self.message
+    pub fn identifier(&self) -> &str {
+        &self.identifier
     }
 
-    pub fn encode_grpc_frame(&self) -> Vec<u8> {
-        encode_grpc_frame(self)
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
-    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, ProtocolError> {
-        decode_grpc_frame(frame)
+    pub fn encoding(&self) -> &str {
+        &self.encoding
+    }
+
+    pub fn is_compatible_with(&self, other: &Self) -> bool {
+        self == other
     }
 }
 
-fn encode_grpc_frame<M: Message>(message: &M) -> Vec<u8> {
-    let encoded = message.encode_to_vec();
-    let mut frame = Vec::with_capacity(5 + encoded.len());
-    frame.push(0);
-    frame.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
-    frame.extend_from_slice(&encoded);
-    frame
+pub trait ProtocolProfile {
+    fn hint(&self) -> &ProtocolHint;
 }
 
-fn decode_grpc_frame<M: Message + Default>(frame: &[u8]) -> Result<M, ProtocolError> {
-    if frame.len() < 5 || frame[0] != 0 {
-        return Err(ProtocolError::InvalidFrame);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolSession<P> {
+    handshake: TunnelHandshake,
+    profile: P,
+}
+
+impl<P: ProtocolProfile> ProtocolSession<P> {
+    pub fn hint(&self) -> &ProtocolHint {
+        self.profile.hint()
     }
-    let length = u32::from_be_bytes(
-        frame[1..5]
-            .try_into()
-            .map_err(|_| ProtocolError::InvalidFrame)?,
-    ) as usize;
-    if frame.len() != length + 5 {
-        return Err(ProtocolError::InvalidFrame);
+
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        self.handshake.rendezvous()
     }
-    M::decode(&frame[5..]).map_err(|_| ProtocolError::InvalidMessage)
+
+    pub fn profile(&self) -> &P {
+        &self.profile
+    }
 }
 
 #[cfg(test)]
@@ -337,11 +360,42 @@ mod tests {
     }
 
     #[test]
-    fn ping_profile_round_trips_through_a_grpc_frame() {
-        let request = PingRequest::new("hello");
-        let decoded = PingRequest::decode_grpc_frame(&request.encode_grpc_frame()).unwrap();
+    fn protocol_hint_binds_a_compiled_profile() {
+        struct TestProfile {
+            hint: ProtocolHint,
+        }
 
-        assert_eq!(decoded.message(), "hello");
+        impl ProtocolProfile for TestProfile {
+            fn hint(&self) -> &ProtocolHint {
+                &self.hint
+            }
+        }
+
+        let hint = ProtocolHint::new("test.profile", "1", "test").unwrap();
+        let profile = TestProfile { hint };
+        let session = BoardMovement::new()
+            .negotiate(rendezvous())
+            .begin_tunnel()
+            .bind(profile);
+
+        assert_eq!(session.hint().identifier(), "test.profile");
+        assert!(session.hint().is_compatible_with(session.hint()));
+    }
+
+    #[test]
+    fn protocol_hint_rejects_empty_identity_fields() {
+        assert_eq!(
+            ProtocolHint::new("", "1", "grpc"),
+            Err(ProtocolHintError::EmptyIdentifier)
+        );
+        assert_eq!(
+            ProtocolHint::new("portal.ping", "", "grpc"),
+            Err(ProtocolHintError::EmptyVersion)
+        );
+        assert_eq!(
+            ProtocolHint::new("portal.ping", "1", ""),
+            Err(ProtocolHintError::EmptyEncoding)
+        );
     }
 }
 
