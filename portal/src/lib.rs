@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use prost::Message;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Operator,
@@ -50,6 +52,266 @@ impl Portal {
 
     pub const fn role(self) -> Role {
         self.config.role()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RendezvousContext {
+    address: String,
+    server_name: String,
+    certificate_der: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RendezvousError {
+    EmptyAddress,
+    EmptyServerName,
+    EmptyCertificate,
+}
+
+impl std::fmt::Display for RendezvousError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::EmptyAddress => "rendezvous address is empty",
+            Self::EmptyServerName => "rendezvous server name is empty",
+            Self::EmptyCertificate => "rendezvous certificate is empty",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for RendezvousError {}
+
+impl RendezvousContext {
+    pub fn new(
+        address: impl Into<String>,
+        server_name: impl Into<String>,
+        certificate_der: impl Into<Vec<u8>>,
+    ) -> Result<Self, RendezvousError> {
+        let address = address.into();
+        let server_name = server_name.into();
+        let certificate_der = certificate_der.into();
+        if address.is_empty() {
+            return Err(RendezvousError::EmptyAddress);
+        }
+        if server_name.is_empty() {
+            return Err(RendezvousError::EmptyServerName);
+        }
+        if certificate_der.is_empty() {
+            return Err(RendezvousError::EmptyCertificate);
+        }
+        Ok(Self {
+            address,
+            server_name,
+            certificate_der,
+        })
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    pub fn server_name(&self) -> &str {
+        &self.server_name
+    }
+
+    pub fn certificate_der(&self) -> &[u8] {
+        &self.certificate_der
+    }
+}
+
+pub trait RendezvousProvider {
+    type Error;
+
+    fn resolve(&self) -> Result<RendezvousContext, Self::Error>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardMovement;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakeNegotiation {
+    rendezvous: RendezvousContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelHandshake {
+    rendezvous: RendezvousContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RescueSession {
+    rendezvous: RendezvousContext,
+}
+
+impl BoardMovement {
+    pub const fn new() -> Self {
+        Self
+    }
+
+    pub fn negotiate(self, rendezvous: RendezvousContext) -> WakeNegotiation {
+        WakeNegotiation { rendezvous }
+    }
+}
+
+impl Default for BoardMovement {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WakeNegotiation {
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        &self.rendezvous
+    }
+
+    pub fn begin_tunnel(self) -> TunnelHandshake {
+        TunnelHandshake {
+            rendezvous: self.rendezvous,
+        }
+    }
+}
+
+impl TunnelHandshake {
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        &self.rendezvous
+    }
+
+    pub fn establish(self) -> RescueSession {
+        RescueSession {
+            rendezvous: self.rendezvous,
+        }
+    }
+}
+
+impl RescueSession {
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        &self.rendezvous
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolError {
+    InvalidFrame,
+    InvalidMessage,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PingRequest {
+    #[prost(string, tag = "1")]
+    message: String,
+}
+
+impl PingRequest {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, ProtocolError> {
+        decode_grpc_frame(frame)
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PingResponse {
+    #[prost(string, tag = "1")]
+    message: String,
+}
+
+impl PingResponse {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, ProtocolError> {
+        decode_grpc_frame(frame)
+    }
+}
+
+fn encode_grpc_frame<M: Message>(message: &M) -> Vec<u8> {
+    let encoded = message.encode_to_vec();
+    let mut frame = Vec::with_capacity(5 + encoded.len());
+    frame.push(0);
+    frame.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&encoded);
+    frame
+}
+
+fn decode_grpc_frame<M: Message + Default>(frame: &[u8]) -> Result<M, ProtocolError> {
+    if frame.len() < 5 || frame[0] != 0 {
+        return Err(ProtocolError::InvalidFrame);
+    }
+    let length = u32::from_be_bytes(
+        frame[1..5]
+            .try_into()
+            .map_err(|_| ProtocolError::InvalidFrame)?,
+    ) as usize;
+    if frame.len() != length + 5 {
+        return Err(ProtocolError::InvalidFrame);
+    }
+    M::decode(&frame[5..]).map_err(|_| ProtocolError::InvalidMessage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendezvous() -> RendezvousContext {
+        RendezvousContext::new("127.0.0.1:4545", "localhost", vec![1, 2, 3]).unwrap()
+    }
+
+    #[test]
+    fn rendezvous_rejects_empty_boundary_values() {
+        assert_eq!(
+            RendezvousContext::new("", "localhost", vec![1]),
+            Err(RendezvousError::EmptyAddress)
+        );
+        assert_eq!(
+            RendezvousContext::new("127.0.0.1:4545", "", vec![1]),
+            Err(RendezvousError::EmptyServerName)
+        );
+        assert_eq!(
+            RendezvousContext::new("127.0.0.1:4545", "localhost", Vec::new()),
+            Err(RendezvousError::EmptyCertificate)
+        );
+    }
+
+    #[test]
+    fn protocol_phases_consume_the_previous_phase() {
+        let session = BoardMovement::new()
+            .negotiate(rendezvous())
+            .begin_tunnel()
+            .establish();
+
+        assert_eq!(session.rendezvous().server_name(), "localhost");
+    }
+
+    #[test]
+    fn ping_profile_round_trips_through_a_grpc_frame() {
+        let request = PingRequest::new("hello");
+        let decoded = PingRequest::decode_grpc_frame(&request.encode_grpc_frame()).unwrap();
+
+        assert_eq!(decoded.message(), "hello");
     }
 }
 

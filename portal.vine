@@ -41,8 +41,8 @@ Advance: package the target through the boot path.
 ---
 [r7-desktop] Desktop rescue flow (notstarted)
 Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete desktop-to-desktop rescue session.
-Artifact: two thin desktop consumers using the phased protocol profile, board, rendezvous, QUIC, HTTP/3, and application layers.
-Proof: a repeatable run travels through the board movement, wake negotiation, tunnel handshake, and rescue session phases to an active library session.
+Artifact: two thin desktop consumers, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
+Proof: the process-level loopback test already proves the transport/application half; the next proof replaces its loopback provider with board reconstruction.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
 @guidance text/markdown spec/protocol.md
@@ -74,11 +74,12 @@ Advance: carry the next protocol phase over that path.
 ---
 [r3-rendezvous] Wake rendezvous (reviewing)
 Capability: the operator and endpoint share a typed rendezvous context for a tunnel attempt.
-Artifact: the portal-desktop local rendezvous configuration and protocol context.
-Proof: two independent desktop processes use the same loopback address and certificate context to reach the tunnel handshake.
+Artifact: the portal-desktop loopback rendezvous provider and the portal-owned phase transition boundary.
+Proof: two independent desktop processes use the provider to reach the tunnel handshake, and the portal unit tests prove invalid context rejection and consuming phase transitions.
 Advance: let board reconstruction supply this rendezvous context.
 -> r2-board
 > The first two-process proof uses an explicit loopback rendezvous; board reconstruction will become the rendezvous source while preserving the protocol boundary.
+> Rendezvous providers supply the context consumed by wake negotiation and tunnel handshake phases.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
@@ -98,11 +99,12 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 ---
 [r1-library] Portal library (complete)
 Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
-Artifact: a compiling portal crate, an initial phased protocol profile, and a small root-level consumer fixture.
-Proof: two role-shaped consumers compile against the same public surface while the phased protocol profile remains behind it.
-Advance: the library can host the phased protocol profile, board, and tunnel adapters.
+Artifact: a compiling portal crate, an initial phased protocol profile, validated rendezvous context, consuming phase transitions, and root-level consumer fixtures.
+Proof: portal tests reject invalid rendezvous construction, exercise phase transitions, and round-trip the initial Ping profile while both role-shaped consumers compile against the public surface.
+Advance: the library can host protocol profiles, rendezvous providers, board, and tunnel adapters.
 -> r0-shape
 > The initial interaction protocol is a profile over a reusable protocol boundary rather than the shape of the portal library.
+> Rendezvous providers return validated context; protocol phases consume the previous phase to advance the conversation.
 @guidance text/markdown spec/runtime.md
 @guidance text/markdown spec/style.md
 ---

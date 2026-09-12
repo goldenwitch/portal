@@ -14,6 +14,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 - Private fields represent only states created by the owning constructor or transition.
 - Constructors validate external input at the boundary and return `Result` or `Option` when construction can fail.
 - Enums and typestate express lifecycle phases; transitions return the next valid state.
+- Providers return validated contexts; phase objects consume the previous phase to advance the conversation.
 - `Option` represents an expected absence; `Result` represents an operation that can fail.
 - Raw bytes enter through named codec boundaries and become owned protocol types before application code handles them.
 - Reports expose observations from completed operations and cannot be assembled by consumers.

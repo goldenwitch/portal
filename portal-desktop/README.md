@@ -22,6 +22,12 @@ cargo run -p portal-desktop -- operator
 
 The operator reads the published certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
 
+The same proof runs as an automated process test:
+
+```powershell
+cargo test -p portal-desktop --test two_process -- --nocapture
+```
+
 The endpoint prints the accepted peer and served path. A successful run ends with:
 
 ```text
