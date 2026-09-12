@@ -36,6 +36,14 @@ The tunnel is established separately after a node reconstructs a valid wake and 
 
 This order is a research and compromise rule. Research establishes the QUIC and HTTP/3 foundation first. A temporary compromise begins at the application layer while the transport priority remains intact.
 
+## Interaction protocol
+
+The wake and tunnel carry a versioned interaction protocol. The protocol describes the roles, conversation, negotiation, and transition from wake to rescue session; the board and tunnel provide the channels that carry it.
+
+The first rescue protocol is one profile over a reusable protocol boundary. `portal` hosts that boundary behind its flat public surface, while board, QUIC, HTTP/3, and gRPC adapters carry protocol interactions underneath it. A later profile can describe a different rescue conversation while using the same channel and transport machinery.
+
+The genericity point belongs at the protocol boundary: protocol profiles express interaction meaning, channel adapters move protocol material, and transport adapters provide the underlying path.
+
 ## Wake-to-tunnel boundary
 
 The eventual handoff has only this shape for now:
@@ -46,7 +54,7 @@ The eventual handoff has only this shape for now:
 4. QUIC continues that negotiated context into the point-to-point tunnel.
 5. HTTP/3 and the application protocol continue over the established tunnel.
 
-Wake fields, polling, cadence, handshake fields, cryptographic construction, and gRPC service methods are later layers on this handoff.
+Wake fields, polling, cadence, handshake fields, protocol profile contents, cryptographic construction, and gRPC service methods are later layers on this handoff.
 
 ## Open questions
 
@@ -57,6 +65,7 @@ Wake fields, polling, cadence, handshake fields, cryptographic construction, and
 - Does the board carry a rendezvous address, a one-time capability, or a movement signal that the tunnel resolves?
 - How do the board-side handshake turns produce the shared context consumed by QUIC?
 - How are the 16 known endpoints hosted, versioned, and updated alongside rescue artifacts?
+- Which dimensions of the interaction protocol are generic: message vocabulary, state transitions, capabilities, encoding, or transport binding?
 - How is the board kept from becoming the tunnel?
 - How is the tunnel bound to the wake while keeping wake recognition and tunnel authorization distinct?
 - What QUIC, HTTP/3, and gRPC implementation combination satisfies the priority order?

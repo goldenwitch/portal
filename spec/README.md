@@ -20,9 +20,10 @@ The initial implementation is desktop to desktop in Rust. The staircase points t
 3. **Transport priority.** The priority order is QUIC, then HTTP/3, then gRPC. We research and prove the stack before compromising it. If a temporary compromise is necessary, gRPC is the first layer to give up; QUIC and HTTP/3 are preserved.
 4. **Separate wake and tunnel planes.** The wake is found through a shared, encrypted, anonymously accessible posting board. The board carries rendezvous movement; the tunnel carries the rescue session.
 5. **Lossy reconstruction.** The initial board profile names 16 known endpoints. A writer posts one encrypted packet to every endpoint; a reader reads the complete set one packet at a time and attempts decryption across it. Reconstruction yields the wake and the negotiation state for the tunnel handshake. Loss handling stays in the channel layer while richer coding grows later.
-6. **Packaged reachability.** The known board endpoint set travels beside the future musl `portal` library in the rescue artifact, giving the booted side a concrete way to call home.
-7. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
-8. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
+6. **Protocol genericity.** The initial rescue interaction protocol is one profile over a reusable protocol boundary. The board and tunnel carry protocol interactions; `portal` hosts the profile behind its flat surface.
+7. **Packaged reachability.** The known board endpoint set travels beside the future musl `portal` library in the rescue artifact, giving the booted side a concrete way to call home.
+8. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
+9. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
 
 The wake trust model is an open choice among a PSK, a signature, or a combination. Wake recognition advances rendezvous; tunnel authorization governs session access.
 
@@ -35,7 +36,8 @@ The boot chain and network service are separate layers:
 3. The desktop side posts the corresponding board movement and watches the same set.
 4. The wake gives the two roles a shared handshake context and enough rendezvous information to attempt a separate tunnel.
 5. GRUB loads the future rescue kernel and initramfs; the userspace layer carries the tunnel.
-6. The tunnel is established with QUIC, then HTTP/3, with gRPC as the preferred application layer.
+6. The initial interaction protocol describes the conversation across the wake and tunnel.
+7. The tunnel is established with QUIC, then HTTP/3, with gRPC as the preferred application layer.
 
 The library is the architectural unit. The desktop and boot images may package different binaries and platform adapters, but they must exercise the same library state machine and public contract.
 
@@ -55,6 +57,7 @@ The following are deliberately open rather than silently guessed:
 - How the wake is recognized while the board remains a rendezvous surface.
 - Which Rust QUIC, HTTP/3, and gRPC libraries actually satisfy the priority order on desktop and musl.
 - How the wake credential and tunnel identity are provisioned and separated.
+- Which dimensions of the interaction protocol are generic: message vocabulary, state transitions, capabilities, encoding, or transport binding.
 - What first network and boot scope is supported.
 - What diagnostic and repair surface belongs in the first consumer experience.
 

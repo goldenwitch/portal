@@ -31,11 +31,11 @@ Advance: choose the first library boundary to make executable.
 
 State: `reviewing`
 
-Capability: one Rust library exposes the flat public surface used by both roles.
+Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
 
-Artifact: a compiling `portal` crate and a small root-level consumer fixture.
+Artifact: a compiling `portal` crate, an initial protocol profile, and a small root-level consumer fixture.
 
-Proof: two role-shaped consumers compile against the same public surface.
+Proof: two role-shaped consumers compile against the same public surface while the initial protocol profile remains behind it.
 
 Advance: the library can host the first board and tunnel adapters.
 
@@ -45,7 +45,7 @@ State: `next`
 
 Capability: an operator role and an endpoint role move a message through an initial 16-endpoint lossy reconstruction profile.
 
-Artifact: a board adapter, known endpoint profile, and movement fixture behind `portal`.
+Artifact: a board adapter, known endpoint profile, protocol-payload path, and movement fixture behind `portal`.
 
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 
@@ -55,11 +55,11 @@ Advance: define the wake-to-rendezvous handoff from reconstructed movement.
 
 State: `queued`
 
-Capability: a reconstructed wake event negotiates a shared handshake context and rendezvous for a tunnel attempt.
+Capability: a reconstructed wake event negotiates a shared protocol context, handshake, and rendezvous for a tunnel attempt.
 
-Artifact: a typed wake-handshake and rendezvous boundary in `portal`.
+Artifact: a typed protocol, wake-handshake, and rendezvous boundary in `portal`.
 
-Proof: the endpoint and operator reach the same handshake context and rendezvous state from board movement.
+Proof: the endpoint and operator reach the same protocol context, handshake, and rendezvous state from board movement.
 
 Advance: connect the rendezvous to a direct transport.
 
@@ -69,7 +69,7 @@ State: `queued`
 
 Capability: the two desktop roles continue the negotiated wake handshake into a point-to-point QUIC path.
 
-Artifact: a QUIC adapter behind the library surface.
+Artifact: a QUIC adapter behind the library surface that carries the negotiated protocol context.
 
 Proof: a repeatable desktop-to-desktop QUIC session consumes the negotiated handshake context and reaches an agreed transport state.
 
@@ -91,9 +91,9 @@ Advance: select and attach the application layer.
 
 State: `queued`
 
-Capability: the tunnel carries the first gRPC application exchange over HTTP/3.
+Capability: the initial interaction-protocol profile carries its first gRPC application exchange over HTTP/3.
 
-Artifact: the smallest library-owned application contract that proves the gRPC layer.
+Artifact: the smallest library-owned protocol profile and application contract that proves the gRPC layer.
 
 Proof: the operator and endpoint complete one authenticated application exchange through the flat `portal` surface.
 

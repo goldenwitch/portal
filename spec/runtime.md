@@ -8,11 +8,17 @@ The future Rust repository should make one library crate, `portal`, the architec
 
 The flat surface is a stability boundary that permits the implementation to grow across files or internal crates. Desktop binaries and the eventual boot image are thin adapters over `portal`.
 
+## Protocol boundary
+
+`portal` treats the interaction protocol as a point of genericity. A protocol profile describes the conversation between operator and endpoint; board, wake, QUIC, HTTP/3, and gRPC adapters carry that profile through their respective layers.
+
+The first rescue profile gives the library an executable conversation. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
+
 ## Desktop-first proof
 
 The first consumers are two ordinary Rust desktop processes with distinct roles: operator and endpoint. They exercise the shared library through the separate wake-board and tunnel planes. The first proof establishes the lifecycle and transport boundary; diagnostic layers follow it.
 
-The public API names roles and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
+The public API names roles, protocol profiles, and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
 
 The desktop side participates in the same 16-endpoint board profile as the rescue side. Its first visible success is the complete movement: desktop post, rescue-side reconstruction, wake negotiation, and tunnel attempt.
 
