@@ -1,11 +1,150 @@
 # linuximage
 
-This repository records experiments for booting and remotely rescuing Linux systems.
+This repository develops Portal: a small, symmetric rescue system that lets a live Portal instance find a peer through a moving encrypted board and establish a point-to-point rescue tunnel.
 
-## Current layout
+The north-star experience is:
+
+1. Flash a USB with the rescue side.
+2. Boot it on the machine under repair.
+3. Start the desktop Portal.
+4. Let the two live instances find one another through the board, negotiate a tunnel, and begin a rescue session.
+
+## Architecture
+
+Portal is one live object with one business surface. A Portal instance watches the board, recognizes a negotiation addressed to it, establishes a tunnel, communicates through the active protocol, and posts board movement when it wants to wake a peer.
+
+Desktop and musl are runtime bootstraps for the same Portal object:
+
+```mermaid
+flowchart LR
+	D[Desktop runtime] --> P1[Portal instance]
+	M[musl runtime] --> P2[Portal instance]
+	P1 <--> B[Moving encrypted board]
+	P2 <--> B
+	P1 <-->|negotiated tunnel| P2
+	P1 --> Q[QUIC]
+	P2 --> Q
+	Q --> H[HTTP/3]
+	H --> G[gRPC and protocol profile]
+```
+
+The operator and rescue target are deployment contexts, not different business objects. Their local capabilities and boot environments differ; the Portal conversation remains symmetric.
+
+### Core objects
+
+- **`Portal`**: the flat public application object and live protocol participant.
+- **`BoardProfile`**: the ordered set of 16 known board endpoint identities.
+- **`BoardEndpoint`**: one identity in the board profile.
+- **`BoardEndpointService`**: the canonical per-endpoint service with one current packet slot. `post` replaces the packet; `read` returns a snapshot.
+- **`BoardPacket`**: opaque material stored at one board endpoint.
+- **`ProtocolPayload`**: protocol material before or after board encoding.
+- **`BoardMovement`**: a completed board movement that can advance the conversation.
+- **`WakeNegotiation`**: reconstructed board meaning that provides tunnel negotiation context.
+- **`RendezvousContext`**: validated address, server name, and trust material for a tunnel attempt.
+- **`TunnelHandshake`**: the phase that consumes rendezvous context and advances into the direct transport.
+- **`RescueSession`**: the established interaction context carried by the tunnel.
+- **`ProtocolProfile`**: the generic conversation definition spanning board movement, wake negotiation, tunnel handshake, and rescue session.
+
+The phases consume one another:
+
+```text
+BoardMovement
+	-> WakeNegotiation
+	-> TunnelHandshake
+	-> RescueSession
+```
+
+Private state, validated constructors, and consuming transitions keep invalid phase combinations out of the public surface.
+
+### Replaceable providers
+
+The objects carry meaning. Providers and adapters carry them through a chosen environment:
+
+- **Board transport** moves packets to and from endpoint services.
+- **Packet codec** converts protocol payloads into board packets and back.
+- **Reconstructor** combines usable decoded packets across loss.
+- **Rendezvous provider** produces a validated `RendezvousContext`.
+- **Tunnel adapter** carries the negotiated context through QUIC.
+- **HTTP/3 adapter** carries request and response streams over QUIC.
+- **Protocol adapter** maps a profile onto application messages.
+- **Runtime adapter** supplies desktop or musl sockets, clock, entropy, filesystem, and local capabilities.
+
+The first rendezvous provider is loopback. The next board integration supplies the same `RendezvousContext` from board reconstruction without changing the tunnel service.
+
+## Protocol conversation
+
+The first rescue profile is one conversation carried by successive planes:
+
+```text
+Board movement
+	-> Wake negotiation
+	-> Tunnel handshake
+	-> Rescue session
+```
+
+The board is the wake plane. It uses an initial 16-endpoint lossy reconstruction profile:
+
+1. Post one encrypted packet to every known endpoint.
+2. Read the complete endpoint set serially.
+3. Attempt decryption across every returned packet.
+4. Reconstruct board movement and tunnel-handshake negotiation state from the usable subset.
+
+The tunnel is the active plane:
+
+```text
+QUIC -> HTTP/3 -> gRPC/application profile
+```
+
+The board endpoint service is transport-independent. An in-memory fixture, a hosted QUIC/HTTP/3 service, and future board implementations all honor the same one-slot service contract.
+
+## Current proof
+
+The repository already proves two independent desktop processes communicating over the lower tunnel stack:
+
+- both processes instantiate the shared `portal` library;
+- the operator and endpoint use a loopback rendezvous provider;
+- Quinn establishes QUIC;
+- `h3` and `h3-quinn` carry HTTP/3;
+- the initial Ping profile uses gRPC framing and trailers;
+- an automated process test starts both instances and verifies the response.
+
+Run the proof from the repository root in two terminals:
+
+```powershell
+cargo run -p portal-desktop -- endpoint
+cargo run -p portal-desktop -- operator
+```
+
+Run the automated version with:
+
+```powershell
+cargo test -p portal-desktop --test two_process -- --nocapture
+```
+
+The next composition step replaces the loopback rendezvous provider with a board-backed provider.
+
+## Repository map
 
 - [Archived Void UEFI USB workflow](experiments/void-uefi-usb/README.md) contains the existing Windows, WSL, GRUB, and Void live-environment experiment.
-- [Point-to-point rescue tunnel specification](spec/README.md) is the active design direction for the general solution.
-- [Desktop two-process proof](portal-desktop/README.md) runs an operator and endpoint over loopback QUIC, HTTP/3, and a unary gRPC-framed exchange.
+- [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
+- [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
+- [Implementation staircase](spec/roadmap.md) describes the shared progress measure.
+- [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
+- [`portal`](portal/Cargo.toml) is the core Rust library.
+- [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
+- [`portal-fixture`](portal-fixture/Cargo.toml) contains deterministic board and loss fixtures.
 
-The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work should follow the specification rather than extend the archived scripts by accident.
+## Development baseline
+
+Rust formatting, compiler checks, Clippy, and tests are the acceptance gate for each staircase rung:
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+```
+
+New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior.
+
+The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.
