@@ -44,6 +44,17 @@ The first rescue protocol is one profile over a reusable protocol boundary. `por
 
 The genericity point belongs at the protocol boundary: protocol profiles express interaction meaning, channel adapters move protocol material, and transport adapters provide the underlying path.
 
+## First protocol conversation
+
+The initial rescue profile is one conversation carried across successive channels:
+
+1. **Board movement:** the operator and endpoint create and observe a moving protocol payload.
+2. **Wake negotiation:** reconstruction yields the shared context for the tunnel handshake.
+3. **Tunnel handshake:** the two roles continue that context into a direct QUIC path.
+4. **Rescue session:** HTTP/3 and the application layer carry the active interaction.
+
+Each phase produces typed context for the next phase. The profile therefore follows one conversation while the board, wake, QUIC, HTTP/3, and application layers provide different carriers.
+
 ## Wake-to-tunnel boundary
 
 The eventual handoff has only this shape for now:

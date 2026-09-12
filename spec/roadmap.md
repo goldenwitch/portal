@@ -33,9 +33,9 @@ State: `reviewing`
 
 Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
 
-Artifact: a compiling `portal` crate, an initial protocol profile, and a small root-level consumer fixture.
+Artifact: a compiling `portal` crate, an initial phased protocol profile, and a small root-level consumer fixture.
 
-Proof: two role-shaped consumers compile against the same public surface while the initial protocol profile remains behind it.
+Proof: two role-shaped consumers compile against the same public surface while the phased protocol profile remains behind it.
 
 Advance: the library can host the first board and tunnel adapters.
 
@@ -45,11 +45,11 @@ State: `next`
 
 Capability: an operator role and an endpoint role move a message through an initial 16-endpoint lossy reconstruction profile.
 
-Artifact: a board adapter, known endpoint profile, protocol-payload path, and movement fixture behind `portal`.
+Artifact: a board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
 
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 
-Advance: define the wake-to-rendezvous handoff from reconstructed movement.
+Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 
 ## R3: Wake rendezvous
 
@@ -61,7 +61,7 @@ Artifact: a typed protocol, wake-handshake, and rendezvous boundary in `portal`.
 
 Proof: the endpoint and operator reach the same protocol context, handshake, and rendezvous state from board movement.
 
-Advance: connect the rendezvous to a direct transport.
+Advance: continue the shared protocol context into a direct transport handshake.
 
 ## R4: QUIC path
 

@@ -8,6 +8,7 @@ North star: flash a USB with the rescue side, boot it on the machine under repai
 > The north star is a GRUB-booted musl rescue endpoint reached through the moving encrypted board and carried by the portal library.
 > The top experience is USB boot plus desktop start, with board movement, handshake negotiation, and tunnel establishment making the two sides find one another.
 > The initial rescue interaction protocol is one profile over a reusable protocol boundary hosted by portal.
+> The first protocol profile is one conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases.
 @guidance text/markdown spec/README.md
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
@@ -38,19 +39,19 @@ Advance: package the target through the boot path.
 @guidance text/markdown spec/runtime.md
 ---
 [r7-desktop] Desktop rescue flow (notstarted)
-Capability: board movement leads through a generic protocol profile, wake-handshake negotiation, and transport to a complete desktop-to-desktop rescue session.
-Artifact: two thin desktop consumers using the protocol profile, board, rendezvous, QUIC, HTTP/3, and application layers.
-Proof: a repeatable run travels from desktop board movement through rescue-side reconstruction and protocol negotiation to an active library session.
+Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete desktop-to-desktop rescue session.
+Artifact: two thin desktop consumers using the phased protocol profile, board, rendezvous, QUIC, HTTP/3, and application layers.
+Proof: a repeatable run travels through the board movement, wake negotiation, tunnel handshake, and rescue session phases to an active library session.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
 ---
 [r6-grpc] gRPC application (notstarted)
-Capability: the initial interaction-protocol profile carries its first gRPC application exchange over HTTP/3.
-Artifact: the smallest library-owned protocol profile and application contract that proves the gRPC layer.
-Proof: the operator and endpoint complete one authenticated application exchange through portal.
-Advance: compose board movement, protocol negotiation, and transport into one desktop flow.
+Capability: the initial phased interaction-protocol profile carries its first gRPC application exchange over HTTP/3.
+Artifact: the smallest library-owned phased protocol profile and application contract that proves the gRPC layer.
+Proof: the operator and endpoint complete one authenticated rescue-session exchange through portal.
+Advance: compose board movement, protocol phases, and transport into one desktop flow.
 -> r5-http3
 @guidance text/markdown spec/protocol.md
 ---
@@ -66,25 +67,25 @@ Advance: select and attach the application layer.
 Capability: the two desktop roles continue the negotiated wake protocol into a point-to-point QUIC path.
 Artifact: a QUIC adapter behind the library surface that carries the negotiated protocol context.
 Proof: a repeatable desktop-to-desktop QUIC session consumes the negotiated protocol and handshake context and reaches an agreed transport state.
-Advance: carry the next protocol layer over that path.
+Advance: carry the next protocol phase over that path.
 -> r3-rendezvous
 @guidance text/markdown spec/protocol.md
 ---
 [r3-rendezvous] Wake rendezvous (notstarted)
-Capability: a reconstructed wake event negotiates a shared protocol context, handshake, and rendezvous for a tunnel attempt.
+Capability: a reconstructed wake event negotiates a shared phased protocol context, handshake, and rendezvous for a tunnel attempt.
 Artifact: a typed protocol, wake-handshake, and rendezvous boundary in portal.
-Proof: the endpoint and operator reach the same protocol context, handshake, and rendezvous state from board movement.
-Advance: continue the negotiated context into a direct transport.
+Proof: the endpoint and operator reach the same protocol phase, handshake context, and rendezvous state from board movement.
+Advance: continue the shared protocol context into a direct transport handshake.
 -> r2-board
-> Wake reconstruction advances the rendezvous and negotiates the tunnel protocol context; QUIC continues that context as the transport.
+> The first protocol profile is one conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
-[r2-board] Board movement (notstarted)
-Capability: an operator role and an endpoint role move a protocol message through an initial 16-endpoint lossy reconstruction profile.
-Artifact: a board adapter, known endpoint profile, protocol-payload path, and movement fixture behind portal.
+[r2-board] Board movement (reviewing)
+Capability: an operator role and an endpoint role move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
+Artifact: a board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
-Advance: define the protocol, wake-handshake, and rendezvous handoff from reconstructed movement.
+Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
 > The initial board profile uses 16 known endpoints as a lossy reconstruction channel.
 > Each board cycle posts or reads one packet at a time across the complete endpoint set.
@@ -93,11 +94,11 @@ Advance: define the protocol, wake-handshake, and rendezvous handoff from recons
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
-[r1-library] Portal library (reviewing)
+[r1-library] Portal library (complete)
 Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
-Artifact: a compiling portal crate, an initial protocol profile, and a small root-level consumer fixture.
-Proof: two role-shaped consumers compile against the same public surface while the initial protocol profile remains behind it.
-Advance: the library can host the protocol profile, board, and tunnel adapters.
+Artifact: a compiling portal crate, an initial phased protocol profile, and a small root-level consumer fixture.
+Proof: two role-shaped consumers compile against the same public surface while the phased protocol profile remains behind it.
+Advance: the library can host the phased protocol profile, board, and tunnel adapters.
 -> r0-shape
 > The initial interaction protocol is a profile over a reusable protocol boundary rather than the shape of the portal library.
 @guidance text/markdown spec/runtime.md

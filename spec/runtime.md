@@ -12,7 +12,7 @@ The flat surface is a stability boundary that permits the implementation to grow
 
 `portal` treats the interaction protocol as a point of genericity. A protocol profile describes the conversation between operator and endpoint; board, wake, QUIC, HTTP/3, and gRPC adapters carry that profile through their respective layers.
 
-The first rescue profile gives the library an executable conversation. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
+The first rescue profile gives the library an executable conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
 
 ## Desktop-first proof
 
