@@ -1,20 +1,20 @@
 # Security skeleton
 
-This document records the security boundaries without choosing the cryptographic construction yet.
+This document records the security boundaries while the cryptographic construction takes shape.
 
 ## Trust separation
 
 - The wake board may be observed or accessed anonymously.
-- Board content is encrypted; anonymous access must not make the wake meaningful to every observer.
-- Recognizing a wake is not the same as authorizing the rescue tunnel.
-- The tunnel has its own identity and authorization boundary.
-- Boot-artifact integrity is a separate trust boundary from network access.
+- Board content encryption makes a wake meaningful to its intended participants while board access remains anonymous.
+- Wake recognition advances rendezvous; tunnel authorization grants session access.
+- The tunnel carries its own identity and authorization boundary.
+- Boot-artifact integrity forms a trust boundary alongside network access.
 
 ## Threats to keep visible
 
 The design must account for board observers and posters, replay, traffic injection, loss, delay, malformed content, endpoint scanning, disclosed wake material, compromised boot media, and a broken or hostile board service.
 
-The draft does not yet decide whether the wake uses a PSK, a signature, or both. It also does not decide whether the board is merely a movement signal or carries a one-time rendezvous capability.
+The wake construction is an open choice among a PSK, a signature, or both. The board may express movement alone or carry a one-time rendezvous capability.
 
 ## Security questions before the wire specification
 

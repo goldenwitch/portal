@@ -5,7 +5,7 @@ The order is intentionally sparse: close the plane and transport decisions befor
 ## Phase 0: orientation and research
 
 - create the `portal` library skeleton and its flat public boundary;
-- describe the wake-board plane and tunnel plane without fixing their wire formats;
+- describe the wake-board plane and tunnel plane at the conceptual level, with wire formats following;
 - research QUIC, HTTP/3, and gRPC support on desktop and musl in that order;
 - record any compromise as a decision rather than allowing library availability to decide silently.
 
@@ -14,7 +14,7 @@ The order is intentionally sparse: close the plane and transport decisions befor
 - build two thin desktop consumers over `portal`;
 - let them observe/use the wake board separately from the tunnel;
 - prove that a recognized wake leads to a separate point-to-point tunnel attempt;
-- leave diagnostics and repair operations out of this proof.
+- establish the wake and tunnel lifecycle first, with diagnostic and repair layers following.
 
 ## Phase 2: transport stack
 
@@ -33,13 +33,13 @@ Choose the first boot and network scope, then package the library with a rescue 
 
 ## Phase 5: consumer experience
 
-Only after the wake and tunnel decisions are closed, define the end-to-end operator workflow, diagnostics, authorization, and repair operations.
+Once the wake and tunnel decisions settle, add the end-to-end operator workflow, diagnostics, authorization, and repair operations.
 
-## Out of scope until the skeleton is closed
+## Later layers
 
-- detailed wake fields or cadence;
-- cryptographic algorithm selection;
-- final gRPC service methods;
-- public relay or discovery infrastructure;
-- unrestricted shell or disk mutation;
+- detailed wake fields and cadence;
+- cryptographic construction;
+- gRPC service methods;
+- relay and discovery infrastructure;
+- shell and disk repair capabilities;
 - additional architectures.
