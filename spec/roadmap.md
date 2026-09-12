@@ -1,45 +1,152 @@
-# Implementation roadmap
+# Implementation staircase
 
-The order is intentionally sparse: close the plane and transport decisions before filling in protocol or consumer details.
+The north star is a GRUB-booted musl rescue endpoint that an operator can reach through the moving encrypted board, establish over QUIC and HTTP/3, and use through the `portal` library for a controlled rescue workflow.
 
-## Phase 0: orientation and research
+The staircase gives us a shared progress measure. Each rung adds one observable capability and carries its own artifact and repeatable proof.
 
-- create the `portal` library skeleton and its flat public boundary;
-- describe the wake-board plane and tunnel plane at the conceptual level, with wire formats following;
-- research QUIC, HTTP/3, and gRPC support on desktop and musl in that order;
-- record any compromise as a decision rather than allowing library availability to decide silently.
+## Tracking a rung
 
-## Phase 1: desktop plane separation
+Every rung has four parts:
 
-- build two thin desktop consumers over `portal`;
-- let them observe/use the wake board separately from the tunnel;
-- prove that a recognized wake leads to a separate point-to-point tunnel attempt;
-- establish the wake and tunnel lifecycle first, with diagnostic and repair layers following.
+- **Capability:** the new behavior we can name together;
+- **Artifact:** the smallest thing we can inspect or run;
+- **Proof:** the observation that demonstrates the capability;
+- **Advance:** the condition that lets us climb to the next rung.
 
-## Phase 2: transport stack
+The working states are `current`, `next`, `queued`, and `proven`. A rung changes one primary boundary at a time.
 
-- prove QUIC;
-- prove HTTP/3 over QUIC;
-- add gRPC as the preferred application layer if the research gate supports it;
-- if gRPC is temporarily compromised, preserve the lower layers and record the replacement.
+## R0: Shared shape
 
-## Phase 3: musl runtime
+State: `current`
 
-Compile the same library boundary for the first musl target and identify the platform adapters required by the rescue environment.
+Capability: the wake board, tunnel, `portal` library, and transport priority have a shared vocabulary.
 
-## Phase 4: GRUB endpoint
+Artifact: the documents in this `spec/` directory.
 
-Choose the first boot and network scope, then package the library with a rescue kernel, initramfs, and GRUB path.
+Proof: the user and implementation work refer to the same staircase.
 
-## Phase 5: consumer experience
+Advance: choose the first library boundary to make executable.
 
-Once the wake and tunnel decisions settle, add the end-to-end operator workflow, diagnostics, authorization, and repair operations.
+## R1: Portal library
+
+State: `next`
+
+Capability: one Rust library exposes the flat public surface used by both roles.
+
+Artifact: a compiling `portal` crate and a small root-level consumer fixture.
+
+Proof: two role-shaped consumers compile against the same public surface.
+
+Advance: the library can host the first board and tunnel adapters.
+
+## R2: Board movement
+
+State: `queued`
+
+Capability: an operator role and an endpoint role observe movement on a shared encrypted board.
+
+Artifact: a board adapter and a movement fixture behind `portal`.
+
+Proof: both roles observe the same movement and produce a library-level wake event.
+
+Advance: define the wake-to-rendezvous handoff.
+
+## R3: Wake rendezvous
+
+State: `queued`
+
+Capability: a wake event gives the two roles a shared rendezvous for a tunnel attempt.
+
+Artifact: a typed rendezvous boundary in `portal`.
+
+Proof: the endpoint and operator reach the same rendezvous state from board movement.
+
+Advance: connect the rendezvous to a direct transport.
+
+## R4: QUIC path
+
+State: `queued`
+
+Capability: the two desktop roles establish a point-to-point QUIC path from the rendezvous.
+
+Artifact: a QUIC adapter behind the library surface.
+
+Proof: a repeatable desktop-to-desktop QUIC session reaches an agreed transport state.
+
+Advance: carry the next protocol layer over that path.
+
+## R5: HTTP/3 path
+
+State: `queued`
+
+Capability: the desktop tunnel carries HTTP/3 over the established QUIC path.
+
+Artifact: an HTTP/3 adapter behind `portal`.
+
+Proof: a repeatable HTTP/3 exchange crosses the same desktop tunnel.
+
+Advance: select and attach the application layer.
+
+## R6: gRPC application
+
+State: `queued`
+
+Capability: the tunnel carries the first gRPC application exchange over HTTP/3.
+
+Artifact: the smallest library-owned application contract that proves the gRPC layer.
+
+Proof: the operator and endpoint complete one authenticated application exchange through the flat `portal` surface.
+
+Advance: compose board movement and transport into one desktop flow.
+
+## R7: Desktop rescue flow
+
+State: `queued`
+
+Capability: board movement leads to a complete desktop-to-desktop rescue session.
+
+Artifact: two thin desktop consumers using the board, rendezvous, QUIC, HTTP/3, and application layers.
+
+Proof: a repeatable run travels from board movement to an active library session.
+
+Advance: move the same library boundary onto the rescue target.
+
+## R8: musl target
+
+State: `queued`
+
+Capability: the rescue library runs in the first musl target environment.
+
+Artifact: a musl build and a minimal target harness.
+
+Proof: the target harness reaches the same board-to-tunnel lifecycle as the desktop endpoint.
+
+Advance: package the target through the boot path.
+
+## R9: GRUB endpoint
+
+State: `queued`
+
+Capability: GRUB starts the musl rescue environment and its `portal` adapter.
+
+Artifact: a bootable rescue image with the selected kernel, initramfs, and GRUB path.
+
+Proof: the booted target reaches the board-to-tunnel lifecycle from the operator desktop.
+
+Advance: attach the operator's actual rescue workflow.
+
+## R10: Operator rescue workflow
+
+State: `queued`
+
+Capability: an operator can move from wake to an authorized, observable troubleshooting session.
+
+Artifact: the first end-to-end consumer experience over the stable library surface.
+
+Proof: a human can repeat the workflow and see the target identity, tunnel state, and chosen rescue operation.
+
+Advance: add further diagnostic and repair layers one rung at a time.
 
 ## Later layers
 
-- detailed wake fields and cadence;
-- cryptographic construction;
-- gRPC service methods;
-- relay and discovery infrastructure;
-- shell and disk repair capabilities;
-- additional architectures.
+The staircase can grow with detailed wake fields, cryptographic construction, richer gRPC services, reachability infrastructure, repair capabilities, and additional architectures. Each becomes its own rung with a visible artifact and proof.
