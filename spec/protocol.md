@@ -26,6 +26,17 @@ The 16-endpoint count is an initial operational profile chosen to make reachabil
 
 The known endpoint list is packaged with the rescue-side library and artifact. The desktop side uses the corresponding board profile to post and observe the same movement.
 
+## Board endpoint service
+
+Each listed endpoint has one canonical service identity and one current packet slot. The service owns that slot:
+
+1. `post` replaces the current packet for that endpoint.
+2. `read` returns a snapshot of the current packet.
+3. The endpoint identity remains attached to every service instance.
+4. The board client supplies the serial order across the endpoint set.
+
+The service contract is transport-independent. A QUIC/HTTP/3 adapter can host it remotely, while the in-memory fixture exercises the same ownership and replacement semantics locally.
+
 ## Tunnel plane
 
 The tunnel is established separately after a node reconstructs a valid wake and its handshake negotiation state. Its priority order is:

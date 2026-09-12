@@ -281,6 +281,22 @@ mod tests {
     }
 
     #[test]
+    fn board_endpoint_service_owns_one_replaceable_packet() {
+        let profile = BoardProfile::standard();
+        let endpoint = profile.endpoint(3).unwrap();
+        let mut service = BoardEndpointService::new(endpoint);
+
+        assert_eq!(service.endpoint(), endpoint);
+        assert_eq!(service.read(), None);
+
+        service.post(BoardPacket::new(vec![1]));
+        assert_eq!(service.read(), Some(BoardPacket::new(vec![1])));
+
+        service.post(BoardPacket::new(vec![2]));
+        assert_eq!(service.read(), Some(BoardPacket::new(vec![2])));
+    }
+
+    #[test]
     fn rendezvous_rejects_empty_boundary_values() {
         assert_eq!(
             RendezvousContext::new("", "localhost", vec![1]),
@@ -358,6 +374,10 @@ impl BoardProfile {
     pub const fn endpoints(&self) -> &[BoardEndpoint; BOARD_ENDPOINT_COUNT] {
         &self.endpoints
     }
+
+    pub fn endpoint(&self, index: usize) -> Option<BoardEndpoint> {
+        self.endpoints.get(index).copied()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,6 +390,33 @@ impl BoardPacket {
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardEndpointService {
+    endpoint: BoardEndpoint,
+    current: Option<BoardPacket>,
+}
+
+impl BoardEndpointService {
+    pub const fn new(endpoint: BoardEndpoint) -> Self {
+        Self {
+            endpoint,
+            current: None,
+        }
+    }
+
+    pub const fn endpoint(&self) -> BoardEndpoint {
+        self.endpoint
+    }
+
+    pub fn post(&mut self, packet: BoardPacket) {
+        self.current = Some(packet);
+    }
+
+    pub fn read(&self) -> Option<BoardPacket> {
+        self.current.clone()
     }
 }
 

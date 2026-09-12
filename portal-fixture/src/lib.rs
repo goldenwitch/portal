@@ -3,12 +3,12 @@
 use std::convert::Infallible;
 
 use portal::{
-    BoardEndpoint, BoardPacket, BoardProfile, BoardTransport, PacketCodec, ProtocolPayload,
-    Reconstructor, BOARD_ENDPOINT_COUNT,
+    BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, BoardTransport, PacketCodec,
+    ProtocolPayload, Reconstructor, BOARD_ENDPOINT_COUNT,
 };
 
 pub struct FixtureBoard {
-    slots: [Option<BoardPacket>; BOARD_ENDPOINT_COUNT],
+    services: [BoardEndpointService; BOARD_ENDPOINT_COUNT],
     available: [bool; BOARD_ENDPOINT_COUNT],
     posts: usize,
     reads: usize,
@@ -16,8 +16,11 @@ pub struct FixtureBoard {
 
 impl FixtureBoard {
     pub fn standard() -> Self {
+        let endpoints = BoardProfile::standard();
         Self {
-            slots: std::array::from_fn(|_| None),
+            services: std::array::from_fn(|index| {
+                BoardEndpointService::new(endpoints.endpoints()[index])
+            }),
             available: [true; BOARD_ENDPOINT_COUNT],
             posts: 0,
             reads: 0,
@@ -43,7 +46,7 @@ impl BoardTransport for FixtureBoard {
     fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), Self::Error> {
         self.posts += 1;
         if self.available[endpoint.index()] {
-            self.slots[endpoint.index()] = Some(packet);
+            self.services[endpoint.index()].post(packet);
         }
         Ok(())
     }
@@ -53,7 +56,7 @@ impl BoardTransport for FixtureBoard {
         if !self.available[endpoint.index()] {
             return Ok(None);
         }
-        Ok(self.slots[endpoint.index()].clone())
+        Ok(self.services[endpoint.index()].read())
     }
 }
 

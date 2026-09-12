@@ -85,7 +85,7 @@ Advance: let board reconstruction supply this rendezvous context.
 ---
 [r2-board] Board movement (reviewing)
 Capability: an operator role and an endpoint role move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
-Artifact: a board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
+Artifact: a canonical board endpoint service, board adapter, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
@@ -93,6 +93,7 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 > Each board cycle posts or reads one packet at a time across the complete endpoint set.
 > The reconstruction layer reasons about loss; the 16-count is an operational profile rather than a cryptographic primitive.
 > The reconstructed wake carries the negotiation state needed for the two roles to establish a shared tunnel-handshake context.
+> Each board endpoint owns one current packet; post replaces it and read returns a snapshot.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 @guidance text/markdown spec/style.md
