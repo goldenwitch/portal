@@ -5,3 +5,6 @@ edition = "2021"
 
 [dependencies]
 portal = { path = "../portal" }
+
+[lints]
+workspace = true

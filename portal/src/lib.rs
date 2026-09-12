@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Operator,
@@ -166,6 +168,9 @@ pub enum BoardError<TransportError, CodecError, ReconstructionError> {
     Reconstruction(ReconstructionError),
 }
 
+pub type BoardReadResult<TransportError, CodecError, ReconstructionError, Output> =
+    Result<ReadReport<Output>, BoardError<TransportError, CodecError, ReconstructionError>>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostReport {
     attempted: usize,
@@ -225,7 +230,7 @@ pub fn read_all<T, C, R>(
     codec: &C,
     profile: &BoardProfile,
     mut reconstructor: R,
-) -> Result<ReadReport<R::Output>, BoardError<T::Error, C::Error, R::Error>>
+) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
 where
     T: BoardTransport,
     C: PacketCodec,

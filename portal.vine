@@ -12,6 +12,7 @@ North star: flash a USB with the rescue side, boot it on the machine under repai
 @guidance text/markdown spec/README.md
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
+@guidance text/markdown spec/style.md
 ---
 [r10-consumer] Operator rescue workflow (notstarted)
 Capability: an operator flashes the rescue side, boots the target, starts the desktop side, and moves from wake handshake to an authorized, observable troubleshooting session.
@@ -93,6 +94,7 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 > The reconstructed wake carries the negotiation state needed for the two roles to establish a shared tunnel-handshake context.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
+@guidance text/markdown spec/style.md
 ---
 [r1-library] Portal library (complete)
 Capability: one Rust library exposes the flat public surface used by both roles and hosts a generic interaction-protocol boundary.
@@ -102,6 +104,7 @@ Advance: the library can host the phased protocol profile, board, and tunnel ada
 -> r0-shape
 > The initial interaction protocol is a profile over a reusable protocol boundary rather than the shape of the portal library.
 @guidance text/markdown spec/runtime.md
+@guidance text/markdown spec/style.md
 ---
 [r0-shape] Shared shape (complete)
 Capability: the wake board, tunnel, portal library, and transport priority have a shared vocabulary.
