@@ -483,7 +483,7 @@ where
     let mut trailers = HeaderMap::new();
     trailers.insert("grpc-status", HeaderValue::from_static("0"));
     stream.send_trailers(trailers).await?;
-    stream.finish().await?;
+    finish_server_stream(&mut stream).await?;
     println!(
         "endpoint served {} {}",
         request.method(),
@@ -525,8 +525,25 @@ where
         )
         .body(())?;
     stream.send_response(response).await?;
-    stream.finish().await?;
+    finish_server_stream(&mut stream).await?;
     Ok(())
+}
+
+async fn finish_server_stream<S>(
+    stream: &mut h3::server::RequestStream<S, Bytes>,
+) -> Result<(), StreamError>
+where
+    S: h3::quic::BidiStream<Bytes>,
+{
+    match stream.finish().await {
+        Ok(()) => Ok(()),
+        Err(StreamError::RemoteTerminate { code, .. })
+            if code == h3::error::Code::H3_NO_ERROR || code.value() == 0 =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn run_operator(
