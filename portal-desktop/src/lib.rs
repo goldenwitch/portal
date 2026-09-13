@@ -15,7 +15,7 @@ use http::{
     header::{HeaderMap, HeaderValue, CONTENT_TYPE},
     Request, Response, StatusCode,
 };
-use portal::{BoardMovement, Portal, RendezvousContext, RendezvousProvider};
+use portal::{BoardMovement, Portal, PortalChannel, RendezvousContext, RendezvousProvider};
 use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -35,6 +35,7 @@ const DEFAULT_BOARD_LISTEN: &str = "127.0.0.1:4646";
 const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
 const DEFAULT_COMPOSITION_PATH: &str = "target/portal/composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
+const SESSION_PROOF_HEADER: &str = "portal-session-proof";
 
 pub enum Command {
     Board {
@@ -170,6 +171,7 @@ async fn run_endpoint(
         "localhost",
         certificate.as_ref().to_vec(),
     )?;
+    let session_nonce = rendezvous.session_nonce().to_vec();
     let endpoint = quinn::Endpoint::server(server_config, listen)?;
     let publish_handle = if let Some(board) = board {
         let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
@@ -203,19 +205,30 @@ async fn run_endpoint(
         return Err("HTTP/3 connection closed before the request".into());
     };
 
-    handle_request(resolver).await?;
+    handle_request(resolver, &channel, &session_nonce).await?;
     endpoint.wait_idle().await;
     Ok(())
 }
 
 async fn handle_request<C>(
     resolver: h3::server::RequestResolver<C, Bytes>,
+    channel: &PortalChannel,
+    session_nonce: &[u8],
 ) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     C: h3::quic::Connection<Bytes>,
     C::BidiStream: h3::quic::BidiStream<Bytes>,
 {
     let (request, mut stream) = resolver.resolve_request().await?;
+    let provided_proof = request
+        .headers()
+        .get(SESSION_PROOF_HEADER)
+        .ok_or("missing operator session proof")?
+        .to_str()?;
+    let expected_proof = channel.session_proof_hex(session_nonce, "operator");
+    if provided_proof != expected_proof {
+        return Err("operator session proof was invalid".into());
+    }
     let request_body = collect_server_body(&mut stream).await?;
     let request_message = PingRequest::decode_grpc_frame(&request_body)
         .map_err(|error| format!("invalid Ping request: {error:?}"))?;
@@ -225,6 +238,10 @@ where
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "application/grpc")
+        .header(
+            "portal-session-proof",
+            channel.session_proof_hex(session_nonce, "endpoint"),
+        )
         .body(())?;
     stream.send_response(response).await?;
     stream
@@ -256,7 +273,7 @@ async fn run_operator(
     let portal = Portal::new();
     let rendezvous = match board {
         Some(board) => {
-            let mut provider = BoardRendezvousProvider::from_config(&board, channel)?;
+            let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
             provider.resolve().await?
         }
         None => LoopbackRendezvous::new(connect, cert_path).resolve()?,
@@ -285,6 +302,10 @@ async fn run_operator(
             .method("POST")
             .uri(SERVICE_PATH)
             .header(CONTENT_TYPE, "application/grpc")
+            .header(
+                SESSION_PROOF_HEADER,
+                channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+            )
             .body(())?;
         let mut stream = send_request.send_request(request).await?;
         let request_message = PingRequest::new("hello from operator");
@@ -296,6 +317,14 @@ async fn run_operator(
         let response = stream.recv_response().await?;
         if response.status() != StatusCode::OK {
             return Err(format!("unexpected HTTP/3 status: {}", response.status()).into());
+        }
+        let endpoint_proof = response
+            .headers()
+            .get(SESSION_PROOF_HEADER)
+            .ok_or("missing endpoint session proof")?
+            .to_str()?;
+        if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
+            return Err("endpoint session proof was invalid".into());
         }
         let response_body = collect_client_body(&mut stream).await?;
         let response_message = PingResponse::decode_grpc_frame(&response_body)

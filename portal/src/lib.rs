@@ -5,6 +5,7 @@ use chacha20poly1305::{
     Key, XChaCha20Poly1305, XNonce,
 };
 use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::collections::BTreeMap;
 
@@ -39,6 +40,7 @@ pub struct RendezvousContext {
     address: String,
     server_name: String,
     certificate_der: Vec<u8>,
+    session_nonce: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub enum RendezvousError {
     EmptyAddress,
     EmptyServerName,
     EmptyCertificate,
+    InvalidSessionNonce,
+    EntropyUnavailable,
 }
 
 impl std::fmt::Display for RendezvousError {
@@ -54,6 +58,8 @@ impl std::fmt::Display for RendezvousError {
             Self::EmptyAddress => "rendezvous address is empty",
             Self::EmptyServerName => "rendezvous server name is empty",
             Self::EmptyCertificate => "rendezvous certificate is empty",
+            Self::InvalidSessionNonce => "rendezvous session nonce must be 32 bytes",
+            Self::EntropyUnavailable => "rendezvous session entropy is unavailable",
         };
         formatter.write_str(message)
     }
@@ -67,9 +73,21 @@ impl RendezvousContext {
         server_name: impl Into<String>,
         certificate_der: impl Into<Vec<u8>>,
     ) -> Result<Self, RendezvousError> {
+        let mut session_nonce = [0u8; 32];
+        getrandom::fill(&mut session_nonce).map_err(|_| RendezvousError::EntropyUnavailable)?;
+        Self::new_with_nonce(address, server_name, certificate_der, session_nonce)
+    }
+
+    pub fn new_with_nonce(
+        address: impl Into<String>,
+        server_name: impl Into<String>,
+        certificate_der: impl Into<Vec<u8>>,
+        session_nonce: impl AsRef<[u8]>,
+    ) -> Result<Self, RendezvousError> {
         let address = address.into();
         let server_name = server_name.into();
         let certificate_der = certificate_der.into();
+        let session_nonce = session_nonce.as_ref();
         if address.is_empty() {
             return Err(RendezvousError::EmptyAddress);
         }
@@ -79,10 +97,14 @@ impl RendezvousContext {
         if certificate_der.is_empty() {
             return Err(RendezvousError::EmptyCertificate);
         }
+        if session_nonce.len() != 32 {
+            return Err(RendezvousError::InvalidSessionNonce);
+        }
         Ok(Self {
             address,
             server_name,
             certificate_der,
+            session_nonce: session_nonce.to_vec(),
         })
     }
 
@@ -98,11 +120,16 @@ impl RendezvousContext {
         &self.certificate_der
     }
 
+    pub fn session_nonce(&self) -> &[u8] {
+        &self.session_nonce
+    }
+
     pub fn encode_board_payload(&self) -> Vec<u8> {
         RendezvousAnnouncement {
             address: self.address.clone(),
             server_name: self.server_name.clone(),
             certificate_der: self.certificate_der.clone(),
+            session_nonce: self.session_nonce.clone(),
         }
         .encode_to_vec()
     }
@@ -110,10 +137,11 @@ impl RendezvousContext {
     pub fn decode_board_payload(payload: &[u8]) -> Result<Self, ProtocolError> {
         let announcement =
             RendezvousAnnouncement::decode(payload).map_err(|_| ProtocolError::InvalidMessage)?;
-        Self::new(
+        Self::new_with_nonce(
             announcement.address,
             announcement.server_name,
             announcement.certificate_der,
+            announcement.session_nonce,
         )
         .map_err(|_| ProtocolError::InvalidMessage)
     }
@@ -127,6 +155,8 @@ struct RendezvousAnnouncement {
     server_name: String,
     #[prost(bytes, tag = "3")]
     certificate_der: Vec<u8>,
+    #[prost(bytes, tag = "4")]
+    session_nonce: Vec<u8>,
 }
 
 pub trait RendezvousProvider {
@@ -423,6 +453,23 @@ impl PortalChannel {
 
     pub fn key_hex(&self) -> String {
         hex_encode(&self.key)
+    }
+
+    pub fn session_proof(&self, session_nonce: &[u8], role: &str) -> [u8; 32] {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.key)
+            .expect("HMAC accepts a 32-byte Portal channel key");
+        mac.update(b"portal.tunnel.auth.v1");
+        mac.update(session_nonce);
+        mac.update(&[0]);
+        mac.update(role.as_bytes());
+        let bytes = mac.finalize().into_bytes();
+        let mut proof = [0u8; 32];
+        proof.copy_from_slice(&bytes);
+        proof
+    }
+
+    pub fn session_proof_hex(&self, session_nonce: &[u8], role: &str) -> String {
+        hex_encode(&self.session_proof(session_nonce, role))
     }
 
     pub fn codec(&self, round: u64) -> PortalChannelCodec<'_> {
@@ -871,6 +918,19 @@ mod tests {
             .unwrap()
             .key_hex()
         );
+    }
+
+    #[test]
+    fn session_proof_binds_nonce_and_role() {
+        let channel =
+            PortalChannel::from_entropy("target-a", "portal.wake.v1", [0x44; 32], 3).unwrap();
+        let nonce = [0x55; 32];
+        let operator = channel.session_proof(&nonce, "operator");
+        let endpoint = channel.session_proof(&nonce, "endpoint");
+        let other_nonce = channel.session_proof(&[0x56; 32], "operator");
+
+        assert_ne!(operator, endpoint);
+        assert_ne!(operator, other_nonce);
     }
 
     #[test]

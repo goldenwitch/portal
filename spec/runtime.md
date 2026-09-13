@@ -34,7 +34,7 @@ Transport and library research selects the dependency, runtime, entropy, time, f
 
 The rescue artifact packages the musl library beside the known board endpoint set and its board profile. The booted side therefore carries the initial call-home path as part of the same flashable unit.
 
-The first target adapter is `portal-rescue`. It depends only on `portal`, carries `BoardProfile::standard()`, posts and reads the board rendezvous through the public transport traits, and exercises the shared wake-to-tunnel-to-profile binding path. Desktop and musl share the Portal phase and protocol-hint boundaries; each target may compile its consumer profile locally. The library target build and harness target-check are independent of the desktop QUIC and HTTP/3 adapters. A runnable musl executable additionally requires an ELF musl linker in the build environment.
+The first target adapter is `portal-rescue`. It depends on the shared desktop transport adapter, carries the standard 16-server board profile, posts and reads the board rendezvous through the public transport traits, and exercises the shared wake-to-tunnel-to-profile binding path. Desktop and musl share the Portal phase, frozen channel, fresh nonce, and reciprocal tunnel-proof boundaries; each target may compile its consumer profile locally. The library target build and harness target-check are independent of the desktop QUIC and HTTP/3 adapters. A runnable musl executable additionally requires an ELF musl linker in the build environment.
 
 ## GRUB and rescue boot
 

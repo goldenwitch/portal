@@ -74,6 +74,13 @@ The tunnel is established separately after a node reconstructs a valid wake and 
 
 This order is a research and compromise rule. Research establishes the QUIC and HTTP/3 foundation first. A temporary compromise begins at the application layer while the transport priority remains intact.
 
+The current tunnel proof has two authentication layers:
+
+1. The rendezvous carries an ephemeral endpoint certificate through the authenticated Portal channel.
+2. The first HTTP/3 request carries an operator proof derived from the minted channel and fresh rendezvous nonce; the endpoint returns a reciprocal endpoint proof before the Ping payload is accepted.
+
+This binds the tunnel to the current wake and proves possession of the minted channel on both sides. QUIC supplies transport encryption and server certificate validation. Exporter-bound session keys and richer authorization remain later work.
+
 ## Interaction protocol
 
 The wake and tunnel carry a versioned interaction protocol. The protocol describes the Portal instances, conversation, negotiation, and transition from wake to rescue session; the board and tunnel provide the channels that carry it.

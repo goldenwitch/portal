@@ -42,6 +42,8 @@ The endpoint prints the accepted peer and served path. A successful run ends wit
 operator received: endpoint received: hello from operator
 ```
 
+Before that application exchange, the operator and endpoint prove possession of the minted channel over the fresh board rendezvous nonce. A valid board read alone cannot open the tunnel.
+
 The command accepts an optional address, certificate path, board address, board certificate path, and frozen composition path:
 
 ```text
