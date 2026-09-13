@@ -98,19 +98,16 @@ EOF
 case "$1" in
 	deconfig)
 		ifconfig "$interface" 0.0.0.0
+		: > "/tmp/portal-ip.$interface"
 		;;
 	bound|renew)
 		ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}"
-		route del default 2>/dev/null || true
-		for router in $router; do
-			route add default gw "$router" dev "$interface"
-			break
-		done
-		: > /etc/resolv.conf
+		printf '%s\n' "$ip" > "/tmp/portal-ip.$interface"
+		printf '%s\n' "$router" > "/tmp/portal-router.$interface"
+		: > "/tmp/portal-dns.$interface"
 		for nameserver in $dns; do
-			echo "nameserver $nameserver" >> /etc/resolv.conf
+			echo "nameserver $nameserver" >> "/tmp/portal-dns.$interface"
 		done
-		echo "$ip" > /tmp/portal-ip
 		;;
 esac
 EOF
@@ -122,38 +119,66 @@ mount -t devtmpfs dev /dev 2>/dev/null || true
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 ifconfig lo 127.0.0.1 up 2>/dev/null || true
-	echo "PORTAL_INITRAMFS_READY=1"
+echo "PORTAL_INITRAMFS_READY=1"
 
-	network_interface=
-	for _attempt in 1 10; do
-		for interface_path in /sys/class/net/*; do
-			interface=${interface_path##*/}
-			if [ "$interface" != lo ]; then
-				network_interface=$interface
-				break
-			fi
-		done
-		[ -n "$network_interface" ] && break
-		sleep 1
-	done
-
-	if [ -z "$network_interface" ]; then
-		echo "PORTAL_NETWORK_READY=0"
-		echo "PORTAL_NETWORK_FAILURE=no-network-interface"
-		exec /bin/sh
-	fi
-
-	ifconfig "$network_interface" up 2>/dev/null || true
-	for _attempt in 1 6; do
-		: > /tmp/portal-ip
-		if udhcpc -i "$network_interface" -q -n -t 5 -T 1 -s /etc/udhcpc/default.script; then
-			break
+network_interface=
+rescue_ip=
+for _attempt in 1 10; do
+	for interface_path in /sys/class/net/*; do
+		interface=${interface_path##*/}
+		[ "$interface" = lo ] && continue
+		started_path="/tmp/portal-dhcp-$interface.started"
+		if [ ! -f "$started_path" ]; then
+			: > "$started_path"
+			ifconfig "$interface" up 2>/dev/null || true
+			udhcpc -i "$interface" -q -n -t 5 -T 1 -s /etc/udhcpc/default.script \
+				> "/tmp/portal-dhcp-$interface.log" 2>&1 &
+			echo "$!" > "/tmp/portal-dhcp-$interface.pid"
 		fi
-		echo "PORTAL_DHCP_RETRY=$_attempt"
-		sleep 5
 	done
+	for address_path in /tmp/portal-ip.*; do
+		[ -f "$address_path" ] || continue
+		address=$(cat "$address_path" 2>/dev/null || true)
+		if [ -n "$address" ]; then
+			network_interface=${address_path##*.}
+			rescue_ip=$address
+			break 2
+		fi
+	done
+	echo "PORTAL_DHCP_SCAN=$_attempt"
+	sleep 1
+done
+
+if [ -z "$network_interface" ]; then
+	echo "PORTAL_NETWORK_READY=0"
+	if [ -d /sys/class/net ] && [ -n "$(/bin/busybox ls /sys/class/net 2>/dev/null | grep -v '^lo$')" ]; then
+		echo "PORTAL_NETWORK_FAILURE=dhcp"
+	else
+		echo "PORTAL_NETWORK_FAILURE=no-network-interface"
+	fi
+	echo "PORTAL_DHCP_LOGS=/tmp/portal-dhcp-*.log"
+	exec /bin/sh
+fi
+
+route del default 2>/dev/null || true
+gateway=$(cat "/tmp/portal-router.$network_interface" 2>/dev/null || true)
+for router in $gateway; do
+	route add default gw "$router" dev "$network_interface"
+	break
+done
+: > /etc/resolv.conf
+cat "/tmp/portal-dns.$network_interface" >> /etc/resolv.conf 2>/dev/null || true
+for pid_path in /tmp/portal-dhcp-*.pid; do
+	[ -f "$pid_path" ] || continue
+	pid_interface=${pid_path#/tmp/portal-dhcp-}
+	pid_interface=${pid_interface%.pid}
+	if [ "$pid_interface" != "$network_interface" ]; then
+		pid=$(cat "$pid_path" 2>/dev/null || true)
+		[ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+	fi
+done
 . /portal/rescue.conf
-	rescue_ip=$(cat /tmp/portal-ip 2>/dev/null || true)
+	echo "PORTAL_NETWORK_INTERFACE=$network_interface"
 	if [ -z "$rescue_ip" ]; then
 		echo "PORTAL_NETWORK_READY=0"
 		echo "PORTAL_NETWORK_FAILURE=dhcp"

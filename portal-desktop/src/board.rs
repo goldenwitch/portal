@@ -384,14 +384,34 @@ impl BoardRendezvousProvider {
         loop {
             let channel = self.channel.clone();
             let codec = channel.codec(round);
+            let mut publish_tasks = JoinSet::new();
             for (position, &endpoint) in order.endpoints().iter().enumerate() {
                 let packet = codec
                     .encode(endpoint, &chunks[position])
                     .map_err(|error| format!("board publish encode failed: {error}"))?;
-                self.transport
-                    .post(endpoint, packet)
-                    .await
-                    .map_err(|error| format!("board publish failed: {error:?}"))?;
+                let mut transport = self.transport.clone();
+                publish_tasks.spawn(async move {
+                    transport
+                        .post(endpoint, packet)
+                        .await
+                        .map_err(|error| format!("endpoint {}: {error:?}", endpoint.index()))
+                });
+            }
+            let mut publish_failures = Vec::new();
+            while let Some(result) = publish_tasks.join_next().await {
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => publish_failures.push(error),
+                    Err(error) => publish_failures.push(format!("publish task failed: {error}")),
+                }
+            }
+            if !publish_failures.is_empty() {
+                return Err(format!(
+                    "board publish failed across {} endpoints: {}",
+                    publish_failures.len(),
+                    publish_failures.join("; ")
+                )
+                .into());
             }
             println!("endpoint board round {round} posted");
             round = round.saturating_add(1);
@@ -431,20 +451,36 @@ impl BoardRendezvousProvider {
         let channel = self.channel.clone();
         let codec = channel.codec(0);
         let mut reconstructors = BTreeMap::new();
+        let mut read_tasks = JoinSet::new();
 
         for &endpoint in order.endpoints() {
-            let packet = self
-                .transport
-                .read(endpoint)
-                .await
-                .map_err(|error| format!("board read failed: {error:?}"))?;
+            let mut transport = self.transport.clone();
+            read_tasks.spawn(async move {
+                let result = transport.read(endpoint).await;
+                (endpoint, result)
+            });
+        }
+
+        while let Some(result) = read_tasks.join_next().await {
+            let (endpoint, result) = result?;
+            let packet = match result {
+                Ok(packet) => packet,
+                Err(error) => {
+                    eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
+                    continue;
+                }
+            };
             let Some(packet) = packet else {
                 continue;
             };
-            let Some((packet_round, decoded)) = codec
-                .decode_with_round(endpoint, &packet)
-                .map_err(|error| format!("board decode failed: {error}"))?
-            else {
+            let decoded = match codec.decode_with_round(endpoint, &packet) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
+                    continue;
+                }
+            };
+            let Some((packet_round, decoded)) = decoded else {
                 continue;
             };
             reconstructors
