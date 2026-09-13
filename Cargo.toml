@@ -2,6 +2,7 @@
 members = [
     "portal",
     "portal-desktop",
+    "portal-package",
     "portal-fixture",
     "portal-rescue",
 ]

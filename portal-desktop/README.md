@@ -28,7 +28,7 @@ In the third terminal:
 cargo run -p portal-desktop -- operator
 ```
 
-The endpoint publishes its tunnel rendezvous across the board slots. The operator reads the slots serially, reconstructs that rendezvous, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
+The endpoint loads one frozen composition, publishes an authenticated chunk at every board endpoint, and continues publishing channel rounds. The operator loads the same composition, attempts decryption at every endpoint, reconstructs the complete chunk set, requires the configured continuous-round streak, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
 
 The same proof runs as an automated process test:
 
@@ -42,11 +42,11 @@ The endpoint prints the accepted peer and served path. A successful run ends wit
 operator received: endpoint received: hello from operator
 ```
 
-The command accepts an optional address, certificate path, board address, and board certificate path:
+The command accepts an optional address, certificate path, board address, board certificate path, and frozen composition path:
 
 ```text
-portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate]
+portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]
 portal-desktop board [address] [certificate]
 ```
 
-The board-backed proof uses a per-run development certificate and an opaque development packet codec. The service contract is the production-shaped boundary; encryption and richer reconstruction remain replaceable layers behind it.
+The board remains an anonymous opaque value service. Channel identity, authenticated encryption, chunk reconstruction, and continuous decryption are consumer-owned and frozen by the verified composition.

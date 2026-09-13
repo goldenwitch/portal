@@ -1,5 +1,5 @@
 use std::{
-    convert::Infallible,
+    collections::BTreeMap,
     error::Error,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -11,9 +11,10 @@ use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn;
 use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
 use portal::{
-    post_all_async, read_all_async, AsyncBoardTransport, BoardEndpoint, BoardEndpointService,
-    BoardPacket, BoardPostFuture, BoardProfile, BoardReadFuture, PacketCodec, ProtocolPayload,
-    Reconstructor, RendezvousContext, BOARD_ENDPOINT_COUNT,
+    AsyncBoardTransport, BoardEndpoint, BoardEndpointService, BoardOrder, BoardPacket,
+    BoardPostFuture, BoardProfile, BoardReadFuture, ChannelChunk, ChunkReconstructor,
+    ContinuousDecryption, PacketCodec, PortalChannel, ProtocolPayload, Reconstructor,
+    RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use tokio::sync::Mutex;
 
@@ -39,108 +40,123 @@ impl BoardConfig {
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
+    channel: PortalChannel,
 }
 
 impl BoardRendezvousProvider {
-    pub fn from_config(config: &BoardConfig) -> Result<Self, BoardError> {
+    pub fn from_config(config: &BoardConfig, channel: PortalChannel) -> Result<Self, BoardError> {
         let certificate_der = std::fs::read(&config.certificate_path)?;
         Ok(Self {
             transport: HttpBoardTransport::new(config.address, certificate_der),
             profile: BoardProfile::standard(),
+            channel,
         })
     }
 
-    pub async fn publish(&mut self, rendezvous: &RendezvousContext) -> Result<(), BoardError> {
-        let payload = ProtocolPayload::new(rendezvous.encode_board_payload());
-        let codec = RawBoardCodec;
-        post_all_async(&mut self.transport, &codec, &self.profile, &payload)
-            .await
-            .map_err(|error| format!("board publish failed: {error:?}"))?;
-        Ok(())
+    pub async fn publish_forever(
+        &mut self,
+        rendezvous: &RendezvousContext,
+    ) -> Result<(), BoardError> {
+        let chunks = split_chunks(&rendezvous.encode_board_payload());
+        let order = self.profile.order();
+        let mut round = 0u64;
+        loop {
+            let channel = self.channel.clone();
+            let codec = channel.codec(round);
+            for (position, &endpoint) in order.endpoints().iter().enumerate() {
+                let packet = codec
+                    .encode(endpoint, &chunks[position])
+                    .map_err(|error| format!("board publish encode failed: {error}"))?;
+                self.transport
+                    .post(endpoint, packet)
+                    .await
+                    .map_err(|error| format!("board publish failed: {error:?}"))?;
+            }
+            println!("endpoint board round {round} posted");
+            round = round.saturating_add(1);
+            tokio::time::sleep(std::time::Duration::from_millis(5000)).await;
+        }
     }
 
     pub async fn resolve(&mut self) -> Result<RendezvousContext, BoardError> {
-        let codec = RawBoardCodec;
-        for _attempt in 0..80 {
-            let report = read_all_async(
-                &mut self.transport,
-                &codec,
-                &self.profile,
-                BoardReconstructor::default(),
-            )
-            .await
-            .map_err(|error| format!("board read failed: {error:?}"))?;
-            if let Some(payload) = report.reconstructed().as_ref() {
-                return RendezvousContext::decode_board_payload(payload.as_bytes())
-                    .map_err(|error| format!("board announcement was invalid: {error:?}").into());
+        let mut decryption = ContinuousDecryption::new(self.channel.required_rounds())
+            .map_err(|error| format!("invalid board channel: {error}"))?;
+        let order = self.profile.order();
+        for _attempt in 0..160 {
+            if let Some((round, payload)) = self.read_round(&order).await? {
+                match RendezvousContext::decode_board_payload(payload.as_bytes()) {
+                    Ok(rendezvous) => {
+                        if decryption.accept_round(round, true) {
+                            return Ok(rendezvous);
+                        }
+                    }
+                    Err(_) => {
+                        decryption.accept(false);
+                    }
+                }
+            } else {
+                decryption.accept(false);
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
 
-        Err("board did not reconstruct a consistent announcement before timeout".into())
-    }
-}
-
-struct RawBoardCodec;
-
-impl PacketCodec for RawBoardCodec {
-    type Error = Infallible;
-
-    fn encode(
-        &self,
-        _endpoint: BoardEndpoint,
-        payload: &ProtocolPayload,
-    ) -> Result<BoardPacket, Self::Error> {
-        Ok(BoardPacket::new(payload.as_bytes().to_vec()))
+        Err("board did not reconstruct a continuous announcement before timeout".into())
     }
 
-    fn decode(
-        &self,
-        _endpoint: BoardEndpoint,
-        packet: &BoardPacket,
-    ) -> Result<Option<ProtocolPayload>, Self::Error> {
-        Ok(Some(ProtocolPayload::new(packet.as_bytes().to_vec())))
-    }
-}
-
-struct BoardReconstructor {
-    payload: Option<ProtocolPayload>,
-    consistent: bool,
-}
-
-impl Default for BoardReconstructor {
-    fn default() -> Self {
-        Self {
-            payload: None,
-            consistent: true,
-        }
-    }
-}
-
-impl Reconstructor for BoardReconstructor {
-    type Output = Option<ProtocolPayload>;
-    type Error = Infallible;
-
-    fn accept(
+    async fn read_round(
         &mut self,
-        _endpoint: BoardEndpoint,
-        payload: ProtocolPayload,
-    ) -> Result<(), Self::Error> {
-        match &self.payload {
-            Some(existing) if existing != &payload => self.consistent = false,
-            None => self.payload = Some(payload),
-            Some(_) => {}
-        }
-        Ok(())
-    }
+        order: &BoardOrder,
+    ) -> Result<Option<(u64, ProtocolPayload)>, BoardError> {
+        let channel = self.channel.clone();
+        let codec = channel.codec(0);
+        let mut reconstructors = BTreeMap::new();
 
-    fn finish(self) -> Result<Self::Output, Self::Error> {
-        if self.consistent {
-            Ok(self.payload)
-        } else {
-            Ok(None)
+        for &endpoint in order.endpoints() {
+            let packet = self
+                .transport
+                .read(endpoint)
+                .await
+                .map_err(|error| format!("board read failed: {error:?}"))?;
+            let Some(packet) = packet else {
+                continue;
+            };
+            let Some((packet_round, decoded)) = codec
+                .decode_with_round(endpoint, &packet)
+                .map_err(|error| format!("board decode failed: {error}"))?
+            else {
+                continue;
+            };
+            reconstructors
+                .entry(packet_round)
+                .or_insert_with(ChunkReconstructor::new)
+                .accept(endpoint, decoded)?;
         }
+
+        for (round, reconstructor) in reconstructors.into_iter().rev() {
+            if let Some(payload) = reconstructor.finish()? {
+                return Ok(Some((round, payload)));
+            }
+        }
+        Ok(None)
     }
+}
+
+fn split_chunks(payload: &[u8]) -> Vec<ProtocolPayload> {
+    let total = BOARD_ENDPOINT_COUNT;
+    let chunk_size = payload.len().div_ceil(total).max(1);
+    (0..total)
+        .map(|index| {
+            let start = index * chunk_size;
+            let end = (start + chunk_size).min(payload.len());
+            ChannelChunk::new(
+                index as u32,
+                total as u32,
+                ProtocolPayload::new(payload.get(start..end).unwrap_or_default().to_vec()),
+            )
+            .expect("the standard board chunk profile is valid")
+            .encode_payload()
+        })
+        .collect()
 }
 
 struct HttpBoardTransport {

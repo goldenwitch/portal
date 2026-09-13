@@ -2,7 +2,7 @@
 
 Status: sparse draft specification. Date: 2026-09-11.
 
-This directory is the design authority for the next effort. It describes a general rescue tunnel that boots on a remote machine through a GRUB-managed rescue environment and lets an operator troubleshoot that machine point to point.
+This directory is the design authority for the next effort. It describes a general rescue tunnel that boots on a remote machine through a GRUB-managed rescue environment and lets an operator troubleshoot that machine point to point. The composition contract also defines how one Portal definition is selected consistently by desktop, rescue, and minimal execution entry points.
 
 ## Goal
 
@@ -21,7 +21,7 @@ The initial implementation is desktop to desktop in Rust. The staircase points t
 4. **Separate wake and tunnel planes.** A Portal instance finds a peer through a shared, encrypted, anonymously accessible posting board. The board carries rendezvous movement; the tunnel carries the rescue session.
 5. **Lossy reconstruction.** The initial board profile names 16 known endpoints. A writer posts one encrypted packet to every endpoint; a reader reads the complete set one packet at a time and attempts decryption across it. Multiple encrypted channels coexist on the same endpoint services, and continuous decryption yields wake and tunnel-handshake state only after a configured authenticated streak. Loss handling stays in the channel layer while richer coding grows later.
 6. **Protocol genericity.** The initial rescue interaction protocol is one profile over a reusable protocol boundary. The board and tunnel carry protocol interactions; `portal` hosts the profile behind its flat surface.
-7. **Packaged reachability.** The known board endpoint set travels beside the future musl `portal` library in the rescue artifact, giving the booted side a concrete way to call home.
+7. **Composed reachability.** The known board endpoint set is part of one hash-verified Portal composition that desktop, rescue, and minimal entry points can select consistently.
 8. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
 9. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
 
@@ -45,6 +45,7 @@ The library is the architectural unit. The desktop and boot images may package d
 
 - [`protocol.md`](protocol.md) owns the wake state machine, cryptographic envelope, QUIC session boundary, and gRPC transport requirements.
 - [`runtime.md`](runtime.md) owns process boundaries, musl and boot constraints, and the first desktop executable shape.
+- [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
 - [`security.md`](security.md) owns the threat model, abuse limits, and security acceptance evidence.
 - [`roadmap.md`](roadmap.md) owns staged implementation order and proof criteria.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.

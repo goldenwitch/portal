@@ -5,6 +5,9 @@ edition = "2021"
 
 [dependencies]
 portal = { path = "../portal" }
+portal-desktop = { path = "../portal-desktop" }
+rustls = { version = "0.23.40", features = ["ring"] }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

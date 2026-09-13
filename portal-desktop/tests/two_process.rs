@@ -1,10 +1,124 @@
 use std::{
     fs,
+    io::{BufRead, BufReader, Read},
     net::UdpSocket,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+use portal_compose::{mint, ExecutionEntryPoint, MintOptions, ProtocolManifest};
+
+enum WorkerEvent {
+    Stdout(String),
+    Stderr(String),
+}
+
+struct WorkerPromise {
+    child: Child,
+    events: Receiver<WorkerEvent>,
+    history: Vec<String>,
+}
+
+impl WorkerPromise {
+    fn wait_for(&mut self, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                panic!(
+                    "timed out waiting for {needle}; worker history:\n{}",
+                    self.history.join("\n")
+                );
+            }
+            match self.events.recv_timeout(remaining) {
+                Ok(event) => {
+                    let line = match event {
+                        WorkerEvent::Stdout(line) => format!("stdout: {line}"),
+                        WorkerEvent::Stderr(line) => format!("stderr: {line}"),
+                    };
+                    let found = line.contains(needle);
+                    self.history.push(line.clone());
+                    if found {
+                        return line;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    panic!(
+                        "timed out waiting for {needle}; worker history:\n{}",
+                        self.history.join("\n")
+                    );
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "worker exited before {needle}; history:\n{}",
+                        self.history.join("\n")
+                    );
+                }
+            }
+        }
+    }
+
+    fn diagnostics(&self) -> String {
+        self.history.join("\n")
+    }
+
+    fn wait(&mut self) -> std::process::ExitStatus {
+        self.child.wait().expect("wait for worker")
+    }
+}
+
+impl Drop for WorkerPromise {
+    fn drop(&mut self) {
+        if self
+            .child
+            .try_wait()
+            .expect("check worker status")
+            .is_none()
+        {
+            let _ = self.child.kill();
+        }
+    }
+}
+
+fn spawn_worker(executable: &str, arguments: &[String]) -> WorkerPromise {
+    let mut child = Command::new(executable)
+        .args(arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn Portal worker");
+    let stdout = child.stdout.take().expect("capture worker stdout");
+    let stderr = child.stderr.take().expect("capture worker stderr");
+    let (sender, receiver) = mpsc::channel();
+    spawn_line_forwarder(stdout, sender.clone(), false);
+    spawn_line_forwarder(stderr, sender, true);
+    WorkerPromise {
+        child,
+        events: receiver,
+        history: Vec::new(),
+    }
+}
+
+fn spawn_line_forwarder<R: Read + Send + 'static>(
+    reader: R,
+    sender: Sender<WorkerEvent>,
+    stderr: bool,
+) {
+    thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            let event = if stderr {
+                WorkerEvent::Stderr(line)
+            } else {
+                WorkerEvent::Stdout(line)
+            };
+            if sender.send(event).is_err() {
+                break;
+            }
+        }
+    });
+}
 
 #[test]
 fn portal_instances_complete_ping_through_board() {
@@ -20,83 +134,100 @@ fn portal_instances_complete_ping_through_board() {
         std::process::id(),
         tunnel_address.port()
     ));
+    let composition_path = std::env::temp_dir().join(format!(
+        "portal-desktop-composition-test-{}-{}",
+        std::process::id(),
+        board_address.port()
+    ));
     let _ = fs::remove_file(&board_certificate_path);
     let _ = fs::remove_file(&tunnel_certificate_path);
+    let _ = fs::remove_dir_all(&composition_path);
+
+    mint(&MintOptions {
+        output_directory: composition_path.clone(),
+        composition_id: Some("desktop-board-proof".to_owned()),
+        protocol: ProtocolManifest::default(),
+        board: None,
+        channel: None,
+        entrypoints: vec![
+            ExecutionEntryPoint {
+                name: "desktop".to_owned(),
+                kind: "desktop".to_owned(),
+                target: "x86_64-pc-windows-msvc".to_owned(),
+            },
+            ExecutionEntryPoint {
+                name: "rescue".to_owned(),
+                kind: "uefi-initramfs".to_owned(),
+                target: "x86_64-unknown-linux-musl".to_owned(),
+            },
+        ],
+    })
+    .expect("mint test composition");
+
     let executable = env!("CARGO_BIN_EXE_portal-desktop");
     let board_address_text = board_address.to_string();
     let tunnel_address_text = tunnel_address.to_string();
     let board_certificate_text = board_certificate_path.to_string_lossy().into_owned();
     let tunnel_certificate_text = tunnel_certificate_path.to_string_lossy().into_owned();
+    let composition_text = composition_path.to_string_lossy().into_owned();
 
-    let mut board = Command::new(executable)
-        .args(["board", &board_address_text, &board_certificate_text])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn board service");
-    assert!(
-        wait_for_file(&board_certificate_path),
-        "board did not publish its certificate"
+    let mut board = spawn_worker(
+        executable,
+        &[
+            "board".to_owned(),
+            board_address_text.clone(),
+            board_certificate_text.clone(),
+        ],
     );
+    board.wait_for("board service listening");
 
-    let mut endpoint = Command::new(executable)
-        .args([
-            "endpoint",
-            &tunnel_address_text,
-            &tunnel_certificate_text,
-            &board_address_text,
-            &board_certificate_text,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn endpoint");
-
-    assert!(
-        wait_for_file(&tunnel_certificate_path),
-        "endpoint did not publish its certificate"
+    let mut endpoint = spawn_worker(
+        executable,
+        &[
+            "endpoint".to_owned(),
+            tunnel_address_text.clone(),
+            tunnel_certificate_text.clone(),
+            board_address_text.clone(),
+            board_certificate_text.clone(),
+            "--composition".to_owned(),
+            composition_text.clone(),
+        ],
     );
+    endpoint.wait_for("endpoint listening on");
+    endpoint.wait_for("endpoint board round 0 posted");
 
-    let operator = Command::new(executable)
-        .args([
-            "operator",
-            &tunnel_address_text,
-            &tunnel_certificate_text,
-            &board_address_text,
-            &board_certificate_text,
-        ])
-        .output()
-        .expect("run operator");
-    if !operator.status.success() {
-        let _ = endpoint.kill();
-        let endpoint_output = endpoint
-            .wait_with_output()
-            .expect("wait for endpoint after operator failure");
-        let _ = board.kill();
-        let board_output = board.wait_with_output().expect("wait for board service");
+    let mut operator = spawn_worker(
+        executable,
+        &[
+            "operator".to_owned(),
+            tunnel_address_text,
+            tunnel_certificate_text,
+            board_address_text,
+            board_certificate_text,
+            "--composition".to_owned(),
+            composition_text,
+        ],
+    );
+    if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        operator.wait_for("operator received: endpoint received: hello from operator");
+    })) {
         panic!(
-            "operator failed: {}; endpoint stdout: {}; endpoint stderr: {}; board stdout: {}; board stderr: {}",
-            String::from_utf8_lossy(&operator.stderr),
-            String::from_utf8_lossy(&endpoint_output.stdout),
-            String::from_utf8_lossy(&endpoint_output.stderr),
-            String::from_utf8_lossy(&board_output.stdout),
-            String::from_utf8_lossy(&board_output.stderr),
+            "operator promise failed: {error:?}\noperator:\n{}\nendpoint:\n{}\nboard:\n{}",
+            operator.diagnostics(),
+            endpoint.diagnostics(),
+            board.diagnostics()
         );
     }
 
-    let endpoint_output = endpoint.wait_with_output().expect("wait for endpoint");
-    assert!(
-        endpoint_output.status.success(),
-        "endpoint failed: {}",
-        String::from_utf8_lossy(&endpoint_output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&operator.stdout)
-        .contains("operator received: endpoint received: hello from operator"));
+    assert!(operator.wait().success(), "operator failed");
+    endpoint.wait_for("endpoint served");
+    assert!(endpoint.wait().success(), "endpoint failed");
 
-    let _ = board.kill();
+    let _ = board.child.kill();
     let _ = board.wait();
     let _ = fs::remove_file(board_certificate_path);
     let _ = fs::remove_file(tunnel_certificate_path);
+    let _ = fs::remove_dir_all(composition_path);
 }
 
 fn reserve_loopback_address() -> std::net::SocketAddr {
@@ -104,15 +235,4 @@ fn reserve_loopback_address() -> std::net::SocketAddr {
     let address = socket.local_addr().expect("read loopback port");
     drop(socket);
     address
-}
-
-fn wait_for_file(path: &std::path::Path) -> bool {
-    (0..200).any(|_| {
-        if path.is_file() {
-            true
-        } else {
-            thread::sleep(Duration::from_millis(10));
-            false
-        }
-    })
 }

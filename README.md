@@ -33,7 +33,7 @@ The operator and rescue target are deployment contexts, not different business o
 ### Core objects
 
 - **`Portal`**: the flat public application object and live protocol participant.
-- **`BoardProfile`**: the ordered set of 16 known board endpoint identities.
+- **`BoardProfile`**: the ordered set of 16 known board endpoint identities; the USB composition freezes the corresponding server list and trust names.
 - **`BoardOrder`**: a validated permutation of the complete board profile used for a serial write or read scan.
 - **`BoardEndpoint`**: one identity in the board profile.
 - **`BoardEndpointService`**: the canonical per-endpoint service with one current opaque public value. `post` attempts to replace it; `read` returns a snapshot.
@@ -88,10 +88,10 @@ Board movement
 
 The board is the wake plane. It uses an initial 16-endpoint lossy reconstruction profile:
 
-1. Post one encrypted packet to every known endpoint.
+1. Post a different authenticated chunk to every known endpoint.
 2. Read the complete endpoint set serially.
-3. Attempt decryption across every returned packet.
-4. Reconstruct board movement and tunnel-handshake negotiation state from the usable subset.
+3. Attempt decryption across every returned packet, without asking the board to interpret any value.
+4. Reconstruct the chunk set from every usable result and require the frozen continuous-round policy before advancing.
 
 The tunnel is the active plane:
 
@@ -107,8 +107,8 @@ The repository now proves two independent Portal processes finding their tunnel 
 
 - both processes instantiate the shared `portal` library;
 - a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
-- one Portal publishes its rendezvous announcement across the board slots;
-- the other Portal reads the slots serially and reconstructs the announcement;
+- one Portal publishes a different authenticated rendezvous chunk at every board endpoint;
+- the other Portal attempts every endpoint, reconstructs all chunks, and gates access on continuous decryption;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
@@ -118,8 +118,8 @@ Run the board-backed proof from the repository root in three terminals:
 
 ```powershell
 cargo run -p portal-desktop -- board
-cargo run -p portal-desktop -- endpoint
-cargo run -p portal-desktop -- operator
+cargo run -p portal-desktop -- endpoint --composition .\target\portal-composition
+cargo run -p portal-desktop -- operator --composition .\target\portal-composition
 ```
 
 Run the automated version with:
@@ -128,18 +128,20 @@ Run the automated version with:
 cargo test -p portal-desktop --test two_process -- --nocapture
 ```
 
-The board service is the current local network proof. Its packet codec remains a replaceable development adapter; production encryption and richer reconstruction belong behind the same `PacketCodec` and `Reconstructor` boundaries.
+The board service is the current local network proof. It stores one opaque current value per endpoint and knows nothing about chunks, channels, identities, or protocol meaning. Those behaviors live in the minted composition and the consumer-owned channel codec.
 
 ## Repository map
 
 - [Archived Void UEFI USB workflow](experiments/void-uefi-usb/README.md) contains the existing Windows, WSL, GRUB, and Void live-environment experiment.
 - [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
+- [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [Implementation staircase](spec/roadmap.md) describes the shared progress measure.
 - [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-fixture`](portal-fixture/Cargo.toml) contains deterministic board and loss fixtures.
+- [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
 - [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
 
 ## Development baseline

@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, Payload},
+    Key, XChaCha20Poly1305, XNonce,
+};
+use std::collections::BTreeMap;
+
 use prost::Message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,6 +288,428 @@ pub struct ProtocolSession<P> {
     profile: P,
 }
 
+pub const PORTAL_CHANNEL_KEY_LENGTH: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelError {
+    EmptyId,
+    EmptyDomain,
+    InvalidKeyLength { actual: usize },
+    InvalidKeyHex,
+    InvalidRequiredRounds,
+    EncryptionFailed,
+}
+
+impl std::fmt::Display for ChannelError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyId => formatter.write_str("portal channel id is empty"),
+            Self::EmptyDomain => formatter.write_str("portal channel domain is empty"),
+            Self::InvalidKeyLength { actual } => write!(
+                formatter,
+                "portal channel key has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
+            ),
+            Self::InvalidKeyHex => formatter.write_str("portal channel key is not valid hex"),
+            Self::InvalidRequiredRounds => {
+                formatter.write_str("portal channel requires at least one decryption round")
+            }
+            Self::EncryptionFailed => formatter.write_str("portal channel encryption failed"),
+        }
+    }
+}
+
+impl std::error::Error for ChannelError {}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct PortalChannel {
+    id: String,
+    domain: String,
+    key: [u8; PORTAL_CHANNEL_KEY_LENGTH],
+    required_rounds: usize,
+}
+
+impl PortalChannel {
+    pub fn new(
+        id: impl Into<String>,
+        domain: impl Into<String>,
+        key: impl AsRef<[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
+        let id = id.into();
+        let domain = domain.into();
+        if id.is_empty() {
+            return Err(ChannelError::EmptyId);
+        }
+        if domain.is_empty() {
+            return Err(ChannelError::EmptyDomain);
+        }
+        if required_rounds == 0 {
+            return Err(ChannelError::InvalidRequiredRounds);
+        }
+        let key = key.as_ref();
+        if key.len() != PORTAL_CHANNEL_KEY_LENGTH {
+            return Err(ChannelError::InvalidKeyLength { actual: key.len() });
+        }
+        let mut key_bytes = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
+        key_bytes.copy_from_slice(key);
+        Ok(Self {
+            id,
+            domain,
+            key: key_bytes,
+            required_rounds,
+        })
+    }
+
+    pub fn from_key_hex(
+        id: impl Into<String>,
+        domain: impl Into<String>,
+        key_hex: &str,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
+        if key_hex.len() != PORTAL_CHANNEL_KEY_LENGTH * 2 {
+            return Err(ChannelError::InvalidKeyHex);
+        }
+        let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
+        for (index, pair) in key_hex.as_bytes().chunks_exact(2).enumerate() {
+            key[index] = (hex_value(pair[0])? << 4) | hex_value(pair[1])?;
+        }
+        Self::new(id, domain, key, required_rounds)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
+    pub const fn required_rounds(&self) -> usize {
+        self.required_rounds
+    }
+
+    pub fn key_hex(&self) -> String {
+        hex_encode(&self.key)
+    }
+
+    pub fn codec(&self, round: u64) -> PortalChannelCodec<'_> {
+        PortalChannelCodec {
+            channel: self,
+            round,
+        }
+    }
+}
+
+pub struct PortalChannelCodec<'a> {
+    channel: &'a PortalChannel,
+    round: u64,
+}
+
+impl<'a> PortalChannelCodec<'a> {
+    fn nonce(&self, endpoint: BoardEndpoint) -> [u8; 24] {
+        let mut nonce = [0u8; 24];
+        nonce[..8].copy_from_slice(&self.round.to_le_bytes());
+        nonce[16..].copy_from_slice(&(endpoint.index() as u64).to_le_bytes());
+        nonce
+    }
+
+    fn aad(&self, endpoint: BoardEndpoint) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(self.channel.domain.len() + self.channel.id.len() + 3);
+        aad.extend_from_slice(self.channel.domain.as_bytes());
+        aad.push(0);
+        aad.extend_from_slice(self.channel.id.as_bytes());
+        aad.push(0);
+        aad.push(endpoint.index() as u8);
+        aad
+    }
+
+    pub fn decode_with_round(
+        &self,
+        endpoint: BoardEndpoint,
+        packet: &BoardPacket,
+    ) -> Result<Option<(u64, ProtocolPayload)>, ChannelError> {
+        if packet.as_bytes().len() < 24 {
+            return Ok(None);
+        }
+        let round = u64::from_le_bytes(
+            packet.as_bytes()[..8]
+                .try_into()
+                .expect("a packet with 24 bytes has an eight-byte round"),
+        );
+        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
+        let plaintext = cipher
+            .decrypt(
+                XNonce::from_slice(&packet.as_bytes()[..24]),
+                Payload {
+                    msg: &packet.as_bytes()[24..],
+                    aad: &self.aad(endpoint),
+                },
+            )
+            .ok();
+        Ok(plaintext.map(|bytes| (round, ProtocolPayload::new(bytes))))
+    }
+}
+
+impl PacketCodec for PortalChannelCodec<'_> {
+    type Error = ChannelError;
+
+    fn encode(
+        &self,
+        endpoint: BoardEndpoint,
+        payload: &ProtocolPayload,
+    ) -> Result<BoardPacket, Self::Error> {
+        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
+        let nonce = self.nonce(endpoint);
+        let ciphertext = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: payload.as_bytes(),
+                    aad: &self.aad(endpoint),
+                },
+            )
+            .map_err(|_| ChannelError::EncryptionFailed)?;
+        let mut packet = nonce.to_vec();
+        packet.extend_from_slice(&ciphertext);
+        Ok(BoardPacket::new(packet))
+    }
+
+    fn decode(
+        &self,
+        endpoint: BoardEndpoint,
+        packet: &BoardPacket,
+    ) -> Result<Option<ProtocolPayload>, Self::Error> {
+        Ok(self
+            .decode_with_round(endpoint, packet)?
+            .map(|(_, payload)| payload))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkError {
+    EmptyTotal,
+    IndexOutOfRange { index: u32, total: u32 },
+    InvalidEncoding,
+}
+
+impl std::fmt::Display for ChunkError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyTotal => formatter.write_str("portal chunk total is zero"),
+            Self::IndexOutOfRange { index, total } => {
+                write!(
+                    formatter,
+                    "portal chunk index {index} is outside total {total}"
+                )
+            }
+            Self::InvalidEncoding => formatter.write_str("portal chunk encoding is invalid"),
+        }
+    }
+}
+
+impl std::error::Error for ChunkError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelChunk {
+    index: u32,
+    total: u32,
+    payload: ProtocolPayload,
+}
+
+impl ChannelChunk {
+    pub fn new(index: u32, total: u32, payload: ProtocolPayload) -> Result<Self, ChunkError> {
+        if total == 0 {
+            return Err(ChunkError::EmptyTotal);
+        }
+        if index >= total {
+            return Err(ChunkError::IndexOutOfRange { index, total });
+        }
+        Ok(Self {
+            index,
+            total,
+            payload,
+        })
+    }
+
+    pub const fn index(&self) -> u32 {
+        self.index
+    }
+
+    pub const fn total(&self) -> u32 {
+        self.total
+    }
+
+    pub fn payload(&self) -> &ProtocolPayload {
+        &self.payload
+    }
+
+    pub fn encode_payload(&self) -> ProtocolPayload {
+        let mut bytes = Vec::with_capacity(12 + self.payload.as_bytes().len());
+        bytes.extend_from_slice(b"PCH1");
+        bytes.extend_from_slice(&self.index.to_le_bytes());
+        bytes.extend_from_slice(&self.total.to_le_bytes());
+        bytes.extend_from_slice(self.payload.as_bytes());
+        ProtocolPayload::new(bytes)
+    }
+
+    pub fn decode_payload(payload: &ProtocolPayload) -> Result<Self, ChunkError> {
+        let bytes = payload.as_bytes();
+        if bytes.len() < 12 || &bytes[..4] != b"PCH1" {
+            return Err(ChunkError::InvalidEncoding);
+        }
+        let index = u32::from_le_bytes(
+            bytes[4..8]
+                .try_into()
+                .map_err(|_| ChunkError::InvalidEncoding)?,
+        );
+        let total = u32::from_le_bytes(
+            bytes[8..12]
+                .try_into()
+                .map_err(|_| ChunkError::InvalidEncoding)?,
+        );
+        Self::new(index, total, ProtocolPayload::new(bytes[12..].to_vec()))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ChunkReconstructor {
+    total: Option<u32>,
+    chunks: BTreeMap<u32, ProtocolPayload>,
+    invalid: bool,
+}
+
+impl ChunkReconstructor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Reconstructor for ChunkReconstructor {
+    type Output = Option<ProtocolPayload>;
+    type Error = ChunkError;
+
+    fn accept(
+        &mut self,
+        _endpoint: BoardEndpoint,
+        payload: ProtocolPayload,
+    ) -> Result<(), Self::Error> {
+        let chunk = match ChannelChunk::decode_payload(&payload) {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                self.invalid = true;
+                return Ok(());
+            }
+        };
+        if self.total.is_some_and(|total| total != chunk.total) {
+            self.invalid = true;
+            return Ok(());
+        }
+        self.total = Some(chunk.total);
+        if let Some(existing) = self.chunks.get(&chunk.index) {
+            if existing != &chunk.payload {
+                self.invalid = true;
+            }
+        } else {
+            self.chunks.insert(chunk.index, chunk.payload);
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Self::Output, Self::Error> {
+        let Some(total) = self.total else {
+            return Ok(None);
+        };
+        if self.invalid || self.chunks.len() != total as usize {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        for index in 0..total {
+            let Some(payload) = self.chunks.get(&index) else {
+                return Ok(None);
+            };
+            bytes.extend_from_slice(payload.as_bytes());
+        }
+        Ok(Some(ProtocolPayload::new(bytes)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuousDecryption {
+    required_rounds: usize,
+    streak: usize,
+    last_round: Option<u64>,
+}
+
+impl ContinuousDecryption {
+    pub fn new(required_rounds: usize) -> Result<Self, ChannelError> {
+        if required_rounds == 0 {
+            return Err(ChannelError::InvalidRequiredRounds);
+        }
+        Ok(Self {
+            required_rounds,
+            streak: 0,
+            last_round: None,
+        })
+    }
+
+    pub fn accept(&mut self, authenticated: bool) -> bool {
+        if authenticated {
+            self.streak = self.streak.saturating_add(1);
+        } else {
+            self.streak = 0;
+        }
+        self.complete()
+    }
+
+    pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
+        if !authenticated {
+            self.streak = 0;
+            self.last_round = None;
+            return false;
+        }
+        if self.last_round == Some(round) {
+            return self.complete();
+        }
+        let contiguous = self
+            .last_round
+            .is_none_or(|last_round| round == last_round.saturating_add(1));
+        if contiguous {
+            self.streak = self.streak.saturating_add(1);
+        } else {
+            self.streak = 1;
+        }
+        self.last_round = Some(round);
+        self.complete()
+    }
+
+    pub const fn streak(&self) -> usize {
+        self.streak
+    }
+
+    pub const fn complete(&self) -> bool {
+        self.streak >= self.required_rounds
+    }
+}
+
+fn hex_value(byte: u8) -> Result<u8, ChannelError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(ChannelError::InvalidKeyHex),
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
 impl<P: ProtocolProfile> ProtocolSession<P> {
     pub fn hint(&self) -> &ProtocolHint {
         self.profile.hint()
@@ -357,6 +785,72 @@ mod tests {
             .establish();
 
         assert_eq!(session.rendezvous().server_name(), "localhost");
+    }
+
+    #[test]
+    fn portal_channel_decrypts_only_for_the_minted_channel() {
+        let endpoint = BoardProfile::standard().endpoint(3).unwrap();
+        let payload = ProtocolPayload::new(b"wake-round".to_vec());
+        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
+        let packet = channel.codec(7).encode(endpoint, &payload).unwrap();
+
+        assert_eq!(
+            channel.codec(7).decode(endpoint, &packet).unwrap(),
+            Some(payload.clone())
+        );
+        let wrong_key = PortalChannel::new("target-a", "portal.wake.v1", [0x22; 32], 3).unwrap();
+        assert_eq!(wrong_key.codec(7).decode(endpoint, &packet).unwrap(), None);
+        let wrong_identity =
+            PortalChannel::new("target-b", "portal.wake.v1", [0x11; 32], 3).unwrap();
+        assert_eq!(
+            wrong_identity.codec(7).decode(endpoint, &packet).unwrap(),
+            None
+        );
+        assert_eq!(channel.key_hex().len(), PORTAL_CHANNEL_KEY_LENGTH * 2);
+    }
+
+    #[test]
+    fn continuous_decryption_requires_an_unbroken_streak() {
+        let mut decryption = ContinuousDecryption::new(3).unwrap();
+
+        assert!(!decryption.accept(true));
+        assert!(!decryption.accept(true));
+        assert!(decryption.accept(true));
+        assert_eq!(decryption.streak(), 3);
+        assert!(!decryption.accept(false));
+        assert_eq!(decryption.streak(), 0);
+        assert!(!decryption.complete());
+    }
+
+    #[test]
+    fn continuous_decryption_ignores_duplicate_and_skipped_rounds() {
+        let mut decryption = ContinuousDecryption::new(3).unwrap();
+
+        assert!(!decryption.accept_round(4, true));
+        assert!(!decryption.accept_round(4, true));
+        assert!(!decryption.accept_round(6, true));
+        assert!(!decryption.accept_round(7, true));
+        assert!(decryption.accept_round(8, true));
+    }
+
+    #[test]
+    fn chunk_reconstructor_attempts_all_chunks_in_any_order() {
+        let mut reconstructor = ChunkReconstructor::new();
+        let chunks = [
+            ChannelChunk::new(2, 3, ProtocolPayload::new(b"c".to_vec())).unwrap(),
+            ChannelChunk::new(0, 3, ProtocolPayload::new(b"a".to_vec())).unwrap(),
+            ChannelChunk::new(1, 3, ProtocolPayload::new(b"b".to_vec())).unwrap(),
+        ];
+        for (endpoint, chunk) in chunks.iter().enumerate() {
+            reconstructor
+                .accept(BoardEndpoint(endpoint as u8), chunk.encode_payload())
+                .unwrap();
+        }
+
+        assert_eq!(
+            reconstructor.finish().unwrap(),
+            Some(ProtocolPayload::new(b"abc".to_vec()))
+        );
     }
 
     #[test]

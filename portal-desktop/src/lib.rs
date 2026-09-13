@@ -16,13 +16,15 @@ use http::{
     Request, Response, StatusCode,
 };
 use portal::{BoardMovement, Portal, RendezvousContext, RendezvousProvider};
+use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 mod board;
 mod protocol;
 mod rendezvous;
 
-use board::{run_board, BoardConfig, BoardRendezvousProvider};
+pub use board::BoardConfig;
+use board::{run_board, BoardRendezvousProvider};
 use protocol::{PingProfile, PingRequest, PingResponse};
 use rendezvous::LoopbackRendezvous;
 
@@ -31,6 +33,7 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:4545";
 const DEFAULT_CERT_PATH: &str = "target/portal-desktop/server.der";
 const DEFAULT_BOARD_LISTEN: &str = "127.0.0.1:4646";
 const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
+const DEFAULT_COMPOSITION_PATH: &str = "target/portal/composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 
 pub enum Command {
@@ -42,11 +45,13 @@ pub enum Command {
         listen: SocketAddr,
         cert_path: PathBuf,
         board: Option<BoardConfig>,
+        composition: PathBuf,
     },
     Operator {
         connect: SocketAddr,
         cert_path: PathBuf,
         board: Option<BoardConfig>,
+        composition: PathBuf,
     },
 }
 
@@ -79,20 +84,28 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
         .unwrap_or_else(|| DEFAULT_LISTEN.to_owned())
         .parse()?;
     let cert_path = PathBuf::from(args.next().unwrap_or_else(|| DEFAULT_CERT_PATH.to_owned()));
-    let board = args
-        .next()
-        .map(|value| value.parse())
-        .transpose()?
-        .map(|address| {
-            BoardConfig::new(
-                address,
-                args.next()
-                    .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned()),
-            )
-        });
+    let mut board = None;
+    let mut composition = PathBuf::from(DEFAULT_COMPOSITION_PATH);
+    if let Some(first) = args.next() {
+        if first == "--composition" {
+            composition = PathBuf::from(args.next().ok_or("--composition needs a path")?);
+        } else {
+            let board_address = first.parse()?;
+            let board_certificate = args
+                .next()
+                .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned());
+            board = Some(BoardConfig::new(board_address, board_certificate));
+            if let Some(flag) = args.next() {
+                if flag != "--composition" {
+                    return Err("expected --composition after board arguments".into());
+                }
+                composition = PathBuf::from(args.next().ok_or("--composition needs a path")?);
+            }
+        }
+    }
 
     if args.next().is_some() {
-        return Err("usage: portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate]".into());
+        return Err("usage: portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]".into());
     }
 
     match role.as_str() {
@@ -100,11 +113,13 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             listen: address,
             cert_path,
             board,
+            composition,
         }),
         "operator" => Ok(Command::Operator {
             connect: address,
             cert_path,
             board,
+            composition,
         }),
         _ => Err("role must be endpoint or operator".into()),
     }
@@ -117,20 +132,34 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             listen,
             cert_path,
             board,
-        } => run_endpoint(listen, &cert_path, board).await,
+            composition,
+        } => run_endpoint(listen, &cert_path, board, &composition).await,
         Command::Operator {
             connect,
             cert_path,
             board,
-        } => run_operator(connect, &cert_path, board).await,
+            composition,
+        } => run_operator(connect, &cert_path, board, &composition).await,
     }
+}
+
+pub async fn run_rescue_endpoint(
+    listen: SocketAddr,
+    cert_path: &Path,
+    board: BoardConfig,
+    composition_path: &Path,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    run_endpoint(listen, cert_path, Some(board), composition_path).await
 }
 
 async fn run_endpoint(
     listen: SocketAddr,
     cert_path: &Path,
     board: Option<BoardConfig>,
+    composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let composition = verify_composition(composition_path)?;
+    let channel = composition.channel.channel()?;
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
@@ -140,11 +169,15 @@ async fn run_endpoint(
         certificate.as_ref().to_vec(),
     )?;
     let endpoint = quinn::Endpoint::server(server_config, listen)?;
-    if let Some(board) = board {
-        let mut provider = BoardRendezvousProvider::from_config(&board)?;
-        provider.publish(&rendezvous).await?;
-        println!("endpoint published rendezvous to board");
-    }
+    let publish_handle = if let Some(board) = board {
+        let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
+        let announcement = rendezvous.clone();
+        Some(tokio::spawn(async move {
+            provider.publish_forever(&announcement).await
+        }))
+    } else {
+        None
+    };
     let session = BoardMovement::new()
         .negotiate(rendezvous)
         .begin_tunnel()
@@ -156,6 +189,9 @@ async fn run_endpoint(
     println!("endpoint certificate: {}", cert_path.display());
 
     let incoming = endpoint.accept().await.ok_or("endpoint closed")?;
+    if let Some(handle) = publish_handle {
+        handle.abort();
+    }
     let connection = incoming.await?;
     println!("endpoint accepted {}", connection.remote_address());
 
@@ -209,11 +245,14 @@ async fn run_operator(
     connect: SocketAddr,
     cert_path: &Path,
     board: Option<BoardConfig>,
+    composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let composition = verify_composition(composition_path)?;
+    let channel = composition.channel.channel()?;
     let portal = Portal::new();
     let rendezvous = match board {
         Some(board) => {
-            let mut provider = BoardRendezvousProvider::from_config(&board)?;
+            let mut provider = BoardRendezvousProvider::from_config(&board, channel)?;
             provider.resolve().await?
         }
         None => LoopbackRendezvous::new(connect, cert_path).resolve()?,

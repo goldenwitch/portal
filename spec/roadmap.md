@@ -135,7 +135,19 @@ Proof: QEMU/OVMF boots the real image, serial output reaches `/init`, the initra
 
 Advance: validate the image on target hardware, then attach the operator's actual rescue workflow.
 
-## R10: Operator rescue workflow
+## R10: Portal composition
+
+State: `reviewing`
+
+Capability: a user composes one Portal definition that desktop, rescue, and minimal execution entry points can select consistently.
+
+Artifact: the `portal-compose` tool, canonical `portal-composition-v1` descriptor, detached composition hash, and named execution entry points.
+
+Proof: one descriptor verifies, both desktop and rescue launchers consume its frozen channel, the musl rescue endpoint reaches the desktop operator through encrypted chunks and continuous rounds, and verification rejects a tampered composition hash without requiring runtime binaries to be copied into the composition.
+
+Advance: have the desktop and rescue launchers consume the same composition during execution, then validate the composition on physical USB hardware.
+
+## R11: Operator rescue workflow
 
 State: `queued`
 

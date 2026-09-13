@@ -17,14 +17,14 @@ The board is a rendezvous surface carrying encrypted movement, wake information,
 
 The first board profile uses 16 known endpoints as a lossy channel:
 
-1. A writer posts one encrypted packet to each listed endpoint.
+1. A writer posts a different authenticated chunk to each listed endpoint.
 2. A reader visits the complete list, one packet at a time.
 3. The reader attempts decryption across the complete returned set.
-4. Reconstruction extracts board movement, the wake, and the negotiation state for the tunnel handshake from the usable subset.
+4. Consumer-owned reconstruction attempts every usable decrypted chunk and extracts board movement, the wake, and the negotiation state for the tunnel handshake.
 
 The 16-endpoint count is an initial operational profile chosen to make reachability, loss, reconstruction, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
 
-The known endpoint list is packaged with the rescue-side library and artifact. The desktop side uses the corresponding board profile to post and observe the same movement.
+The known server list is frozen into the Portal composition carried by the USB and desktop entry points. Each server identity is a board location the client will attempt; the servers do not share or interpret the composition.
 
 ## Board endpoint service
 
@@ -48,7 +48,7 @@ Board movement is a sequence of channel rounds. A consumer channel may require a
 4. A missing, malformed, conflicting, or wrong-key round interrupts the streak.
 5. The Portal advances wake negotiation only after the configured continuous-decryption condition is met.
 
-The board owns repeated ordered scans and channel isolation. The consumer profile owns the cryptographic codec, streak policy, and meaning of the reconstructed payload. The fixture proves a three-round streak for two different encrypted protocol channels on one shared board, plus interruption by a wrong key.
+The board client owns repeated ordered scans. The consumer profile owns channel identity, authenticated encryption, chunk reconstruction, streak policy, and meaning of the reconstructed payload. The fixture and desktop proof keep those semantics above the anonymous board.
 
 ## Reader-order invariants
 

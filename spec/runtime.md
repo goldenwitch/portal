@@ -44,6 +44,8 @@ The R9 boot boundary is a non-destructive tree packager. Given explicit kernel, 
 
 The first executable boot proof uses a real GPT disk image with a FAT32 EFI System Partition, an Ubuntu virtual kernel, a BusyBox initramfs, GRUB EFI, and QEMU/OVMF. The runner captures serial output and requires the initramfs to launch `portal-rescue` and emit a bounded success marker before powering off. This isolates firmware, partition, kernel, initramfs, and Portal launch from the later rescue-network adapter.
 
+The composition layer sits above both runtime bootstraps. `portal-compose mint` writes one canonical descriptor for the Portal identity, protocol, board profile, authenticated channel, and named execution entry points. Desktop, rescue, and future minimal launchers verify the same detached composition hash and select their local entry point; the descriptor does not carry runtime binaries. The channel is not board meaning: it is the consumer-owned decryption material and continuous-round policy used after anonymous board reads.
+
 The boot image, network configuration, artifact signing, hardware scope, and persistent diagnostic policy are intentionally left as later design work.
 
 The top staircase exercise is concrete: flash the rescue artifact to a USB drive, boot the machine under repair, start the desktop portal, and observe the board-side handshake negotiate the board-to-tunnel connection.

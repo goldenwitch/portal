@@ -20,7 +20,7 @@ Capability: an operator flashes the rescue side, boots the target, starts the de
 Artifact: the first end-to-end consumer experience over the stable library surface.
 Proof: a human repeats the USB-to-desktop workflow and sees the target identity, negotiated handshake, tunnel state, and chosen rescue operation.
 Advance: add diagnostic and repair layers one rung at a time.
--> r9-grub
+-> r10-package
 ---
 [r9-grub] GRUB endpoint (reviewing)
 Capability: a reproducible GPT/UEFI rescue image carries GRUB, a selected kernel and initramfs, the musl rescue adapter, and the known board endpoint profile for flash preparation.
@@ -46,7 +46,7 @@ Artifact: two thin desktop Portal consumers, the HTTP/3 board endpoint service, 
 Proof: an automated three-process run starts the board service, publishes a rendezvous across the 16 slots, reconstructs it serially, and completes the Portal-to-Portal Ping exchange.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
-> The board-backed local proof uses an opaque development codec; encryption and richer reconstruction remain replaceable layers behind the canonical service and PacketCodec boundaries.
+> The board-backed proof keeps the board service opaque; the Portal composition supplies the authenticated channel codec, chunk reconstruction, and continuous-round policy consumed by both desktop and rescue entrypoints.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
 ---
@@ -90,10 +90,10 @@ Artifact: a canonical board endpoint service, HTTP/3 board service, validated re
 Proof: the writer posts one packet to every listed endpoint; the reader visits all 16 one at a time across the ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
-> The current network proof uses an opaque development packet codec; production encryption remains behind PacketCodec.
 > The board service hosts one current opaque public value per endpoint over HTTP/3 while the board client preserves serial ordering.
+> The consumer channel encrypts and authenticates a distinct chunk per endpoint; every returned endpoint is attempted and usable chunks are reconstructed above the board.
 > Valid writer and reader orders are permutations of the complete profile; reconstruction outcome is invariant under their pair, while loss and conflict cases have explicit expected results.
-> Continuous decryption requires a configured contiguous run of authenticated channel rounds; a wrong-key, malformed, missing, or conflicting round interrupts the streak.
+> Continuous decryption requires a configured contiguous run of authenticated channel rounds; duplicate snapshots are idempotent, while a wrong-key, malformed, missing, skipped, or conflicting round interrupts the streak.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 @guidance text/markdown spec/style.md
@@ -117,3 +117,10 @@ Proof: the user and implementation work refer to the same staircase.
 Advance: choose the first library boundary to make executable.
 @artifact text/markdown spec/README.md
 @artifact text/markdown spec/roadmap.md
+---
+[r10-package] Portal composition (complete)
+Capability: a user mints one Portal definition with a frozen authenticated channel that desktop, rescue, and minimal execution entry points can select consistently.
+Artifact: the portal-compose mint tool, canonical portal-composition-v1 descriptor, detached composition hash, channel identity/key/round policy, and named execution entry points.
+Proof: one descriptor verifies, both desktop and rescue launchers consume the same channel, the musl rescue endpoint reaches the desktop operator through encrypted chunks and continuous rounds, and a tampered composition hash is rejected.
+Advance: place the same verified composition into the booted initramfs and validate the flow on physical USB hardware.
+-> r9-grub
