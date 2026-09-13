@@ -183,7 +183,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             cert_path,
             board,
             composition,
-        } => run_endpoint(listen, &cert_path, board, &composition).await,
+        } => run_endpoint(listen, listen, &cert_path, board, &composition).await,
         Command::Operator {
             connect,
             cert_path,
@@ -334,11 +334,29 @@ pub async fn run_rescue_endpoint(
     board: Option<BoardConfig>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_endpoint(listen, cert_path, board, composition_path).await
+    run_rescue_endpoint_with_address(listen, listen, cert_path, board, composition_path).await
+}
+
+pub async fn run_rescue_endpoint_with_address(
+    listen: SocketAddr,
+    rendezvous_address: SocketAddr,
+    cert_path: &Path,
+    board: Option<BoardConfig>,
+    composition_path: &Path,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    run_endpoint(
+        listen,
+        rendezvous_address,
+        cert_path,
+        board,
+        composition_path,
+    )
+    .await
 }
 
 async fn run_endpoint(
     listen: SocketAddr,
+    rendezvous_address: SocketAddr,
     cert_path: &Path,
     board: Option<BoardConfig>,
     composition_path: &Path,
@@ -356,7 +374,7 @@ async fn run_endpoint(
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
     let rendezvous = RendezvousContext::new(
-        listen.to_string(),
+        rendezvous_address.to_string(),
         "localhost",
         certificate.as_ref().to_vec(),
     )?;

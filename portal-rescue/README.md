@@ -42,6 +42,8 @@ cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86
 
 This proof requires `PORTAL_NETWORK_READY=1` and `PORTAL_NETWORK_BOOT_PROOF=ok` in the saved serial log. The board remains opaque; the composition and endpoint binary own channel decryption and tunnel behavior.
 
+The rescue listener and rendezvous address are separate. The networked initramfs binds the endpoint on `0.0.0.0:4545`, records the DHCP lease, and announces `<lease-ip>:4545` to the operator. The musl entrypoint also accepts an optional final `--announce ADDRESS` argument for an explicit reachable address; without it, desktop proofs retain their bind address as the announcement.
+
 ## Boot tree
 
 The first boot boundary is a non-destructive UEFI tree packager. It places the GRUB fallback loader, menu, selected kernel and initramfs, and the musl rescue binary into one staged tree and writes SHA-256 entries to `manifest.json`:

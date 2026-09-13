@@ -14,6 +14,7 @@ composition_path=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
 board_certificate_path=${PORTAL_BOARD_CERTIFICATE:-}
 board_address=${PORTAL_BOARD_ADDRESS:-10.0.2.2:4646}
 rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
+rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 boot_proof_only=${PORTAL_BOOT_PROOF_ONLY:-0}
 
 require_command() {
@@ -86,6 +87,7 @@ if [ "$rescue_mode" = network ]; then
 	cat > "$initramfs_root/portal/rescue.conf" <<EOF
 PORTAL_BOARD_ADDRESS='$board_address'
 PORTAL_RESCUE_LISTEN='$rescue_listen'
+PORTAL_RESCUE_ANNOUNCE='$rescue_announce'
 PORTAL_BOOT_PROOF_ONLY='$boot_proof_only'
 PORTAL_BOARD_CERTIFICATE_PRESENT='$([ -n "$board_certificate_path" ] && echo 1 || echo 0)'
 EOF
@@ -108,6 +110,7 @@ case "$1" in
 		for nameserver in $dns; do
 			echo "nameserver $nameserver" >> /etc/resolv.conf
 		done
+		echo "$ip" > /tmp/portal-ip
 		;;
 esac
 EOF
@@ -124,14 +127,25 @@ udhcpc -i eth0 -q -n -t 5 -T 1 -s /etc/udhcpc/default.script
 . /portal/rescue.conf
 echo "PORTAL_INITRAMFS_READY=1"
 echo "PORTAL_NETWORK_READY=1"
+if [ -z "$PORTAL_RESCUE_ANNOUNCE" ]; then
+	rescue_ip=$(cat /tmp/portal-ip 2>/dev/null || true)
+	rescue_port=${PORTAL_RESCUE_LISTEN##*:}
+	if [ -z "$rescue_ip" ]; then
+		echo "PORTAL_RESCUE_ANNOUNCE=failed"
+		poweroff -f
+	fi
+	PORTAL_RESCUE_ANNOUNCE="$rescue_ip:$rescue_port"
+fi
+echo "PORTAL_RESCUE_ANNOUNCE=$PORTAL_RESCUE_ANNOUNCE"
 
 if [ "$PORTAL_BOOT_PROOF_ONLY" = 1 ]; then
 	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
 		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition > /tmp/portal.log 2>&1 &
+			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
+			--announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
 	else
 		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			/portal/composition > /tmp/portal.log 2>&1 &
+			/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
 	fi
 	pid=$!
 	for _attempt in 1 20; do
@@ -152,10 +166,11 @@ fi
 
 if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
 	exec /portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition
+		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
+		--announce "$PORTAL_RESCUE_ANNOUNCE"
 fi
 exec /portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-	/portal/composition
+	/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE"
 EOF
 else
 	cat > "$initramfs_root/init" <<'EOF'

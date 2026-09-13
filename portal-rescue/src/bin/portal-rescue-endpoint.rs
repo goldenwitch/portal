@@ -2,7 +2,7 @@
 
 use std::{error::Error, net::SocketAddr, path::PathBuf};
 
-use portal_desktop::{run_rescue_endpoint, BoardConfig};
+use portal_desktop::{run_rescue_endpoint_with_address, BoardConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -15,7 +15,21 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .ok_or("listen address is required")?
         .parse()?;
     let cert_path = PathBuf::from(arguments.next().ok_or("certificate path is required")?);
-    let remaining: Vec<String> = arguments.collect();
+    let mut remaining: Vec<String> = arguments.collect();
+    let rendezvous_address =
+        if remaining.len() >= 2 && remaining[remaining.len() - 2] == "--announce" {
+            let address = remaining
+                .pop()
+                .ok_or("--announce needs an address")?
+                .parse()?;
+            remaining.pop();
+            address
+        } else {
+            listen
+        };
+    if remaining.iter().any(|argument| argument == "--announce") {
+        return Err("--announce must be the final option".into());
+    }
     let (board, composition) =
         match remaining.as_slice() {
             [composition] => (None, PathBuf::from(composition)),
@@ -32,5 +46,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             ),
         };
 
-    run_rescue_endpoint(listen, &cert_path, board, &composition).await
+    run_rescue_endpoint_with_address(listen, rendezvous_address, &cert_path, board, &composition)
+        .await
 }
