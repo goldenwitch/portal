@@ -44,6 +44,8 @@ operator received: endpoint received: hello from operator
 
 Before that application exchange, the operator and endpoint prove possession of the minted channel over the fresh board rendezvous nonce. A valid board read alone cannot open the tunnel.
 
+The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. The Ping action carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
+
 The command accepts an optional address, certificate path, board address, board certificate path, and frozen composition path:
 
 ```text

@@ -46,6 +46,8 @@ The first executable boot proof uses a real GPT disk image with a FAT32 EFI Syst
 
 The composition layer sits above both runtime bootstraps. `portal-compose mint` writes one canonical descriptor for the Portal identity, protocol, board profile, authenticated channel, and named execution entry points. Desktop, rescue, and future minimal launchers verify the same detached composition hash and select their local entry point; the descriptor does not carry runtime binaries. The channel is not board meaning: it is the consumer-owned decryption material and continuous-round policy used after anonymous board reads.
 
+The tunnel then negotiates a wake-time basis over HTTP/3 before the first rescue action. The endpoint and operator exchange four timestamps, derive a symmetric offset and uncertainty interval, and validate action windows against that basis. The minted Portal entropy remains stable while action time validity stays per-wake and per-action.
+
 The boot image, network configuration, artifact signing, hardware scope, and persistent diagnostic policy are intentionally left as later design work.
 
 The top staircase exercise is concrete: flash the rescue artifact to a USB drive, boot the machine under repair, start the desktop portal, and observe the board-side handshake negotiate the board-to-tunnel connection.

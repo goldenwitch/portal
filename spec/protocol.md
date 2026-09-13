@@ -81,6 +81,10 @@ The current tunnel proof has two authentication layers:
 
 This binds the tunnel to the current wake and proves possession of the minted channel on both sides. QUIC supplies transport encryption and server certificate validation. Exporter-bound session keys and richer authorization remain later work.
 
+After mutual tunnel proof, the first HTTP/3 exchange negotiates a `WakeTimeAgreement` from a four-timestamp sample. The agreement carries the fresh wake nonce, symmetric local clock offsets, uncertainty, establishment time, and lifetime. Actions carry their own ID, sequence, time-basis nonce, `not_before`, and `expires_at` values. A Portal accepts an action only when its entire uncertainty window fits inside the action window and the action remains inside the agreement lifetime.
+
+The long-lived Portal identity does not carry time. Time belongs to the wake agreement and to individual actions. The current implementation uses wall-clock milliseconds plus a conservative uncertainty interval; monotonic replay ledgers and richer action authorization remain next layers.
+
 ## Interaction protocol
 
 The wake and tunnel carry a versioned interaction protocol. The protocol describes the Portal instances, conversation, negotiation, and transition from wake to rescue session; the board and tunnel provide the channels that carry it.

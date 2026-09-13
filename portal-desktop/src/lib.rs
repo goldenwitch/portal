@@ -6,6 +6,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use bytes::{Buf, Bytes};
@@ -15,7 +16,10 @@ use http::{
     header::{HeaderMap, HeaderValue, CONTENT_TYPE},
     Request, Response, StatusCode,
 };
-use portal::{BoardMovement, Portal, PortalChannel, RendezvousContext, RendezvousProvider};
+use portal::{
+    ActionValidity, BoardMovement, ClockRole, Portal, PortalChannel, RendezvousContext,
+    RendezvousProvider, WakeTimeAgreement,
+};
 use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -36,6 +40,17 @@ const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
 const DEFAULT_COMPOSITION_PATH: &str = "target/portal/composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 const SESSION_PROOF_HEADER: &str = "portal-session-proof";
+const TIME_PATH: &str = "https://localhost/portal.v1.Portal/Time";
+const TIME_OPERATOR_SENT_HEADER: &str = "portal-time-operator-sent-ms";
+const TIME_ENDPOINT_RECEIVED_HEADER: &str = "portal-time-endpoint-received-ms";
+const TIME_ENDPOINT_SENT_HEADER: &str = "portal-time-endpoint-sent-ms";
+const TIME_OPERATOR_RECEIVED_HEADER: &str = "portal-time-operator-received-ms";
+const ACTION_ID_HEADER: &str = "portal-action-id";
+const ACTION_SEQUENCE_HEADER: &str = "portal-action-sequence";
+const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
+const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
+const TIME_CLOCK_UNCERTAINTY_MILLIS: u64 = 250;
+const TIME_AGREEMENT_LIFETIME_MILLIS: u64 = 30_000;
 
 pub enum Command {
     Board {
@@ -201,11 +216,15 @@ async fn run_endpoint(
 
     let mut h3_connection =
         h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
-    let Some(resolver) = h3_connection.accept().await? else {
+    let Some(time_resolver) = h3_connection.accept().await? else {
         return Err("HTTP/3 connection closed before the request".into());
     };
+    handle_time_request(time_resolver, &channel, &session_nonce).await?;
+    let Some(action_resolver) = h3_connection.accept().await? else {
+        return Err("HTTP/3 connection closed before the action request".into());
+    };
 
-    handle_request(resolver, &channel, &session_nonce).await?;
+    handle_request(action_resolver, &channel, &session_nonce).await?;
     endpoint.wait_idle().await;
     Ok(())
 }
@@ -229,6 +248,27 @@ where
     if provided_proof != expected_proof {
         return Err("operator session proof was invalid".into());
     }
+    let operator_sent = header_i64(request.headers(), TIME_OPERATOR_SENT_HEADER)?;
+    let endpoint_received = header_i64(request.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
+    let endpoint_sent = header_i64(request.headers(), TIME_ENDPOINT_SENT_HEADER)?;
+    let operator_received = header_i64(request.headers(), TIME_OPERATOR_RECEIVED_HEADER)?;
+    let agreement = WakeTimeAgreement::negotiate(
+        session_nonce,
+        operator_sent,
+        endpoint_received,
+        endpoint_sent,
+        operator_received,
+        TIME_CLOCK_UNCERTAINTY_MILLIS,
+        TIME_AGREEMENT_LIFETIME_MILLIS,
+    )?;
+    let action = ActionValidity::new(
+        header_text(request.headers(), ACTION_ID_HEADER)?,
+        header_u64(request.headers(), ACTION_SEQUENCE_HEADER)?,
+        session_nonce,
+        header_i64(request.headers(), ACTION_NOT_BEFORE_HEADER)?,
+        header_i64(request.headers(), ACTION_EXPIRES_HEADER)?,
+    )?;
+    agreement.accepts_action(&action, ClockRole::Endpoint, unix_millis()?)?;
     let request_body = collect_server_body(&mut stream).await?;
     let request_message = PingRequest::decode_grpc_frame(&request_body)
         .map_err(|error| format!("invalid Ping request: {error:?}"))?;
@@ -257,6 +297,43 @@ where
         request.method(),
         request.uri().path()
     );
+    Ok(())
+}
+
+async fn handle_time_request<C>(
+    resolver: h3::server::RequestResolver<C, Bytes>,
+    channel: &PortalChannel,
+    session_nonce: &[u8],
+) -> Result<(), Box<dyn Error + Send + Sync>>
+where
+    C: h3::quic::Connection<Bytes>,
+    C::BidiStream: h3::quic::BidiStream<Bytes>,
+{
+    let (request, mut stream) = resolver.resolve_request().await?;
+    if request.uri().path() != "/portal.v1.Portal/Time" {
+        return Err("first tunnel request must negotiate time".into());
+    }
+    let provided_proof = request
+        .headers()
+        .get(SESSION_PROOF_HEADER)
+        .ok_or("missing operator session proof")?
+        .to_str()?;
+    if provided_proof != channel.session_proof_hex(session_nonce, "operator") {
+        return Err("operator time proof was invalid".into());
+    }
+    let endpoint_received = unix_millis()?;
+    let endpoint_sent = unix_millis()?;
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
+        .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
+        .header(
+            SESSION_PROOF_HEADER,
+            channel.session_proof_hex(session_nonce, "endpoint"),
+        )
+        .body(())?;
+    stream.send_response(response).await?;
+    stream.finish().await?;
     Ok(())
 }
 
@@ -298,6 +375,52 @@ async fn run_operator(
         Err::<(), ConnectionError>(std::future::poll_fn(|context| driver.poll_close(context)).await)
     };
     let request = async move {
+        let operator_sent = unix_millis()?;
+        let time_request = Request::builder()
+            .method("POST")
+            .uri(TIME_PATH)
+            .header(
+                SESSION_PROOF_HEADER,
+                channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+            )
+            .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
+            .body(())?;
+        let mut time_stream = send_request.send_request(time_request).await?;
+        time_stream.finish().await?;
+        let time_response = time_stream.recv_response().await?;
+        if time_response.status() != StatusCode::OK {
+            return Err(format!(
+                "unexpected time response status: {}",
+                time_response.status()
+            )
+            .into());
+        }
+        let endpoint_received = header_i64(time_response.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
+        let endpoint_sent = header_i64(time_response.headers(), TIME_ENDPOINT_SENT_HEADER)?;
+        let endpoint_proof = header_text(time_response.headers(), SESSION_PROOF_HEADER)?;
+        if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
+            return Err("endpoint time proof was invalid".into());
+        }
+        let operator_received = unix_millis()?;
+        let agreement = WakeTimeAgreement::negotiate(
+            rendezvous.session_nonce(),
+            operator_sent,
+            endpoint_received,
+            endpoint_sent,
+            operator_received,
+            TIME_CLOCK_UNCERTAINTY_MILLIS,
+            TIME_AGREEMENT_LIFETIME_MILLIS,
+        )?;
+        let action_window = agreement.shared_window(ClockRole::Operator, unix_millis()?)?;
+        let action = ActionValidity::new(
+            "portal.ping",
+            1,
+            rendezvous.session_nonce(),
+            action_window.earliest_millis(),
+            agreement.valid_until_shared_millis(),
+        )?;
+        agreement.accepts_action(&action, ClockRole::Operator, unix_millis()?)?;
+
         let request = Request::builder()
             .method("POST")
             .uri(SERVICE_PATH)
@@ -305,6 +428,20 @@ async fn run_operator(
             .header(
                 SESSION_PROOF_HEADER,
                 channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+            )
+            .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
+            .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
+            .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
+            .header(TIME_OPERATOR_RECEIVED_HEADER, operator_received.to_string())
+            .header(ACTION_ID_HEADER, action.action_id())
+            .header(ACTION_SEQUENCE_HEADER, action.sequence().to_string())
+            .header(
+                ACTION_NOT_BEFORE_HEADER,
+                action.not_before_millis().to_string(),
+            )
+            .header(
+                ACTION_EXPIRES_HEADER,
+                action.expires_at_millis().to_string(),
             )
             .body(())?;
         let mut stream = send_request.send_request(request).await?;
@@ -349,6 +486,27 @@ async fn run_operator(
     }
     endpoint.wait_idle().await;
     Ok(())
+}
+
+fn unix_millis() -> Result<i64, Box<dyn Error + Send + Sync>> {
+    let duration = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(i64::try_from(duration.as_millis())?)
+}
+
+fn header_text(headers: &HeaderMap, name: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
+    Ok(headers
+        .get(name)
+        .ok_or_else(|| format!("missing header: {name}"))?
+        .to_str()?
+        .to_owned())
+}
+
+fn header_i64(headers: &HeaderMap, name: &str) -> Result<i64, Box<dyn Error + Send + Sync>> {
+    Ok(header_text(headers, name)?.parse()?)
+}
+
+fn header_u64(headers: &HeaderMap, name: &str) -> Result<u64, Box<dyn Error + Send + Sync>> {
+    Ok(header_text(headers, name)?.parse()?)
 }
 
 fn server_config(

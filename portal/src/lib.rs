@@ -166,6 +166,276 @@ pub trait RendezvousProvider {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockRole {
+    Operator,
+    Endpoint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeWindow {
+    earliest_millis: i64,
+    latest_millis: i64,
+}
+
+impl TimeWindow {
+    pub const fn earliest_millis(self) -> i64 {
+        self.earliest_millis
+    }
+
+    pub const fn latest_millis(self) -> i64 {
+        self.latest_millis
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeAgreementError {
+    InvalidSessionNonce,
+    InvalidExchangeOrder,
+    NegativeNetworkDelay,
+    Overflow,
+    InvalidLifetime,
+    InvalidClockUncertainty,
+    InvalidActionId,
+    InvalidActionWindow,
+    ActionBasisMismatch,
+    ActionOutsideWindow,
+    ActionOutsideAgreement,
+}
+
+impl std::fmt::Display for TimeAgreementError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::InvalidSessionNonce => "time agreement session nonce must be 32 bytes",
+            Self::InvalidExchangeOrder => "time exchange timestamps are out of order",
+            Self::NegativeNetworkDelay => "time exchange calculated a negative network delay",
+            Self::Overflow => "time agreement arithmetic overflowed",
+            Self::InvalidLifetime => "time agreement lifetime must be non-zero",
+            Self::InvalidClockUncertainty => "clock uncertainty is too large",
+            Self::InvalidActionId => "action id is empty",
+            Self::InvalidActionWindow => "action validity window is invalid",
+            Self::ActionBasisMismatch => "action belongs to a different time basis",
+            Self::ActionOutsideWindow => "action is outside its validity window",
+            Self::ActionOutsideAgreement => "action extends beyond the time agreement",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for TimeAgreementError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakeTimeAgreement {
+    session_nonce: [u8; 32],
+    operator_offset_millis: i64,
+    endpoint_offset_millis: i64,
+    uncertainty_millis: u64,
+    established_at_shared_millis: i64,
+    valid_until_shared_millis: i64,
+}
+
+impl WakeTimeAgreement {
+    pub fn negotiate(
+        session_nonce: impl AsRef<[u8]>,
+        operator_sent_millis: i64,
+        endpoint_received_millis: i64,
+        endpoint_sent_millis: i64,
+        operator_received_millis: i64,
+        clock_uncertainty_millis: u64,
+        lifetime_millis: u64,
+    ) -> Result<Self, TimeAgreementError> {
+        let nonce = session_nonce.as_ref();
+        if nonce.len() != 32 {
+            return Err(TimeAgreementError::InvalidSessionNonce);
+        }
+        if lifetime_millis == 0 {
+            return Err(TimeAgreementError::InvalidLifetime);
+        }
+        if operator_received_millis < operator_sent_millis
+            || endpoint_sent_millis < endpoint_received_millis
+        {
+            return Err(TimeAgreementError::InvalidExchangeOrder);
+        }
+
+        let round_trip = i128::from(operator_received_millis) - i128::from(operator_sent_millis);
+        let endpoint_processing =
+            i128::from(endpoint_sent_millis) - i128::from(endpoint_received_millis);
+        let network_delay = round_trip - endpoint_processing;
+        if network_delay < 0 {
+            return Err(TimeAgreementError::NegativeNetworkDelay);
+        }
+        let network_uncertainty = (network_delay + 1) / 2;
+        let uncertainty = i128::from(clock_uncertainty_millis) + network_uncertainty;
+        if uncertainty > i128::from(u64::MAX) {
+            return Err(TimeAgreementError::InvalidClockUncertainty);
+        }
+
+        // The offset is endpoint clock minus operator clock. The shared basis
+        // is the midpoint, so each side applies half of that offset.
+        let offset_numerator = (i128::from(endpoint_received_millis)
+            - i128::from(operator_sent_millis))
+            + (i128::from(endpoint_sent_millis) - i128::from(operator_received_millis));
+        let endpoint_minus_operator = offset_numerator / 2;
+        let operator_offset = endpoint_minus_operator.div_euclid(2);
+        let endpoint_offset = -operator_offset;
+        let midpoint_operator =
+            (i128::from(operator_sent_millis) + i128::from(operator_received_millis)) / 2;
+        let established = midpoint_operator + operator_offset;
+        let valid_until = established + i128::from(lifetime_millis);
+        if established < i128::from(i64::MIN)
+            || established > i128::from(i64::MAX)
+            || valid_until < i128::from(i64::MIN)
+            || valid_until > i128::from(i64::MAX)
+            || operator_offset < i128::from(i64::MIN)
+            || operator_offset > i128::from(i64::MAX)
+        {
+            return Err(TimeAgreementError::Overflow);
+        }
+
+        let mut session_nonce_bytes = [0u8; 32];
+        session_nonce_bytes.copy_from_slice(nonce);
+        Ok(Self {
+            session_nonce: session_nonce_bytes,
+            operator_offset_millis: operator_offset as i64,
+            endpoint_offset_millis: endpoint_offset as i64,
+            uncertainty_millis: uncertainty as u64,
+            established_at_shared_millis: established as i64,
+            valid_until_shared_millis: valid_until as i64,
+        })
+    }
+
+    pub fn session_nonce(&self) -> &[u8; 32] {
+        &self.session_nonce
+    }
+
+    pub const fn operator_offset_millis(&self) -> i64 {
+        self.operator_offset_millis
+    }
+
+    pub const fn endpoint_offset_millis(&self) -> i64 {
+        self.endpoint_offset_millis
+    }
+
+    pub const fn uncertainty_millis(&self) -> u64 {
+        self.uncertainty_millis
+    }
+
+    pub const fn established_at_shared_millis(&self) -> i64 {
+        self.established_at_shared_millis
+    }
+
+    pub const fn valid_until_shared_millis(&self) -> i64 {
+        self.valid_until_shared_millis
+    }
+
+    pub fn shared_window(
+        &self,
+        role: ClockRole,
+        local_millis: i64,
+    ) -> Result<TimeWindow, TimeAgreementError> {
+        let offset = match role {
+            ClockRole::Operator => self.operator_offset_millis,
+            ClockRole::Endpoint => self.endpoint_offset_millis,
+        };
+        let shared = i128::from(local_millis) + i128::from(offset);
+        let uncertainty = i128::from(self.uncertainty_millis);
+        let earliest = shared - uncertainty;
+        let latest = shared + uncertainty;
+        if earliest < i128::from(i64::MIN)
+            || earliest > i128::from(i64::MAX)
+            || latest < i128::from(i64::MIN)
+            || latest > i128::from(i64::MAX)
+        {
+            return Err(TimeAgreementError::Overflow);
+        }
+        Ok(TimeWindow {
+            earliest_millis: earliest as i64,
+            latest_millis: latest as i64,
+        })
+    }
+
+    pub fn accepts_action(
+        &self,
+        action: &ActionValidity,
+        role: ClockRole,
+        local_millis: i64,
+    ) -> Result<(), TimeAgreementError> {
+        if action.session_nonce != self.session_nonce {
+            return Err(TimeAgreementError::ActionBasisMismatch);
+        }
+        if action.expires_at_millis > self.valid_until_shared_millis {
+            return Err(TimeAgreementError::ActionOutsideAgreement);
+        }
+        let window = self.shared_window(role, local_millis)?;
+        if window.earliest_millis < action.not_before_millis
+            || window.latest_millis > action.expires_at_millis
+        {
+            return Err(TimeAgreementError::ActionOutsideWindow);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionValidity {
+    action_id: String,
+    sequence: u64,
+    session_nonce: [u8; 32],
+    not_before_millis: i64,
+    expires_at_millis: i64,
+}
+
+impl ActionValidity {
+    pub fn new(
+        action_id: impl Into<String>,
+        sequence: u64,
+        session_nonce: impl AsRef<[u8]>,
+        not_before_millis: i64,
+        expires_at_millis: i64,
+    ) -> Result<Self, TimeAgreementError> {
+        let action_id = action_id.into();
+        let nonce = session_nonce.as_ref();
+        if action_id.is_empty() {
+            return Err(TimeAgreementError::InvalidActionId);
+        }
+        if nonce.len() != 32 {
+            return Err(TimeAgreementError::InvalidSessionNonce);
+        }
+        if expires_at_millis < not_before_millis {
+            return Err(TimeAgreementError::InvalidActionWindow);
+        }
+        let mut session_nonce_bytes = [0u8; 32];
+        session_nonce_bytes.copy_from_slice(nonce);
+        Ok(Self {
+            action_id,
+            sequence,
+            session_nonce: session_nonce_bytes,
+            not_before_millis,
+            expires_at_millis,
+        })
+    }
+
+    pub fn action_id(&self) -> &str {
+        &self.action_id
+    }
+
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    pub const fn session_nonce(&self) -> &[u8; 32] {
+        &self.session_nonce
+    }
+
+    pub const fn not_before_millis(&self) -> i64 {
+        self.not_before_millis
+    }
+
+    pub const fn expires_at_millis(&self) -> i64 {
+        self.expires_at_millis
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardMovement;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -931,6 +1201,45 @@ mod tests {
 
         assert_ne!(operator, endpoint);
         assert_ne!(operator, other_nonce);
+    }
+
+    #[test]
+    fn wake_time_agreement_uses_symmetric_offset_and_uncertainty() {
+        let nonce = [0x66; 32];
+        let agreement =
+            WakeTimeAgreement::negotiate(nonce, 1_000, 1_100, 1_110, 1_010, 5, 1_000).unwrap();
+
+        assert_eq!(agreement.operator_offset_millis(), 50);
+        assert_eq!(agreement.endpoint_offset_millis(), -50);
+        assert_eq!(agreement.uncertainty_millis(), 5);
+
+        let operator_window = agreement.shared_window(ClockRole::Operator, 1_005).unwrap();
+        let endpoint_window = agreement.shared_window(ClockRole::Endpoint, 1_105).unwrap();
+        assert_eq!(operator_window, endpoint_window);
+        assert_eq!(operator_window.earliest_millis(), 1_050);
+        assert_eq!(operator_window.latest_millis(), 1_060);
+    }
+
+    #[test]
+    fn action_validity_requires_the_agreed_basis_and_full_uncertainty_window() {
+        let nonce = [0x77; 32];
+        let agreement =
+            WakeTimeAgreement::negotiate(nonce, 1_000, 1_100, 1_110, 1_010, 5, 1_000).unwrap();
+        let action = ActionValidity::new("diagnose", 1, nonce, 1_050, 1_060).unwrap();
+        agreement
+            .accepts_action(&action, ClockRole::Operator, 1_005)
+            .unwrap();
+
+        let narrow = ActionValidity::new("diagnose", 1, nonce, 1_051, 1_059).unwrap();
+        assert_eq!(
+            agreement.accepts_action(&narrow, ClockRole::Operator, 1_005),
+            Err(TimeAgreementError::ActionOutsideWindow)
+        );
+        let wrong_basis = ActionValidity::new("diagnose", 1, [0x78; 32], 1_050, 1_060).unwrap();
+        assert_eq!(
+            agreement.accepts_action(&wrong_basis, ClockRole::Operator, 1_005),
+            Err(TimeAgreementError::ActionBasisMismatch)
+        );
     }
 
     #[test]
