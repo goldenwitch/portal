@@ -406,14 +406,20 @@ impl BoardRendezvousProvider {
                 }
             }
             if !publish_failures.is_empty() {
-                return Err(format!(
-                    "board publish failed across {} endpoints: {}",
+                eprintln!(
+                    "endpoint board round {round} partial; {} endpoint failures: {}",
                     publish_failures.len(),
                     publish_failures.join("; ")
-                )
-                .into());
+                );
             }
-            println!("endpoint board round {round} posted");
+            println!(
+                "endpoint board round {round} posted{}",
+                if publish_failures.is_empty() {
+                    ""
+                } else {
+                    " partially"
+                }
+            );
             round = round.saturating_add(1);
             tokio::time::sleep(std::time::Duration::from_millis(5000)).await;
         }
@@ -423,7 +429,7 @@ impl BoardRendezvousProvider {
         let mut decryption = ContinuousDecryption::new(self.channel.required_rounds())
             .map_err(|error| format!("invalid board channel: {error}"))?;
         let order = self.profile.order();
-        for _attempt in 0..160 {
+        loop {
             if let Some((round, payload)) = self.read_round(&order).await? {
                 match RendezvousContext::decode_board_payload(payload.as_bytes()) {
                     Ok(rendezvous) => {
@@ -440,8 +446,6 @@ impl BoardRendezvousProvider {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-
-        Err("board did not reconstruct a continuous announcement before timeout".into())
     }
 
     async fn read_round(

@@ -42,6 +42,8 @@ The endpoint prints the accepted peer and served path. A successful run ends wit
 operator received: endpoint received: hello from operator
 ```
 
+The board-backed operator keeps attempting wake reconstruction indefinitely until it succeeds or you cancel it with `Ctrl-C`. There is no fixed discovery timeout.
+
 Before that application exchange, the operator and endpoint prove possession of the minted channel over the fresh board rendezvous nonce. A valid board read alone cannot open the tunnel.
 
 The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. The Ping action carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
