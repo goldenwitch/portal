@@ -82,6 +82,14 @@ The preflight requires a unique USB disk serial, confirms the image hash, reject
 
 The writer removes mounted drive paths, takes the selected USB offline, writes the complete image, flushes it, re-reads the written byte range, verifies SHA-256, and brings the disk online. CI never invokes this script.
 
+Build the image-only artifact used by the USB preflight without starting QEMU:
+
+```sh
+PORTAL_BOARD_HOST=portal-board.portal-board-worker.workers.dev \
+./portal-rescue/build-cloudflare-usb-image.sh \
+	./target/portal-rescue-usb-bdf7309
+```
+
 For a networked rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and board certificate, and supplies the board address through the initramfs configuration. The default `build-qemu-image.sh` path remains the bounded self-test image.
 
 ## Cloudflare board deployment
