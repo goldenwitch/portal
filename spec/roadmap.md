@@ -125,15 +125,15 @@ Advance: package the target through the boot path.
 
 ## R9: GRUB endpoint
 
-State: `queued`
+State: `reviewing`
 
-Capability: a flashable USB lets GRUB start the musl rescue environment and its `portal` adapter.
+Capability: a reproducible GPT/UEFI rescue image lets GRUB start the musl rescue environment and its `portal` adapter.
 
-Artifact: a bootable rescue image with the selected kernel, initramfs, GRUB path, musl library, and known board endpoint set.
+Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, musl library, and SHA-256 evidence.
 
-Proof: after USB boot, starting the desktop portal lets the target reach the board-to-tunnel lifecycle.
+Proof: QEMU/OVMF boots the real image, serial output reaches `/init`, the initramfs launches `portal-rescue`, and the runner records `QEMU_BOOT_PROOF=ok`.
 
-Advance: attach the operator's actual rescue workflow.
+Advance: validate the image on target hardware, then attach the operator's actual rescue workflow.
 
 ## R10: Operator rescue workflow
 

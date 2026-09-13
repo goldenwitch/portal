@@ -791,6 +791,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal-rescue"
+version = "0.1.0"
+dependencies = [
+ "portal",
+]
+
+[[package]]
 name = "powerfmt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

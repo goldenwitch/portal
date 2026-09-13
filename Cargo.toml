@@ -3,6 +3,7 @@ members = [
     "portal",
     "portal-desktop",
     "portal-fixture",
+    "portal-rescue",
 ]
 resolver = "2"
 

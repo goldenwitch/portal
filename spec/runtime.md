@@ -34,9 +34,15 @@ Transport and library research selects the dependency, runtime, entropy, time, f
 
 The rescue artifact packages the musl library beside the known board endpoint set and its board profile. The booted side therefore carries the initial call-home path as part of the same flashable unit.
 
+The first target adapter is `portal-rescue`. It depends only on `portal`, carries `BoardProfile::standard()`, posts and reads the board rendezvous through the public transport traits, and exercises the shared wake-to-tunnel-to-profile binding path. Desktop and musl share the Portal phase and protocol-hint boundaries; each target may compile its consumer profile locally. The library target build and harness target-check are independent of the desktop QUIC and HTTP/3 adapters. A runnable musl executable additionally requires an ELF musl linker in the build environment.
+
 ## GRUB and rescue boot
 
 GRUB eventually loads a rescue kernel and initramfs. After userspace and networking exist, the rescue library carries the tunnel implementation.
+
+The R9 boot boundary is a non-destructive tree packager. Given explicit kernel, initramfs, GRUB EFI, and musl Portal inputs, it emits the UEFI fallback path, GRUB menu, boot files, rescue binary, and a SHA-256 manifest. The selected initramfs owns the launch contract for `/portal/portal-rescue`; physical disk writing and target hardware validation remain separate acceptance steps.
+
+The first executable boot proof uses a real GPT disk image with a FAT32 EFI System Partition, an Ubuntu virtual kernel, a BusyBox initramfs, GRUB EFI, and QEMU/OVMF. The runner captures serial output and requires the initramfs to launch `portal-rescue` and emit a bounded success marker before powering off. This isolates firmware, partition, kernel, initramfs, and Portal launch from the later rescue-network adapter.
 
 The boot image, network configuration, artifact signing, hardware scope, and persistent diagnostic policy are intentionally left as later design work.
 

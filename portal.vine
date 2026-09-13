@@ -22,19 +22,19 @@ Proof: a human repeats the USB-to-desktop workflow and sees the target identity,
 Advance: add diagnostic and repair layers one rung at a time.
 -> r9-grub
 ---
-[r9-grub] GRUB endpoint (notstarted)
-Capability: a flashable USB lets GRUB start the musl rescue environment and its portal adapter.
-Artifact: a bootable rescue image with the selected kernel, initramfs, GRUB path, musl library, and known board endpoint set.
-Proof: after USB boot, starting the desktop portal lets the target reach the board-to-tunnel lifecycle.
-Advance: attach the operator workflow.
+[r9-grub] GRUB endpoint (reviewing)
+Capability: a reproducible GPT/UEFI rescue image carries GRUB, a selected kernel and initramfs, the musl rescue adapter, and the known board endpoint profile for flash preparation.
+Artifact: the portal-rescue GPT/EFI image builder, GRUB serial menu, BusyBox initramfs, musl library, QEMU runner, and SHA-256 evidence.
+Proof: QEMU/OVMF boots the real image, serial output reaches /init, the initramfs launches portal-rescue, and the runner records QEMU_BOOT_PROOF=ok.
+Advance: validate the selected boot inputs on target hardware, then attach the operator workflow.
 -> r8-musl
-> The rescue artifact carries the musl library beside the known board endpoint set and board profile.
+> The rescue image uses a GPT disk with one EF00 FAT32 EFI System Partition; the QEMU runner captures serial output and requires an explicit Portal boot marker.
 @guidance text/markdown spec/runtime.md
 ---
-[r8-musl] musl target (notstarted)
+[r8-musl] musl target (complete)
 Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
 Artifact: a musl build, known endpoint profile, and minimal target harness.
-Proof: the target harness reaches the desktop board-to-tunnel lifecycle.
+Proof: the target harness posts and reads the 16-endpoint board profile, reconstructs a rendezvous, and reaches the shared board-to-tunnel lifecycle.
 Advance: package the target through the boot path.
 -> r7-desktop
 > The initial musl artifact carries the board profile alongside the portal library.

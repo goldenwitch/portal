@@ -1,0 +1,10 @@
+[package]
+name = "portal-rescue"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+portal = { path = "../portal" }
+
+[lints]
+workspace = true

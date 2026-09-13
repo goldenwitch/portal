@@ -1,0 +1,120 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue"}
+kernel_path=${PORTAL_KERNEL:-"$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)"}
+output_directory=${1:-"$repo_root/target/portal-rescue-qemu"}
+
+require_command() {
+	command -v "$1" >/dev/null 2>&1 || {
+		echo "required command is missing: $1" >&2
+		exit 1
+	}
+}
+
+for command_name in cpio grub-mkstandalone losetup mcopy mmd mkfs.fat sgdisk; do
+	require_command "$command_name"
+done
+
+for input_path in "$portal_binary" "$kernel_path"; do
+	if [ ! -f "$input_path" ]; then
+		echo "required input is missing: $input_path" >&2
+		exit 1
+	fi
+done
+
+if [ -e "$output_directory" ]; then
+	echo "output already exists: $output_directory" >&2
+	exit 1
+fi
+
+mkdir -p "$output_directory/EFI/BOOT" "$output_directory/boot/grub" "$output_directory/portal"
+cp "$kernel_path" "$output_directory/boot/vmlinuz"
+cp "$portal_binary" "$output_directory/portal/portal-rescue"
+cp "$repo_root/portal-rescue/boot/grub.cfg" "$output_directory/boot/grub/grub.cfg"
+
+grub-mkstandalone \
+	-O x86_64-efi \
+	-o "$output_directory/EFI/BOOT/BOOTX64.EFI" \
+	"boot/grub/grub.cfg=$repo_root/portal-rescue/boot/grub.cfg"
+
+initramfs_root=$(mktemp -d)
+cleanup() {
+	rm -rf "$initramfs_root"
+}
+trap cleanup EXIT INT TERM
+
+mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
+	"$initramfs_root/sys" "$initramfs_root/portal"
+cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
+ln -s busybox "$initramfs_root/bin/sh"
+ln -s busybox "$initramfs_root/bin/mount"
+ln -s busybox "$initramfs_root/bin/poweroff"
+cp "$portal_binary" "$initramfs_root/portal/portal-rescue"
+cat > "$initramfs_root/init" <<'EOF'
+#!/bin/sh
+
+mount -t devtmpfs dev /dev 2>/dev/null || true
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+echo "PORTAL_INITRAMFS_READY=1"
+/portal/portal-rescue
+status=$?
+echo "PORTAL_RESCUE_EXIT=$status"
+if [ "$status" -eq 0 ]; then
+	echo "PORTAL_BOOT_PROOF=ok"
+else
+	echo "PORTAL_BOOT_PROOF=failed"
+fi
+poweroff -f
+EOF
+chmod 0755 "$initramfs_root/init" "$initramfs_root/portal/portal-rescue"
+
+(cd "$initramfs_root" && find . -print | cpio -o -H newc 2>/dev/null | gzip -9) \
+	> "$output_directory/boot/initramfs"
+
+image_path="$output_directory/portal-rescue.img"
+truncate -s 256M "$image_path"
+sgdisk --clear \
+	--new=1:2048:0 \
+	--typecode=1:EF00 \
+	--change-name=1:PORTAL_EFI \
+	"$image_path" >/dev/null
+
+esp_loop=
+cleanup_image_loop() {
+	if [ -n "$esp_loop" ]; then
+		losetup --detach "$esp_loop" 2>/dev/null || true
+	fi
+}
+trap cleanup_image_loop EXIT INT TERM
+esp_loop=$(losetup --find --show --partscan "$image_path")
+esp_partition="${esp_loop}p1"
+for _attempt in 1 2 3 4 5; do
+	[ -b "$esp_partition" ] && break
+	sleep 1
+done
+if [ ! -b "$esp_partition" ]; then
+	echo "GPT EFI partition did not appear for $image_path" >&2
+	exit 1
+fi
+mkfs.fat -F 32 -n PORTAL "$esp_partition" >/dev/null
+for directory in EFI EFI/BOOT boot boot/grub portal; do
+	mmd -i "$esp_partition" "::/$directory"
+done
+mcopy -i "$esp_partition" "$output_directory/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$esp_partition" "$output_directory/boot/grub/grub.cfg" ::/boot/grub/grub.cfg
+mcopy -i "$esp_partition" "$output_directory/boot/vmlinuz" ::/boot/vmlinuz
+mcopy -i "$esp_partition" "$output_directory/boot/initramfs" ::/boot/initramfs
+mcopy -i "$esp_partition" "$output_directory/portal/portal-rescue" ::/portal/portal-rescue
+
+(cd "$output_directory" && sha256sum \
+	EFI/BOOT/BOOTX64.EFI \
+	boot/grub/grub.cfg \
+	boot/vmlinuz \
+	boot/initramfs \
+	portal/portal-rescue \
+	portal-rescue.img) > "$output_directory/SHA256SUMS"
+
+echo "Portal QEMU image created: $image_path"

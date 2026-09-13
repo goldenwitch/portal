@@ -140,6 +140,7 @@ The board service is the current local network proof. Its packet codec remains a
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-fixture`](portal-fixture/Cargo.toml) contains deterministic board and loss fixtures.
+- [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
 
 ## Development baseline
 
@@ -153,5 +154,36 @@ cargo test --workspace --all-targets
 ```
 
 New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior.
+
+The first rescue-target checks are:
+
+```powershell
+rustup target add x86_64-unknown-linux-musl
+cargo build -p portal --target x86_64-unknown-linux-musl
+cargo check -p portal-rescue --target x86_64-unknown-linux-musl
+cargo run -p portal-rescue
+```
+
+The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
+
+The rescue boot tree can be staged without touching a disk:
+
+```powershell
+.\portal-rescue\package-rescue.ps1 `
+	-KernelPath .\vmlinuz `
+	-InitramfsPath .\initramfs `
+	-GrubEfiPath .\BOOTX64.EFI `
+	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue `
+	-OutputDirectory .\target\portal-rescue-tree
+```
+
+The real QEMU/OVMF boot proof runs in WSL and leaves serial evidence beside the image:
+
+```sh
+./portal-rescue/build-qemu-image.sh
+./portal-rescue/run-qemu.sh
+```
+
+The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, and `portal-rescue` have completed their handoff.
 
 The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.
