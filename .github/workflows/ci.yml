@@ -140,5 +140,13 @@ jobs:
           cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
           cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
 
+      - name: Expose readable kernel for image builder
+        run: |
+          kernel=$(sudo find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)
+          sudo cp "$kernel" "$RUNNER_TEMP/vmlinuz"
+          sudo chmod a+r "$RUNNER_TEMP/vmlinuz"
+
       - name: Boot networked rescue image under QEMU/OVMF
+        env:
+          PORTAL_KERNEL: ${{ runner.temp }}/vmlinuz
         run: sh portal-rescue/run-network-qemu-proof.sh
