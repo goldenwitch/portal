@@ -8,7 +8,9 @@ path = "src/lib.rs"
 
 [dependencies]
 chacha20poly1305 = "0.10.1"
+hkdf = "0.12.4"
 prost = "0.14.4"
+sha2 = "0.10.9"
 
 [lints]
 workspace = true

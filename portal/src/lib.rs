@@ -4,6 +4,8 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,
 };
+use hkdf::Hkdf;
+use sha2::Sha256;
 use std::collections::BTreeMap;
 
 use prost::Message;
@@ -296,6 +298,7 @@ pub enum ChannelError {
     EmptyDomain,
     InvalidKeyLength { actual: usize },
     InvalidKeyHex,
+    InvalidEntropyLength { actual: usize },
     InvalidRequiredRounds,
     EncryptionFailed,
 }
@@ -310,6 +313,10 @@ impl std::fmt::Display for ChannelError {
                 "portal channel key has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
             Self::InvalidKeyHex => formatter.write_str("portal channel key is not valid hex"),
+            Self::InvalidEntropyLength { actual } => write!(
+                formatter,
+                "portal entropy has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
+            ),
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
@@ -320,7 +327,7 @@ impl std::fmt::Display for ChannelError {
 
 impl std::error::Error for ChannelError {}
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalChannel {
     id: String,
     domain: String,
@@ -373,6 +380,32 @@ impl PortalChannel {
         for (index, pair) in key_hex.as_bytes().chunks_exact(2).enumerate() {
             key[index] = (hex_value(pair[0])? << 4) | hex_value(pair[1])?;
         }
+        Self::new(id, domain, key, required_rounds)
+    }
+
+    pub fn from_entropy(
+        id: impl Into<String>,
+        domain: impl Into<String>,
+        entropy: impl AsRef<[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
+        let entropy = entropy.as_ref();
+        if entropy.len() != PORTAL_CHANNEL_KEY_LENGTH {
+            return Err(ChannelError::InvalidEntropyLength {
+                actual: entropy.len(),
+            });
+        }
+        let id = id.into();
+        let domain = domain.into();
+        let mut info = Vec::with_capacity(domain.len() + id.len() + 1);
+        info.extend_from_slice(domain.as_bytes());
+        info.push(0);
+        info.extend_from_slice(id.as_bytes());
+        let derivation = Hkdf::<Sha256>::new(Some(b"portal.channel.v1"), entropy);
+        let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
+        derivation
+            .expand(&info, &mut key)
+            .expect("32-byte HKDF output is valid");
         Self::new(id, domain, key, required_rounds)
     }
 
@@ -807,6 +840,37 @@ mod tests {
             None
         );
         assert_eq!(channel.key_hex().len(), PORTAL_CHANNEL_KEY_LENGTH * 2);
+    }
+
+    #[test]
+    fn portal_entropy_derives_a_stable_channel_key() {
+        let first = PortalChannel::from_entropy(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            3,
+        )
+        .unwrap();
+        let second = PortalChannel::from_entropy(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            3,
+        )
+        .unwrap();
+
+        assert_eq!(first, second);
+        assert_ne!(
+            first.key_hex(),
+            PortalChannel::from_entropy(
+                "target-b",
+                "portal.wake.v1",
+                [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+                3,
+            )
+            .unwrap()
+            .key_hex()
+        );
     }
 
     #[test]

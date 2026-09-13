@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 struct MintArguments {
     output: PathBuf,
     composition_id: Option<String>,
+    portal_entropy_hex: Option<String>,
     protocol: ProtocolManifest,
     board_servers: Vec<BoardServerManifest>,
     channel: Option<ChannelManifest>,
@@ -41,11 +42,11 @@ fn parse_mint_arguments(
 ) -> Result<MintArguments, Box<dyn Error>> {
     let mut output = None;
     let mut composition_id = None;
+    let mut portal_entropy_hex = None;
     let mut protocol = ProtocolManifest::default();
     let mut board_servers = Vec::new();
     let mut channel_id = "portal-target".to_owned();
     let mut channel_domain = "portal.wake.v1".to_owned();
-    let mut channel_key = None;
     let mut required_rounds = 3usize;
     let mut entrypoints = Vec::new();
 
@@ -53,6 +54,9 @@ fn parse_mint_arguments(
         match argument.as_str() {
             "--output" => output = Some(PathBuf::from(next_value(arguments, "--output")?)),
             "--composition-id" => composition_id = Some(next_value(arguments, "--composition-id")?),
+            "--portal-entropy" => {
+                portal_entropy_hex = Some(next_value(arguments, "--portal-entropy")?)
+            }
             "--protocol-id" => protocol.identifier = next_value(arguments, "--protocol-id")?,
             "--protocol-version" => protocol.version = next_value(arguments, "--protocol-version")?,
             "--encoding" => protocol.encoding = next_value(arguments, "--encoding")?,
@@ -65,7 +69,6 @@ fn parse_mint_arguments(
             }
             "--channel-id" => channel_id = next_value(arguments, "--channel-id")?,
             "--channel-domain" => channel_domain = next_value(arguments, "--channel-domain")?,
-            "--channel-key" => channel_key = Some(next_value(arguments, "--channel-key")?),
             "--required-rounds" => {
                 required_rounds = next_value(arguments, "--required-rounds")?.parse()?
             }
@@ -87,15 +90,12 @@ fn parse_mint_arguments(
     Ok(MintArguments {
         output: output.ok_or("--output is required")?,
         composition_id,
+        portal_entropy_hex,
         protocol,
         board_servers,
         channel: Some(ChannelManifest {
             id: channel_id,
             domain: channel_domain,
-            key_hex: match channel_key {
-                Some(key) => key,
-                None => ChannelManifest::mint_default()?.key_hex,
-            },
             required_rounds,
         }),
         entrypoints,
@@ -158,6 +158,7 @@ fn mint_command(arguments: MintArguments) -> Result<(), Box<dyn Error>> {
     let composition = mint(&MintOptions {
         output_directory: arguments.output.clone(),
         composition_id: arguments.composition_id,
+        portal_entropy_hex: arguments.portal_entropy_hex,
         protocol: arguments.protocol,
         board: (!arguments.board_servers.is_empty()).then_some(BoardManifest {
             profile: "standard-v1".to_owned(),

@@ -159,7 +159,9 @@ async fn run_endpoint(
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
-    let channel = composition.channel.channel()?;
+    let channel = composition
+        .channel
+        .channel(&composition.portal_entropy_hex)?;
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
@@ -248,7 +250,9 @@ async fn run_operator(
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
-    let channel = composition.channel.channel()?;
+    let channel = composition
+        .channel
+        .channel(&composition.portal_entropy_hex)?;
     let portal = Portal::new();
     let rendezvous = match board {
         Some(board) => {

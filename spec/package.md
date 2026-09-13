@@ -19,6 +19,7 @@ The descriptor names one composition, the protocol profile, the known board prof
 `composition.json` uses the `portal-composition-v1` format. Its authoritative fields are:
 
 - `composition_id`: the user-facing identity of the composed Portal;
+- `portal_entropy_hex`: the unique 256-bit root entropy minted for this Portal;
 - `protocol`: compiled protocol identifier, version, and encoding;
 - `board`: the known board profile and frozen list of 16 server identities, addresses, and server names;
 - `channel`: the frozen channel identity, authenticated domain, key, and required continuous-round count;
@@ -50,7 +51,7 @@ cargo run -p portal-compose -- select --composition .\target\portal-composition 
 
 Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
 
-The mint command writes only the descriptor and its detached hash. It does not copy or distribute the desktop executable, rescue image, kernel, or initramfs. Those are runtime entry-point concerns and can be supplied by the local environment. The channel key is part of the protected composition input because it is the actual decryption material both Portal instances must carry.
+The mint command writes only the descriptor and its detached hash. It does not copy or distribute the desktop executable, rescue image, kernel, or initramfs. Those are runtime entry-point concerns and can be supplied by the local environment. The channel key is derived from the frozen Portal entropy, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary
 

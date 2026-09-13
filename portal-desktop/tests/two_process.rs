@@ -146,6 +146,7 @@ fn portal_instances_complete_ping_through_board() {
     mint(&MintOptions {
         output_directory: composition_path.clone(),
         composition_id: Some("desktop-board-proof".to_owned()),
+        portal_entropy_hex: None,
         protocol: ProtocolManifest::default(),
         board: None,
         channel: None,

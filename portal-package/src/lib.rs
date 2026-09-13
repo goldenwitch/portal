@@ -81,27 +81,24 @@ pub struct BoardManifest {
 pub struct ChannelManifest {
     pub id: String,
     pub domain: String,
-    pub key_hex: String,
     pub required_rounds: usize,
 }
 
 impl ChannelManifest {
-    pub fn mint_default() -> Result<Self, CompositionError> {
-        let mut key = [0u8; portal::PORTAL_CHANNEL_KEY_LENGTH];
-        getrandom::fill(&mut key).map_err(|error| CompositionError::Entropy(error.to_string()))?;
-        Ok(Self {
+    pub fn default_minted() -> Self {
+        Self {
             id: "portal-target".to_owned(),
             domain: "portal.wake.v1".to_owned(),
-            key_hex: hex_encode(&key),
             required_rounds: 3,
-        })
+        }
     }
 
-    pub fn channel(&self) -> Result<portal::PortalChannel, CompositionError> {
-        portal::PortalChannel::from_key_hex(
+    pub fn channel(&self, entropy_hex: &str) -> Result<portal::PortalChannel, CompositionError> {
+        let entropy = decode_hex(entropy_hex)?;
+        portal::PortalChannel::from_entropy(
             self.id.clone(),
             self.domain.clone(),
-            &self.key_hex,
+            entropy,
             self.required_rounds,
         )
         .map_err(|error| CompositionError::Invalid(error.to_string()))
@@ -134,6 +131,7 @@ pub struct ExecutionEntryPoint {
 pub struct PortalComposition {
     pub format: String,
     pub composition_id: String,
+    pub portal_entropy_hex: String,
     pub protocol: ProtocolManifest,
     pub board: BoardManifest,
     pub channel: ChannelManifest,
@@ -155,6 +153,12 @@ impl PortalComposition {
             )));
         }
         validate_token("composition_id", &self.composition_id)?;
+        let entropy = decode_hex(&self.portal_entropy_hex)?;
+        if entropy.len() != portal::PORTAL_CHANNEL_KEY_LENGTH {
+            return Err(CompositionError::Invalid(
+                "portal entropy must contain 32 bytes".to_owned(),
+            ));
+        }
         portal::ProtocolHint::new(
             self.protocol.identifier.clone(),
             self.protocol.version.clone(),
@@ -188,7 +192,7 @@ impl PortalComposition {
                 )));
             }
         }
-        self.channel.channel()?;
+        self.channel.channel(&self.portal_entropy_hex)?;
         if self.entrypoints.is_empty() {
             return Err(CompositionError::Invalid(
                 "a Portal composition needs at least one execution entry point".to_owned(),
@@ -225,6 +229,7 @@ impl PortalComposition {
 pub struct MintOptions {
     pub output_directory: PathBuf,
     pub composition_id: Option<String>,
+    pub portal_entropy_hex: Option<String>,
     pub protocol: ProtocolManifest,
     pub board: Option<BoardManifest>,
     pub channel: Option<ChannelManifest>,
@@ -240,14 +245,19 @@ pub fn mint(options: &MintOptions) -> Result<PortalComposition, CompositionError
     }
 
     let composition_id = options.composition_id.clone().unwrap_or(compose_id()?);
+    let portal_entropy_hex = options
+        .portal_entropy_hex
+        .clone()
+        .unwrap_or(mint_entropy_hex()?);
     let composition = PortalComposition {
         format: COMPOSITION_FORMAT.to_owned(),
         composition_id,
+        portal_entropy_hex,
         protocol: options.protocol.clone(),
         board: options.board.clone().unwrap_or_default(),
         channel: match &options.channel {
             Some(channel) => channel.clone(),
-            None => ChannelManifest::mint_default()?,
+            None => ChannelManifest::default_minted(),
         },
         entrypoints: options.entrypoints.clone(),
     };
@@ -336,6 +346,40 @@ fn hex_encode(bytes: &[u8]) -> String {
     hex_digest(bytes)
 }
 
+fn decode_hex(value: &str) -> Result<Vec<u8>, CompositionError> {
+    if !value.len().is_multiple_of(2) {
+        return Err(CompositionError::Invalid(
+            "hex value has odd length".to_owned(),
+        ));
+    }
+    value
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let high = hex_digit(pair[0])?;
+            let low = hex_digit(pair[1])?;
+            Ok((high << 4) | low)
+        })
+        .collect()
+}
+
+fn hex_digit(byte: u8) -> Result<u8, CompositionError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(CompositionError::Invalid(
+            "hex value contains invalid digit".to_owned(),
+        )),
+    }
+}
+
+fn mint_entropy_hex() -> Result<String, CompositionError> {
+    let mut entropy = [0u8; portal::PORTAL_CHANNEL_KEY_LENGTH];
+    getrandom::fill(&mut entropy).map_err(|error| CompositionError::Entropy(error.to_string()))?;
+    Ok(hex_encode(&entropy))
+}
+
 fn compose_id() -> Result<String, CompositionError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| CompositionError::Entropy(error.to_string()))?;
@@ -370,6 +414,7 @@ mod tests {
         let composition = mint(&MintOptions {
             output_directory: root.clone(),
             composition_id: Some("field-kit".to_owned()),
+            portal_entropy_hex: Some("11".repeat(32)),
             protocol: ProtocolManifest::default(),
             board: None,
             channel: None,
@@ -379,7 +424,14 @@ mod tests {
         let verified = verify_composition(&root).unwrap();
 
         assert_eq!(verified, composition);
-        assert_eq!(verified.channel.channel().unwrap().id(), "portal-target");
+        assert_eq!(
+            verified
+                .channel
+                .channel(&verified.portal_entropy_hex)
+                .unwrap()
+                .id(),
+            "portal-target"
+        );
         assert_eq!(verified.channel.required_rounds, 3);
         assert_eq!(verified.entrypoint("desktop").unwrap().kind, "desktop");
         assert_eq!(
@@ -397,6 +449,7 @@ mod tests {
         mint(&MintOptions {
             output_directory: root.clone(),
             composition_id: Some("field-kit".to_owned()),
+            portal_entropy_hex: Some("22".repeat(32)),
             protocol: ProtocolManifest::default(),
             board: None,
             channel: None,
