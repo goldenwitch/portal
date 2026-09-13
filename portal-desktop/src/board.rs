@@ -244,7 +244,7 @@ pub async fn probe_board_reads(
                     },
                 },
                 Err(error) => BoardReadObservation {
-                    node: error.node,
+                    node: *error.node,
                     elapsed_millis: started.elapsed().as_millis(),
                     attempts: error.attempts,
                     state: BoardReadState::Failed {
@@ -515,7 +515,7 @@ struct BoardRequestResponse {
 
 #[derive(Debug)]
 struct BoardRequestError {
-    node: BoardNodeIdentity,
+    node: Box<BoardNodeIdentity>,
     restriction: BoardNetworkRestriction,
     attempts: Vec<BoardAddressAttempt>,
     detail: String,
@@ -603,12 +603,12 @@ impl HttpBoardTransport {
         body: Option<Vec<u8>>,
     ) -> Result<BoardRequestResponse, BoardRequestError> {
         let node = self.node(endpoint).map_err(|error| BoardRequestError {
-            node: BoardNodeIdentity {
+            node: Box::new(BoardNodeIdentity {
                 endpoint: endpoint.index(),
                 id: format!("board-{index:02}", index = endpoint.index()),
                 address: String::new(),
                 server_name: String::new(),
-            },
+            }),
             restriction: BoardNetworkRestriction::BoardResponse,
             attempts: Vec::new(),
             detail: error.to_string(),
@@ -625,14 +625,14 @@ impl HttpBoardTransport {
                     certificate_der.clone(),
                 )
                 .map_err(|error| BoardRequestError {
-                    node: node.clone(),
+                    node: Box::new(node.clone()),
                     restriction: BoardNetworkRestriction::QuicHandshake,
                     attempts: Vec::new(),
                     detail: error.to_string(),
                 })?;
                 (
                     super::client_config(&rendezvous).map_err(|error| BoardRequestError {
-                        node: node.clone(),
+                        node: Box::new(node.clone()),
                         restriction: BoardNetworkRestriction::QuicHandshake,
                         attempts: Vec::new(),
                         detail: error.to_string(),
@@ -643,7 +643,7 @@ impl HttpBoardTransport {
             None => (
                 super::public_client_config(&server.server_name).map_err(|error| {
                     BoardRequestError {
-                        node: node.clone(),
+                        node: Box::new(node.clone()),
                         restriction: BoardNetworkRestriction::QuicHandshake,
                         attempts: Vec::new(),
                         detail: error.to_string(),
@@ -655,7 +655,7 @@ impl HttpBoardTransport {
         let addresses = tokio::net::lookup_host(&server.address)
             .await
             .map_err(|error| BoardRequestError {
-                node: node.clone(),
+                node: Box::new(node.clone()),
                 restriction: BoardNetworkRestriction::DnsResolution,
                 attempts: Vec::new(),
                 detail: error.to_string(),
@@ -663,7 +663,7 @@ impl HttpBoardTransport {
             .collect::<Vec<_>>();
         if addresses.is_empty() {
             return Err(BoardRequestError {
-                node: node.clone(),
+                node: Box::new(node.clone()),
                 restriction: BoardNetworkRestriction::DnsResolution,
                 attempts: Vec::new(),
                 detail: "board server address did not resolve".to_owned(),
@@ -753,7 +753,7 @@ impl HttpBoardTransport {
                 }
             }
             return Err(BoardRequestError {
-                node: node.clone(),
+                node: Box::new(node.clone()),
                 restriction: restriction_for_attempts(&attempts),
                 attempts,
                 detail: format!(
@@ -767,14 +767,14 @@ impl HttpBoardTransport {
             h3::client::new(h3_connection)
                 .await
                 .map_err(|error| BoardRequestError {
-                    node: node.clone(),
+                    node: Box::new(node.clone()),
                     restriction: BoardNetworkRestriction::Http3,
                     attempts: attempts.clone(),
                     detail: format!("board HTTP/3 setup failed: {error:?}"),
                 })?;
         let operation = if body.is_some() { "post" } else { "read" };
         let port = server_port(&server.address).map_err(|error| BoardRequestError {
-            node: node.clone(),
+            node: Box::new(node.clone()),
             restriction: BoardNetworkRestriction::BoardResponse,
             attempts: attempts.clone(),
             detail: error.to_string(),
@@ -845,7 +845,7 @@ impl HttpBoardTransport {
                     BoardNetworkRestriction::Http3
                 };
                 return Err(BoardRequestError {
-                    node,
+                    node: Box::new(node),
                     restriction,
                     attempts,
                     detail,
