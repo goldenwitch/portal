@@ -59,6 +59,19 @@ The staged tree uses `EFI/BOOT/BOOTX64.EFI` as the firmware fallback path and `/
 
 For a networked rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and board certificate, and supplies the board address through the initramfs configuration. The default `build-qemu-image.sh` path remains the bounded self-test image.
 
+## Cloudflare board deployment
+
+The deployable anonymous board service lives in `cloudflare/portal-board-worker`. It exposes 16 Durable Object identities behind one Worker URL and stores only opaque bytes:
+
+```sh
+cd cloudflare/portal-board-worker
+npm install
+npm run check
+npx wrangler deploy
+```
+
+After deployment, mint the composition with 16 entries using the Worker hostname at port `443`, for example `portal-board.example.workers.dev:443` and server name `portal-board.example.workers.dev`. The Rust client uses public CA validation for this composition when no local board certificate is provided.
+
 ## QEMU boot proof
 
 WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, the installed Ubuntu guest kernel, BusyBox initramfs, GRUB EFI loader, and musl Portal binary:

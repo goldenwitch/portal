@@ -162,10 +162,10 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
 pub async fn run_rescue_endpoint(
     listen: SocketAddr,
     cert_path: &Path,
-    board: BoardConfig,
+    board: Option<BoardConfig>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_endpoint(listen, cert_path, Some(board), composition_path).await
+    run_endpoint(listen, cert_path, board, composition_path).await
 }
 
 async fn run_endpoint(
@@ -178,9 +178,11 @@ async fn run_endpoint(
     let channel = composition
         .channel
         .channel(&composition.portal_entropy_hex)?;
-    let board = board
-        .map(|config| config.with_manifest(&composition.board))
-        .transpose()?;
+    let board = match board {
+        Some(config) => Some(config.with_manifest(&composition.board)?),
+        None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),
+        None => None,
+    };
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
@@ -350,9 +352,11 @@ async fn run_operator(
     let channel = composition
         .channel
         .channel(&composition.portal_entropy_hex)?;
-    let board = board
-        .map(|config| config.with_manifest(&composition.board))
-        .transpose()?;
+    let board = match board {
+        Some(config) => Some(config.with_manifest(&composition.board)?),
+        None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),
+        None => None,
+    };
     let portal = Portal::new();
     let rendezvous = match board {
         Some(board) => {
@@ -537,6 +541,20 @@ fn client_config(
     let certificate = CertificateDer::from(rendezvous.certificate_der().to_owned());
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate)?;
+    let mut tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    Ok(quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
+    )))
+}
+
+fn public_client_config(
+    _server_name: &str,
+) -> Result<quinn::ClientConfig, Box<dyn Error + Send + Sync>> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let mut tls_config = rustls::ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();

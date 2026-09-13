@@ -26,12 +26,12 @@ const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 #[derive(Clone)]
 pub struct BoardConfig {
     servers: Vec<BoardServerTarget>,
-    certificate_path: PathBuf,
+    certificate_path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
 struct BoardServerTarget {
-    address: SocketAddr,
+    address: String,
     server_name: String,
 }
 
@@ -40,12 +40,30 @@ impl BoardConfig {
         Self {
             servers: (0..BOARD_ENDPOINT_COUNT)
                 .map(|_| BoardServerTarget {
-                    address,
+                    address: address.to_string(),
                     server_name: "localhost".to_owned(),
                 })
                 .collect(),
-            certificate_path: certificate_path.as_ref().to_owned(),
+            certificate_path: Some(certificate_path.as_ref().to_owned()),
         }
+    }
+
+    pub fn from_manifest(manifest: &BoardManifest) -> Result<Self, BoardError> {
+        if manifest.servers.len() != BOARD_ENDPOINT_COUNT {
+            return Err("board manifest does not contain 16 servers".into());
+        }
+        let servers = manifest
+            .servers
+            .iter()
+            .map(|server| BoardServerTarget {
+                address: server.address.clone(),
+                server_name: server.server_name.clone(),
+            })
+            .collect();
+        Ok(Self {
+            servers,
+            certificate_path: None,
+        })
     }
 
     pub fn with_manifest(self, manifest: &BoardManifest) -> Result<Self, BoardError> {
@@ -57,7 +75,7 @@ impl BoardConfig {
             .iter()
             .map(|server| {
                 Ok(BoardServerTarget {
-                    address: server.address.parse()?,
+                    address: server.address.clone(),
                     server_name: server.server_name.clone(),
                 })
             })
@@ -74,7 +92,11 @@ pub struct BoardRendezvousProvider {
 
 impl BoardRendezvousProvider {
     pub fn from_config(config: &BoardConfig, channel: PortalChannel) -> Result<Self, BoardError> {
-        let certificate_der = std::fs::read(&config.certificate_path)?;
+        let certificate_der = config
+            .certificate_path
+            .as_ref()
+            .map(std::fs::read)
+            .transpose()?;
         Ok(Self {
             transport: HttpBoardTransport::new(config.servers.clone(), certificate_der),
             profile: BoardProfile::standard(),
@@ -188,13 +210,22 @@ fn split_chunks(payload: &[u8]) -> Vec<ProtocolPayload> {
         .collect()
 }
 
+fn server_port(address: &str) -> Result<u16, BoardError> {
+    address
+        .rsplit_once(':')
+        .ok_or("board server address needs a port")?
+        .1
+        .parse()
+        .map_err(|error| format!("invalid board server port: {error}").into())
+}
+
 struct HttpBoardTransport {
     servers: Vec<BoardServerTarget>,
-    certificate_der: Vec<u8>,
+    certificate_der: Option<Vec<u8>>,
 }
 
 impl HttpBoardTransport {
-    fn new(servers: Vec<BoardServerTarget>, certificate_der: Vec<u8>) -> Self {
+    fn new(servers: Vec<BoardServerTarget>, certificate_der: Option<Vec<u8>>) -> Self {
         Self {
             servers,
             certificate_der,
@@ -210,17 +241,32 @@ impl HttpBoardTransport {
             .servers
             .get(endpoint.index())
             .ok_or("board endpoint has no known server")?;
-        let rendezvous = RendezvousContext::new(
-            server.address.to_string(),
-            server.server_name.clone(),
-            self.certificate_der.clone(),
-        )?;
-        let client_config = super::client_config(&rendezvous)?;
+        let (client_config, server_name) = match &self.certificate_der {
+            Some(certificate_der) => {
+                let rendezvous = RendezvousContext::new(
+                    server.address.clone(),
+                    server.server_name.clone(),
+                    certificate_der.clone(),
+                )?;
+                (
+                    super::client_config(&rendezvous)?,
+                    rendezvous.server_name().to_owned(),
+                )
+            }
+            None => (
+                super::public_client_config(&server.server_name)?,
+                server.server_name.clone(),
+            ),
+        };
+        let mut addresses = tokio::net::lookup_host(&server.address).await?;
+        let address = addresses
+            .next()
+            .ok_or("board server address did not resolve")?;
         let mut endpoint_handle = quinn::Endpoint::client("127.0.0.1:0".parse()?)?;
         endpoint_handle.set_default_client_config(client_config);
 
         let connection = endpoint_handle
-            .connect(server.address, rendezvous.server_name())?
+            .connect(address, &server_name)?
             .await
             .map_err(|error| format!("board QUIC connect failed: {error:?}"))?;
         let h3_connection = h3_quinn::Connection::new(connection.clone());
@@ -231,7 +277,7 @@ impl HttpBoardTransport {
         let path = format!(
             "https://{}:{}/board/v1/endpoint/{}/{}",
             server.server_name,
-            server.address.port(),
+            server_port(&server.address)?,
             endpoint.index(),
             operation,
         );

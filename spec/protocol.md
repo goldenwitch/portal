@@ -36,6 +36,8 @@ Each listed endpoint has one canonical service identity and one current opaque p
 4. The board service does not interpret protocol or channel meaning.
 5. The board client supplies the serial order across the endpoint set.
 
+Cloudflare is one possible anonymous board host: a Worker routes the 16 endpoint identities to independent Durable Objects, each holding one opaque current value. Public TLS authenticates the transport host; Portal channel authentication decides whether returned content counts. The Worker does not receive the channel key.
+
 The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. Multiple encrypted protocol channels share the same board surface; channel identity and encryption remain above the board service.
 
 ## Continuous decryption

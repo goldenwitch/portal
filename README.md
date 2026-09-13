@@ -142,6 +142,7 @@ The board service is the current local network proof. It stores one opaque curre
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-fixture`](portal-fixture/Cargo.toml) contains deterministic board and loss fixtures.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
+- [Cloudflare board Worker](cloudflare/portal-board-worker/README.md) provides the anonymous Durable Object board service.
 - [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
 
 ## Development baseline

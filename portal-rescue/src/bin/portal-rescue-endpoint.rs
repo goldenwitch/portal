@@ -15,27 +15,22 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .ok_or("listen address is required")?
         .parse()?;
     let cert_path = PathBuf::from(arguments.next().ok_or("certificate path is required")?);
-    let board_address: SocketAddr = arguments
-        .next()
-        .ok_or("board address is required")?
-        .parse()?;
-    let board_certificate = PathBuf::from(
-        arguments
-            .next()
-            .ok_or("board certificate path is required")?,
-    );
-    let composition = PathBuf::from(arguments.next().ok_or("composition path is required")?);
-    if arguments.next().is_some() {
-        return Err(
-            "usage: portal-rescue-endpoint LISTEN CERT BOARD_ADDRESS BOARD_CERT COMPOSITION".into(),
-        );
-    }
+    let remaining: Vec<String> = arguments.collect();
+    let (board, composition) =
+        match remaining.as_slice() {
+            [composition] => (None, PathBuf::from(composition)),
+            [board_address, board_certificate, composition] => (
+                Some(BoardConfig::new(
+                    board_address.parse()?,
+                    PathBuf::from(board_certificate),
+                )),
+                PathBuf::from(composition),
+            ),
+            _ => return Err(
+                "usage: portal-rescue-endpoint LISTEN CERT [BOARD_ADDRESS BOARD_CERT] COMPOSITION"
+                    .into(),
+            ),
+        };
 
-    run_rescue_endpoint(
-        listen,
-        &cert_path,
-        BoardConfig::new(board_address, board_certificate),
-        &composition,
-    )
-    .await
+    run_rescue_endpoint(listen, &cert_path, board, &composition).await
 }

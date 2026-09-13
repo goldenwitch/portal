@@ -51,6 +51,8 @@ cargo run -p portal-compose -- select --composition .\target\portal-composition 
 
 Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
 
+For a Cloudflare Worker deployment, use the Worker hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 entries. The board client uses public WebPKI roots when no local pinned board certificate is supplied. The Worker path remains `/board/v1/endpoint/{index}/{post|read}`.
+
 The mint command writes only the descriptor and its detached hash. It does not copy or distribute the desktop executable, rescue image, kernel, or initramfs. Those are runtime entry-point concerns and can be supplied by the local environment. The channel key is derived from the frozen Portal entropy, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary

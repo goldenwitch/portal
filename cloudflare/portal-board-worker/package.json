@@ -1,0 +1,11 @@
+{
+  "name": "portal-board-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "wrangler types && wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
