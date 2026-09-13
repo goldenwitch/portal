@@ -565,7 +565,14 @@ async fn run_operator(
     let rendezvous = match board {
         Some(board) => {
             let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
-            provider.resolve().await?
+            println!("operator waiting for board rendezvous; press Ctrl-C to cancel");
+            tokio::select! {
+                rendezvous = provider.resolve() => rendezvous?,
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    return Err("operator cancelled while waiting for board rendezvous".into());
+                }
+            }
         }
         None => LoopbackRendezvous::new(connect, cert_path).resolve()?,
     };
