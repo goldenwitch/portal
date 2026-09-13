@@ -28,15 +28,15 @@ The known endpoint list is packaged with the rescue-side library and artifact. T
 
 ## Board endpoint service
 
-Each listed endpoint has one canonical service identity and one current packet slot per `BoardChannelId`. The service owns each channel slot:
+Each listed endpoint has one canonical service identity and one current opaque public value. The service owns that surface:
 
-1. `post` replaces the current packet for that endpoint and channel.
-2. `read` returns a snapshot of the current packet for that channel.
+1. `post` attempts to replace the current public value for that endpoint.
+2. `read` returns a snapshot of the current public value.
 3. The endpoint identity remains attached to every service instance.
-4. Channel routing remains outside the encrypted packet body, so the service can multiplex channels without decrypting them.
+4. The board service does not interpret protocol or channel meaning.
 5. The board client supplies the serial order across the endpoint set.
 
-The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. Multiple encrypted protocol channels can share the same board; production encryption remains behind `PacketCodec`.
+The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. Multiple encrypted protocol channels share the same board surface; channel identity and encryption remain above the board service.
 
 ## Continuous decryption
 

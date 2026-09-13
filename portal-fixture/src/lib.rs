@@ -3,8 +3,8 @@
 use std::convert::Infallible;
 
 use portal::{
-    BoardChannelId, BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, BoardTransport,
-    PacketCodec, ProtocolPayload, Reconstructor, BOARD_ENDPOINT_COUNT,
+    BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, BoardTransport, PacketCodec,
+    ProtocolPayload, Reconstructor, BOARD_ENDPOINT_COUNT,
 };
 
 pub struct FixtureBoard {
@@ -64,37 +64,33 @@ impl BoardTransport for FixtureBoard {
         Ok(())
     }
 
-    fn read(
-        &mut self,
-        endpoint: BoardEndpoint,
-        channel: BoardChannelId,
-    ) -> Result<Option<BoardPacket>, Self::Error> {
+    fn read(&mut self, endpoint: BoardEndpoint) -> Result<Option<BoardPacket>, Self::Error> {
         self.reads += 1;
         self.read_order.push(endpoint);
         if !self.available[endpoint.index()] {
             return Ok(None);
         }
-        Ok(self.services[endpoint.index()].read(channel))
+        Ok(self.services[endpoint.index()].read())
     }
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct FixturePacketCodec {
-    channel: BoardChannelId,
-}
+pub struct FixturePacketCodec;
 
 impl FixturePacketCodec {
-    pub const fn new(channel: BoardChannelId) -> Self {
-        Self { channel }
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for FixturePacketCodec {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 impl PacketCodec for FixturePacketCodec {
     type Error = Infallible;
-
-    fn channel(&self) -> BoardChannelId {
-        self.channel
-    }
 
     fn encode(
         &self,
@@ -103,7 +99,7 @@ impl PacketCodec for FixturePacketCodec {
     ) -> Result<BoardPacket, Self::Error> {
         let mut bytes = vec![0x50, endpoint.index() as u8];
         bytes.extend_from_slice(payload.as_bytes());
-        Ok(BoardPacket::new(self.channel, bytes))
+        Ok(BoardPacket::new(bytes))
     }
 
     fn decode(
@@ -178,8 +174,7 @@ mod tests {
         Key, XChaCha20Poly1305, XNonce,
     };
     use portal::{
-        post_all, post_all_in_order, read_all, read_all_in_order, BoardChannelId, BoardOrder,
-        BoardOrderError,
+        post_all, post_all_in_order, read_all, read_all_in_order, BoardOrder, BoardOrderError,
     };
     use prost::Message;
 
@@ -189,7 +184,7 @@ mod tests {
     fn serial_board_cycle_reconstructs_after_loss() {
         let profile = standard_profile();
         let mut board = FixtureBoard::standard();
-        let codec = FixturePacketCodec::new(BoardChannelId::new(1));
+        let codec = FixturePacketCodec::new();
         let payload = ProtocolPayload::new(b"wake-handshake-context".to_vec());
 
         let posted = post_all(&mut board, &codec, &profile, &payload).unwrap();
@@ -210,7 +205,7 @@ mod tests {
     #[test]
     fn writer_and_reader_order_matrix_preserves_consistent_reconstruction() {
         let profile = standard_profile();
-        let codec = FixturePacketCodec::new(BoardChannelId::new(1));
+        let codec = FixturePacketCodec::new();
         let payload = ProtocolPayload::new(b"wake-handshake-context".to_vec());
         let orders = order_matrix(&profile);
 
@@ -238,7 +233,7 @@ mod tests {
     #[test]
     fn reader_order_matrix_preserves_conflict_failure() {
         let profile = standard_profile();
-        let codec = FixturePacketCodec::new(BoardChannelId::new(1));
+        let codec = FixturePacketCodec::new();
         let first = ProtocolPayload::new(b"first".to_vec());
         let second = ProtocolPayload::new(b"second".to_vec());
 
@@ -264,7 +259,7 @@ mod tests {
     #[test]
     fn reader_order_matrix_preserves_empty_and_malformed_outcomes() {
         let profile = standard_profile();
-        let codec = FixturePacketCodec::new(BoardChannelId::new(1));
+        let codec = FixturePacketCodec::new();
         let order = order_matrix(&profile)[3];
 
         let mut empty_board = FixtureBoard::standard();
@@ -279,10 +274,7 @@ mod tests {
 
         let mut malformed_board = FixtureBoard::standard();
         malformed_board
-            .post(
-                profile.endpoints()[0],
-                BoardPacket::new(BoardChannelId::new(1), vec![0xff]),
-            )
+            .post(profile.endpoints()[0], BoardPacket::new(vec![0xff]))
             .unwrap();
         let malformed_read = read_all_in_order(
             &mut malformed_board,
@@ -319,9 +311,9 @@ mod tests {
         let repair_key = [0x22; 32];
         let mut inventory_streak = ContinuousDecryptor::new(3);
         let mut repair_streak = ContinuousDecryptor::new(3);
+        let mut board = FixtureBoard::standard();
 
         for round in 0usize..3 {
-            let mut board = FixtureBoard::standard();
             let inventory_writer =
                 EncryptedCodec::<InventoryProtocol>::new(inventory_key, round as u64);
             let repair_writer = EncryptedCodec::<RepairProtocol>::new(repair_key, round as u64);
@@ -339,19 +331,25 @@ mod tests {
                 &payload_for(&inventory_request),
             )
             .unwrap();
-            post_all_in_order(
-                &mut board,
-                &repair_writer,
-                &orders[round + 5],
-                &payload_for(&repair_request),
-            )
-            .unwrap();
-
             let inventory_read = read_all_in_order(
                 &mut board,
                 &inventory_writer,
                 &orders[round + 9],
                 FixtureReconstructor::new(),
+            )
+            .unwrap();
+            let inventory_message = inventory_read
+                .reconstructed()
+                .as_ref()
+                .and_then(|payload| InventoryRequest::decode(payload.as_bytes()).ok());
+            inventory_streak.accept(inventory_message.is_some());
+            assert_eq!(inventory_message, Some(inventory_request));
+
+            post_all_in_order(
+                &mut board,
+                &repair_writer,
+                &orders[round + 5],
+                &payload_for(&repair_request),
             )
             .unwrap();
             let repair_read = read_all_in_order(
@@ -361,25 +359,17 @@ mod tests {
                 FixtureReconstructor::new(),
             )
             .unwrap();
-
-            let inventory_message = inventory_read
-                .reconstructed()
-                .as_ref()
-                .and_then(|payload| InventoryRequest::decode(payload.as_bytes()).ok());
             let repair_message = repair_read
                 .reconstructed()
                 .as_ref()
                 .and_then(|payload| RepairRequest::decode(payload.as_bytes()).ok());
-            inventory_streak.accept(inventory_message.is_some());
             repair_streak.accept(repair_message.is_some());
-            assert_eq!(inventory_message, Some(inventory_request));
             assert_eq!(repair_message, Some(repair_request));
         }
 
         assert!(inventory_streak.complete());
         assert!(repair_streak.complete());
 
-        let mut board = FixtureBoard::standard();
         let writer = EncryptedCodec::<InventoryProtocol>::new(inventory_key, 9);
         post_all(
             &mut board,
@@ -390,7 +380,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let wrong_reader = EncryptedCodec::<InventoryProtocol>::new([0x99; 32], 9);
+        let wrong_reader = EncryptedCodec::<RepairProtocol>::new(repair_key, 9);
         let failed_read = read_all_in_order(
             &mut board,
             &wrong_reader,
@@ -398,15 +388,12 @@ mod tests {
             FixtureReconstructor::new(),
         )
         .unwrap();
-        let mut interrupted = ContinuousDecryptor::new(3);
-        interrupted.accept(failed_read.reconstructed().is_some());
-        assert!(!interrupted.complete());
+        assert_eq!(failed_read.reconstructed(), &None);
     }
 
     trait ChannelProtocol {
         type Message: Message + Default;
 
-        const CHANNEL: BoardChannelId;
         const DOMAIN: &'static [u8];
     }
 
@@ -415,7 +402,6 @@ mod tests {
     impl ChannelProtocol for InventoryProtocol {
         type Message = InventoryRequest;
 
-        const CHANNEL: BoardChannelId = BoardChannelId::new(0x1111);
         const DOMAIN: &'static [u8] = b"portal.inventory.v1";
     }
 
@@ -424,7 +410,6 @@ mod tests {
     impl ChannelProtocol for RepairProtocol {
         type Message = RepairRequest;
 
-        const CHANNEL: BoardChannelId = BoardChannelId::new(0x2222);
         const DOMAIN: &'static [u8] = b"portal.repair.v1";
     }
 
@@ -470,7 +455,6 @@ mod tests {
 
         fn aad(&self, endpoint: BoardEndpoint) -> Vec<u8> {
             let mut aad = Vec::from(P::DOMAIN);
-            aad.extend_from_slice(&P::CHANNEL.value().to_le_bytes());
             aad.push(endpoint.index() as u8);
             aad
         }
@@ -478,10 +462,6 @@ mod tests {
 
     impl<P: ChannelProtocol> PacketCodec for EncryptedCodec<P> {
         type Error = String;
-
-        fn channel(&self) -> BoardChannelId {
-            P::CHANNEL
-        }
 
         fn encode(
             &self,
@@ -502,7 +482,7 @@ mod tests {
                 .map_err(|_| "authenticated encryption failed".to_owned())?;
             let mut packet = nonce_bytes.to_vec();
             packet.extend_from_slice(&ciphertext);
-            Ok(BoardPacket::new(P::CHANNEL, packet))
+            Ok(BoardPacket::new(packet))
         }
 
         fn decode(
@@ -510,7 +490,7 @@ mod tests {
             endpoint: BoardEndpoint,
             packet: &BoardPacket,
         ) -> Result<Option<ProtocolPayload>, Self::Error> {
-            if packet.channel() != P::CHANNEL || packet.as_bytes().len() < 24 {
+            if packet.as_bytes().len() < 24 {
                 return Ok(None);
             }
             let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.key));

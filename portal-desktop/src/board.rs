@@ -11,15 +11,15 @@ use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn;
 use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
 use portal::{
-    post_all_async, read_all_async, AsyncBoardTransport, BoardChannelId, BoardEndpoint,
-    BoardEndpointService, BoardPacket, BoardPostFuture, BoardProfile, BoardReadFuture, PacketCodec,
-    ProtocolPayload, Reconstructor, RendezvousContext, BOARD_ENDPOINT_COUNT,
+    post_all_async, read_all_async, AsyncBoardTransport, BoardEndpoint, BoardEndpointService,
+    BoardPacket, BoardPostFuture, BoardProfile, BoardReadFuture, PacketCodec, ProtocolPayload,
+    Reconstructor, RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use tokio::sync::Mutex;
 
 type BoardError = Box<dyn Error + Send + Sync>;
 
-const BOARD_PATH_PREFIX: &str = "/board/v1/channel/";
+const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
 #[derive(Clone)]
 pub struct BoardConfig {
@@ -39,7 +39,6 @@ impl BoardConfig {
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
-    channel: BoardChannelId,
 }
 
 impl BoardRendezvousProvider {
@@ -48,13 +47,12 @@ impl BoardRendezvousProvider {
         Ok(Self {
             transport: HttpBoardTransport::new(config.address, certificate_der),
             profile: BoardProfile::standard(),
-            channel: BoardChannelId::new(1),
         })
     }
 
     pub async fn publish(&mut self, rendezvous: &RendezvousContext) -> Result<(), BoardError> {
         let payload = ProtocolPayload::new(rendezvous.encode_board_payload());
-        let codec = RawBoardCodec::new(self.channel);
+        let codec = RawBoardCodec;
         post_all_async(&mut self.transport, &codec, &self.profile, &payload)
             .await
             .map_err(|error| format!("board publish failed: {error:?}"))?;
@@ -62,7 +60,7 @@ impl BoardRendezvousProvider {
     }
 
     pub async fn resolve(&mut self) -> Result<RendezvousContext, BoardError> {
-        let codec = RawBoardCodec::new(self.channel);
+        let codec = RawBoardCodec;
         for _attempt in 0..80 {
             let report = read_all_async(
                 &mut self.transport,
@@ -83,29 +81,17 @@ impl BoardRendezvousProvider {
     }
 }
 
-struct RawBoardCodec {
-    channel: BoardChannelId,
-}
-
-impl RawBoardCodec {
-    fn new(channel: BoardChannelId) -> Self {
-        Self { channel }
-    }
-}
+struct RawBoardCodec;
 
 impl PacketCodec for RawBoardCodec {
     type Error = Infallible;
-
-    fn channel(&self) -> BoardChannelId {
-        self.channel
-    }
 
     fn encode(
         &self,
         _endpoint: BoardEndpoint,
         payload: &ProtocolPayload,
     ) -> Result<BoardPacket, Self::Error> {
-        Ok(BoardPacket::new(self.channel, payload.as_bytes().to_vec()))
+        Ok(BoardPacket::new(payload.as_bytes().to_vec()))
     }
 
     fn decode(
@@ -172,7 +158,6 @@ impl HttpBoardTransport {
 
     async fn request(
         &self,
-        channel: BoardChannelId,
         endpoint: BoardEndpoint,
         body: Option<Vec<u8>>,
     ) -> Result<Option<Vec<u8>>, BoardError> {
@@ -195,9 +180,8 @@ impl HttpBoardTransport {
             .map_err(|error| format!("board HTTP/3 setup failed: {error:?}"))?;
         let operation = if body.is_some() { "post" } else { "read" };
         let path = format!(
-            "https://localhost:{}/board/v1/channel/{}/endpoint/{}/{}",
+            "https://localhost:{}/board/v1/endpoint/{}/{}",
             self.address.port(),
-            channel.value(),
             endpoint.index(),
             operation,
         );
@@ -268,21 +252,17 @@ impl AsyncBoardTransport for HttpBoardTransport {
         packet: BoardPacket,
     ) -> BoardPostFuture<'a, Self::Error> {
         Box::pin(async move {
-            self.request(packet.channel(), endpoint, Some(packet.as_bytes().to_vec()))
+            self.request(endpoint, Some(packet.as_bytes().to_vec()))
                 .await
                 .map(|_| ())
         })
     }
 
-    fn read<'a>(
-        &'a mut self,
-        endpoint: BoardEndpoint,
-        channel: BoardChannelId,
-    ) -> BoardReadFuture<'a, Self::Error> {
+    fn read<'a>(&'a mut self, endpoint: BoardEndpoint) -> BoardReadFuture<'a, Self::Error> {
         Box::pin(async move {
-            self.request(channel, endpoint, None)
+            self.request(endpoint, None)
                 .await
-                .map(|body| body.map(|body| BoardPacket::new(channel, body)))
+                .map(|body| body.map(BoardPacket::new))
         })
     }
 }
@@ -355,10 +335,6 @@ where
         .path()
         .strip_prefix(BOARD_PATH_PREFIX)
         .ok_or("invalid board endpoint path")?;
-    let (channel_text, suffix) = suffix
-        .split_once("/endpoint/")
-        .ok_or("invalid board channel path")?;
-    let channel = channel_text.parse::<u64>()?;
     let (index_text, operation) = suffix
         .split_once('/')
         .ok_or("invalid board endpoint operation")?;
@@ -371,12 +347,11 @@ where
     match operation {
         "post" => {
             let body = super::collect_server_body(&mut stream).await?;
-            state.lock().await.services[index]
-                .post(BoardPacket::new(BoardChannelId::new(channel), body));
+            state.lock().await.services[index].post(BoardPacket::new(body));
             send_board_response(&mut stream, StatusCode::NO_CONTENT, None).await?;
         }
         "read" => {
-            let packet = state.lock().await.services[index].read(BoardChannelId::new(channel));
+            let packet = state.lock().await.services[index].read();
             send_board_response(
                 &mut stream,
                 if packet.is_some() {

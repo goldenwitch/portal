@@ -91,7 +91,7 @@ Proof: the writer posts one packet to every listed endpoint; the reader visits a
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
 > The current network proof uses an opaque development packet codec; production encryption remains behind PacketCodec.
-> The board service hosts one current endpoint packet per channel over HTTP/3 while the board client preserves serial ordering.
+> The board service hosts one current opaque public value per endpoint over HTTP/3 while the board client preserves serial ordering.
 > Valid writer and reader orders are permutations of the complete profile; reconstruction outcome is invariant under their pair, while loss and conflict cases have explicit expected results.
 > Continuous decryption requires a configured contiguous run of authenticated channel rounds; a wrong-key, malformed, missing, or conflicting round interrupts the streak.
 @guidance text/markdown spec/protocol.md

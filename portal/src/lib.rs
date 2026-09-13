@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
-
 use prost::Message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,34 +308,16 @@ mod tests {
     fn board_endpoint_service_owns_one_replaceable_packet() {
         let profile = BoardProfile::standard();
         let endpoint = profile.endpoint(3).unwrap();
-        let channel = BoardChannelId::new(1);
         let mut service = BoardEndpointService::new(endpoint);
 
         assert_eq!(service.endpoint(), endpoint);
-        assert_eq!(service.read(channel), None);
+        assert_eq!(service.read(), None);
 
-        service.post(BoardPacket::new(channel, vec![1]));
-        assert_eq!(
-            service.read(channel),
-            Some(BoardPacket::new(channel, vec![1]))
-        );
+        service.post(BoardPacket::new(vec![1]));
+        assert_eq!(service.read(), Some(BoardPacket::new(vec![1])));
 
-        service.post(BoardPacket::new(channel, vec![2]));
-        assert_eq!(
-            service.read(channel),
-            Some(BoardPacket::new(channel, vec![2]))
-        );
-
-        let other_channel = BoardChannelId::new(2);
-        service.post(BoardPacket::new(other_channel, vec![9]));
-        assert_eq!(
-            service.read(channel),
-            Some(BoardPacket::new(channel, vec![2]))
-        );
-        assert_eq!(
-            service.read(other_channel),
-            Some(BoardPacket::new(other_channel, vec![9]))
-        );
+        service.post(BoardPacket::new(vec![2]));
+        assert_eq!(service.read(), Some(BoardPacket::new(vec![2])));
     }
 
     #[test]
@@ -545,53 +525,30 @@ impl BoardOrder {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BoardChannelId(u64);
-
-impl BoardChannelId {
-    pub const fn new(value: u64) -> Self {
-        Self(value)
-    }
-
-    pub const fn value(self) -> u64 {
-        self.0
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardPacket {
-    channel: BoardChannelId,
-    bytes: Vec<u8>,
-}
+pub struct BoardPacket(Vec<u8>);
 
 impl BoardPacket {
-    pub fn new(channel: BoardChannelId, bytes: impl Into<Vec<u8>>) -> Self {
-        Self {
-            channel,
-            bytes: bytes.into(),
-        }
-    }
-
-    pub const fn channel(&self) -> BoardChannelId {
-        self.channel
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(bytes.into())
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.0
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardEndpointService {
     endpoint: BoardEndpoint,
-    current: BTreeMap<BoardChannelId, BoardPacket>,
+    current: Option<BoardPacket>,
 }
 
 impl BoardEndpointService {
     pub const fn new(endpoint: BoardEndpoint) -> Self {
         Self {
             endpoint,
-            current: BTreeMap::new(),
+            current: None,
         }
     }
 
@@ -600,11 +557,11 @@ impl BoardEndpointService {
     }
 
     pub fn post(&mut self, packet: BoardPacket) {
-        self.current.insert(packet.channel(), packet);
+        self.current = Some(packet);
     }
 
-    pub fn read(&self, channel: BoardChannelId) -> Option<BoardPacket> {
-        self.current.get(&channel).cloned()
+    pub fn read(&self) -> Option<BoardPacket> {
+        self.current.clone()
     }
 }
 
@@ -626,11 +583,7 @@ pub trait BoardTransport {
 
     fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), Self::Error>;
 
-    fn read(
-        &mut self,
-        endpoint: BoardEndpoint,
-        channel: BoardChannelId,
-    ) -> Result<Option<BoardPacket>, Self::Error>;
+    fn read(&mut self, endpoint: BoardEndpoint) -> Result<Option<BoardPacket>, Self::Error>;
 }
 
 pub type BoardPostFuture<'a, Error> =
@@ -649,17 +602,11 @@ pub trait AsyncBoardTransport {
         packet: BoardPacket,
     ) -> BoardPostFuture<'a, Self::Error>;
 
-    fn read<'a>(
-        &'a mut self,
-        endpoint: BoardEndpoint,
-        channel: BoardChannelId,
-    ) -> BoardReadFuture<'a, Self::Error>;
+    fn read<'a>(&'a mut self, endpoint: BoardEndpoint) -> BoardReadFuture<'a, Self::Error>;
 }
 
 pub trait PacketCodec {
     type Error;
-
-    fn channel(&self) -> BoardChannelId;
 
     fn encode(
         &self,
@@ -692,10 +639,6 @@ pub enum BoardError<TransportError, CodecError, ReconstructionError> {
     Transport(TransportError),
     Codec(CodecError),
     Reconstruction(ReconstructionError),
-    ChannelMismatch {
-        expected: BoardChannelId,
-        actual: BoardChannelId,
-    },
 }
 
 pub type BoardReadResult<TransportError, CodecError, ReconstructionError, Output> =
@@ -773,12 +716,6 @@ where
     let mut attempted = 0;
     for &endpoint in order.endpoints() {
         let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
-        if packet.channel() != codec.channel() {
-            return Err(BoardError::ChannelMismatch {
-                expected: codec.channel(),
-                actual: packet.channel(),
-            });
-        }
         transport
             .post(endpoint, packet)
             .map_err(BoardError::Transport)?;
@@ -801,13 +738,10 @@ where
 {
     let mut reads = 0;
     let mut decode_attempts = 0;
-    let channel = codec.channel();
 
     for &endpoint in order.endpoints() {
         reads += 1;
-        let packet = transport
-            .read(endpoint, channel)
-            .map_err(BoardError::Transport)?;
+        let packet = transport.read(endpoint).map_err(BoardError::Transport)?;
         let Some(packet) = packet else {
             continue;
         };
@@ -857,12 +791,6 @@ where
     let mut attempted = 0;
     for &endpoint in order.endpoints() {
         let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
-        if packet.channel() != codec.channel() {
-            return Err(BoardError::ChannelMismatch {
-                expected: codec.channel(),
-                actual: packet.channel(),
-            });
-        }
         transport
             .post(endpoint, packet)
             .await
@@ -900,12 +828,11 @@ where
 {
     let mut reads = 0;
     let mut decode_attempts = 0;
-    let channel = codec.channel();
 
     for &endpoint in order.endpoints() {
         reads += 1;
         let packet = transport
-            .read(endpoint, channel)
+            .read(endpoint)
             .await
             .map_err(BoardError::Transport)?;
         let Some(packet) = packet else {
