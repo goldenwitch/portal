@@ -80,7 +80,7 @@ The preflight requires a unique USB disk serial, confirms the image hash, reject
 	-WriteImage
 ```
 
-The writer removes mounted drive paths, takes the selected USB offline, writes the complete image, flushes it, re-reads the written byte range, verifies SHA-256, and brings the disk online. CI never invokes this script.
+The writer removes mounted drive paths, takes the selected USB offline, writes the complete image, flushes it, re-reads the written byte range, verifies SHA-256, sets the disk read-only and verifies that state, then brings it online. CI never invokes this script.
 
 Build the image-only artifact used by the USB preflight without starting QEMU:
 

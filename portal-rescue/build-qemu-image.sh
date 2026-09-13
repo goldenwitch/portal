@@ -122,18 +122,46 @@ mount -t devtmpfs dev /dev 2>/dev/null || true
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 ifconfig lo 127.0.0.1 up 2>/dev/null || true
-ifconfig eth0 up 2>/dev/null || true
-udhcpc -i eth0 -q -n -t 5 -T 1 -s /etc/udhcpc/default.script
-. /portal/rescue.conf
-echo "PORTAL_INITRAMFS_READY=1"
-echo "PORTAL_NETWORK_READY=1"
-if [ -z "$PORTAL_RESCUE_ANNOUNCE" ]; then
-	rescue_ip=$(cat /tmp/portal-ip 2>/dev/null || true)
-	rescue_port=${PORTAL_RESCUE_LISTEN##*:}
-	if [ -z "$rescue_ip" ]; then
-		echo "PORTAL_RESCUE_ANNOUNCE=failed"
-		poweroff -f
+	echo "PORTAL_INITRAMFS_READY=1"
+
+	network_interface=
+	for _attempt in 1 10; do
+		for interface_path in /sys/class/net/*; do
+			interface=${interface_path##*/}
+			if [ "$interface" != lo ]; then
+				network_interface=$interface
+				break
+			fi
+		done
+		[ -n "$network_interface" ] && break
+		sleep 1
+	done
+
+	if [ -z "$network_interface" ]; then
+		echo "PORTAL_NETWORK_READY=0"
+		echo "PORTAL_NETWORK_FAILURE=no-network-interface"
+		exec /bin/sh
 	fi
+
+	ifconfig "$network_interface" up 2>/dev/null || true
+	for _attempt in 1 6; do
+		: > /tmp/portal-ip
+		if udhcpc -i "$network_interface" -q -n -t 5 -T 1 -s /etc/udhcpc/default.script; then
+			break
+		fi
+		echo "PORTAL_DHCP_RETRY=$_attempt"
+		sleep 5
+	done
+. /portal/rescue.conf
+	rescue_ip=$(cat /tmp/portal-ip 2>/dev/null || true)
+	if [ -z "$rescue_ip" ]; then
+		echo "PORTAL_NETWORK_READY=0"
+		echo "PORTAL_NETWORK_FAILURE=dhcp"
+		exec /bin/sh
+	fi
+	echo "PORTAL_NETWORK_READY=1"
+if [ -z "$PORTAL_RESCUE_ANNOUNCE" ]; then
+	rescue_port=${PORTAL_RESCUE_LISTEN##*:}
 	PORTAL_RESCUE_ANNOUNCE="$rescue_ip:$rescue_port"
 fi
 echo "PORTAL_RESCUE_ANNOUNCE=$PORTAL_RESCUE_ANNOUNCE"
