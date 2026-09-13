@@ -57,6 +57,29 @@ The first boot boundary is a non-destructive UEFI tree packager. It places the G
 
 The staged tree uses `EFI/BOOT/BOOTX64.EFI` as the firmware fallback path and `/boot/grub/grub.cfg` as the GRUB menu. The selected initramfs remains responsible for launching `/portal/portal-rescue` after it has brought up the rescue userspace. Physical disk selection and writing remain outside this packager.
 
+## Physical USB test
+
+The physical writer is deliberately separate from image construction. First run its default preflight; it does not write anything:
+
+```powershell
+.\portal-rescue\write-portal-usb.ps1 `
+	-DiskSerial 'USB_SERIAL' `
+	-ImagePath .\target\portal-rescue-cloudflare-qemu\portal-rescue.img `
+	-ExpectedSha256 (Get-FileHash .\target\portal-rescue-cloudflare-qemu\portal-rescue.img -Algorithm SHA256).Hash
+```
+
+The preflight requires a unique USB disk serial, confirms the image hash, rejects system and boot disks, and checks image size. Writing additionally requires an elevated PowerShell session, `-WriteImage`, and the exact typed confirmation naming the disk number and serial:
+
+```powershell
+.\portal-rescue\write-portal-usb.ps1 `
+	-DiskSerial 'USB_SERIAL' `
+	-ImagePath .\target\portal-rescue-cloudflare-qemu\portal-rescue.img `
+	-ExpectedSha256 (Get-FileHash .\target\portal-rescue-cloudflare-qemu\portal-rescue.img -Algorithm SHA256).Hash `
+	-WriteImage
+```
+
+The writer removes mounted drive paths, takes the selected USB offline, writes the complete image, flushes it, re-reads the written byte range, verifies SHA-256, and brings the disk online. CI never invokes this script.
+
 For a networked rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and board certificate, and supplies the board address through the initramfs configuration. The default `build-qemu-image.sh` path remains the bounded self-test image.
 
 ## Cloudflare board deployment

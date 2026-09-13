@@ -677,7 +677,7 @@ impl PortalChannel {
             return Err(ChannelError::InvalidKeyHex);
         }
         let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
-        for (index, pair) in key_hex.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in key_hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             key[index] = (hex_value(pair[0])? << 4) | hex_value(pair[1])?;
         }
         Self::new(id, domain, key, required_rounds)
