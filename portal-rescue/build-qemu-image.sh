@@ -35,12 +35,16 @@ for input_path in "$portal_binary" "$kernel_path"; do
 done
 
 if [ "$rescue_mode" = network ]; then
-	for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256" "$board_certificate_path"; do
+	for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256"; do
 		if [ ! -f "$input_path" ]; then
 			echo "required network rescue input is missing: $input_path" >&2
 			exit 1
 		fi
 	done
+	if [ -n "$board_certificate_path" ] && [ ! -f "$board_certificate_path" ]; then
+		echo "configured board certificate is missing: $board_certificate_path" >&2
+		exit 1
+	fi
 fi
 
 if [ -e "$output_directory" ]; then
@@ -68,7 +72,7 @@ mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
 	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
 cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
-for applet in mount poweroff ip ifconfig udhcpc grep sleep kill cat; do
+for applet in mount poweroff ip ifconfig route udhcpc grep sleep kill cat; do
 	ln -s busybox "$initramfs_root/bin/$applet"
 done
 cp "$portal_binary" "$initramfs_root/portal/portal-rescue"
@@ -76,12 +80,38 @@ if [ "$rescue_mode" = network ]; then
 	mkdir -p "$initramfs_root/portal/composition"
 	cp "$composition_path/composition.json" "$initramfs_root/portal/composition/composition.json"
 	cp "$composition_path/composition.sha256" "$initramfs_root/portal/composition/composition.sha256"
-	cp "$board_certificate_path" "$initramfs_root/portal/board.der"
+	if [ -n "$board_certificate_path" ]; then
+		cp "$board_certificate_path" "$initramfs_root/portal/board.der"
+	fi
 	cat > "$initramfs_root/portal/rescue.conf" <<EOF
 PORTAL_BOARD_ADDRESS='$board_address'
 PORTAL_RESCUE_LISTEN='$rescue_listen'
 PORTAL_BOOT_PROOF_ONLY='$boot_proof_only'
+PORTAL_BOARD_CERTIFICATE_PRESENT='$([ -n "$board_certificate_path" ] && echo 1 || echo 0)'
 EOF
+	mkdir -p "$initramfs_root/etc/udhcpc"
+	cat > "$initramfs_root/etc/udhcpc/default.script" <<'EOF'
+#!/bin/sh
+
+case "$1" in
+	deconfig)
+		ifconfig "$interface" 0.0.0.0
+		;;
+	bound|renew)
+		ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}"
+		route del default 2>/dev/null || true
+		for router in $router; do
+			route add default gw "$router" dev "$interface"
+			break
+		done
+		: > /etc/resolv.conf
+		for nameserver in $dns; do
+			echo "nameserver $nameserver" >> /etc/resolv.conf
+		done
+		;;
+esac
+EOF
+	chmod 0755 "$initramfs_root/etc/udhcpc/default.script"
 	cat > "$initramfs_root/init" <<'EOF'
 #!/bin/sh
 
@@ -90,14 +120,19 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 ifconfig lo 127.0.0.1 up 2>/dev/null || true
 ifconfig eth0 up 2>/dev/null || true
-udhcpc -i eth0 -q -n -t 5 -T 1
+udhcpc -i eth0 -q -n -t 5 -T 1 -s /etc/udhcpc/default.script
 . /portal/rescue.conf
 echo "PORTAL_INITRAMFS_READY=1"
 echo "PORTAL_NETWORK_READY=1"
 
 if [ "$PORTAL_BOOT_PROOF_ONLY" = 1 ]; then
-	/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition > /tmp/portal.log 2>&1 &
+	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition > /tmp/portal.log 2>&1 &
+	else
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			/portal/composition > /tmp/portal.log 2>&1 &
+	fi
 	pid=$!
 	for _attempt in 1 20; do
 		if grep -q "endpoint listening on" /tmp/portal.log; then
@@ -110,12 +145,17 @@ if [ "$PORTAL_BOOT_PROOF_ONLY" = 1 ]; then
 		sleep 1
 	done
 	echo "PORTAL_NETWORK_BOOT_PROOF=failed"
+	cat /tmp/portal.log 2>/dev/null || true
 	kill "$pid" 2>/dev/null || true
 	poweroff -f
 fi
 
+if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
+	exec /portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition
+fi
 exec /portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-	"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition
+	/portal/composition
 EOF
 else
 	cat > "$initramfs_root/init" <<'EOF'

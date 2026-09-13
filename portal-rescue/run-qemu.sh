@@ -6,6 +6,7 @@ image_path=${1:-"$repo_root/target/portal-rescue-qemu/portal-rescue.img"}
 ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 ovmf_vars_template=${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 serial_log=${QEMU_SERIAL_LOG:-"$image_path.serial.log"}
+qemu_nic=${QEMU_NIC:-user,model=virtio-net-pci}
 
 for input_path in "$image_path" "$ovmf_code" "$ovmf_vars_template"; do
 	if [ ! -f "$input_path" ]; then
@@ -29,7 +30,7 @@ timeout 45s qemu-system-x86_64 \
 	-display none \
 	-monitor none \
 	-serial "file:$serial_log" \
-	-nic user,model=virtio-net-pci \
+	-nic "$qemu_nic" \
 	-no-reboot \
 	-drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
 	-drive "if=pflash,format=raw,file=$ovmf_vars" \

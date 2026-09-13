@@ -27,7 +27,11 @@ mod board;
 mod protocol;
 mod rendezvous;
 
-pub use board::BoardConfig;
+pub use board::{
+    observed_network_restrictions, probe_board_reads, probe_board_roundtrip, BoardAddressAttempt,
+    BoardAddressFamily, BoardAddressOutcome, BoardConfig, BoardNetworkRestriction,
+    BoardNodeIdentity, BoardReadObservation, BoardReadState, BoardRoundtripObservation,
+};
 use board::{run_board, BoardRendezvousProvider};
 use protocol::{PingProfile, PingRequest, PingResponse};
 use rendezvous::LoopbackRendezvous;
@@ -56,6 +60,12 @@ pub enum Command {
     Board {
         listen: SocketAddr,
         cert_path: PathBuf,
+    },
+    Probe {
+        board: BoardConfig,
+    },
+    ProbeRoundtrip {
+        board: BoardConfig,
     },
     Endpoint {
         listen: SocketAddr,
@@ -92,6 +102,28 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
         return Ok(Command::Board {
             listen: address,
             cert_path,
+        });
+    }
+
+    if role == "probe" {
+        let host = args.next().ok_or("probe needs a public board host")?;
+        if args.next().is_some() {
+            return Err("usage: portal-desktop probe <public-board-host>".into());
+        }
+        return Ok(Command::Probe {
+            board: BoardConfig::from_public_host(host)?,
+        });
+    }
+
+    if role == "probe-roundtrip" {
+        let host = args
+            .next()
+            .ok_or("probe-roundtrip needs a synthetic board host")?;
+        if args.next().is_some() {
+            return Err("usage: portal-desktop probe-roundtrip <synthetic-board-host>".into());
+        }
+        return Ok(Command::ProbeRoundtrip {
+            board: BoardConfig::from_public_host(host)?,
         });
     }
 
@@ -144,6 +176,8 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
 pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
     match command {
         Command::Board { listen, cert_path } => run_board(listen, &cert_path).await,
+        Command::Probe { board } => run_board_probe(&board).await,
+        Command::ProbeRoundtrip { board } => run_board_roundtrip_probe(&board).await,
         Command::Endpoint {
             listen,
             cert_path,
@@ -156,6 +190,141 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             board,
             composition,
         } => run_operator(connect, &cert_path, board, &composition).await,
+    }
+}
+
+async fn run_board_probe(board: &BoardConfig) -> Result<(), Box<dyn Error + Send + Sync>> {
+    println!("board probe origin: {}", probe_origin());
+    let mut failed = false;
+    for observation in probe_board_reads(board).await? {
+        match observation.state {
+            BoardReadState::Empty => {
+                println!(
+                    "board probe node {} endpoint {} ({} {}): empty ({}ms; {}; {})",
+                    observation.node.id,
+                    observation.node.endpoint,
+                    observation.node.server_name,
+                    observation.node.address,
+                    observation.elapsed_millis,
+                    format_restrictions(&observation.attempts),
+                    format_attempts(&observation.attempts)
+                )
+            }
+            BoardReadState::Present { bytes } => println!(
+                "board probe node {} endpoint {} ({} {}): present ({bytes} bytes, {}ms; {}; {})",
+                observation.node.id,
+                observation.node.endpoint,
+                observation.node.server_name,
+                observation.node.address,
+                observation.elapsed_millis,
+                format_restrictions(&observation.attempts),
+                format_attempts(&observation.attempts)
+            ),
+            BoardReadState::Failed { restriction, error } => {
+                eprintln!(
+                    "board probe node {} endpoint {} ({} {}): failed ({}ms, primary restriction {}; {}; {}; {})",
+                    observation.node.id,
+                    observation.node.endpoint,
+                    observation.node.server_name,
+                    observation.node.address,
+                    observation.elapsed_millis,
+                    restriction,
+                    format_restrictions(&observation.attempts),
+                    error,
+                    format_attempts(&observation.attempts)
+                );
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        return Err("board_read_probe=failed".into());
+    }
+    println!("board_read_probe=ok");
+    Ok(())
+}
+
+async fn run_board_roundtrip_probe(
+    board: &BoardConfig,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    println!("board round-trip probe origin: {}", probe_origin());
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let mut payload = b"portal-board-synthetic-v1\0".to_vec();
+    payload.extend_from_slice(&timestamp.to_le_bytes());
+    payload.extend_from_slice(&std::process::id().to_le_bytes());
+    for observation in probe_board_roundtrip(board, &payload).await? {
+        println!(
+            "board round-trip node {} endpoint {} ({} {}): verified ({} bytes, post {}ms, read {}ms; post {}; read {})",
+            observation.node.id,
+            observation.node.endpoint,
+            observation.node.server_name,
+            observation.node.address,
+            observation.bytes,
+            observation.post_elapsed_millis,
+            observation.read_elapsed_millis,
+            format_attempts(&observation.post_attempts),
+            format_attempts(&observation.read_attempts)
+        );
+    }
+    println!("board_roundtrip_probe=ok");
+    Ok(())
+}
+
+fn probe_origin() -> String {
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "unknown-host".to_owned());
+    let runner = std::env::var("RUNNER_NAME").unwrap_or_else(|_| "local".to_owned());
+    let environment = if std::env::var_os("WSL_DISTRO_NAME").is_some() {
+        "wsl"
+    } else {
+        std::env::consts::OS
+    };
+    format!(
+        "host={host} environment={environment} os={} arch={} runner={runner}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
+fn format_attempts(attempts: &[BoardAddressAttempt]) -> String {
+    if attempts.is_empty() {
+        return "attempts=none".to_owned();
+    }
+    let values = attempts
+        .iter()
+        .map(|attempt| {
+            let family = match attempt.family {
+                BoardAddressFamily::Ipv4 => "ipv4",
+                BoardAddressFamily::Ipv6 => "ipv6",
+            };
+            let outcome = match &attempt.outcome {
+                BoardAddressOutcome::Connected => "connected".to_owned(),
+                BoardAddressOutcome::InvalidRemoteAddress => "invalid-remote-address".to_owned(),
+                BoardAddressOutcome::LocalBindFailed { error } => {
+                    format!("local-bind-failed:{error}")
+                }
+                BoardAddressOutcome::TimedOut => "udp-timeout".to_owned(),
+                BoardAddressOutcome::Failed { error } => format!("failed:{error}"),
+            };
+            format!(
+                "{} {} {}ms {outcome}",
+                attempt.address, family, attempt.elapsed_millis
+            )
+        })
+        .collect::<Vec<_>>();
+    format!("attempts=[{}]", values.join(", "))
+}
+
+fn format_restrictions(attempts: &[BoardAddressAttempt]) -> String {
+    let restrictions = observed_network_restrictions(attempts)
+        .into_iter()
+        .map(|restriction| restriction.to_string())
+        .collect::<Vec<_>>();
+    if restrictions.is_empty() {
+        "restrictions=none".to_owned()
+    } else {
+        format!("restrictions=[{}]", restrictions.join(","))
     }
 }
 

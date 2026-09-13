@@ -9,4 +9,4 @@ class_name = "BoardEndpoint"
 
 [[migrations]]
 tag = "v1"
-new_classes = ["BoardEndpoint"]
+	new_sqlite_classes = ["BoardEndpoint"]

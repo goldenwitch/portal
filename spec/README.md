@@ -49,6 +49,7 @@ The library is the architectural unit. The desktop and boot images may package d
 - [`security.md`](security.md) owns the threat model, abuse limits, and security acceptance evidence.
 - [`roadmap.md`](roadmap.md) owns staged implementation order and proof criteria.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
+- [`support-matrix.md`](support-matrix.md) records the executable technology and network-environment validation rows.
 
 ## Unresolved decisions
 

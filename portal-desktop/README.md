@@ -51,6 +51,14 @@ The command accepts an optional address, certificate path, board address, board 
 ```text
 portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]
 portal-desktop board [address] [certificate]
+portal-desktop probe <public-board-host>
+portal-desktop probe-roundtrip <synthetic-board-host>
 ```
 
 The board remains an anonymous opaque value service. Channel identity, authenticated encryption, chunk reconstruction, and continuous decryption are consumer-owned and frozen by the verified composition.
+
+`probe` performs read-only HTTP/3 availability checks against all 16 board endpoints and is safe to run against a live production board. Each line identifies the logical board node, configured address, observing environment, resolved address family, elapsed time, and restriction class. `probe-roundtrip` posts and reads an opaque payload at every endpoint; use it only with a separate synthetic board deployment so it cannot replace a live Portal rendezvous.
+
+Network restrictions are reported at the transport boundary: `dns-resolution`, `ipv6-unavailable`, `udp-timeout`, `quic-handshake`, `http3`, and `board-response`. A single node can show multiple address-level facts, such as an unusable IPv6 route plus a blocked IPv4 UDP/443 path.
+
+The Cloudflare board service has an optional isolated synthetic deployment for the round-trip probe. Its host is supplied through `PORTAL_BOARD_SYNTHETIC_HOST`; the production host for the read-only probe is `PORTAL_BOARD_HOST`. The scheduled workflow keeps these paths separate.

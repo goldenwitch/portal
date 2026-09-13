@@ -4,6 +4,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 use bytes::Bytes;
@@ -18,6 +19,7 @@ use portal::{
 };
 use portal_compose::BoardManifest;
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 
 type BoardError = Box<dyn Error + Send + Sync>;
 
@@ -31,6 +33,7 @@ pub struct BoardConfig {
 
 #[derive(Clone)]
 struct BoardServerTarget {
+    id: String,
     address: String,
     server_name: String,
 }
@@ -39,13 +42,31 @@ impl BoardConfig {
     pub fn new(address: SocketAddr, certificate_path: impl AsRef<Path>) -> Self {
         Self {
             servers: (0..BOARD_ENDPOINT_COUNT)
-                .map(|_| BoardServerTarget {
+                .map(|index| BoardServerTarget {
+                    id: format!("board-{index:02}"),
                     address: address.to_string(),
                     server_name: "localhost".to_owned(),
                 })
                 .collect(),
             certificate_path: Some(certificate_path.as_ref().to_owned()),
         }
+    }
+
+    pub fn from_public_host(host: impl Into<String>) -> Result<Self, BoardError> {
+        let host = host.into();
+        if host.is_empty() || host.contains(['/', ':']) {
+            return Err("public board host must be a DNS name without a scheme or port".into());
+        }
+        Ok(Self {
+            servers: (0..BOARD_ENDPOINT_COUNT)
+                .map(|index| BoardServerTarget {
+                    id: format!("board-{index:02}"),
+                    address: format!("{host}:443"),
+                    server_name: host.clone(),
+                })
+                .collect(),
+            certificate_path: None,
+        })
     }
 
     pub fn from_manifest(manifest: &BoardManifest) -> Result<Self, BoardError> {
@@ -56,6 +77,7 @@ impl BoardConfig {
             .servers
             .iter()
             .map(|server| BoardServerTarget {
+                id: server.id.clone(),
                 address: server.address.clone(),
                 server_name: server.server_name.clone(),
             })
@@ -75,6 +97,7 @@ impl BoardConfig {
             .iter()
             .map(|server| {
                 Ok(BoardServerTarget {
+                    id: server.id.clone(),
                     address: server.address.clone(),
                     server_name: server.server_name.clone(),
                 })
@@ -82,6 +105,258 @@ impl BoardConfig {
             .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
         Ok(Self { servers, ..self })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardNodeIdentity {
+    pub endpoint: usize,
+    pub id: String,
+    pub address: String,
+    pub server_name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardAddressFamily {
+    Ipv4,
+    Ipv6,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardAddressOutcome {
+    Connected,
+    InvalidRemoteAddress,
+    LocalBindFailed { error: String },
+    TimedOut,
+    Failed { error: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardAddressAttempt {
+    pub address: String,
+    pub family: BoardAddressFamily,
+    pub elapsed_millis: u128,
+    pub outcome: BoardAddressOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardNetworkRestriction {
+    DnsResolution,
+    Ipv6Unavailable,
+    UdpTimeout,
+    QuicHandshake,
+    Http3,
+    BoardResponse,
+}
+
+pub fn observed_network_restrictions(
+    attempts: &[BoardAddressAttempt],
+) -> Vec<BoardNetworkRestriction> {
+    let mut restrictions = Vec::new();
+    if attempts.iter().any(|attempt| {
+        attempt.family == BoardAddressFamily::Ipv6
+            && matches!(
+                attempt.outcome,
+                BoardAddressOutcome::InvalidRemoteAddress
+                    | BoardAddressOutcome::LocalBindFailed { .. }
+            )
+    }) {
+        restrictions.push(BoardNetworkRestriction::Ipv6Unavailable);
+    }
+    if attempts
+        .iter()
+        .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
+    {
+        restrictions.push(BoardNetworkRestriction::UdpTimeout);
+    }
+    if attempts.iter().any(|attempt| {
+        matches!(
+            attempt.outcome,
+            BoardAddressOutcome::Failed { .. } | BoardAddressOutcome::LocalBindFailed { .. }
+        )
+    }) {
+        restrictions.push(BoardNetworkRestriction::QuicHandshake);
+    }
+    restrictions
+}
+
+impl std::fmt::Display for BoardNetworkRestriction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::DnsResolution => "dns-resolution",
+            Self::Ipv6Unavailable => "ipv6-unavailable",
+            Self::UdpTimeout => "udp-timeout",
+            Self::QuicHandshake => "quic-handshake",
+            Self::Http3 => "http3",
+            Self::BoardResponse => "board-response",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardReadState {
+    Empty,
+    Present {
+        bytes: usize,
+    },
+    Failed {
+        restriction: BoardNetworkRestriction,
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardReadObservation {
+    pub node: BoardNodeIdentity,
+    pub elapsed_millis: u128,
+    pub attempts: Vec<BoardAddressAttempt>,
+    pub state: BoardReadState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardRoundtripObservation {
+    pub node: BoardNodeIdentity,
+    pub post_elapsed_millis: u128,
+    pub read_elapsed_millis: u128,
+    pub post_attempts: Vec<BoardAddressAttempt>,
+    pub read_attempts: Vec<BoardAddressAttempt>,
+    pub bytes: usize,
+}
+
+pub async fn probe_board_reads(
+    config: &BoardConfig,
+) -> Result<Vec<BoardReadObservation>, BoardError> {
+    let transport = transport_for_config(config)?;
+    let profile = BoardProfile::standard();
+    let mut tasks = JoinSet::new();
+    for &endpoint in profile.endpoints() {
+        let transport = transport.clone();
+        let node = transport.node(endpoint)?;
+        tasks.spawn(async move {
+            let started = Instant::now();
+            match transport.request_detailed(endpoint, None).await {
+                Ok(response) => BoardReadObservation {
+                    node,
+                    elapsed_millis: started.elapsed().as_millis(),
+                    attempts: response.attempts,
+                    state: match response.body {
+                        Some(bytes) => BoardReadState::Present { bytes: bytes.len() },
+                        None => BoardReadState::Empty,
+                    },
+                },
+                Err(error) => BoardReadObservation {
+                    node: error.node,
+                    elapsed_millis: started.elapsed().as_millis(),
+                    attempts: error.attempts,
+                    state: BoardReadState::Failed {
+                        restriction: error.restriction,
+                        error: error.detail,
+                    },
+                },
+            }
+        });
+    }
+    let mut observations = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+    while let Some(result) = tasks.join_next().await {
+        observations.push(result.map_err(|error| format!("board probe task failed: {error}"))?);
+    }
+    observations.sort_by_key(|observation| observation.node.endpoint);
+    Ok(observations)
+}
+
+pub async fn probe_board_roundtrip(
+    config: &BoardConfig,
+    payload: &[u8],
+) -> Result<Vec<BoardRoundtripObservation>, BoardError> {
+    if payload.is_empty() {
+        return Err("board round-trip probe payload must not be empty".into());
+    }
+    let transport = transport_for_config(config)?;
+    let profile = BoardProfile::standard();
+    let mut post_tasks = JoinSet::new();
+    for &endpoint in profile.endpoints() {
+        let transport = transport.clone();
+        let payload = payload.to_vec();
+        post_tasks.spawn(async move {
+            let started = Instant::now();
+            let result = transport.request_detailed(endpoint, Some(payload)).await;
+            (endpoint.index(), started.elapsed().as_millis(), result)
+        });
+    }
+
+    let mut post_elapsed_millis = vec![0; BOARD_ENDPOINT_COUNT];
+    let mut post_attempts = vec![Vec::new(); BOARD_ENDPOINT_COUNT];
+    let mut post_failures = Vec::new();
+    while let Some(result) = post_tasks.join_next().await {
+        let (endpoint, elapsed_millis, result) =
+            result.map_err(|error| format!("board post probe task failed: {error}"))?;
+        post_elapsed_millis[endpoint] = elapsed_millis;
+        match result {
+            Ok(response) => post_attempts[endpoint] = response.attempts,
+            Err(error) => post_failures.push(format!("{} after {elapsed_millis}ms", error)),
+        }
+    }
+    if !post_failures.is_empty() {
+        return Err(format!(
+            "board round-trip posts failed: {}",
+            post_failures.join("; ")
+        )
+        .into());
+    }
+
+    let mut read_tasks = JoinSet::new();
+    for &endpoint in profile.endpoints() {
+        let transport = transport.clone();
+        let node = transport.node(endpoint)?;
+        read_tasks.spawn(async move {
+            let started = Instant::now();
+            let result = transport.request_detailed(endpoint, None).await;
+            (
+                node,
+                endpoint.index(),
+                started.elapsed().as_millis(),
+                result,
+            )
+        });
+    }
+
+    let mut observations = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+    let mut read_failures = Vec::new();
+    while let Some(result) = read_tasks.join_next().await {
+        let (node, endpoint, elapsed_millis, result) =
+            result.map_err(|error| format!("board read probe task failed: {error}"))?;
+        match result {
+            Ok(response) => match response.body {
+                Some(bytes) if bytes == payload => {
+                    observations.push(BoardRoundtripObservation {
+                        node,
+                        post_elapsed_millis: post_elapsed_millis[endpoint],
+                        read_elapsed_millis: elapsed_millis,
+                        post_attempts: post_attempts[endpoint].clone(),
+                        read_attempts: response.attempts,
+                        bytes: bytes.len(),
+                    })
+                }
+                Some(_) => read_failures.push(format!(
+                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned a different payload",
+                    node.id
+                )),
+                None => read_failures.push(format!(
+                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned empty",
+                    node.id
+                )),
+            },
+            Err(error) => read_failures.push(format!("{} after {elapsed_millis}ms", error)),
+        }
+    }
+    if !read_failures.is_empty() {
+        return Err(format!(
+            "board round-trip reads failed: {}",
+            read_failures.join("; ")
+        )
+        .into());
+    }
+    observations.sort_by_key(|observation| observation.node.endpoint);
+    Ok(observations)
 }
 
 pub struct BoardRendezvousProvider {
@@ -92,13 +367,8 @@ pub struct BoardRendezvousProvider {
 
 impl BoardRendezvousProvider {
     pub fn from_config(config: &BoardConfig, channel: PortalChannel) -> Result<Self, BoardError> {
-        let certificate_der = config
-            .certificate_path
-            .as_ref()
-            .map(std::fs::read)
-            .transpose()?;
         Ok(Self {
-            transport: HttpBoardTransport::new(config.servers.clone(), certificate_der),
+            transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             channel,
         })
@@ -192,6 +462,18 @@ impl BoardRendezvousProvider {
     }
 }
 
+fn transport_for_config(config: &BoardConfig) -> Result<HttpBoardTransport, BoardError> {
+    let certificate_der = config
+        .certificate_path
+        .as_ref()
+        .map(std::fs::read)
+        .transpose()?;
+    Ok(HttpBoardTransport::new(
+        config.servers.clone(),
+        certificate_der,
+    ))
+}
+
 fn split_chunks(payload: &[u8]) -> Vec<ProtocolPayload> {
     let total = BOARD_ENDPOINT_COUNT;
     let chunk_size = payload.len().div_ceil(total).max(1);
@@ -219,9 +501,68 @@ fn server_port(address: &str) -> Result<u16, BoardError> {
         .map_err(|error| format!("invalid board server port: {error}").into())
 }
 
+#[derive(Clone)]
 struct HttpBoardTransport {
     servers: Vec<BoardServerTarget>,
     certificate_der: Option<Vec<u8>>,
+}
+
+#[derive(Debug)]
+struct BoardRequestResponse {
+    body: Option<Vec<u8>>,
+    attempts: Vec<BoardAddressAttempt>,
+}
+
+#[derive(Debug)]
+struct BoardRequestError {
+    node: BoardNodeIdentity,
+    restriction: BoardNetworkRestriction,
+    attempts: Vec<BoardAddressAttempt>,
+    detail: String,
+}
+
+impl std::fmt::Display for BoardRequestError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "node {} endpoint {} ({} @ {}) restriction {}: {}; attempts={:?}",
+            self.node.id,
+            self.node.endpoint,
+            self.node.server_name,
+            self.node.address,
+            self.restriction,
+            self.detail,
+            self.attempts
+        )
+    }
+}
+
+impl std::error::Error for BoardRequestError {}
+
+fn address_family(address: SocketAddr) -> BoardAddressFamily {
+    if address.is_ipv4() {
+        BoardAddressFamily::Ipv4
+    } else {
+        BoardAddressFamily::Ipv6
+    }
+}
+
+fn restriction_for_attempts(attempts: &[BoardAddressAttempt]) -> BoardNetworkRestriction {
+    if attempts
+        .iter()
+        .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
+    {
+        BoardNetworkRestriction::UdpTimeout
+    } else if !attempts.is_empty()
+        && attempts.iter().all(|attempt| {
+            attempt.family == BoardAddressFamily::Ipv6
+                && matches!(attempt.outcome, BoardAddressOutcome::InvalidRemoteAddress)
+        })
+    {
+        BoardNetworkRestriction::Ipv6Unavailable
+    } else {
+        BoardNetworkRestriction::QuicHandshake
+    }
 }
 
 impl HttpBoardTransport {
@@ -232,52 +573,216 @@ impl HttpBoardTransport {
         }
     }
 
+    fn node(&self, endpoint: BoardEndpoint) -> Result<BoardNodeIdentity, BoardError> {
+        let server = self
+            .servers
+            .get(endpoint.index())
+            .ok_or("board endpoint has no known server")?;
+        Ok(BoardNodeIdentity {
+            endpoint: endpoint.index(),
+            id: server.id.clone(),
+            address: server.address.clone(),
+            server_name: server.server_name.clone(),
+        })
+    }
+
     async fn request(
         &self,
         endpoint: BoardEndpoint,
         body: Option<Vec<u8>>,
     ) -> Result<Option<Vec<u8>>, BoardError> {
+        self.request_detailed(endpoint, body)
+            .await
+            .map(|response| response.body)
+            .map_err(|error| Box::new(error) as BoardError)
+    }
+
+    async fn request_detailed(
+        &self,
+        endpoint: BoardEndpoint,
+        body: Option<Vec<u8>>,
+    ) -> Result<BoardRequestResponse, BoardRequestError> {
+        let node = self.node(endpoint).map_err(|error| BoardRequestError {
+            node: BoardNodeIdentity {
+                endpoint: endpoint.index(),
+                id: format!("board-{index:02}", index = endpoint.index()),
+                address: String::new(),
+                server_name: String::new(),
+            },
+            restriction: BoardNetworkRestriction::BoardResponse,
+            attempts: Vec::new(),
+            detail: error.to_string(),
+        })?;
         let server = self
             .servers
             .get(endpoint.index())
-            .ok_or("board endpoint has no known server")?;
+            .expect("node lookup validated the board endpoint");
         let (client_config, server_name) = match &self.certificate_der {
             Some(certificate_der) => {
                 let rendezvous = RendezvousContext::new(
                     server.address.clone(),
                     server.server_name.clone(),
                     certificate_der.clone(),
-                )?;
+                )
+                .map_err(|error| BoardRequestError {
+                    node: node.clone(),
+                    restriction: BoardNetworkRestriction::QuicHandshake,
+                    attempts: Vec::new(),
+                    detail: error.to_string(),
+                })?;
                 (
-                    super::client_config(&rendezvous)?,
+                    super::client_config(&rendezvous).map_err(|error| BoardRequestError {
+                        node: node.clone(),
+                        restriction: BoardNetworkRestriction::QuicHandshake,
+                        attempts: Vec::new(),
+                        detail: error.to_string(),
+                    })?,
                     rendezvous.server_name().to_owned(),
                 )
             }
             None => (
-                super::public_client_config(&server.server_name)?,
+                super::public_client_config(&server.server_name).map_err(|error| {
+                    BoardRequestError {
+                        node: node.clone(),
+                        restriction: BoardNetworkRestriction::QuicHandshake,
+                        attempts: Vec::new(),
+                        detail: error.to_string(),
+                    }
+                })?,
                 server.server_name.clone(),
             ),
         };
-        let mut addresses = tokio::net::lookup_host(&server.address).await?;
-        let address = addresses
-            .next()
-            .ok_or("board server address did not resolve")?;
-        let mut endpoint_handle = quinn::Endpoint::client("127.0.0.1:0".parse()?)?;
-        endpoint_handle.set_default_client_config(client_config);
-
-        let connection = endpoint_handle
-            .connect(address, &server_name)?
+        let addresses = tokio::net::lookup_host(&server.address)
             .await
-            .map_err(|error| format!("board QUIC connect failed: {error:?}"))?;
+            .map_err(|error| BoardRequestError {
+                node: node.clone(),
+                restriction: BoardNetworkRestriction::DnsResolution,
+                attempts: Vec::new(),
+                detail: error.to_string(),
+            })?
+            .collect::<Vec<_>>();
+        if addresses.is_empty() {
+            return Err(BoardRequestError {
+                node: node.clone(),
+                restriction: BoardNetworkRestriction::DnsResolution,
+                attempts: Vec::new(),
+                detail: "board server address did not resolve".to_owned(),
+            });
+        }
+        let mut attempts = Vec::new();
+        let mut connection_errors = Vec::new();
+        let (endpoint_handle, connection) = 'connect: {
+            for address in addresses {
+                let started = Instant::now();
+                let family = address_family(address);
+                let local_address = match family {
+                    BoardAddressFamily::Ipv4 => SocketAddr::from(([0, 0, 0, 0], 0)),
+                    BoardAddressFamily::Ipv6 => SocketAddr::from(([0; 8], 0)),
+                };
+                let mut endpoint_handle = match quinn::Endpoint::client(local_address) {
+                    Ok(endpoint_handle) => endpoint_handle,
+                    Err(error) => {
+                        let error = error.to_string();
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: BoardAddressOutcome::LocalBindFailed {
+                                error: error.clone(),
+                            },
+                        });
+                        connection_errors.push(format!(
+                            "{address}: local {local_address} bind failed: {error}"
+                        ));
+                        continue;
+                    }
+                };
+                endpoint_handle.set_default_client_config(client_config.clone());
+                let connecting = match endpoint_handle.connect(address, &server_name) {
+                    Ok(connecting) => connecting,
+                    Err(error) => {
+                        let error = format!("{error:?}");
+                        let outcome = if error.contains("InvalidRemoteAddress") {
+                            BoardAddressOutcome::InvalidRemoteAddress
+                        } else {
+                            BoardAddressOutcome::Failed {
+                                error: error.clone(),
+                            }
+                        };
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome,
+                        });
+                        connection_errors.push(format!("{address}: {error}"));
+                        continue;
+                    }
+                };
+                match tokio::time::timeout(std::time::Duration::from_secs(5), connecting).await {
+                    Ok(Ok(connection)) => {
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: BoardAddressOutcome::Connected,
+                        });
+                        break 'connect (endpoint_handle, connection);
+                    }
+                    Ok(Err(error)) => {
+                        let error = format!("{error:?}");
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: BoardAddressOutcome::Failed {
+                                error: error.clone(),
+                            },
+                        });
+                        connection_errors.push(format!("{address}: {error}"));
+                    }
+                    Err(_) => {
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: BoardAddressOutcome::TimedOut,
+                        });
+                        connection_errors.push(format!("{address}: connection timed out"));
+                    }
+                }
+            }
+            return Err(BoardRequestError {
+                node: node.clone(),
+                restriction: restriction_for_attempts(&attempts),
+                attempts,
+                detail: format!(
+                    "board QUIC connect failed: {}",
+                    connection_errors.join("; ")
+                ),
+            });
+        };
         let h3_connection = h3_quinn::Connection::new(connection.clone());
-        let (mut driver, mut send_request) = h3::client::new(h3_connection)
-            .await
-            .map_err(|error| format!("board HTTP/3 setup failed: {error:?}"))?;
+        let (mut driver, mut send_request) =
+            h3::client::new(h3_connection)
+                .await
+                .map_err(|error| BoardRequestError {
+                    node: node.clone(),
+                    restriction: BoardNetworkRestriction::Http3,
+                    attempts: attempts.clone(),
+                    detail: format!("board HTTP/3 setup failed: {error:?}"),
+                })?;
         let operation = if body.is_some() { "post" } else { "read" };
+        let port = server_port(&server.address).map_err(|error| BoardRequestError {
+            node: node.clone(),
+            restriction: BoardNetworkRestriction::BoardResponse,
+            attempts: attempts.clone(),
+            detail: error.to_string(),
+        })?;
         let path = format!(
             "https://{}:{}/board/v1/endpoint/{}/{}",
             server.server_name,
-            server_port(&server.address)?,
+            port,
             endpoint.index(),
             operation,
         );
@@ -287,6 +792,7 @@ impl HttpBoardTransport {
                 std::future::poll_fn(|context| driver.poll_close(context)).await,
             )
         };
+        let request_has_body = body.is_some();
         let request = async move {
             let request = Request::builder()
                 .method(Method::POST)
@@ -302,10 +808,13 @@ impl HttpBoardTransport {
                     .send_data(Bytes::from(body))
                     .await
                     .map_err(|error| format!("board request body failed: {error:?}"))?;
-                stream
-                    .finish()
-                    .await
-                    .map_err(|error| format!("board request finish failed: {error:?}"))?;
+            }
+            match stream.finish().await {
+                Ok(()) => {}
+                Err(StreamError::RemoteTerminate { code, .. })
+                    if !request_has_body
+                        && (code == h3::error::Code::H3_NO_ERROR || code.value() == 0) => {}
+                Err(error) => return Err(format!("board request finish failed: {error:?}").into()),
             }
             let response = stream
                 .recv_response()
@@ -329,13 +838,27 @@ impl HttpBoardTransport {
             Err(error) => {
                 connection.close(quinn::VarInt::from_u32(0), b"board request failed");
                 drive_handle.abort();
-                return Err(error);
+                let detail = error.to_string();
+                let restriction = if detail.starts_with("board endpoint returned") {
+                    BoardNetworkRestriction::BoardResponse
+                } else {
+                    BoardNetworkRestriction::Http3
+                };
+                return Err(BoardRequestError {
+                    node,
+                    restriction,
+                    attempts,
+                    detail,
+                });
             }
         };
         connection.close(quinn::VarInt::from_u32(0), b"board request complete");
         drive_handle.abort();
         endpoint_handle.wait_idle().await;
-        Ok(response_body)
+        Ok(BoardRequestResponse {
+            body: response_body,
+            attempts,
+        })
     }
 }
 

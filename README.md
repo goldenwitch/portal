@@ -158,11 +158,14 @@ cargo test --workspace --all-targets
 
 New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior.
 
-CI runs three validation boundaries on every push and pull request:
+CI runs four validation boundaries on every push and pull request:
 
 - the full Rust format, check, Clippy, and test gate;
+- the Linux IPv4/IPv6 and Windows HTTP/3 support matrix;
 - the Cloudflare board Worker type and deployment dry-run;
 - the static musl network boot proof under QEMU/OVMF.
+
+The executable technology and network support table lives in [spec/support-matrix.md](spec/support-matrix.md).
 
 CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `cloudflare/portal-board-worker`.
 

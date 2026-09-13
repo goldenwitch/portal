@@ -124,8 +124,10 @@ fn spawn_line_forwarder<R: Read + Send + 'static>(
 
 #[test]
 fn portal_instances_complete_ping_through_board() {
-    let board_address = reserve_loopback_address();
-    let tunnel_address = reserve_loopback_address();
+    let board_family =
+        std::env::var("PORTAL_TEST_BOARD_FAMILY").unwrap_or_else(|_| "ipv4".to_owned());
+    let board_address = reserve_loopback_address(&board_family);
+    let tunnel_address = reserve_loopback_address("ipv4");
     let board_certificate_path = std::env::temp_dir().join(format!(
         "portal-desktop-board-test-{}-{}.der",
         std::process::id(),
@@ -242,8 +244,13 @@ fn portal_instances_complete_ping_through_board() {
     let _ = fs::remove_dir_all(composition_path);
 }
 
-fn reserve_loopback_address() -> std::net::SocketAddr {
-    let socket = UdpSocket::bind("127.0.0.1:0").expect("reserve loopback port");
+fn reserve_loopback_address(family: &str) -> std::net::SocketAddr {
+    let bind_address = match family {
+        "ipv4" => "127.0.0.1:0",
+        "ipv6" => "[::1]:0",
+        other => panic!("unsupported test board family: {other}"),
+    };
+    let socket = UdpSocket::bind(bind_address).expect("reserve loopback port");
     let address = socket.local_addr().expect("read loopback port");
     drop(socket);
     address

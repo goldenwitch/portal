@@ -1,0 +1,81 @@
+name: Cloudflare board synthetic validation
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      board_host:
+        description: "Production board hostname for the read-only HTTP/3 probe"
+        required: false
+        type: string
+      synthetic_board_host:
+        description: "Isolated synthetic board hostname for opaque post/read validation"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-board-synthetic
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: HTTP/3 board probes
+    if: ${{ inputs.board_host != '' || vars.PORTAL_BOARD_HOST != '' || inputs.synthetic_board_host != '' || vars.PORTAL_BOARD_SYNTHETIC_HOST != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PORTAL_BOARD_HOST: ${{ inputs.board_host || vars.PORTAL_BOARD_HOST }}
+      PORTAL_BOARD_SYNTHETIC_HOST: ${{ inputs.synthetic_board_host || vars.PORTAL_BOARD_SYNTHETIC_HOST }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Probe the production board read path
+        if: ${{ env.PORTAL_BOARD_HOST != '' }}
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/portal-board-production.log"
+          cargo run -p portal-desktop -- probe "$PORTAL_BOARD_HOST" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Production board probe"
+            echo
+            echo '```text'
+            cat "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Probe the isolated synthetic board round-trip
+        if: ${{ env.PORTAL_BOARD_SYNTHETIC_HOST != '' }}
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/portal-board-synthetic.log"
+          cargo run -p portal-desktop -- probe-roundtrip "$PORTAL_BOARD_SYNTHETIC_HOST" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Synthetic board round-trip"
+            echo
+            echo '```text'
+            cat "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-board-probe-logs
+          path: ${{ runner.temp }}/portal-board-*.log
+          if-no-files-found: ignore

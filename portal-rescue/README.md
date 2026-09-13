@@ -72,6 +72,18 @@ npx wrangler deploy
 
 After deployment, mint the composition with 16 entries using the Worker hostname at port `443`, for example `portal-board.example.workers.dev:443` and server name `portal-board.example.workers.dev`. The Rust client uses public CA validation for this composition when no local board certificate is provided.
 
+Run the public-board QEMU proof after the Worker hostname is live:
+
+```sh
+PORTAL_BOARD_HOST=portal-board.example.workers.dev ./portal-rescue/run-cloudflare-qemu-proof.sh
+```
+
+Run the full Cloudflare board-to-rescue-to-desktop proof with the guest tunnel forwarded to the host:
+
+```sh
+PORTAL_BOARD_HOST=portal-board.example.workers.dev ./portal-rescue/run-cloudflare-desktop-proof.sh
+```
+
 ## QEMU boot proof
 
 WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, the installed Ubuntu guest kernel, BusyBox initramfs, GRUB EFI loader, and musl Portal binary:
