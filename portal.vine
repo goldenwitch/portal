@@ -23,9 +23,9 @@ Advance: add diagnostic and repair layers one rung at a time.
 -> r10-package
 ---
 [r9-grub] GRUB endpoint (reviewing)
-Capability: a reproducible GPT/UEFI rescue image carries GRUB, a selected kernel and initramfs, the musl rescue adapter, and the known board endpoint profile for flash preparation.
-Artifact: the portal-rescue GPT/EFI image builder, GRUB serial menu, BusyBox initramfs, musl library, QEMU runner, and SHA-256 evidence.
-Proof: QEMU/OVMF boots the real image, serial output reaches /init, the initramfs launches portal-rescue, and the runner records QEMU_BOOT_PROOF=ok.
+Capability: a reproducible GPT/UEFI rescue image carries GRUB, a selected kernel and initramfs, the networked musl rescue adapter, the frozen composition, and the known board server profile for flash preparation.
+Artifact: the portal-rescue GPT/EFI image builder, network initramfs, GRUB serial menu, BusyBox DHCP path, musl rescue endpoint, QEMU runner, and SHA-256 evidence.
+Proof: QEMU/OVMF boots the real image, DHCP reaches the QEMU gateway, the initramfs launches portal-rescue-endpoint with the frozen composition, and the runner records PORTAL_NETWORK_BOOT_PROOF=ok.
 Advance: validate the selected boot inputs on target hardware, then attach the operator workflow.
 -> r8-musl
 > The rescue image uses a GPT disk with one EF00 FAT32 EFI System Partition; the QEMU runner captures serial output and requires an explicit Portal boot marker.

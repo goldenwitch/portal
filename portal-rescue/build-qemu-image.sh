@@ -2,9 +2,19 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue"}
+rescue_mode=${PORTAL_RESCUE_MODE:-self-test}
+if [ "$rescue_mode" = network ]; then
+	portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
+else
+	portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue"}
+fi
 kernel_path=${PORTAL_KERNEL:-"$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)"}
 output_directory=${1:-"$repo_root/target/portal-rescue-qemu"}
+composition_path=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
+board_certificate_path=${PORTAL_BOARD_CERTIFICATE:-}
+board_address=${PORTAL_BOARD_ADDRESS:-10.0.2.2:4646}
+rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
+boot_proof_only=${PORTAL_BOOT_PROOF_ONLY:-0}
 
 require_command() {
 	command -v "$1" >/dev/null 2>&1 || {
@@ -23,6 +33,15 @@ for input_path in "$portal_binary" "$kernel_path"; do
 		exit 1
 	fi
 done
+
+if [ "$rescue_mode" = network ]; then
+	for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256" "$board_certificate_path"; do
+		if [ ! -f "$input_path" ]; then
+			echo "required network rescue input is missing: $input_path" >&2
+			exit 1
+		fi
+	done
+fi
 
 if [ -e "$output_directory" ]; then
 	echo "output already exists: $output_directory" >&2
@@ -46,13 +65,60 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
-	"$initramfs_root/sys" "$initramfs_root/portal"
+	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
 cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
-ln -s busybox "$initramfs_root/bin/mount"
-ln -s busybox "$initramfs_root/bin/poweroff"
+for applet in mount poweroff ip ifconfig udhcpc grep sleep kill cat; do
+	ln -s busybox "$initramfs_root/bin/$applet"
+done
 cp "$portal_binary" "$initramfs_root/portal/portal-rescue"
-cat > "$initramfs_root/init" <<'EOF'
+if [ "$rescue_mode" = network ]; then
+	mkdir -p "$initramfs_root/portal/composition"
+	cp "$composition_path/composition.json" "$initramfs_root/portal/composition/composition.json"
+	cp "$composition_path/composition.sha256" "$initramfs_root/portal/composition/composition.sha256"
+	cp "$board_certificate_path" "$initramfs_root/portal/board.der"
+	cat > "$initramfs_root/portal/rescue.conf" <<EOF
+PORTAL_BOARD_ADDRESS='$board_address'
+PORTAL_RESCUE_LISTEN='$rescue_listen'
+PORTAL_BOOT_PROOF_ONLY='$boot_proof_only'
+EOF
+	cat > "$initramfs_root/init" <<'EOF'
+#!/bin/sh
+
+mount -t devtmpfs dev /dev 2>/dev/null || true
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ifconfig lo 127.0.0.1 up 2>/dev/null || true
+ifconfig eth0 up 2>/dev/null || true
+udhcpc -i eth0 -q -n -t 5 -T 1
+. /portal/rescue.conf
+echo "PORTAL_INITRAMFS_READY=1"
+echo "PORTAL_NETWORK_READY=1"
+
+if [ "$PORTAL_BOOT_PROOF_ONLY" = 1 ]; then
+	/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition > /tmp/portal.log 2>&1 &
+	pid=$!
+	for _attempt in 1 20; do
+		if grep -q "endpoint listening on" /tmp/portal.log; then
+			echo "PORTAL_NETWORK_BOOT_PROOF=ok"
+			echo "PORTAL_BOOT_PROOF=ok"
+			kill "$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+			poweroff -f
+		fi
+		sleep 1
+	done
+	echo "PORTAL_NETWORK_BOOT_PROOF=failed"
+	kill "$pid" 2>/dev/null || true
+	poweroff -f
+fi
+
+exec /portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+	"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition
+EOF
+else
+	cat > "$initramfs_root/init" <<'EOF'
 #!/bin/sh
 
 mount -t devtmpfs dev /dev 2>/dev/null || true
@@ -69,6 +135,7 @@ else
 fi
 poweroff -f
 EOF
+fi
 chmod 0755 "$initramfs_root/init" "$initramfs_root/portal/portal-rescue"
 
 (cd "$initramfs_root" && find . -print | cpio -o -H newc 2>/dev/null | gzip -9) \

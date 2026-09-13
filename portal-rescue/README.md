@@ -30,6 +30,18 @@ cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86
 
 The proof starts the anonymous board, waits for the rescue publisher's complete chunk round, starts the musl rescue endpoint, and launches the musl desktop operator. The operator attempts every board endpoint, reconstructs all authenticated chunks, requires three continuous rounds, and then completes the direct Ping exchange. Logs remain under `/tmp/portal-musl-proof` in WSL.
 
+## Networked QEMU boot proof
+
+The next boot proof starts a real musl board service, mints a composition with 16 known server entries pointing at the QEMU host gateway, embeds the board certificate and composition into the initramfs, brings up DHCP, and launches the networked rescue endpoint:
+
+```sh
+cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
+cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
+./portal-rescue/run-network-qemu-proof.sh
+```
+
+This proof requires `PORTAL_NETWORK_READY=1` and `PORTAL_NETWORK_BOOT_PROOF=ok` in the saved serial log. The board remains opaque; the composition and endpoint binary own channel decryption and tunnel behavior.
+
 ## Boot tree
 
 The first boot boundary is a non-destructive UEFI tree packager. It places the GRUB fallback loader, menu, selected kernel and initramfs, and the musl rescue binary into one staged tree and writes SHA-256 entries to `manifest.json`:
@@ -44,6 +56,8 @@ The first boot boundary is a non-destructive UEFI tree packager. It places the G
 ```
 
 The staged tree uses `EFI/BOOT/BOOTX64.EFI` as the firmware fallback path and `/boot/grub/grub.cfg` as the GRUB menu. The selected initramfs remains responsible for launching `/portal/portal-rescue` after it has brought up the rescue userspace. Physical disk selection and writing remain outside this packager.
+
+For a networked rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and board certificate, and supplies the board address through the initramfs configuration. The default `build-qemu-image.sh` path remains the bounded self-test image.
 
 ## QEMU boot proof
 

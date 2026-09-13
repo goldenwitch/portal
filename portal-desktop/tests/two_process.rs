@@ -8,7 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use portal_compose::{mint, ExecutionEntryPoint, MintOptions, ProtocolManifest};
+use portal_compose::{
+    mint, BoardManifest, BoardServerManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest,
+};
 
 enum WorkerEvent {
     Stdout(String),
@@ -142,13 +144,23 @@ fn portal_instances_complete_ping_through_board() {
     let _ = fs::remove_file(&board_certificate_path);
     let _ = fs::remove_file(&tunnel_certificate_path);
     let _ = fs::remove_dir_all(&composition_path);
+    let board_address_text = board_address.to_string();
 
     mint(&MintOptions {
         output_directory: composition_path.clone(),
         composition_id: Some("desktop-board-proof".to_owned()),
         portal_entropy_hex: None,
         protocol: ProtocolManifest::default(),
-        board: None,
+        board: Some(BoardManifest {
+            profile: "standard-v1".to_owned(),
+            servers: (0..16)
+                .map(|index| BoardServerManifest {
+                    id: format!("board-{index:02}"),
+                    address: board_address_text.clone(),
+                    server_name: "localhost".to_owned(),
+                })
+                .collect(),
+        }),
         channel: None,
         entrypoints: vec![
             ExecutionEntryPoint {
@@ -166,7 +178,6 @@ fn portal_instances_complete_ping_through_board() {
     .expect("mint test composition");
 
     let executable = env!("CARGO_BIN_EXE_portal-desktop");
-    let board_address_text = board_address.to_string();
     let tunnel_address_text = tunnel_address.to_string();
     let board_certificate_text = board_certificate_path.to_string_lossy().into_owned();
     let tunnel_certificate_text = tunnel_certificate_path.to_string_lossy().into_owned();

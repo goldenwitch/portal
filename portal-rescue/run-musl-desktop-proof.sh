@@ -6,7 +6,7 @@ target=${PORTAL_TARGET:-x86_64-unknown-linux-musl}
 desktop="$repo_root/target/$target/release/portal-desktop"
 rescue="$repo_root/target/$target/release/portal-rescue-endpoint"
 composition=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
-board_address=${PORTAL_BOARD_ADDRESS:-127.0.0.1:4846}
+board_address=${PORTAL_BOARD_ADDRESS:-127.0.0.1:4646}
 rescue_address=${PORTAL_RESCUE_ADDRESS:-127.0.0.1:4845}
 work_directory=${PORTAL_PROOF_WORK:-/tmp/portal-musl-proof}
 

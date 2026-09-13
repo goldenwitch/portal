@@ -29,6 +29,7 @@ timeout 45s qemu-system-x86_64 \
 	-display none \
 	-monitor none \
 	-serial "file:$serial_log" \
+	-nic user,model=virtio-net-pci \
 	-no-reboot \
 	-drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
 	-drive "if=pflash,format=raw,file=$ovmf_vars" \

@@ -178,6 +178,9 @@ async fn run_endpoint(
     let channel = composition
         .channel
         .channel(&composition.portal_entropy_hex)?;
+    let board = board
+        .map(|config| config.with_manifest(&composition.board))
+        .transpose()?;
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
@@ -347,6 +350,9 @@ async fn run_operator(
     let channel = composition
         .channel
         .channel(&composition.portal_entropy_hex)?;
+    let board = board
+        .map(|config| config.with_manifest(&composition.board))
+        .transpose()?;
     let portal = Portal::new();
     let rendezvous = match board {
         Some(board) => {

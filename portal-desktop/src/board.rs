@@ -16,6 +16,7 @@ use portal::{
     ContinuousDecryption, PacketCodec, PortalChannel, ProtocolPayload, Reconstructor,
     RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
+use portal_compose::BoardManifest;
 use tokio::sync::Mutex;
 
 type BoardError = Box<dyn Error + Send + Sync>;
@@ -24,16 +25,44 @@ const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
 #[derive(Clone)]
 pub struct BoardConfig {
-    address: SocketAddr,
+    servers: Vec<BoardServerTarget>,
     certificate_path: PathBuf,
+}
+
+#[derive(Clone)]
+struct BoardServerTarget {
+    address: SocketAddr,
+    server_name: String,
 }
 
 impl BoardConfig {
     pub fn new(address: SocketAddr, certificate_path: impl AsRef<Path>) -> Self {
         Self {
-            address,
+            servers: (0..BOARD_ENDPOINT_COUNT)
+                .map(|_| BoardServerTarget {
+                    address,
+                    server_name: "localhost".to_owned(),
+                })
+                .collect(),
             certificate_path: certificate_path.as_ref().to_owned(),
         }
+    }
+
+    pub fn with_manifest(self, manifest: &BoardManifest) -> Result<Self, BoardError> {
+        if manifest.servers.len() != BOARD_ENDPOINT_COUNT {
+            return Err("board manifest does not contain 16 servers".into());
+        }
+        let servers = manifest
+            .servers
+            .iter()
+            .map(|server| {
+                Ok(BoardServerTarget {
+                    address: server.address.parse()?,
+                    server_name: server.server_name.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
+        Ok(Self { servers, ..self })
     }
 }
 
@@ -47,7 +76,7 @@ impl BoardRendezvousProvider {
     pub fn from_config(config: &BoardConfig, channel: PortalChannel) -> Result<Self, BoardError> {
         let certificate_der = std::fs::read(&config.certificate_path)?;
         Ok(Self {
-            transport: HttpBoardTransport::new(config.address, certificate_der),
+            transport: HttpBoardTransport::new(config.servers.clone(), certificate_der),
             profile: BoardProfile::standard(),
             channel,
         })
@@ -160,14 +189,14 @@ fn split_chunks(payload: &[u8]) -> Vec<ProtocolPayload> {
 }
 
 struct HttpBoardTransport {
-    address: SocketAddr,
+    servers: Vec<BoardServerTarget>,
     certificate_der: Vec<u8>,
 }
 
 impl HttpBoardTransport {
-    fn new(address: SocketAddr, certificate_der: Vec<u8>) -> Self {
+    fn new(servers: Vec<BoardServerTarget>, certificate_der: Vec<u8>) -> Self {
         Self {
-            address,
+            servers,
             certificate_der,
         }
     }
@@ -177,9 +206,13 @@ impl HttpBoardTransport {
         endpoint: BoardEndpoint,
         body: Option<Vec<u8>>,
     ) -> Result<Option<Vec<u8>>, BoardError> {
+        let server = self
+            .servers
+            .get(endpoint.index())
+            .ok_or("board endpoint has no known server")?;
         let rendezvous = RendezvousContext::new(
-            self.address.to_string(),
-            "localhost",
+            server.address.to_string(),
+            server.server_name.clone(),
             self.certificate_der.clone(),
         )?;
         let client_config = super::client_config(&rendezvous)?;
@@ -187,7 +220,7 @@ impl HttpBoardTransport {
         endpoint_handle.set_default_client_config(client_config);
 
         let connection = endpoint_handle
-            .connect(self.address, rendezvous.server_name())?
+            .connect(server.address, rendezvous.server_name())?
             .await
             .map_err(|error| format!("board QUIC connect failed: {error:?}"))?;
         let h3_connection = h3_quinn::Connection::new(connection.clone());
@@ -196,8 +229,9 @@ impl HttpBoardTransport {
             .map_err(|error| format!("board HTTP/3 setup failed: {error:?}"))?;
         let operation = if body.is_some() { "post" } else { "read" };
         let path = format!(
-            "https://localhost:{}/board/v1/endpoint/{}/{}",
-            self.address.port(),
+            "https://{}:{}/board/v1/endpoint/{}/{}",
+            server.server_name,
+            server.address.port(),
             endpoint.index(),
             operation,
         );
