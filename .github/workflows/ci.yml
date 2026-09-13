@@ -149,4 +149,10 @@ jobs:
       - name: Boot networked rescue image under QEMU/OVMF
         env:
           PORTAL_KERNEL: ${{ runner.temp }}/vmlinuz
-        run: sudo -E sh portal-rescue/run-network-qemu-proof.sh
+        run: |
+          sudo env \
+            "PATH=$PATH" \
+            "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
+            "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
+            "PORTAL_KERNEL=$PORTAL_KERNEL" \
+            sh portal-rescue/run-network-qemu-proof.sh
