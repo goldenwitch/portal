@@ -62,6 +62,16 @@ function Remove-DiskAccessPaths {
 	}
 }
 
+function Set-ReadOnlyAndVerify {
+	param([Parameter(Mandatory)][int]$DiskNumber)
+
+	Set-Disk -Number $DiskNumber -IsReadOnly $true -ErrorAction Stop
+	$state = Get-Disk -Number $DiskNumber -ErrorAction Stop
+	if (-not $state.IsReadOnly) {
+		throw "Disk $DiskNumber did not report read-only after Set-Disk."
+	}
+}
+
 function Get-DeviceHash {
 	param(
 		[Parameter(Mandatory)][System.IO.Stream]$Stream,
@@ -130,6 +140,8 @@ $offline = $false
 $source = $null
 $target = $null
 $completed = $false
+$readonlyVerified = $false
+$cleanupErrors = @()
 try {
 	Remove-DiskAccessPaths -DiskNumber $disk.Number
 	Set-Disk -Number $disk.Number -IsReadOnly $false
@@ -167,15 +179,29 @@ try {
 finally {
 	if ($target) { $target.Dispose() }
 	if ($source) { $source.Dispose() }
+	try {
+		Set-ReadOnlyAndVerify -DiskNumber $disk.Number
+		$readonlyVerified = $true
+		Write-Output 'portal_usb_readonly=verified'
+	}
+	catch {
+		$cleanupErrors += "read-only protection failed: $($_.Exception.Message)"
+	}
 	if ($offline) {
-		try { Set-Disk -Number $disk.Number -IsOffline $false } catch {
-			Write-Warning "USB was written but could not be brought online: $($_.Exception.Message)"
+		try { Set-Disk -Number $disk.Number -IsOffline $false -ErrorAction Stop } catch {
+			$cleanupErrors += "bringing USB online failed: $($_.Exception.Message)"
 		}
+	}
+	if ($cleanupErrors.Count -gt 0) {
+		throw ($cleanupErrors -join '; ')
 	}
 }
 
 if (-not $completed) {
 	throw 'USB write did not complete verification.'
+}
+if (-not $readonlyVerified) {
+	throw 'USB write completed without verified read-only protection.'
 }
 Write-Output 'portal_usb_write=ok'
 Write-Output "verified_sha256=$sourceHash"
