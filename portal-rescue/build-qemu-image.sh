@@ -418,15 +418,40 @@ if [ "$PORTAL_SESSION_PROOF_ONLY" = 1 ]; then
 	poweroff -f
 fi
 
-if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
-	/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-		"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
-		--announce "$PORTAL_RESCUE_ANNOUNCE" 2>&1 | tee /tmp/portal.log /dev/tty0 /dev/ttyS0
-else
-	/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-		/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" \
-		2>&1 | tee /tmp/portal.log /dev/tty0 /dev/ttyS0
-fi
+portal_run_endpoint() {
+	: > /tmp/portal.log
+	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
+			--announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
+	else
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" \
+			> /tmp/portal.log 2>&1 &
+	fi
+	rescue_pid=$!
+	(tail -f /tmp/portal.log | tee /dev/tty0 /dev/ttyS0 >/dev/null) &
+	log_pid=$!
+	wait "$rescue_pid"
+	status=$?
+	kill "$log_pid" 2>/dev/null || true
+	wait "$log_pid" 2>/dev/null || true
+	portal_stage "PORTAL_RESCUE_EXIT=$status"
+	return "$status"
+}
+
+while :; do
+	portal_stage "PORTAL_RESCUE_LAUNCH=1"
+	portal_run_endpoint
+	status=$?
+	if [ "$status" -eq 0 ]; then
+		portal_stage "PORTAL_RESCUE_RETURN=success"
+	else
+		portal_stage "PORTAL_RESCUE_RETURN=failure status=$status"
+	fi
+	portal_stage "PORTAL_RESCUE_RESTART=1"
+	sleep 1
+done
 EOF
 else
 	cat > "$initramfs_root/init" <<'EOF'
