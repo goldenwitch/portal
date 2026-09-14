@@ -62,7 +62,7 @@ cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86
 ./portal-rescue/run-musl-desktop-proof.sh
 ```
 
-The proof starts the anonymous board, waits for the rescue publisher's complete chunk round, starts the musl rescue endpoint, and launches the musl desktop operator. The operator attempts every board endpoint, reconstructs all authenticated chunks, requires three continuous rounds, and then completes the direct Ping exchange. Logs remain under `/tmp/portal-musl-proof` in WSL.
+The proof starts the anonymous board, waits for the rescue publisher's replica quorum, starts the musl rescue endpoint, and launches the musl desktop operator. The operator attempts every board endpoint concurrently, accepts the configured authenticated replica quorum, requires three continuous rounds, and then completes the direct Ping exchange. Logs remain under `/tmp/portal-musl-proof` in WSL.
 
 ## Networked QEMU boot proof
 

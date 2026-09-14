@@ -72,16 +72,54 @@ pub struct BoardServerManifest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RedundancyStrategy {
+    #[serde(rename = "full-packet-replication-v1")]
+    FullPacketReplicationV1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RedundancyManifest {
+    pub strategy: RedundancyStrategy,
+    pub replicas: usize,
+    pub quorum: usize,
+}
+
+impl Default for RedundancyManifest {
+    fn default() -> Self {
+        Self {
+            strategy: RedundancyStrategy::FullPacketReplicationV1,
+            replicas: portal::BOARD_ENDPOINT_COUNT,
+            quorum: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BoardPolicyManifest {
+    pub confirmations: usize,
+    pub redundancy: RedundancyManifest,
+}
+
+impl Default for BoardPolicyManifest {
+    fn default() -> Self {
+        Self {
+            confirmations: 3,
+            redundancy: RedundancyManifest::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BoardManifest {
     pub profile: String,
     pub servers: Vec<BoardServerManifest>,
+    pub policy: BoardPolicyManifest,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChannelManifest {
     pub id: String,
     pub domain: String,
-    pub required_rounds: usize,
 }
 
 impl ChannelManifest {
@@ -89,17 +127,20 @@ impl ChannelManifest {
         Self {
             id: "portal-target".to_owned(),
             domain: "portal.wake.v1".to_owned(),
-            required_rounds: 3,
         }
     }
 
-    pub fn channel(&self, entropy_hex: &str) -> Result<portal::PortalChannel, CompositionError> {
+    pub fn channel(
+        &self,
+        entropy_hex: &str,
+        confirmations: usize,
+    ) -> Result<portal::PortalChannel, CompositionError> {
         let entropy = decode_hex(entropy_hex)?;
         portal::PortalChannel::from_entropy(
             self.id.clone(),
             self.domain.clone(),
             entropy,
-            self.required_rounds,
+            confirmations,
         )
         .map_err(|error| CompositionError::Invalid(error.to_string()))
     }
@@ -116,6 +157,7 @@ impl Default for BoardManifest {
                     server_name: "localhost".to_owned(),
                 })
                 .collect(),
+            policy: BoardPolicyManifest::default(),
         }
     }
 }
@@ -134,9 +176,13 @@ pub struct PortalComposition {
     pub portal_entropy_hex: String,
     pub protocol: ProtocolManifest,
     pub board: BoardManifest,
+    pub policy: BoardPolicyManifest,
     pub channel: ChannelManifest,
     pub entrypoints: Vec<ExecutionEntryPoint>,
 }
+
+/// The verified composition is the Portal manifest carried by every entry point.
+pub type PortalManifest = PortalComposition;
 
 impl PortalComposition {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CompositionError> {
@@ -171,12 +217,24 @@ impl PortalComposition {
                 self.board.profile
             )));
         }
+        validate_policy("portal policy", &self.policy)?;
+        validate_policy("board policy", &self.board.policy)?;
+        if self.board.policy != self.policy {
+            return Err(CompositionError::Invalid(
+                "portal and board policies must match".to_owned(),
+            ));
+        }
         if self.board.servers.len() != portal::BOARD_ENDPOINT_COUNT {
             return Err(CompositionError::Invalid(format!(
                 "board profile has {} known servers, expected {}",
                 self.board.servers.len(),
                 portal::BOARD_ENDPOINT_COUNT
             )));
+        }
+        if self.board.servers.len() != self.policy.redundancy.replicas {
+            return Err(CompositionError::Invalid(
+                "board replica count must match the board server count".to_owned(),
+            ));
         }
         for (index, server) in self.board.servers.iter().enumerate() {
             validate_token("board server id", &server.id)?;
@@ -192,7 +250,8 @@ impl PortalComposition {
                 )));
             }
         }
-        self.channel.channel(&self.portal_entropy_hex)?;
+        self.channel
+            .channel(&self.portal_entropy_hex, self.policy.confirmations)?;
         if self.entrypoints.is_empty() {
             return Err(CompositionError::Invalid(
                 "a Portal composition needs at least one execution entry point".to_owned(),
@@ -232,6 +291,7 @@ pub struct MintOptions {
     pub portal_entropy_hex: Option<String>,
     pub protocol: ProtocolManifest,
     pub board: Option<BoardManifest>,
+    pub policy: Option<BoardPolicyManifest>,
     pub channel: Option<ChannelManifest>,
     pub entrypoints: Vec<ExecutionEntryPoint>,
 }
@@ -249,12 +309,18 @@ pub fn mint(options: &MintOptions) -> Result<PortalComposition, CompositionError
         .portal_entropy_hex
         .clone()
         .unwrap_or(mint_entropy_hex()?);
+    let policy = options.policy.clone().unwrap_or_default();
+    let board = options.board.clone().unwrap_or_else(|| BoardManifest {
+        policy: policy.clone(),
+        ..BoardManifest::default()
+    });
     let composition = PortalComposition {
         format: COMPOSITION_FORMAT.to_owned(),
         composition_id,
         portal_entropy_hex,
         protocol: options.protocol.clone(),
-        board: options.board.clone().unwrap_or_default(),
+        board,
+        policy,
         channel: match &options.channel {
             Some(channel) => channel.clone(),
             None => ChannelManifest::default_minted(),
@@ -263,6 +329,27 @@ pub fn mint(options: &MintOptions) -> Result<PortalComposition, CompositionError
     };
     write_composition(&options.output_directory, &composition)?;
     Ok(composition)
+}
+
+fn validate_policy(name: &str, policy: &BoardPolicyManifest) -> Result<(), CompositionError> {
+    if policy.confirmations == 0 {
+        return Err(CompositionError::Invalid(format!(
+            "{name} confirmations must be greater than zero"
+        )));
+    }
+    if policy.redundancy.replicas == 0 || policy.redundancy.replicas > portal::BOARD_ENDPOINT_COUNT
+    {
+        return Err(CompositionError::Invalid(format!(
+            "{name} replica count must be between 1 and {}",
+            portal::BOARD_ENDPOINT_COUNT
+        )));
+    }
+    if policy.redundancy.quorum == 0 || policy.redundancy.quorum > policy.redundancy.replicas {
+        return Err(CompositionError::Invalid(format!(
+            "{name} redundancy quorum must be between 1 and the replica count"
+        )));
+    }
+    Ok(())
 }
 
 pub fn verify_composition(
@@ -419,6 +506,7 @@ mod tests {
             portal_entropy_hex: Some("11".repeat(32)),
             protocol: ProtocolManifest::default(),
             board: None,
+            policy: None,
             channel: None,
             entrypoints: entrypoints(),
         })
@@ -429,12 +517,18 @@ mod tests {
         assert_eq!(
             verified
                 .channel
-                .channel(&verified.portal_entropy_hex)
+                .channel(&verified.portal_entropy_hex, verified.policy.confirmations)
                 .unwrap()
                 .id(),
             "portal-target"
         );
-        assert_eq!(verified.channel.required_rounds, 3);
+        assert_eq!(verified.policy.confirmations, 3);
+        assert_eq!(verified.board.policy, verified.policy);
+        assert_eq!(
+            verified.policy.redundancy.replicas,
+            portal::BOARD_ENDPOINT_COUNT
+        );
+        assert_eq!(verified.policy.redundancy.quorum, 3);
         assert_eq!(verified.entrypoint("desktop").unwrap().kind, "desktop");
         assert_eq!(
             verified.entrypoint("rescue").unwrap().target,
@@ -454,6 +548,7 @@ mod tests {
             portal_entropy_hex: Some("22".repeat(32)),
             protocol: ProtocolManifest::default(),
             board: None,
+            policy: None,
             channel: None,
             entrypoints: entrypoints(),
         })

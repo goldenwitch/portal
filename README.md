@@ -88,10 +88,10 @@ Board movement
 
 The board is the wake plane. It uses an initial 16-endpoint lossy reconstruction profile:
 
-1. Post a different authenticated chunk to every known endpoint.
-2. Read the complete endpoint set serially.
+1. Post the same rendezvous payload as an independently authenticated replica to every known endpoint.
+2. Read endpoints concurrently and accept the configured replica quorum without waiting for the slowest endpoint.
 3. Attempt decryption across every returned packet, without asking the board to interpret any value.
-4. Reconstruct the chunk set from every usable result and require the frozen continuous-round policy before advancing.
+4. Require the frozen continuous-confirmation policy before advancing.
 
 The tunnel is the active plane:
 
@@ -108,7 +108,7 @@ The repository has two desktop integration levels: a loopback fixture and a host
 - both processes instantiate the shared `portal` library;
 - a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
 - one Portal publishes a different authenticated rendezvous chunk at every board endpoint;
-- the other Portal attempts every endpoint, reconstructs all chunks, and gates access on continuous decryption;
+- the other Portal attempts every endpoint, accepts the configured replica quorum, and gates access on continuous decryption;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;

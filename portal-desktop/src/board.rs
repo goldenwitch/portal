@@ -1,10 +1,10 @@
 use std::{
-    collections::BTreeMap,
+    collections::HashSet,
     error::Error,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use bytes::Bytes;
@@ -13,13 +13,12 @@ use h3_quinn::quinn;
 use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
 use portal::{
     AsyncBoardTransport, BoardEndpoint, BoardEndpointService, BoardOrder, BoardPacket,
-    BoardPostFuture, BoardProfile, BoardReadFuture, ChannelChunk, ChunkReconstructor,
-    ContinuousDecryption, PacketCodec, PortalChannel, ProtocolPayload, Reconstructor,
-    RendezvousContext, BOARD_ENDPOINT_COUNT,
+    BoardPostFuture, BoardProfile, BoardReadFuture, ContinuousDecryption, PacketCodec,
+    PortalChannel, ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use portal_compose::BoardManifest;
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio::task::JoinSet;
 
 type BoardError = Box<dyn Error + Send + Sync>;
@@ -30,6 +29,7 @@ const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 pub struct BoardConfig {
     servers: Vec<BoardServerTarget>,
     certificate_path: Option<PathBuf>,
+    redundancy_quorum: usize,
 }
 
 #[derive(Clone)]
@@ -50,6 +50,7 @@ impl BoardConfig {
                 })
                 .collect(),
             certificate_path: Some(certificate_path.as_ref().to_owned()),
+            redundancy_quorum: 1,
         }
     }
 
@@ -67,6 +68,7 @@ impl BoardConfig {
                 })
                 .collect(),
             certificate_path: None,
+            redundancy_quorum: 1,
         })
     }
 
@@ -86,6 +88,7 @@ impl BoardConfig {
         Ok(Self {
             servers,
             certificate_path: None,
+            redundancy_quorum: manifest.policy.redundancy.quorum,
         })
     }
 
@@ -104,7 +107,11 @@ impl BoardConfig {
                 })
             })
             .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
-        Ok(Self { servers, ..self })
+        Ok(Self {
+            servers,
+            redundancy_quorum: manifest.policy.redundancy.quorum,
+            ..self
+        })
     }
 }
 
@@ -379,6 +386,14 @@ pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     channel: PortalChannel,
+    redundancy_quorum: usize,
+}
+
+#[derive(Debug)]
+struct PublishConfirmation {
+    round: u64,
+    endpoint: BoardEndpoint,
+    source_address: Option<SocketAddr>,
 }
 
 impl BoardRendezvousProvider {
@@ -387,6 +402,7 @@ impl BoardRendezvousProvider {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             channel,
+            redundancy_quorum: config.redundancy_quorum,
         })
     }
 
@@ -394,70 +410,88 @@ impl BoardRendezvousProvider {
         &mut self,
         rendezvous: &RendezvousContext,
     ) -> Result<(), BoardError> {
-        let chunks = split_chunks(&rendezvous.encode_board_payload());
+        let redundant_payload = ProtocolPayload::new(rendezvous.encode_board_payload());
         let order = self.profile.order();
         let mut round = 0u64;
-        let mut publish_heads = JoinSet::new();
+        let mut head_workers = JoinSet::new();
         let channel = self
             .channel
             .clone()
             .with_random_generation()
             .map_err(|error| format!("board publish generation failed: {error}"))?;
+        let source_bindings = self.transport.source_bindings();
+        if source_bindings.is_empty() {
+            return Err("board publication has no active source addresses".into());
+        }
+        let mut head_senders = Vec::new();
+        let (confirmation_sender, mut confirmation_receiver) = mpsc::unbounded_channel();
+        for &endpoint in order.endpoints() {
+            let mut endpoint_senders = Vec::new();
+            for source_address in source_bindings.iter().copied() {
+                let (sender, mut receiver) = watch::channel::<Option<(u64, BoardPacket)>>(None);
+                let transport = self.transport.clone();
+                let confirmation_sender = confirmation_sender.clone();
+                head_workers.spawn(async move {
+                    while receiver.changed().await.is_ok() {
+                        let Some((round, packet)) = receiver.borrow_and_update().clone() else {
+                            continue;
+                        };
+                        if let Err(error) = transport
+                            .post_from_source(endpoint, packet, source_address)
+                            .await
+                        {
+                            eprintln!(
+                                "endpoint board publish head failed endpoint={} source={:?}: {error}",
+                                endpoint.index(),
+                                source_address
+                            );
+                        } else {
+                            let _ = confirmation_sender.send(PublishConfirmation {
+                                round,
+                                endpoint,
+                                source_address,
+                            });
+                        }
+                    }
+                });
+                endpoint_senders.push(sender);
+            }
+            head_senders.push(endpoint_senders);
+        }
+
         loop {
             let codec = channel.codec(round);
-            let source_bindings = self.transport.source_bindings();
-            let head_count = order.endpoints().len() * source_bindings.len();
-            for (position, &endpoint) in order.endpoints().iter().enumerate() {
+            let mut dispatched = 0usize;
+            let mut failed = 0usize;
+            for (position, endpoint_senders) in head_senders.iter().enumerate() {
+                let endpoint = order.endpoints()[position];
                 let packet = codec
-                    .encode(endpoint, &chunks[position])
+                    .encode(endpoint, &redundant_payload)
                     .map_err(|error| format!("board publish encode failed: {error}"))?;
-                for source_address in source_bindings.iter().copied() {
-                    let transport = self.transport.clone();
-                    let packet = packet.clone();
-                    publish_heads.spawn(async move {
-                        let result = tokio::time::timeout(
-                            Duration::from_secs(10),
-                            transport.post_from_source(endpoint, packet, source_address),
-                        )
-                        .await;
-                        match result {
-                            Ok(Ok(())) => Ok(()),
-                            Ok(Err(error)) => Err(format!(
-                                "endpoint {} source {:?}: {error}",
-                                endpoint.index(),
-                                source_address
-                            )),
-                            Err(_) => Err(format!(
-                                "endpoint {} source {:?}: board publish timed out",
-                                endpoint.index(),
-                                source_address
-                            )),
-                        }
-                    });
+                for sender in endpoint_senders {
+                    match sender.send(Some((round, packet.clone()))) {
+                        Ok(()) => dispatched += 1,
+                        Err(_) => failed += 1,
+                    }
                 }
             }
-
-            let mut completed_heads = 0usize;
-            let mut failed_heads = 0usize;
-            while let Some(result) = publish_heads.try_join_next() {
-                completed_heads += 1;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        failed_heads += 1;
-                        eprintln!("endpoint board publish head failed: {error}");
-                    }
-                    Err(error) => {
-                        failed_heads += 1;
-                        eprintln!("endpoint board publish head task failed: {error}");
-                    }
+            println!("endpoint board round {round} dispatched heads={dispatched} failed={failed}");
+            let mut confirmations = HashSet::new();
+            while confirmations.len() < self.redundancy_quorum {
+                let Some(confirmation) = confirmation_receiver.recv().await else {
+                    return Err("board publication confirmation stream closed".into());
+                };
+                if confirmation.round == round {
+                    confirmations
+                        .insert((confirmation.endpoint.index(), confirmation.source_address));
                 }
             }
             println!(
-                "endpoint board round {round} dispatched heads={head_count} completed={completed_heads} failed={failed_heads}"
+                "endpoint board round {round} quorum_confirmed={}",
+                confirmations.len()
             );
             round = round.saturating_add(1);
-            tokio::time::sleep(Duration::from_millis(5000)).await;
+            tokio::task::yield_now().await;
         }
     }
 
@@ -492,7 +526,7 @@ impl BoardRendezvousProvider {
             } else {
                 decryption.accept(false);
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
         }
     }
 
@@ -502,8 +536,8 @@ impl BoardRendezvousProvider {
     ) -> Result<Option<(u64, u64, ProtocolPayload)>, BoardError> {
         let channel = self.channel.clone();
         let codec = channel.codec(0);
-        let mut reconstructors = BTreeMap::<(u64, u64), ChunkReconstructor>::new();
         let mut read_tasks = JoinSet::new();
+        let mut candidates = Vec::<(u64, u64, ProtocolPayload)>::new();
 
         for &endpoint in order.endpoints() {
             let mut transport = self.transport.clone();
@@ -513,54 +547,48 @@ impl BoardRendezvousProvider {
             });
         }
 
-        let collection = async {
-            while let Some(result) = read_tasks.join_next().await {
-                let (endpoint, result) = result?;
-                let packet = match result {
-                    Ok(packet) => packet,
-                    Err(error) => {
-                        eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
-                        continue;
-                    }
-                };
-                let Some(packet) = packet else {
+        while let Some(result) = read_tasks.join_next().await {
+            let (endpoint, result) = result?;
+            let packet = match result {
+                Ok(packet) => packet,
+                Err(error) => {
+                    eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
                     continue;
-                };
-                let decoded = match codec.decode_with_generation(endpoint, &packet) {
-                    Ok(decoded) => decoded,
-                    Err(error) => {
-                        eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
-                        continue;
-                    }
-                };
-                let Some((generation, packet_round, decoded)) = decoded else {
+                }
+            };
+            let Some(packet) = packet else {
+                continue;
+            };
+            let decoded = match codec.decode_with_generation(endpoint, &packet) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
                     continue;
-                };
-                reconstructors
-                    .entry((generation, packet_round))
-                    .or_default()
-                    .accept(endpoint, decoded)?;
-            }
-            Ok::<(), BoardError>(())
-        };
-
-        match tokio::time::timeout(Duration::from_secs(2), collection).await {
-            Ok(result) => result?,
-            Err(_) => {
-                eprintln!(
-                    "BOARD_READ_WINDOW_EXPIRED active_reads={} window_ms=2000",
-                    read_tasks.len()
-                );
+                }
+            };
+            let Some((generation, packet_round, decoded)) = decoded else {
+                continue;
+            };
+            candidates.push((generation, packet_round, decoded.clone()));
+            let confirmations = candidates
+                .iter()
+                .filter(|(candidate_generation, candidate_round, candidate)| {
+                    *candidate_generation == generation
+                        && *candidate_round == packet_round
+                        && candidate == &decoded
+                })
+                .count();
+            if confirmations >= self.redundancy_quorum {
                 read_tasks.abort_all();
                 while read_tasks.join_next().await.is_some() {}
+                println!(
+                    "BOARD_READ_QUORUM generation={} round={} confirmations={}",
+                    generation, packet_round, confirmations
+                );
+                return Ok(Some((generation, packet_round, decoded)));
             }
         }
 
-        for ((generation, round), reconstructor) in reconstructors.into_iter().rev() {
-            if let Some(payload) = reconstructor.finish()? {
-                return Ok(Some((generation, round, payload)));
-            }
-        }
         Ok(None)
     }
 }
@@ -575,24 +603,6 @@ fn transport_for_config(config: &BoardConfig) -> Result<HttpBoardTransport, Boar
         config.servers.clone(),
         certificate_der,
     ))
-}
-
-fn split_chunks(payload: &[u8]) -> Vec<ProtocolPayload> {
-    let total = BOARD_ENDPOINT_COUNT;
-    let chunk_size = payload.len().div_ceil(total).max(1);
-    (0..total)
-        .map(|index| {
-            let start = index * chunk_size;
-            let end = (start + chunk_size).min(payload.len());
-            ChannelChunk::new(
-                index as u32,
-                total as u32,
-                ProtocolPayload::new(payload.get(start..end).unwrap_or_default().to_vec()),
-            )
-            .expect("the standard board chunk profile is valid")
-            .encode_payload()
-        })
-        .collect()
 }
 
 fn server_port(address: &str) -> Result<u16, BoardError> {
@@ -923,8 +933,8 @@ impl HttpBoardTransport {
                         continue;
                     }
                 };
-                match tokio::time::timeout(std::time::Duration::from_secs(5), connecting).await {
-                    Ok(Ok(connection)) => {
+                match connecting.await {
+                    Ok(connection) => {
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
                             family,
@@ -933,7 +943,7 @@ impl HttpBoardTransport {
                         });
                         break 'connect (endpoint_handle, connection);
                     }
-                    Ok(Err(error)) => {
+                    Err(error) => {
                         let error = format!("{error:?}");
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
@@ -944,15 +954,6 @@ impl HttpBoardTransport {
                             },
                         });
                         connection_errors.push(format!("{address}: {error}"));
-                    }
-                    Err(_) => {
-                        attempts.push(BoardAddressAttempt {
-                            address: address.to_string(),
-                            family,
-                            elapsed_millis: started.elapsed().as_millis(),
-                            outcome: BoardAddressOutcome::TimedOut,
-                        });
-                        connection_errors.push(format!("{address}: connection timed out"));
                     }
                 }
             }

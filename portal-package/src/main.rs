@@ -3,8 +3,9 @@
 use std::{env, error::Error, path::PathBuf};
 
 use portal_compose::{
-    mint, verify_composition, BoardManifest, BoardServerManifest, ChannelManifest,
-    ExecutionEntryPoint, MintOptions, ProtocolManifest,
+    mint, verify_composition, BoardManifest, BoardPolicyManifest, BoardServerManifest,
+    ChannelManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest, RedundancyManifest,
+    RedundancyStrategy,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -28,6 +29,7 @@ struct MintArguments {
     portal_entropy_hex: Option<String>,
     protocol: ProtocolManifest,
     board_servers: Vec<BoardServerManifest>,
+    policy: Option<BoardPolicyManifest>,
     channel: Option<ChannelManifest>,
     entrypoints: Vec<ExecutionEntryPoint>,
 }
@@ -47,7 +49,10 @@ fn parse_mint_arguments(
     let mut board_servers = Vec::new();
     let mut channel_id = "portal-target".to_owned();
     let mut channel_domain = "portal.wake.v1".to_owned();
-    let mut required_rounds = 3usize;
+    let mut confirmations = 3usize;
+    let mut redundancy_quorum = 3usize;
+    let mut redundancy_replicas = portal::BOARD_ENDPOINT_COUNT;
+    let mut redundancy_strategy = RedundancyStrategy::FullPacketReplicationV1;
     let mut entrypoints = Vec::new();
 
     while let Some(argument) = arguments.next() {
@@ -69,8 +74,21 @@ fn parse_mint_arguments(
             }
             "--channel-id" => channel_id = next_value(arguments, "--channel-id")?,
             "--channel-domain" => channel_domain = next_value(arguments, "--channel-domain")?,
-            "--required-rounds" => {
-                required_rounds = next_value(arguments, "--required-rounds")?.parse()?
+            "--confirmations" | "--required-rounds" => {
+                confirmations = next_value(arguments, "--confirmations")?.parse()?
+            }
+            "--redundancy-quorum" => {
+                redundancy_quorum = next_value(arguments, "--redundancy-quorum")?.parse()?
+            }
+            "--redundancy-replicas" => {
+                redundancy_replicas = next_value(arguments, "--redundancy-replicas")?.parse()?
+            }
+            "--redundancy-strategy" => {
+                let strategy = next_value(arguments, "--redundancy-strategy")?;
+                if strategy != "full-packet-replication-v1" {
+                    return Err(format!("unsupported redundancy strategy: {strategy}").into());
+                }
+                redundancy_strategy = RedundancyStrategy::FullPacketReplicationV1;
             }
             "--entrypoint" => {
                 entrypoints.push(ExecutionEntryPoint {
@@ -96,7 +114,14 @@ fn parse_mint_arguments(
         channel: Some(ChannelManifest {
             id: channel_id,
             domain: channel_domain,
-            required_rounds,
+        }),
+        policy: Some(BoardPolicyManifest {
+            confirmations,
+            redundancy: RedundancyManifest {
+                strategy: redundancy_strategy,
+                replicas: redundancy_replicas,
+                quorum: redundancy_quorum,
+            },
         }),
         entrypoints,
     })
@@ -155,6 +180,7 @@ fn next_value(
 }
 
 fn mint_command(arguments: MintArguments) -> Result<(), Box<dyn Error>> {
+    let policy = arguments.policy.clone().unwrap_or_default();
     let composition = mint(&MintOptions {
         output_directory: arguments.output.clone(),
         composition_id: arguments.composition_id,
@@ -163,14 +189,19 @@ fn mint_command(arguments: MintArguments) -> Result<(), Box<dyn Error>> {
         board: (!arguments.board_servers.is_empty()).then_some(BoardManifest {
             profile: "standard-v1".to_owned(),
             servers: arguments.board_servers,
+            policy: policy.clone(),
         }),
+        policy: Some(policy),
         channel: arguments.channel,
         entrypoints: arguments.entrypoints,
     })?;
     println!("portal composition written: {}", arguments.output.display());
     println!("composition id: {}", composition.composition_id);
     println!("channel id: {}", composition.channel.id);
-    println!("required rounds: {}", composition.channel.required_rounds);
+    println!("confirmations: {}", composition.policy.confirmations);
+    println!("redundancy: {:?}", composition.policy.redundancy.strategy);
+    println!("replicas: {}", composition.policy.redundancy.replicas);
+    println!("quorum: {}", composition.policy.redundancy.quorum);
     println!("entry points: {}", composition.entrypoints.len());
     Ok(())
 }
@@ -205,7 +236,7 @@ fn usage() -> String {
 
 fn print_usage() {
     println!(
-        "portal-compose mint --output DIR [--composition-id ID] [--board-server ID ADDRESS SERVER_NAME]... [--channel-id ID] [--channel-domain DOMAIN] [--channel-key HEX] [--required-rounds N] [--protocol-id ID] [--protocol-version VERSION] [--encoding ENCODING] --entrypoint NAME KIND TARGET"
+        "portal-compose mint --output DIR [--composition-id ID] [--board-server ID ADDRESS SERVER_NAME]... [--channel-id ID] [--channel-domain DOMAIN] [--confirmations N] [--redundancy-strategy full-packet-replication-v1] [--redundancy-replicas N] [--redundancy-quorum N] [--protocol-id ID] [--protocol-version VERSION] [--encoding ENCODING] --entrypoint NAME KIND TARGET"
     );
     println!("portal-compose verify --composition DIR");
     println!("portal-compose select --composition DIR --entrypoint NAME");

@@ -78,7 +78,7 @@ Artifact: two thin desktop Portal consumers, the HTTP/3 board endpoint service, 
 Proof: an automated three-process run starts the board service, dispatches a rendezvous across the 16 logical slots, reconstructs complete authenticated rounds, and completes the Portal-to-Portal Ping exchange.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
-> The board-backed proof keeps the board service opaque; the Portal composition supplies the authenticated channel codec, chunk reconstruction, and continuous-round policy consumed by both desktop and rescue entrypoints.
+> The board-backed proof keeps the board service opaque; the Portal composition supplies the authenticated channel codec, full-packet replica quorum, and continuous-round policy consumed by both desktop and rescue entrypoints.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/runtime.md
 ---
@@ -122,8 +122,9 @@ Artifact: a canonical board endpoint service, HTTP/3 board service, validated re
 Proof: the writer dispatches one packet to every listed endpoint through its active heads; the reader covers all 16 logical slots, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
-> The board service hosts one current opaque public value per endpoint over HTTP/3 while publication uses independent source/endpoint heads and reconstruction owns logical round acceptance.
-> The consumer channel encrypts and authenticates a distinct chunk per endpoint; every returned endpoint is attempted and usable chunks are reconstructed above the board.
+> The board service hosts one current opaque public value per endpoint over HTTP/3 while publication uses independent source/endpoint heads and replica quorum owns logical round acceptance.
+> The consumer channel encrypts and authenticates the same full rendezvous payload separately for every endpoint; a configured quorum of matching authenticated replicas is sufficient and the slowest endpoint is not a round barrier.
+> The signed composition policy owns confirmation count, redundancy strategy, replica count, and read quorum; the nested board policy must match it exactly.
 > Each encrypted packet carries a public round and per-boot generation; generation changes reset the reader's continuous streak and prevent stale board values from joining a new boot.
 > Valid writer and reader orders are permutations of the complete profile; reconstruction outcome is invariant under their pair, while loss and conflict cases have explicit expected results.
 > Continuous decryption requires a configured contiguous run of authenticated channel rounds; duplicate snapshots are idempotent, while a wrong-key, malformed, missing, skipped, or conflicting round interrupts the streak.
@@ -154,6 +155,6 @@ Advance: choose the first library boundary to make executable.
 [r10-package] Portal composition (complete)
 Capability: a user mints one Portal definition with a frozen authenticated channel that desktop, rescue, and minimal execution entry points can select consistently.
 Artifact: the portal-compose mint tool, canonical portal-composition-v1 descriptor, detached composition hash, channel identity/key/round policy, and named execution entry points.
-Proof: one descriptor verifies, both desktop and rescue launchers consume the same channel, the musl rescue endpoint reaches the desktop operator through encrypted chunks and continuous rounds, and a tampered composition hash is rejected.
+Proof: one descriptor verifies, both desktop and rescue launchers consume the same confirmation/redundancy policy, the musl rescue endpoint reaches the desktop operator through full-packet replicas and continuous rounds, and a tampered composition hash is rejected.
 Advance: place the same verified composition into the booted initramfs and validate the flow on physical USB hardware.
 -> r9-grub

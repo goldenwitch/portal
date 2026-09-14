@@ -15,16 +15,18 @@ The board is a rendezvous surface carrying encrypted movement, wake information,
 
 ## Initial reconstruction profile
 
-The first board profile uses 16 known endpoints as a lossy channel:
+The first board profile uses 16 known endpoints as a replicated channel:
 
-1. A writer dispatches a different authenticated chunk to each listed endpoint through every active source head; dispatch is fire-and-forget and does not wait for the slowest head.
-2. A reader visits the complete list and may schedule reads concurrently.
-3. The reader attempts decryption across the complete returned set.
-4. Consumer-owned reconstruction attempts every usable decrypted chunk and extracts board movement, the wake, and the negotiation state for the tunnel handshake.
+1. A writer dispatches the same rendezvous payload as a separately authenticated packet to each listed endpoint through every active source head; dispatch is fire-and-forget.
+2. A reader schedules reads concurrently and accepts the configured replica quorum as soon as matching authenticated packets arrive.
+3. A slow or missing endpoint is not a round barrier; unfinished reads are cancelled after the logical quorum is satisfied.
+4. The confirmation count remains a separate continuous-round policy, so a single replica quorum does not by itself advance the wake.
 
 Each encrypted packet carries a public round number and a random per-process generation in its nonce header. The generation is not board meaning; it separates rescue boots so a reader cannot reuse a prior boot's nonce sequence or combine a stale current value with a new round stream.
 
-The 16-endpoint count is an initial operational profile chosen to make reachability, loss, reconstruction, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
+The verified composition owns two policy values: `policy.confirmations` is the number of consecutive authenticated logical rounds required before wake acceptance, and `policy.redundancy` names the replication strategy, replica count, and matching-replica quorum for each logical round. The board manifest carries the same policy and composition validation rejects drift between the two copies.
+
+The 16-endpoint count is an initial operational profile chosen to make reachability, loss, redundancy, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. Redundancy is a transport scheduling policy; cryptographic construction remains a separate design layer.
 
 The known server list is frozen into the Portal composition carried by the USB and desktop entry points. Each server identity is a board location the client will attempt; the servers do not share or interpret the composition.
 
@@ -46,29 +48,29 @@ The service contract is transport-independent. The current desktop proof hosts i
 
 Board movement is a sequence of channel rounds. A consumer channel may require a contiguous run of successfully authenticated and decoded rounds before it yields usable wake or handshake state:
 
-1. A writer dispatches a fresh encrypted packet for its channel across every logical endpoint and active source head.
-2. A reader scans that channel and attempts authenticated decryption at every endpoint.
-3. The channel reconstructor records a successful round only when its protocol payload is valid and consistent.
-4. A missing, malformed, conflicting, or wrong-key round interrupts the streak.
+1. A writer dispatches a fresh encrypted full-payload replica across every logical endpoint and active source head.
+2. A reader records a replica confirmation only when the packet authenticates and its payload agrees with the candidate round.
+3. A missing or slow endpoint does not block a round after the configured replica quorum is reached.
+4. A malformed, conflicting, or wrong-key candidate cannot contribute a confirmation.
 5. The Portal advances wake negotiation only after the configured continuous-decryption condition is met.
 
 The continuous streak is scoped to one packet generation. Observing a different authenticated generation resets the streak and starts a new logical sequence at that generation's first accepted round.
 
-The board client owns repeated ordered scans. The consumer profile owns channel identity, authenticated encryption, chunk reconstruction, streak policy, and meaning of the reconstructed payload. The fixture and desktop proof keep those semantics above the anonymous board.
+The board client owns concurrent replica reads and quorum accounting. The consumer profile owns channel identity, authenticated encryption, confirmation streak policy, and meaning of the redundant payload. The fixture and desktop proof keep those semantics above the anonymous board.
 
 ## Reader-order invariants
 
-Writer and reader order are transport choices, not board meaning. A valid write/read cycle uses a permutation of the complete known endpoint profile for each direction:
+Writer and reader order are transport choices, not board meaning. A valid logical cycle schedules the known endpoint profile, while acceptance may complete as soon as the configured matching-replica quorum arrives:
 
-- every known endpoint appears exactly once;
-- no unknown endpoint, duplicate, or missing endpoint can enter a scan;
-- each logical write and read covers every endpoint exactly once per logical round, regardless of transport scheduling;
-- a consistent reconstructable payload produces the same result under every valid write/read order pair;
+- every known endpoint is an eligible replica head;
+- no unknown endpoint, duplicate, or malformed replica can contribute a confirmation;
+- a consistent full-payload replica produces the same result under every valid arrival order;
+- a logical round may complete before every endpoint responds once the replica quorum is satisfied;
 - loss changes availability, not the result, while the reconstruction profile remains solvable;
 - conflicting decoded payloads produce no result regardless of order;
 - an empty or entirely malformed set produces no result.
 
-The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled orders for both writers and readers. It evaluates their cross-product with loss and conflict cases. The full write/read permutation space has $16!^2$ pairs; the invariant makes class coverage meaningful because the reconstructor's result is order-independent by contract.
+The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled arrival orders. It evaluates quorum-sized subsets with loss and conflict cases. The invariant makes class coverage meaningful because the accepted full-payload result is arrival-order independent by contract.
 
 ## Tunnel plane
 

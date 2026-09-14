@@ -7,7 +7,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use bytes::{Buf, Bytes};
@@ -492,9 +492,10 @@ async fn run_endpoint(
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
-    let channel = composition
-        .channel
-        .channel(&composition.portal_entropy_hex)?;
+    let channel = composition.channel.channel(
+        &composition.portal_entropy_hex,
+        composition.policy.confirmations,
+    )?;
     let board = match board {
         Some(config) => Some(config.with_manifest(&composition.board)?),
         None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),
@@ -544,19 +545,10 @@ async fn run_endpoint(
             }
         };
         println!("endpoint accepted {}", connection.remote_address());
-        match tokio::time::timeout(
-            Duration::from_secs(30),
-            handle_endpoint_connection(connection, &channel, &session_nonce),
-        )
-        .await
-        {
-            Ok(Ok(())) => break Ok(()),
-            Ok(Err(error)) => {
+        match handle_endpoint_connection(connection, &channel, &session_nonce).await {
+            Ok(()) => break Ok(()),
+            Err(error) => {
                 eprintln!("endpoint connection failed: {error}");
-                println!("PORTAL_ENDPOINT_RETRY=1");
-            }
-            Err(_) => {
-                eprintln!("endpoint connection timed out after 30 seconds");
                 println!("PORTAL_ENDPOINT_RETRY=1");
             }
         }
@@ -599,7 +591,6 @@ async fn handle_endpoint_connection(
 
     handle_request(action_resolver, channel, &agreement).await?;
     println!("PORTAL_RESPONSE_FLUSH=begin");
-    tokio::time::sleep(Duration::from_millis(250)).await;
     println!("PORTAL_RESPONSE_FLUSH=complete");
     Ok(())
 }
@@ -782,9 +773,10 @@ async fn run_operator(
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
-    let channel = composition
-        .channel
-        .channel(&composition.portal_entropy_hex)?;
+    let channel = composition.channel.channel(
+        &composition.portal_entropy_hex,
+        composition.policy.confirmations,
+    )?;
     let board = match board {
         Some(config) => Some(config.with_manifest(&composition.board)?),
         None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),

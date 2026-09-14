@@ -9,7 +9,8 @@ use std::{
 };
 
 use portal_compose::{
-    mint, BoardManifest, BoardServerManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest,
+    mint, BoardManifest, BoardPolicyManifest, BoardServerManifest, ExecutionEntryPoint,
+    MintOptions, ProtocolManifest,
 };
 
 enum WorkerEvent {
@@ -179,7 +180,9 @@ fn run_portal_instances(non_loopback: bool) {
                     server_name: "localhost".to_owned(),
                 })
                 .collect(),
+            policy: BoardPolicyManifest::default(),
         }),
+        policy: None,
         channel: None,
         entrypoints: vec![
             ExecutionEntryPoint {
@@ -226,6 +229,7 @@ fn run_portal_instances(non_loopback: bool) {
     );
     endpoint.wait_for("endpoint listening on");
     endpoint.wait_for("endpoint board round 0 dispatched");
+    endpoint.wait_for("quorum_confirmed=3");
 
     let mut operator = spawn_worker(
         executable,
@@ -240,6 +244,7 @@ fn run_portal_instances(non_loopback: bool) {
         ],
     );
     if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        operator.wait_for("BOARD_READ_QUORUM");
         operator.wait_for("operator received: endpoint received: hello from operator");
     })) {
         panic!(

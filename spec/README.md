@@ -19,7 +19,7 @@ The initial implementation is desktop to desktop in Rust. The staircase points t
 2. **Library-first flat surface.** Core rescue behavior ships as one Rust library crate named `portal`. Consumers use a small root-level API, with implementation modules supporting it behind the boundary. Desktop and boot executables are thin adapters.
 3. **Transport priority.** The priority order is QUIC, then HTTP/3, then gRPC. We research and prove the stack before compromising it. If a temporary compromise is necessary, gRPC is the first layer to give up; QUIC and HTTP/3 are preserved.
 4. **Separate wake and tunnel planes.** A Portal instance finds a peer through a shared, encrypted, anonymously accessible posting board. The board carries rendezvous movement; the tunnel carries the rescue session.
-5. **Lossy reconstruction.** The initial board profile names 16 known endpoints. A writer posts one encrypted packet to every endpoint; a reader reads the complete set one packet at a time and attempts decryption across it. Multiple encrypted channels coexist on the same endpoint services, and continuous decryption yields wake and tunnel-handshake state only after a configured authenticated streak. Loss handling stays in the channel layer while richer coding grows later.
+5. **Replicated wake.** The initial board profile names 16 known endpoints. A writer posts the same rendezvous payload as a separately authenticated packet to every endpoint; a reader reads concurrently and accepts the configured matching-replica quorum. Multiple encrypted channels coexist on the same endpoint services, and continuous confirmations yield wake and tunnel-handshake state only after a configured authenticated streak.
 6. **Protocol genericity.** The initial rescue interaction protocol is one profile over a reusable protocol boundary. The board and tunnel carry protocol interactions; `portal` hosts the profile behind its flat surface.
 7. **Composed reachability.** The known board endpoint set is part of one hash-verified Portal composition that desktop, rescue, and minimal entry points can select consistently.
 8. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
@@ -32,7 +32,7 @@ The wake trust model is an open choice among a PSK, a signature, or a combinatio
 The boot chain and network service are separate layers:
 
 1. The rescue artifact carries the musl library and its known board endpoint set.
-2. The booted node reads the board set one endpoint at a time and reconstructs a relevant wake plus the negotiation state for the tunnel handshake.
+2. The booted node reads the board set concurrently and accepts a verified replica quorum for the relevant wake plus the negotiation state for the tunnel handshake.
 3. The desktop bootstrap posts the corresponding board movement and watches the same set.
 4. The wake gives the two Portal instances a shared handshake context and enough rendezvous information to attempt a separate tunnel.
 5. GRUB loads the future rescue kernel and initramfs; the userspace layer carries the tunnel.

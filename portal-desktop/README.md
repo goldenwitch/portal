@@ -28,7 +28,7 @@ In the third terminal:
 cargo run -p portal-desktop -- operator
 ```
 
-The endpoint loads one frozen composition, publishes an authenticated chunk at every board endpoint, and continues publishing channel rounds. The operator loads the same composition, attempts decryption at every endpoint, reconstructs the complete chunk set, requires the configured continuous-round streak, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
+The endpoint loads one frozen composition, publishes an independently authenticated full-payload replica at every board endpoint, and advances rounds after the configured replica quorum confirms. The operator loads the same composition, reads endpoints concurrently, accepts the configured replica quorum without waiting for the slowest endpoint, requires the configured continuous-round streak, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
 
 The same proof runs as an automated process test:
 

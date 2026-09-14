@@ -47,7 +47,7 @@ Capability: two Portal instances move a message through an initial 16-endpoint l
 
 Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
 
-Proof: the writer posts one packet to every listed endpoint and the reader visits all 16 one at a time across the writer/reader ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Valid write/read pairs preserve consistent results; loss, empty, malformed, and conflicting payloads have explicit outcomes.
+Proof: the writer posts a full authenticated replica to every listed endpoint and the reader reads all 16 concurrently, accepts the configured matching-replica quorum, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Replica loss, empty, malformed, and conflicting payloads have explicit outcomes.
 
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 
@@ -107,7 +107,7 @@ Capability: board movement leads through one generic protocol profile to a compl
 
 Artifact: a three-process local board proof with two Portal consumers, the HTTP/3 board service, a board-backed rendezvous provider, and the phased protocol/tunnel layers.
 
-Proof: an automated run starts the board service, publishes a rendezvous across the 16 slots, reconstructs it serially, and completes the Portal-to-Portal Ping exchange.
+Proof: an automated run starts the board service, publishes a rendezvous across the 16 slots, accepts the replica quorum without a slowest-endpoint barrier, and completes the Portal-to-Portal Ping exchange.
 
 Advance: move the same library boundary onto the rescue target.
 
@@ -143,7 +143,7 @@ Capability: a user composes one Portal definition that desktop, rescue, and mini
 
 Artifact: the `portal-compose` tool, canonical `portal-composition-v1` descriptor, detached composition hash, and named execution entry points.
 
-Proof: one descriptor verifies, both desktop and rescue launchers consume its frozen channel, the musl rescue endpoint reaches the desktop operator through encrypted chunks and continuous rounds, and verification rejects a tampered composition hash without requiring runtime binaries to be copied into the composition.
+Proof: one descriptor verifies, both desktop and rescue launchers consume its frozen policy/channel, the musl rescue endpoint reaches the desktop operator through full-packet replicas and continuous rounds, and verification rejects a tampered composition hash without requiring runtime binaries to be copied into the composition.
 
 Advance: have the desktop and rescue launchers consume the same composition during execution, then validate the composition on physical USB hardware.
 
