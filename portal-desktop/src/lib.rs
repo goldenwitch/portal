@@ -592,7 +592,12 @@ async fn handle_endpoint_connection(
     handle_request(action_resolver, channel, &agreement).await?;
     println!("PORTAL_RESPONSE_FLUSH=begin");
     println!("PORTAL_RESPONSE_FLUSH=complete");
-    Ok(())
+    match h3_connection.accept().await {
+        Ok(Some(_)) => Err("received an unexpected HTTP/3 request after the action".into()),
+        Ok(None) => Ok(()),
+        Err(error) if error.is_h3_no_error() => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn handle_request<C>(
