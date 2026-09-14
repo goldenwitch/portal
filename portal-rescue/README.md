@@ -41,6 +41,17 @@ Run Cargo or a rescue proof through the native WSL mirror to keep source reads a
 
 The wrapper synchronizes the Rust and rescue source into `$HOME/src/linuximage`, excludes `.git`, generated `target` artifacts, archived experiments, and the deployed Worker tree, and executes the requested command there. Set `PORTAL_WSL_ROOT` to choose another native WSL path. The Windows workspace remains the source of truth; do not commit from the mirror.
 
+For a physical or other long-running wake wait, use the supervised operator runner:
+
+```sh
+./portal-rescue/supervise-operator.sh \
+	/tmp/portal-final/target/x86_64-unknown-linux-musl/release/portal-desktop \
+	target/portal-usb-composition-final \
+	/tmp/portal-final-supervisor
+```
+
+The runner keeps the operator alive without a wall-clock timeout, writes operator output to `operator.log`, updates an atomic `heartbeat` with phase and timing, and writes an atomic `checkpoint` on completion, failure, or cancellation.
+
 ## Musl rescue to desktop proof
 
 The real rescue entrypoint reuses the desktop QUIC/HTTP/3 adapter and consumes the same frozen composition as the operator:
