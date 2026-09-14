@@ -123,11 +123,28 @@ fn spawn_line_forwarder<R: Read + Send + 'static>(
 }
 
 #[test]
-fn portal_instances_complete_ping_through_board() {
+fn portal_instances_complete_ping_through_loopback_board() {
+    run_portal_instances(false);
+}
+
+#[test]
+fn portal_instances_complete_ping_through_non_loopback_board() {
+    run_portal_instances(true);
+}
+
+fn run_portal_instances(non_loopback: bool) {
     let board_family =
         std::env::var("PORTAL_TEST_BOARD_FAMILY").unwrap_or_else(|_| "ipv4".to_owned());
-    let board_address = reserve_loopback_address(&board_family);
-    let tunnel_address = reserve_loopback_address("ipv4");
+    let board_address = if non_loopback {
+        reserve_non_loopback_address()
+    } else {
+        reserve_loopback_address(&board_family)
+    };
+    let tunnel_address = if non_loopback {
+        reserve_non_loopback_address()
+    } else {
+        reserve_loopback_address("ipv4")
+    };
     let board_certificate_path = std::env::temp_dir().join(format!(
         "portal-desktop-board-test-{}-{}.der",
         std::process::id(),
@@ -252,6 +269,28 @@ fn reserve_loopback_address(family: &str) -> std::net::SocketAddr {
     };
     let socket = UdpSocket::bind(bind_address).expect("reserve loopback port");
     let address = socket.local_addr().expect("read loopback port");
+    drop(socket);
+    address
+}
+
+fn reserve_non_loopback_address() -> std::net::SocketAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").expect("bind non-loopback route probe");
+    socket
+        .connect("192.0.2.1:9")
+        .expect("select non-loopback IPv4 route");
+    let local_ip = socket
+        .local_addr()
+        .expect("read non-loopback route address")
+        .ip();
+    assert!(
+        !local_ip.is_loopback(),
+        "route probe selected loopback address"
+    );
+    drop(socket);
+
+    let socket =
+        UdpSocket::bind(std::net::SocketAddr::new(local_ip, 0)).expect("reserve non-loopback port");
+    let address = socket.local_addr().expect("read non-loopback port");
     drop(socket);
     address
 }

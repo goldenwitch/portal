@@ -1202,11 +1202,15 @@ mod tests {
     }
 
     #[test]
-    fn portal_channel_decrypts_only_for_the_minted_channel() {
+    fn portal_channel_accepts_recorded_wire_vector_and_rejects_wrong_identity() {
         let endpoint = BoardProfile::standard().endpoint(3).unwrap();
         let payload = ProtocolPayload::new(b"wake-round".to_vec());
         let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
-        let packet = channel.codec(7).encode(endpoint, &payload).unwrap();
+        let packet = BoardPacket::new(vec![
+            7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 125, 125, 78,
+            102, 114, 247, 203, 171, 170, 243, 91, 15, 65, 82, 124, 62, 236, 190, 146, 223, 164,
+            237, 144, 142, 35, 142,
+        ]);
 
         assert_eq!(
             channel.codec(7).decode(endpoint, &packet).unwrap(),

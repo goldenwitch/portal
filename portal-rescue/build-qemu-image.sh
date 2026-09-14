@@ -131,11 +131,13 @@ EOF
 
 	portal_stage() {
 		message=$1
-		printf '%s\n' "$message"
+		wrote_console=0
 		for console in /dev/tty0 /dev/ttyS0; do
 			[ -c "$console" ] || continue
 			printf '%s\n' "$message" > "$console" 2>/dev/null || true
+			wrote_console=1
 		done
+		[ "$wrote_console" -eq 1 ] || printf '%s\n' "$message"
 	}
 
 case "$1" in
@@ -160,24 +162,21 @@ EOF
 	cat > "$initramfs_root/init" <<'EOF'
 #!/bin/sh
 
-	printf '%s\n' "PORTAL_INIT_ENTRY=1"
-	for console in /dev/tty0 /dev/ttyS0; do
-		[ -c "$console" ] || continue
-		printf '%s\n' "PORTAL_INIT_ENTRY=1" > "$console" 2>/dev/null || true
-	done
+		portal_stage() {
+			message=$1
+			wrote_console=0
+			for console in /dev/tty0 /dev/ttyS0; do
+				[ -c "$console" ] || continue
+				printf '%s\n' "$message" > "$console" 2>/dev/null || true
+				wrote_console=1
+			done
+			[ "$wrote_console" -eq 1 ] || printf '%s\n' "$message"
+		}
 
 mount -t devtmpfs dev /dev 2>/dev/null || true
+		portal_stage "PORTAL_INIT_ENTRY=1"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-
-	portal_stage() {
-		message=$1
-		printf '%s\n' "$message"
-		for console in /dev/tty0 /dev/ttyS0; do
-			[ -c "$console" ] || continue
-			printf '%s\n' "$message" > "$console" 2>/dev/null || true
-		done
-	}
 
 portal_interface_snapshot() {
 	interface=$1
@@ -233,7 +232,11 @@ portal_source_snapshot() {
 			sources="$sources,$address"
 		fi
 	done
-	portal_stage "PORTAL_BOARD_SOURCES=${sources:-none}"
+	if [ -n "$sources" ]; then
+		portal_stage "PORTAL_BOARD_SOURCES=$sources"
+	else
+		portal_stage "PORTAL_BOARD_SOURCES=none reason=no-dhcp-lease"
+	fi
 }
 
 ifconfig lo 127.0.0.1 up 2>/dev/null || true
@@ -245,11 +248,12 @@ _attempt=0
 
 portal_start_dhcp() {
 	interface=$1
+	ifconfig "$interface" up 2>/dev/null || \
+		portal_stage "PORTAL_INTERFACE_UP_FAILED interface=$interface"
 	pid_path="/tmp/portal-dhcp-$interface.pid"
 	pid=
 	[ -f "$pid_path" ] && pid=$(cat "$pid_path" 2>/dev/null || true)
 	if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
-		ifconfig "$interface" up 2>/dev/null || true
 		(
 			while :; do
 				udhcpc -f -i "$interface" -t 5 -T 1 -s /etc/udhcpc/default.script \
@@ -276,8 +280,8 @@ portal_scan_interfaces() {
 			fi
 			continue
 		fi
-		portal_interface_snapshot "$interface"
 		portal_start_dhcp "$interface"
+		portal_interface_snapshot "$interface"
 	done
 }
 

@@ -59,7 +59,7 @@ Capability: two Portal instances share a typed rendezvous context reconstructed 
 
 Artifact: the board-backed rendezvous provider and the portal-owned protocol phase boundary.
 
-Proof: two independent Portal processes read the board announcement and reach the tunnel handshake.
+Proof: separate Portal processes read the board announcement and reach the tunnel handshake; loopback and host-local routed paths are reported as different evidence levels.
 
 Advance: continue the shared protocol context into a direct transport handshake.
 

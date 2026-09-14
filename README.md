@@ -103,7 +103,7 @@ The board endpoint service is transport-independent. An in-memory fixture, a hos
 
 ## Current proof
 
-The repository now proves two independent Portal processes finding their tunnel rendezvous through a board service and communicating over the lower tunnel stack:
+The repository has two desktop integration levels: a loopback fixture and a host-local routed IPv4 proof. Neither is physical acceptance, but the non-loopback path catches customer-relevant socket-binding and route assumptions that loopback can hide:
 
 - both processes instantiate the shared `portal` library;
 - a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
@@ -112,7 +112,7 @@ The repository now proves two independent Portal processes finding their tunnel 
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
-- an automated process test starts both instances and verifies the response.
+- an automated process test starts both instances and verifies the response on loopback and a host-local non-loopback address.
 
 Run the board-backed proof from the repository root in three terminals:
 
@@ -156,7 +156,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior.
+New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests must protect customer-observable behavior without validating an implementation only against itself; see [Testing and evidence](spec/testing.md).
 
 CI runs four validation boundaries on every push and pull request:
 

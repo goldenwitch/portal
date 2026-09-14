@@ -597,7 +597,11 @@ async fn handle_endpoint_connection(
         return Err("HTTP/3 connection closed before the action request".into());
     };
 
-    handle_request(action_resolver, channel, &agreement).await
+    handle_request(action_resolver, channel, &agreement).await?;
+    println!("PORTAL_RESPONSE_FLUSH=begin");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    println!("PORTAL_RESPONSE_FLUSH=complete");
+    Ok(())
 }
 
 async fn handle_request<C>(
@@ -807,15 +811,34 @@ async fn run_operator(
     } else {
         connect
     };
+    println!(
+        "operator rendezvous candidate: {} server_name={} connect={}",
+        rendezvous.address(),
+        rendezvous.server_name(),
+        connect
+    );
     let session = BoardMovement::new()
         .negotiate(rendezvous.clone())
         .begin_tunnel()
         .bind(PingProfile::new()?);
     let client_config = client_config(&rendezvous)?;
-    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse()?)?;
+    let local_bind = if connect.is_ipv4() {
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    } else {
+        SocketAddr::from(([0; 8], 0))
+    };
+    println!("operator local bind: {local_bind}");
+    let mut endpoint = quinn::Endpoint::client(local_bind)?;
     endpoint.set_default_client_config(client_config);
 
-    let connection = endpoint.connect(connect, rendezvous.server_name())?.await?;
+    let connecting = endpoint.connect(connect, rendezvous.server_name())?;
+    let connection = connecting.await.map_err(|error| {
+        format!(
+            "operator direct tunnel connect to {} (server_name={}) failed: {error:?}",
+            connect,
+            rendezvous.server_name()
+        )
+    })?;
     println!("portal operator phase: {:?}", portal.phase());
     println!("operator protocol: {}", session.hint().identifier());
     println!("operator rendezvous: {}", session.rendezvous().address());

@@ -513,32 +513,47 @@ impl BoardRendezvousProvider {
             });
         }
 
-        while let Some(result) = read_tasks.join_next().await {
-            let (endpoint, result) = result?;
-            let packet = match result {
-                Ok(packet) => packet,
-                Err(error) => {
-                    eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
+        let collection = async {
+            while let Some(result) = read_tasks.join_next().await {
+                let (endpoint, result) = result?;
+                let packet = match result {
+                    Ok(packet) => packet,
+                    Err(error) => {
+                        eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
+                        continue;
+                    }
+                };
+                let Some(packet) = packet else {
                     continue;
-                }
-            };
-            let Some(packet) = packet else {
-                continue;
-            };
-            let decoded = match codec.decode_with_generation(endpoint, &packet) {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
+                };
+                let decoded = match codec.decode_with_generation(endpoint, &packet) {
+                    Ok(decoded) => decoded,
+                    Err(error) => {
+                        eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
+                        continue;
+                    }
+                };
+                let Some((generation, packet_round, decoded)) = decoded else {
                     continue;
-                }
-            };
-            let Some((generation, packet_round, decoded)) = decoded else {
-                continue;
-            };
-            reconstructors
-                .entry((generation, packet_round))
-                .or_default()
-                .accept(endpoint, decoded)?;
+                };
+                reconstructors
+                    .entry((generation, packet_round))
+                    .or_default()
+                    .accept(endpoint, decoded)?;
+            }
+            Ok::<(), BoardError>(())
+        };
+
+        match tokio::time::timeout(Duration::from_secs(2), collection).await {
+            Ok(result) => result?,
+            Err(_) => {
+                eprintln!(
+                    "BOARD_READ_WINDOW_EXPIRED active_reads={} window_ms=2000",
+                    read_tasks.len()
+                );
+                read_tasks.abort_all();
+                while read_tasks.join_next().await.is_some() {}
+            }
         }
 
         for ((generation, round), reconstructor) in reconstructors.into_iter().rev() {
