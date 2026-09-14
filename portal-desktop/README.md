@@ -55,11 +55,16 @@ portal-desktop <endpoint|operator> [address] [certificate] [board-address] [boar
 portal-desktop board [address] [certificate]
 portal-desktop probe <public-board-host>
 portal-desktop probe-roundtrip <synthetic-board-host>
+portal-desktop watch <public-board-host> [seconds] [--require-churn]
 ```
 
 The board remains an anonymous opaque value service. Channel identity, authenticated encryption, chunk reconstruction, and continuous decryption are consumer-owned and frozen by the verified composition.
 
 `probe` performs read-only HTTP/3 availability checks against all 16 board endpoints and is safe to run against a live production board. Each line identifies the logical board node, configured address, observing environment, resolved address family, elapsed time, and restriction class. `probe-roundtrip` posts and reads an opaque payload at every endpoint; use it only with a separate synthetic board deployment so it cannot replace a live Portal rendezvous.
+
+`watch` repeatedly reads the production board, hashes opaque values with SHA-256, reports which logical endpoints change between scans, and reports the public round header as `round:count` groups. It does not decrypt or write the board, so round movement and changing hashes indicate live board traffic without exposing payload contents.
+
+With `--require-churn`, `watch` fulfills `BOARD_WATCH_CHURN=ok` only after all 16 logical endpoints have changed at least once. It fails with the number of endpoints that remained unchanged when the time budget expires. The Cloudflare desktop QEMU proof runs this invariant probe alongside the rescue publisher and operator.
 
 Network restrictions are reported at the transport boundary: `dns-resolution`, `ipv6-unavailable`, `udp-timeout`, `quic-handshake`, `http3`, and `board-response`. A single node can show multiple address-level facts, such as an unusable IPv6 route plus a blocked IPv4 UDP/443 path.
 

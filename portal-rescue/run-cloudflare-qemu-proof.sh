@@ -29,8 +29,6 @@ PORTAL_COMPOSITION="$composition" \
 PORTAL_BOARD_ADDRESS="$board_host:443" \
 PORTAL_BOOT_PROOF_ONLY=1 \
 sh "$repo_root/portal-rescue/build-qemu-image.sh" "$output_directory"
+QEMU_PROMISES='PORTAL_INITRAMFS_READY=1 PORTAL_NETWORK_READY=1 PORTAL_ENDPOINT_READY=1 PORTAL_NETWORK_BOOT_PROOF=ok PORTAL_BOOT_PROOF=ok' \
 sh "$repo_root/portal-rescue/run-qemu.sh" "$output_directory/portal-rescue.img"
-
-grep -q 'PORTAL_NETWORK_READY=1' "$output_directory/portal-rescue.img.serial.log"
-grep -q 'PORTAL_NETWORK_BOOT_PROOF=ok' "$output_directory/portal-rescue.img.serial.log"
 echo "cloudflare_qemu_boot_proof=ok"

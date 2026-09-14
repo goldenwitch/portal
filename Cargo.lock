@@ -843,6 +843,7 @@ dependencies = [
  "quinn",
  "rcgen",
  "rustls",
+ "sha2",
  "tokio",
  "webpki-roots",
 ]

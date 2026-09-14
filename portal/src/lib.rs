@@ -353,6 +353,18 @@ impl WakeTimeAgreement {
         })
     }
 
+    pub fn action_window(&self) -> Result<TimeWindow, TimeAgreementError> {
+        let earliest =
+            i128::from(self.established_at_shared_millis) - i128::from(self.uncertainty_millis);
+        if earliest < i128::from(i64::MIN) || earliest > i128::from(i64::MAX) {
+            return Err(TimeAgreementError::Overflow);
+        }
+        Ok(TimeWindow {
+            earliest_millis: earliest as i64,
+            latest_millis: self.valid_until_shared_millis,
+        })
+    }
+
     pub fn accepts_action(
         &self,
         action: &ActionValidity,
@@ -600,6 +612,7 @@ pub enum ChannelError {
     InvalidKeyHex,
     InvalidEntropyLength { actual: usize },
     InvalidRequiredRounds,
+    EntropyUnavailable,
     EncryptionFailed,
 }
 
@@ -620,6 +633,9 @@ impl std::fmt::Display for ChannelError {
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
+            Self::EntropyUnavailable => {
+                formatter.write_str("portal channel entropy is unavailable")
+            }
             Self::EncryptionFailed => formatter.write_str("portal channel encryption failed"),
         }
     }
@@ -633,6 +649,7 @@ pub struct PortalChannel {
     domain: String,
     key: [u8; PORTAL_CHANNEL_KEY_LENGTH],
     required_rounds: usize,
+    generation: u64,
 }
 
 impl PortalChannel {
@@ -664,6 +681,7 @@ impl PortalChannel {
             domain,
             key: key_bytes,
             required_rounds,
+            generation: 0,
         })
     }
 
@@ -725,6 +743,18 @@ impl PortalChannel {
         hex_encode(&self.key)
     }
 
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
+    }
+
+    pub fn with_random_generation(mut self) -> Result<Self, ChannelError> {
+        let mut generation = [0u8; 8];
+        getrandom::fill(&mut generation).map_err(|_| ChannelError::EntropyUnavailable)?;
+        self.generation = u64::from_le_bytes(generation);
+        Ok(self)
+    }
+
     pub fn session_proof(&self, session_nonce: &[u8], role: &str) -> [u8; 32] {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.key)
             .expect("HMAC accepts a 32-byte Portal channel key");
@@ -746,6 +776,7 @@ impl PortalChannel {
         PortalChannelCodec {
             channel: self,
             round,
+            generation: self.generation,
         }
     }
 }
@@ -753,12 +784,14 @@ impl PortalChannel {
 pub struct PortalChannelCodec<'a> {
     channel: &'a PortalChannel,
     round: u64,
+    generation: u64,
 }
 
 impl<'a> PortalChannelCodec<'a> {
     fn nonce(&self, endpoint: BoardEndpoint) -> [u8; 24] {
         let mut nonce = [0u8; 24];
         nonce[..8].copy_from_slice(&self.round.to_le_bytes());
+        nonce[8..16].copy_from_slice(&self.generation.to_le_bytes());
         nonce[16..].copy_from_slice(&(endpoint.index() as u64).to_le_bytes());
         nonce
     }
@@ -778,6 +811,16 @@ impl<'a> PortalChannelCodec<'a> {
         endpoint: BoardEndpoint,
         packet: &BoardPacket,
     ) -> Result<Option<(u64, ProtocolPayload)>, ChannelError> {
+        Ok(self
+            .decode_with_generation(endpoint, packet)?
+            .map(|(_, round, payload)| (round, payload)))
+    }
+
+    pub fn decode_with_generation(
+        &self,
+        endpoint: BoardEndpoint,
+        packet: &BoardPacket,
+    ) -> Result<Option<(u64, u64, ProtocolPayload)>, ChannelError> {
         if packet.as_bytes().len() < 24 {
             return Ok(None);
         }
@@ -785,6 +828,11 @@ impl<'a> PortalChannelCodec<'a> {
             packet.as_bytes()[..8]
                 .try_into()
                 .expect("a packet with 24 bytes has an eight-byte round"),
+        );
+        let generation = u64::from_le_bytes(
+            packet.as_bytes()[8..16]
+                .try_into()
+                .expect("a packet with 24 bytes has an eight-byte generation"),
         );
         let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
         let plaintext = cipher
@@ -796,7 +844,7 @@ impl<'a> PortalChannelCodec<'a> {
                 },
             )
             .ok();
-        Ok(plaintext.map(|bytes| (round, ProtocolPayload::new(bytes))))
+        Ok(plaintext.map(|bytes| (generation, round, ProtocolPayload::new(bytes))))
     }
 }
 
@@ -988,6 +1036,7 @@ pub struct ContinuousDecryption {
     required_rounds: usize,
     streak: usize,
     last_round: Option<u64>,
+    last_generation: Option<u64>,
 }
 
 impl ContinuousDecryption {
@@ -999,6 +1048,7 @@ impl ContinuousDecryption {
             required_rounds,
             streak: 0,
             last_round: None,
+            last_generation: None,
         })
     }
 
@@ -1007,27 +1057,41 @@ impl ContinuousDecryption {
             self.streak = self.streak.saturating_add(1);
         } else {
             self.streak = 0;
+            self.last_round = None;
+            self.last_generation = None;
         }
         self.complete()
     }
 
     pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
+        self.accept_generation_round(0, round, authenticated)
+    }
+
+    pub fn accept_generation_round(
+        &mut self,
+        generation: u64,
+        round: u64,
+        authenticated: bool,
+    ) -> bool {
         if !authenticated {
             self.streak = 0;
             self.last_round = None;
+            self.last_generation = None;
             return false;
         }
-        if self.last_round == Some(round) {
+        if self.last_generation == Some(generation) && self.last_round == Some(round) {
             return self.complete();
         }
-        let contiguous = self
-            .last_round
-            .is_none_or(|last_round| round == last_round.saturating_add(1));
+        let contiguous = self.last_generation == Some(generation)
+            && self
+                .last_round
+                .is_some_and(|last_round| round == last_round.saturating_add(1));
         if contiguous {
             self.streak = self.streak.saturating_add(1);
         } else {
             self.streak = 1;
         }
+        self.last_generation = Some(generation);
         self.last_round = Some(round);
         self.complete()
     }
@@ -1160,6 +1224,33 @@ mod tests {
     }
 
     #[test]
+    fn portal_channel_generation_separates_boots_and_rounds() {
+        let endpoint = BoardProfile::standard().endpoint(3).unwrap();
+        let payload = ProtocolPayload::new(b"wake-round".to_vec());
+        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 2).unwrap();
+        let packet = channel
+            .clone()
+            .with_generation(7)
+            .codec(2)
+            .encode(endpoint, &payload)
+            .unwrap();
+
+        assert_eq!(
+            channel
+                .codec(0)
+                .decode_with_generation(endpoint, &packet)
+                .unwrap(),
+            Some((7, 2, payload))
+        );
+
+        let mut decryption = ContinuousDecryption::new(2).unwrap();
+        assert!(!decryption.accept_generation_round(7, 2, true));
+        assert!(decryption.accept_generation_round(7, 3, true));
+        assert!(!decryption.accept_generation_round(8, 4, true));
+        assert!(decryption.accept_generation_round(8, 5, true));
+    }
+
+    #[test]
     fn portal_entropy_derives_a_stable_channel_key() {
         let first = PortalChannel::from_entropy(
             "target-a",
@@ -1240,6 +1331,10 @@ mod tests {
             agreement.accepts_action(&wrong_basis, ClockRole::Operator, 1_005),
             Err(TimeAgreementError::ActionBasisMismatch)
         );
+
+        let session_window = agreement.action_window().unwrap();
+        assert_eq!(session_window.earliest_millis(), 1_050);
+        assert_eq!(session_window.latest_millis(), 2_055);
     }
 
     #[test]

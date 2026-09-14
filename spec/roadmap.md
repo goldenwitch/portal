@@ -131,7 +131,7 @@ Capability: a reproducible GPT/UEFI rescue image lets GRUB start the musl rescue
 
 Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, musl library, and SHA-256 evidence.
 
-Proof: QEMU/OVMF boots the real image, serial output reaches `/init`, the initramfs launches `portal-rescue`, and the runner records `QEMU_BOOT_PROOF=ok`.
+Proof: QEMU/OVMF boots the real image, serial output fulfills the initramfs and boot promises, the initramfs launches `portal-rescue`, and the runner reports `QEMU_BOOT_PROOF=ok` with any pending promise on failure.
 
 Advance: validate the image on target hardware, then attach the operator's actual rescue workflow.
 

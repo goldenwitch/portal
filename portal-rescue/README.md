@@ -18,6 +18,29 @@ cargo check -p portal-rescue --target x86_64-unknown-linux-musl
 
 The target standard library is sufficient for the library build and harness check. A runnable musl binary needs an ELF musl linker supplied by the build environment.
 
+## Minimal QEMU kernel experiment
+
+The normal image builder accepts `PORTAL_KERNEL` and currently defaults to the broad Ubuntu kernel available in WSL. For faster QEMU iteration, build the pinned minimal kernel profile:
+
+```sh
+./portal-rescue/build-minimal-kernel.sh
+PORTAL_KERNEL=target/portal-kernel-minimal/vmlinuz \
+./portal-rescue/run-network-qemu-proof.sh
+```
+
+This profile is QEMU-first. It builds the console, initramfs, virtio network, common Ethernet, USB HID, IPv4/IPv6, and common USB Ethernet drivers into the kernel. The physical USB recipe uses this custom kernel and embeds decompressed `rtl_nic` firmware from the WSL firmware package, so Realtek NIC probe failures remain visible and recoverable on the target. Source and build caches default to WSL's `/tmp` filesystem because compiling Linux under `/mnt/d` is substantially slower.
+
+## Native WSL execution
+
+Run Cargo or a rescue proof through the native WSL mirror to keep source reads and build artifacts off `/mnt/d`:
+
+```sh
+./portal-rescue/run-wsl-native.sh cargo test --workspace
+./portal-rescue/run-wsl-native.sh sh portal-rescue/run-network-qemu-proof.sh
+```
+
+The wrapper synchronizes the Rust and rescue source into `$HOME/src/linuximage`, excludes `.git`, generated `target` artifacts, archived experiments, and the deployed Worker tree, and executes the requested command there. Set `PORTAL_WSL_ROOT` to choose another native WSL path. The Windows workspace remains the source of truth; do not commit from the mirror.
+
 ## Musl rescue to desktop proof
 
 The real rescue entrypoint reuses the desktop QUIC/HTTP/3 adapter and consumes the same frozen composition as the operator:
@@ -40,7 +63,14 @@ cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86
 ./portal-rescue/run-network-qemu-proof.sh
 ```
 
-This proof requires `PORTAL_NETWORK_READY=1` and `PORTAL_NETWORK_BOOT_PROOF=ok` in the saved serial log. The board remains opaque; the composition and endpoint binary own channel decryption and tunnel behavior.
+The QEMU runner treats the serial stream as a sequence of promises rather than a single opaque exit status. The network proof fulfills `PORTAL_INITRAMFS_READY=1`, `PORTAL_NETWORK_READY=1`, `PORTAL_ENDPOINT_READY=1`, `PORTAL_NETWORK_BOOT_PROOF=ok`, and `PORTAL_BOOT_PROOF=ok`; on failure it reports the pending promises alongside the serial history. The board remains opaque; the composition and endpoint binary own channel decryption and tunnel behavior.
+
+To exercise the pending-promise failure contract against an existing image:
+
+```sh
+./portal-rescue/test-qemu-promises.sh \
+	target/portal-rescue-network-qemu/portal-rescue.img
+```
 
 The rescue listener and rendezvous address are separate. The networked initramfs binds the endpoint on `0.0.0.0:4545`, records the DHCP lease, and announces `<lease-ip>:4545` to the operator. The musl entrypoint also accepts an optional final `--announce ADDRESS` argument for an explicit reachable address; without it, desktop proofs retain their bind address as the announcement.
 
@@ -70,7 +100,7 @@ The physical writer is deliberately separate from image construction. First run 
 	-ExpectedSha256 (Get-FileHash .\target\portal-rescue-cloudflare-qemu\portal-rescue.img -Algorithm SHA256).Hash
 ```
 
-The preflight requires a unique USB disk serial, confirms the image hash, rejects system and boot disks, and checks image size. Writing additionally requires an elevated PowerShell session, `-WriteImage`, and the exact typed confirmation naming the disk number and serial:
+The preflight requires a unique USB disk serial, confirms the image hash, rejects system and boot disks, and checks image size. Writing additionally requires an elevated PowerShell session and the explicit `-WriteImage` switch. The writer does not add a second interactive confirmation; disk identity, image hash, readback hash, and read-only restoration are the write guards:
 
 ```powershell
 .\portal-rescue\write-portal-usb.ps1 `
@@ -81,6 +111,8 @@ The preflight requires a unique USB disk serial, confirms the image hash, reject
 ```
 
 The writer removes mounted drive paths, takes the selected USB offline, writes the complete image, flushes it, re-reads the written byte range, verifies SHA-256, sets the disk read-only and verifies that state, then brings it online. CI never invokes this script.
+
+The Cloudflare USB builder writes `artifact-manifest.txt` beside the image. It records the source revision, image/composition/kernel/config hashes, and the Realtek firmware inventory hash used for that artifact.
 
 Build the image-only artifact used by the USB preflight without starting QEMU:
 

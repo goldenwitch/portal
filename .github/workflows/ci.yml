@@ -156,3 +156,10 @@ jobs:
             "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
             "PORTAL_KERNEL=$PORTAL_KERNEL" \
             sh portal-rescue/run-network-qemu-proof.sh
+
+      - name: Check pending QEMU promise diagnostics
+        run: |
+          sudo env \
+            "PATH=$PATH" \
+            sh portal-rescue/test-qemu-promises.sh \
+            target/portal-rescue-network-qemu/portal-rescue.img

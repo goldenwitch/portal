@@ -17,10 +17,12 @@ The board is a rendezvous surface carrying encrypted movement, wake information,
 
 The first board profile uses 16 known endpoints as a lossy channel:
 
-1. A writer posts a different authenticated chunk to each listed endpoint.
-2. A reader visits the complete list, one packet at a time.
+1. A writer dispatches a different authenticated chunk to each listed endpoint through every active source head; dispatch is fire-and-forget and does not wait for the slowest head.
+2. A reader visits the complete list and may schedule reads concurrently.
 3. The reader attempts decryption across the complete returned set.
 4. Consumer-owned reconstruction attempts every usable decrypted chunk and extracts board movement, the wake, and the negotiation state for the tunnel handshake.
+
+Each encrypted packet carries a public round number and a random per-process generation in its nonce header. The generation is not board meaning; it separates rescue boots so a reader cannot reuse a prior boot's nonce sequence or combine a stale current value with a new round stream.
 
 The 16-endpoint count is an initial operational profile chosen to make reachability, loss, reconstruction, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
 
@@ -34,7 +36,7 @@ Each listed endpoint has one canonical service identity and one current opaque p
 2. `read` returns a snapshot of the current public value.
 3. The endpoint identity remains attached to every service instance.
 4. The board service does not interpret protocol or channel meaning.
-5. The board client supplies the serial order across the endpoint set.
+5. The board client owns logical endpoint coverage; transport scheduling does not change the logical round.
 
 Cloudflare is one possible anonymous board host: a Worker routes the 16 endpoint identities to independent Durable Objects, each holding one opaque current value. Public TLS authenticates the transport host; Portal channel authentication decides whether returned content counts. The Worker does not receive the channel key.
 
@@ -44,11 +46,13 @@ The service contract is transport-independent. The current desktop proof hosts i
 
 Board movement is a sequence of channel rounds. A consumer channel may require a contiguous run of successfully authenticated and decoded rounds before it yields usable wake or handshake state:
 
-1. A writer posts a fresh encrypted packet for its channel across the endpoint set.
-2. A reader scans that channel serially and attempts authenticated decryption at every endpoint.
+1. A writer dispatches a fresh encrypted packet for its channel across every logical endpoint and active source head.
+2. A reader scans that channel and attempts authenticated decryption at every endpoint.
 3. The channel reconstructor records a successful round only when its protocol payload is valid and consistent.
 4. A missing, malformed, conflicting, or wrong-key round interrupts the streak.
 5. The Portal advances wake negotiation only after the configured continuous-decryption condition is met.
+
+The continuous streak is scoped to one packet generation. Observing a different authenticated generation resets the streak and starts a new logical sequence at that generation's first accepted round.
 
 The board client owns repeated ordered scans. The consumer profile owns channel identity, authenticated encryption, chunk reconstruction, streak policy, and meaning of the reconstructed payload. The fixture and desktop proof keep those semantics above the anonymous board.
 
@@ -58,7 +62,7 @@ Writer and reader order are transport choices, not board meaning. A valid write/
 
 - every known endpoint appears exactly once;
 - no unknown endpoint, duplicate, or missing endpoint can enter a scan;
-- each write and read visits endpoints serially in its requested order;
+- each logical write and read covers every endpoint exactly once per logical round, regardless of transport scheduling;
 - a consistent reconstructable payload produces the same result under every valid write/read order pair;
 - loss changes availability, not the result, while the reconstruction profile remains solvable;
 - conflicting decoded payloads produce no result regardless of order;

@@ -208,7 +208,7 @@ fn portal_instances_complete_ping_through_board() {
         ],
     );
     endpoint.wait_for("endpoint listening on");
-    endpoint.wait_for("endpoint board round 0 posted");
+    endpoint.wait_for("endpoint board round 0 dispatched");
 
     let mut operator = spawn_worker(
         executable,
