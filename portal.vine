@@ -69,6 +69,8 @@ Operator checkpoint: `/tmp/portal-usb-operator-supervisor/checkpoint` reports `p
 > The physical acceptance boundary is the USB write/readback contract plus an authenticated Ping exchange; framebuffer capture is a later graphics rung.
 > The deployed Cloudflare board composition is sufficient for the first physical acceptance; no extra local board service is required.
 > The Rust supervisor booted and owned the physical lifecycle; no manual `/init` intervention was needed.
+> The desktop operator remained alive across a target reboot, rejected the stale generation, accepted fresh generation `12321304513598704263` at rounds `0,1,2`, established `PORTAL_TIME_AGREEMENT=established`, and completed Ping.
+> The physical framebuffer rung is implemented and passed: fresh generation `6513996739327805300` reached authenticated quorum, returned a `1920x1080` P6 PPM with `6220817` bytes, and the durable artifact `target/portal-admin-frame.ppm` hashes to `1cffce84cecd1872eaf3a02f4d629e4e319b475fb1b0190eb14d34d31712292`; visual inspection shows the rescue console and supervisor breadcrumbs.
 ---
 [r8-musl] musl target (complete)
 Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
