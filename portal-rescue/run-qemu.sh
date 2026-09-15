@@ -9,6 +9,7 @@ serial_log=${QEMU_SERIAL_LOG:-"$image_path.serial.log"}
 qemu_nic=${QEMU_NIC:-user,model=virtio-net-pci}
 qemu_timeout=${QEMU_TIMEOUT:-45s}
 qemu_promises=${QEMU_PROMISES:-'PORTAL_BOOT_PROOF=ok'}
+keep_running=${QEMU_KEEP_RUNNING:-0}
 
 for input_path in "$image_path" "$ovmf_code" "$ovmf_vars_template"; do
 	if [ ! -f "$input_path" ]; then
@@ -93,7 +94,16 @@ while [ -n "$pending_promises" ]; do
 	sleep 0.1
 done
 
-cleanup_qemu
+if [ "$keep_running" = 1 ] && [ "$status" -eq 0 ] && [ -z "$pending_promises" ]; then
+	termination=guest
+	guest_status=0
+	wait "$qemu_system_pid" 2>/dev/null || guest_status=$?
+	if [ "$guest_status" -ne 0 ]; then
+		status=$guest_status
+	fi
+else
+	cleanup_qemu
+fi
 
 echo "QEMU_EXIT=$status"
 echo "QEMU_TERMINATION=$termination"

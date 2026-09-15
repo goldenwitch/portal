@@ -1,6 +1,237 @@
 use portal::{ProtocolHint, ProtocolHintError, ProtocolProfile};
 use prost::Message;
 
+pub const BOOT_IMAGE_ACTION_ID: &str = "portal.write-boot-image";
+pub const BOOT_IMAGE_PATH: &str = "/portal.v1.Portal/BootImage";
+pub const EVIDENCE_ACTION_ID: &str = "portal.collect-evidence";
+pub const EVIDENCE_PATH: &str = "/portal.v1.Portal/Evidence";
+pub const FRAME_ACTION_ID: &str = "portal.capture-frame";
+pub const FRAME_PATH: &str = "/portal.v1.Portal/Frame";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootImageInstructionError {
+    EmptyTarget,
+    InvalidTarget,
+    EmptyImage,
+    EmptyDigest,
+    InvalidDigest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootImageInstruction {
+    target: String,
+    image_bytes: u64,
+    image_sha256: String,
+}
+
+impl BootImageInstruction {
+    pub fn new(
+        target: impl Into<String>,
+        image_bytes: u64,
+        image_sha256: impl Into<String>,
+    ) -> Result<Self, BootImageInstructionError> {
+        let target = target.into();
+        let image_sha256 = image_sha256.into().to_ascii_lowercase();
+        let target_name = target
+            .strip_prefix("/dev/")
+            .ok_or(BootImageInstructionError::EmptyTarget)?;
+        if target_name.is_empty() {
+            return Err(BootImageInstructionError::EmptyTarget);
+        }
+        if target_name.contains('/') {
+            return Err(BootImageInstructionError::InvalidTarget);
+        }
+        if !target_name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        }) {
+            return Err(BootImageInstructionError::InvalidTarget);
+        }
+        if image_bytes == 0 {
+            return Err(BootImageInstructionError::EmptyImage);
+        }
+        if image_sha256.is_empty() {
+            return Err(BootImageInstructionError::EmptyDigest);
+        }
+        if image_sha256.len() != 64
+            || !image_sha256
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        {
+            return Err(BootImageInstructionError::InvalidDigest);
+        }
+        Ok(Self {
+            target,
+            image_bytes,
+            image_sha256,
+        })
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    pub const fn image_bytes(&self) -> u64 {
+        self.image_bytes
+    }
+
+    pub fn image_sha256(&self) -> &str {
+        &self.image_sha256
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct EvidenceEntry {
+    #[prost(string, tag = "1")]
+    key: String,
+    #[prost(string, tag = "2")]
+    value: String,
+    #[prost(string, tag = "3")]
+    status: String,
+}
+
+impl EvidenceEntry {
+    pub fn new(
+        key: impl Into<String>,
+        value: impl Into<String>,
+        status: impl Into<String>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            value: value.into(),
+            status: status.into(),
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct EvidenceResponse {
+    #[prost(string, tag = "1")]
+    platform: String,
+    #[prost(string, tag = "2")]
+    schema: String,
+    #[prost(message, repeated, tag = "3")]
+    entries: Vec<EvidenceEntry>,
+}
+
+impl EvidenceResponse {
+    pub fn new(platform: impl Into<String>) -> Self {
+        Self {
+            platform: platform.into(),
+            schema: "portal.evidence.v1".to_owned(),
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, entry: EvidenceEntry) {
+        self.entries.push(entry);
+    }
+
+    pub fn platform(&self) -> &str {
+        &self.platform
+    }
+
+    pub fn schema(&self) -> &str {
+        &self.schema
+    }
+
+    pub fn entries(&self) -> &[EvidenceEntry] {
+        &self.entries
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, PingError> {
+        decode_grpc_frame(frame)
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FrameResponse {
+    #[prost(string, tag = "1")]
+    status: String,
+    #[prost(string, tag = "2")]
+    format: String,
+    #[prost(uint32, tag = "3")]
+    width: u32,
+    #[prost(uint32, tag = "4")]
+    height: u32,
+    #[prost(bytes, tag = "5")]
+    image: Vec<u8>,
+    #[prost(string, tag = "6")]
+    message: String,
+}
+
+impl FrameResponse {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn ok(width: u32, height: u32, image: Vec<u8>) -> Self {
+        Self {
+            status: "ok".to_owned(),
+            format: "image/x-portable-pixmap".to_owned(),
+            width,
+            height,
+            image,
+            message: String::new(),
+        }
+    }
+
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            status: "unavailable".to_owned(),
+            format: String::new(),
+            width: 0,
+            height: 0,
+            image: Vec::new(),
+            message: message.into(),
+        }
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn image(&self) -> &[u8] {
+        &self.image
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, PingError> {
+        decode_grpc_frame(frame)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PingError {
     InvalidFrame,
@@ -59,19 +290,19 @@ impl PingResponse {
     }
 }
 
-pub struct PingProfile {
+pub struct AdminProfile {
     hint: ProtocolHint,
 }
 
-impl PingProfile {
+impl AdminProfile {
     pub fn new() -> Result<Self, ProtocolHintError> {
         Ok(Self {
-            hint: ProtocolHint::new("portal.ping", "1", "grpc")?,
+            hint: ProtocolHint::new("portal.admin", "1", "grpc")?,
         })
     }
 }
 
-impl ProtocolProfile for PingProfile {
+impl ProtocolProfile for AdminProfile {
     fn hint(&self) -> &ProtocolHint {
         &self.hint
     }
@@ -106,14 +337,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ping_profile_owns_message_framing_and_hint() {
-        let profile = PingProfile::new().unwrap();
+    fn admin_profile_owns_message_framing_and_hint() {
+        let profile = AdminProfile::new().unwrap();
         let request = PingRequest::new("hello");
         let decoded = PingRequest::decode_grpc_frame(&request.encode_grpc_frame()).unwrap();
 
         assert_eq!(decoded.message(), "hello");
-        assert_eq!(profile.hint().identifier(), "portal.ping");
+        assert_eq!(profile.hint().identifier(), "portal.admin");
         assert_eq!(profile.hint().version(), "1");
         assert_eq!(profile.hint().encoding(), "grpc");
+    }
+
+    #[test]
+    fn boot_image_instruction_validates_target_and_digest() {
+        let instruction = BootImageInstruction::new(
+            "/dev/nvme0n1",
+            1024,
+            "40FF378E6CBC74680B30EB0AF0003AF0ABC750B2589F18D4733F9F30BCC79D5B",
+        )
+        .unwrap();
+
+        assert_eq!(instruction.target(), "/dev/nvme0n1");
+        assert_eq!(instruction.image_bytes(), 1024);
+        assert_eq!(
+            instruction.image_sha256(),
+            "40ff378e6cbc74680b30eb0af0003af0abc750b2589f18d4733f9f30bcc79d5b"
+        );
+        assert_eq!(
+            BootImageInstruction::new("/dev/disk/by-id/target", 1024, "00"),
+            Err(BootImageInstructionError::InvalidTarget)
+        );
+    }
+
+    #[test]
+    fn evidence_response_round_trips_structured_entries() {
+        let mut response = EvidenceResponse::new("linux-rescue");
+        response.add(EvidenceEntry::new(
+            "graphics.drm",
+            "card0,status=connected",
+            "ok",
+        ));
+        let decoded = EvidenceResponse::decode_grpc_frame(&response.encode_grpc_frame()).unwrap();
+
+        assert_eq!(decoded.platform(), "linux-rescue");
+        assert_eq!(decoded.schema(), "portal.evidence.v1");
+        assert_eq!(decoded.entries().len(), 1);
+        assert_eq!(decoded.entries()[0].key(), "graphics.drm");
+        assert_eq!(decoded.entries()[0].status(), "ok");
+    }
+
+    #[test]
+    fn frame_response_round_trips_ppm_metadata() {
+        let response = FrameResponse::ok(2, 1, b"P6\n2 1\n255\n\0\0\0\xff\xff\xff".to_vec());
+        let decoded = FrameResponse::decode_grpc_frame(&response.encode_grpc_frame()).unwrap();
+
+        assert_eq!(decoded.status(), "ok");
+        assert_eq!(decoded.format(), "image/x-portable-pixmap");
+        assert_eq!((decoded.width(), decoded.height()), (2, 1));
+        assert_eq!(decoded.image(), response.image());
     }
 }

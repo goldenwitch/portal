@@ -5,6 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 target=${PORTAL_TARGET:-x86_64-unknown-linux-musl}
 desktop="$repo_root/target/$target/release/portal-desktop"
 endpoint="$repo_root/target/$target/release/portal-rescue-endpoint"
+supervisor="$repo_root/target/$target/release/portal-rescue-supervisor"
 board_host=${PORTAL_BOARD_HOST:?PORTAL_BOARD_HOST must be the deployed Worker hostname}
 composition="$repo_root/target/portal-cloudflare-desktop-composition"
 image_directory="$repo_root/target/portal-rescue-cloudflare-desktop-qemu"
@@ -16,7 +17,7 @@ watch_log=${PORTAL_CLOUDFLARE_WATCH_LOG:-/tmp/portal-cloudflare-watch.log}
 host_forward=${PORTAL_RESCUE_FORWARD_PORT:-4845}
 watch_seconds=${PORTAL_BOARD_WATCH_SECONDS:-60}
 
-for input_path in "$desktop" "$endpoint"; do
+for input_path in "$desktop" "$endpoint" "$supervisor"; do
 	if [ ! -x "$input_path" ]; then
 		echo "required musl binary is missing: $input_path" >&2
 		exit 1
@@ -32,6 +33,7 @@ done
 eval "cargo run -p portal-compose -- mint --output '$composition' --composition-id cloudflare-desktop-proof$board_args --entrypoint desktop desktop $target --entrypoint rescue uefi-initramfs $target"
 
 PORTAL_BINARY="$endpoint" \
+PORTAL_SUPERVISOR_BINARY="$supervisor" \
 PORTAL_COMPOSITION="$composition" \
 PORTAL_RESCUE_ANNOUNCE="127.0.0.1:$host_forward" \
 PORTAL_BOOT_PROOF_ONLY=0 \

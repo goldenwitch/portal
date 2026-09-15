@@ -1,13 +1,13 @@
 # Portal rescue bootstrap
 
-This package contains one rescue target adapter. `portal-rescue-endpoint` reuses the desktop QUIC/HTTP/3 path, verifies the frozen composition, and carries its authenticated full-packet replicas across the standard 16-endpoint board profile.
+This package contains the rescue target adapter and its Rust PID 1 supervisor. `portal-rescue-endpoint` reuses the desktop QUIC/HTTP/3 path, verifies the frozen composition, and carries its authenticated full-packet replicas across the standard 16-endpoint board profile; `portal-rescue-supervisor` owns the boot lifecycle around it.
 
 Verify the rescue library and target harness for musl:
 
 ```powershell
 rustup target add x86_64-unknown-linux-musl
 cargo build -p portal --target x86_64-unknown-linux-musl
-cargo check -p portal-rescue --target x86_64-unknown-linux-musl
+cargo check -p portal-rescue --bins --target x86_64-unknown-linux-musl
 ```
 
 The target standard library is sufficient for the library build and harness check. A runnable musl binary needs an ELF musl linker supplied by the build environment.
@@ -35,6 +35,17 @@ Run Cargo or a rescue proof through the native WSL mirror to keep source reads a
 
 The wrapper synchronizes the Rust and rescue source into `$HOME/src/linuximage`, excludes `.git`, generated `target` artifacts, archived experiments, and the deployed Worker tree, and executes the requested command there. Set `PORTAL_WSL_ROOT` to choose another native WSL path. The Windows workspace remains the source of truth; do not commit from the mirror.
 
+## WSL evidence proof
+
+Prove the first read-only target evidence path in WSL before building a musl/QEMU rescue image:
+
+```sh
+./portal-rescue/run-wsl-native.sh \
+	 sh portal-rescue/run-wsl-evidence-proof.sh
+```
+
+The proof mints a local composition, starts the board and GNU/Linux rescue endpoint, requests evidence through the authenticated Portal session, and writes a structured report under `/tmp/portal-evidence-proof/evidence.tsv`. It asserts kernel, storage, network, PCI, USB, and graphics summary rows. The WSL report is the first artifact to inspect when adjusting the custom kernel or initramfs.
+
 For a physical or other long-running wake wait, use the supervised operator runner:
 
 ```sh
@@ -52,19 +63,56 @@ The real rescue entrypoint reuses the desktop QUIC/HTTP/3 adapter and consumes t
 
 ```sh
 cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
-cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
+cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
 ./portal-rescue/run-musl-desktop-proof.sh
 ```
 
 The proof starts the anonymous board, waits for the rescue publisher's replica quorum, starts the musl rescue endpoint, and launches the musl desktop operator. The operator attempts every board endpoint concurrently, accepts the configured authenticated replica quorum, requires three continuous rounds, and then completes the direct Ping exchange. Logs remain under `/tmp/portal-musl-proof` in WSL.
 
+## Portal instruction channel
+
+The rescue endpoint is the agent on the booted PC. After the board wake, tunnel authorization, and wake-time agreement, the desktop operator can send a typed instruction over the authenticated HTTP/3 session. The first destructive instruction is `WriteBootImage`.
+
+Fetch the official pinned Void x86_64 live image only when needed:
+
+```powershell
+.\portal-rescue\fetch-void-image.ps1 `
+	-Flavor base `
+	-OutputDirectory (Join-Path $env:TEMP 'portal-void')
+$voidImage = Join-Path $env:TEMP 'portal-void\void-live-x86_64-20250202-base.iso'
+```
+
+Then run the desktop operator with the rescue-side whole-disk path:
+
+```powershell
+cargo run -p portal-desktop -- operator `
+	--board-certificate .\target\portal-desktop\board.der `
+	--composition .\target\portal-composition `
+	--boot-image $voidImage `
+	--target-device /dev/nvme0n1
+```
+
+The operator hashes the image before opening the action window. The rescue endpoint validates the target as a non-removable whole disk with no mounted children or active holders, streams the image, verifies the byte count and SHA-256, flushes the device, and reports completion. The Void live ISO is used as a raw boot image; this path does not invoke `void-installer`.
+
+The rescue USB stays alive after boot. It waits 120 seconds by default for a DHCP lease, emits `PORTAL_NETWORK_TIMEOUT=1` and `PORTAL_NETWORK_RETRY=1`, then starts a fresh bounded acquisition window; set `PORTAL_NETWORK_WAIT_SECONDS` while building an image to choose another finite window. Each endpoint instance then waits 60 seconds by default for an accepted tunnel, emits `PORTAL_RESCUE_ACCEPT_TIMEOUT=1`, and restarts its wake publisher; set `PORTAL_RESCUE_ACCEPT_WAIT_SECONDS` for another finite window. Board publication heads have five-second request deadlines and each replica round has a fifteen-second quorum deadline, so unavailable board paths retry instead of holding rescue startup indefinitely. Only the explicit QEMU proof-only modes power off by design.
+
+The normal physical workflow therefore has no deadline that ejects the operator: plug in the USB, leave the rescue box running, and start or restart the desktop Portal when ready. The timeout values bound individual waits and make recovery visible; they do not terminate the production rescue appliance.
+
+The supervisor contract can be exercised without booting a guest:
+
+```sh
+cargo test -p portal-rescue --test supervisor_boot
+```
+
+These integration tests use an in-memory journal to assert idempotent lifecycle transitions, waitable status changes, network and endpoint retry events, accepted-session restart, proof-only poweroff, and failure journaling.
+
 ## Networked QEMU boot proof
 
-The next boot proof starts a real musl board service, mints a composition with 16 known server entries pointing at the QEMU host gateway, embeds the board certificate and composition into the initramfs, brings up DHCP, and launches the networked rescue endpoint:
+The next boot proof starts a real musl board service, mints a composition with 16 known server entries pointing at the QEMU host gateway, embeds the board certificate and composition into the initramfs, and lets the Rust supervisor bring up DHCP before launching the networked rescue endpoint:
 
 ```sh
 cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
-cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
+cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
 ./portal-rescue/run-network-qemu-proof.sh
 ```
 
@@ -81,7 +129,7 @@ The rescue listener and rendezvous address are separate. The networked initramfs
 
 ## Boot tree
 
-The first boot boundary is a non-destructive UEFI tree packager. It places the GRUB fallback loader, menu, selected kernel and initramfs, and the musl rescue binary into one staged tree and writes SHA-256 entries to `manifest.json`:
+The first boot boundary is a non-destructive UEFI tree packager. It places the GRUB fallback loader, menu, selected kernel and initramfs, and the musl rescue binaries into one staged tree and writes SHA-256 entries to `manifest.json`:
 
 ```powershell
 .\portal-rescue\package-rescue.ps1 `
@@ -89,10 +137,11 @@ The first boot boundary is a non-destructive UEFI tree packager. It places the G
 	-InitramfsPath .\initramfs `
 	-GrubEfiPath .\BOOTX64.EFI `
 	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
+	-SupervisorBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-supervisor `
 	-OutputDirectory .\target\portal-rescue-tree
 ```
 
-The staged tree uses `EFI/BOOT/BOOTX64.EFI` as the firmware fallback path and `/boot/grub/grub.cfg` as the GRUB menu. The selected initramfs remains responsible for launching `/portal/portal-rescue` after it has brought up the rescue userspace. Physical disk selection and writing remain outside this packager.
+The staged tree uses `EFI/BOOT/BOOTX64.EFI` as the firmware fallback path and `/boot/grub/grub.cfg` as the GRUB menu. The selected initramfs mounts the rescue userspace and hands PID 1 to `/portal/portal-rescue-supervisor`; the supervisor owns network acquisition, endpoint retries, and proof-mode shutdown. Physical disk selection and writing remain outside this packager.
 
 ## Physical USB test
 
@@ -127,7 +176,7 @@ PORTAL_BOARD_HOST=portal-board.portal-board-worker.workers.dev \
 	./target/portal-rescue-usb-bdf7309
 ```
 
-For a rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and optional board certificate, and takes all board addresses and quorum from the verified composition.
+For a rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-supervisor` and `portal-rescue-endpoint`, embeds the composition and optional board certificate, and takes all board addresses and quorum from the verified composition.
 
 ## Cloudflare board deployment
 
@@ -162,4 +211,4 @@ WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, 
 ./portal-rescue/run-network-qemu-proof.sh
 ```
 
-The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The initramfs prints that marker after the kernel and GRUB path have launched `portal-rescue-endpoint`, then powers the guest off. This proves the firmware, partition, boot, and userspace launch units.
+The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The supervisor prints that marker after the kernel, GRUB, network, and endpoint path are ready, then the proof mode powers the guest off. This proves the firmware, partition, boot, and userspace launch units.

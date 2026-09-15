@@ -89,6 +89,14 @@ The current tunnel proof has two authentication layers:
 
 This binds the tunnel to the current wake and proves possession of the minted channel on both sides. QUIC supplies transport encryption and server certificate validation. Exporter-bound session keys and richer authorization remain later work.
 
+## First admin instruction
+
+The first consumer instruction is `WriteBootImage`. The desktop Portal declares the target whole-disk path, byte length, and SHA-256 digest in the authenticated action request, then streams the boot image over the established HTTP/3 session. The rescue Portal validates the target locally before opening it, rejects partitions, removable disks, mounted children, and active holders, writes the stream, flushes the target, and accepts the instruction only when the received length and digest match the declaration.
+
+The initial x86_64 Void payload is the official pinned live image fetched on demand by the operator. It is a raw boot image, not a `void-installer` session. The large payload is not embedded in the rescue artifact or stored in the repository.
+
+Rescue startup treats network acquisition as a sequence of bounded phases. The Rust PID 1 supervisor emits timeout and retry markers when no DHCP lease arrives within its configured finite window, then begins the next acquisition window; persistent DHCP and route supervisors remain active across lease loss and recovery. Board request, replica-round, and pre-operator accept waits are likewise finite and observable.
+
 After mutual tunnel proof, the first HTTP/3 exchange negotiates a `WakeTimeAgreement` from a four-timestamp sample. The agreement carries the fresh wake nonce, symmetric local clock offsets, uncertainty, establishment time, and lifetime. Actions carry their own ID, sequence, time-basis nonce, `not_before`, and `expires_at` values. A Portal accepts an action only when its entire uncertainty window fits inside the action window and the action remains inside the agreement lifetime.
 
 The long-lived Portal identity does not carry time. Time belongs to the wake agreement and to individual actions. The current implementation uses wall-clock milliseconds plus a conservative uncertainty interval; monotonic replay ledgers and richer action authorization remain next layers.

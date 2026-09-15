@@ -9,6 +9,8 @@ param(
 	[Parameter(Mandatory)]
 	[string]$PortalBinaryPath,
 	[Parameter(Mandatory)]
+	[string]$SupervisorBinaryPath,
+	[Parameter(Mandatory)]
 	[string]$OutputDirectory
 )
 
@@ -28,6 +30,7 @@ $kernel = Get-RequiredFile -Path $KernelPath
 $initramfs = Get-RequiredFile -Path $InitramfsPath
 $grubEfi = Get-RequiredFile -Path $GrubEfiPath
 $portalBinary = Get-RequiredFile -Path $PortalBinaryPath
+$supervisorBinary = Get-RequiredFile -Path $SupervisorBinaryPath
 $grubConfig = Get-RequiredFile -Path (Join-Path $PSScriptRoot 'boot\grub.cfg')
 
 $output = [System.IO.Path]::GetFullPath($OutputDirectory)
@@ -45,13 +48,15 @@ Copy-Item -LiteralPath $grubConfig.FullName -Destination (Join-Path $bootGrub 'g
 Copy-Item -LiteralPath $kernel.FullName -Destination (Join-Path $output 'boot\vmlinuz')
 Copy-Item -LiteralPath $initramfs.FullName -Destination (Join-Path $output 'boot\initramfs')
 Copy-Item -LiteralPath $portalBinary.FullName -Destination (Join-Path $portalDirectory 'portal-rescue')
+Copy-Item -LiteralPath $supervisorBinary.FullName -Destination (Join-Path $portalDirectory 'portal-rescue-supervisor')
 
 $files = @(
 	[ordered]@{ path = 'EFI/BOOT/BOOTX64.EFI'; source = $grubEfi.FullName },
 	[ordered]@{ path = 'boot/grub/grub.cfg'; source = $grubConfig.FullName },
 	[ordered]@{ path = 'boot/vmlinuz'; source = $kernel.FullName },
 	[ordered]@{ path = 'boot/initramfs'; source = $initramfs.FullName },
-	[ordered]@{ path = 'portal/portal-rescue'; source = $portalBinary.FullName }
+	[ordered]@{ path = 'portal/portal-rescue'; source = $portalBinary.FullName },
+	[ordered]@{ path = 'portal/portal-rescue-supervisor'; source = $supervisorBinary.FullName }
 )
 $manifest = [ordered]@{
 	format = 'portal-rescue-tree-v1'

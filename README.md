@@ -171,8 +171,8 @@ The first rescue-target checks are:
 ```powershell
 rustup target add x86_64-unknown-linux-musl
 cargo build -p portal --target x86_64-unknown-linux-musl
-cargo check -p portal-rescue --target x86_64-unknown-linux-musl
-cargo build -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
+cargo check -p portal-rescue --bins --target x86_64-unknown-linux-musl
+cargo build -p portal-rescue --bins --target x86_64-unknown-linux-musl
 ```
 
 The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
@@ -185,6 +185,7 @@ The rescue boot tree can be staged without touching a disk:
 	-InitramfsPath .\initramfs `
 	-GrubEfiPath .\BOOTX64.EFI `
 	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
+	-SupervisorBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-supervisor `
 	-OutputDirectory .\target\portal-rescue-tree
 ```
 
@@ -194,6 +195,6 @@ The real QEMU/OVMF boot proof runs in WSL and leaves serial evidence beside the 
 ./portal-rescue/run-network-qemu-proof.sh
 ```
 
-The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, and `portal-rescue-endpoint` have completed their handoff.
+The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, Rust supervisor, and `portal-rescue-endpoint` have completed their handoff.
 
 The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.

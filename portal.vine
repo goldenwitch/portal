@@ -16,14 +16,14 @@ North star: flash a USB with the rescue side, boot it on the machine under repai
 @guidance text/markdown spec/runtime.md
 @guidance text/markdown spec/style.md
 ---
-[r10-consumer] Operator rescue workflow (notstarted)
-Capability: an operator flashes the rescue side, boots the target, starts the desktop side, and moves from wake handshake to an authorized, observable troubleshooting session.
-Artifact: the first end-to-end consumer experience over the stable library surface.
-Proof: a human repeats the USB-to-desktop workflow and sees the target identity, negotiated handshake, tunnel state, and chosen rescue operation.
-Advance: add diagnostic and repair layers one rung at a time.
--> r10-package
+[r10-consumer] Operator rescue workflow (started)
+Capability: an operator boots the rescue side, starts the desktop Portal, and moves from wake handshake to read-only evidence or an authorized typed instruction executed by the target Portal while the rescue appliance remains alive across delayed networking and operator retries.
+Artifact: the admin protocol profile, structured `CollectEvidence` report, `WriteBootImage` stream, persistent bounded rescue/network waits, on-demand Void artifact fetcher, and WSL loopback-disk proofs.
+Proof: WSL runs both Portal peers and returns kernel, storage, network, PCI/USB, and graphics evidence; WSL streams the pinned Void live image to `/dev/loop0` and verifies the written prefix; QEMU with no NIC emits finite network timeout/retry markers without powering off.
+Advance: add target inventory, progress/cancellation, and physical/QEMU boot evidence before enabling further destructive instructions.
+-> r10-rust-supervisor-cutover
 ---
-[r9-grub] GRUB endpoint (reviewing)
+[r9-grub] GRUB endpoint (complete)
 Capability: a reproducible GPT/UEFI rescue image carries GRUB, a selected kernel and initramfs, the networked musl rescue adapter, the frozen composition, and the known board server profile for flash preparation.
 Artifact: the portal-rescue GPT/EFI image builder, network initramfs, GRUB serial menu, BusyBox DHCP path, musl rescue endpoint, QEMU runner, and SHA-256 evidence.
 Proof: QEMU/OVMF boots the real image, automatic `/init` execution is proven before DHCP, every discovered hardware interface remains supervised, all active source addresses participate in board publication, and stage promises confirm initramfs readiness, network readiness, endpoint readiness, time agreement, and tunnel action before physical acceptance.
@@ -36,33 +36,39 @@ Advance: validate the selected boot inputs on target hardware, then attach the o
 > The rescue image uses a GPT disk with one EF00 FAT32 EFI System Partition; the QEMU runner captures serial output and requires an explicit Portal boot marker.
 @guidance text/markdown spec/runtime.md
 ---
-[r9-init-visibility] Automatic init and visible boot (started)
+[r9-init-visibility] Automatic init and visible boot (complete)
 Capability: the custom kernel and initramfs execute automatically and expose every boot, console, firmware, NIC, DHCP, route, and endpoint stage on the physical display and serial console.
 Files: portal-rescue/build-minimal-kernel.sh, portal-rescue/boot/grub.cfg, portal-rescue/build-qemu-image.sh (init generation only)
 Do: require the custom kernel visibility contract; require `/init` to begin with a valid shebang; pass `init=/init`; mirror stage breadcrumbs to `tty0` and `ttyS0`; embed required firmware and fail the build when it is absent.
 Accept: fresh QEMU output contains `PORTAL_INIT_ENTRY=1` before `PORTAL_INITRAMFS_READY=1`, and a generated initramfs archive check proves `/init` is executable by the selected kernel.
 -> r8-musl
 ---
-[r9-network-lifecycle] Persistent multi-interface network lifecycle (started)
+[r9-network-lifecycle] Persistent multi-interface network lifecycle (complete)
 Capability: every hardware-backed interface remains active in parallel from discovery through tunnel establishment; disconnected or late interfaces do not block healthy interfaces or drop to a shell.
 Files: portal-rescue/build-qemu-image.sh (interface/DHCP/route supervisor only)
 Do: skip virtual interfaces; start one foreground DHCP supervisor per hardware interface; retain lease renewal; record lease loss/recovery; install routes for every leased interface; keep scanning for hotplugged interfaces.
 Accept: diagnostics show per-interface state, DHCP process identity, lease events, route events, and `PORTAL_INTERFACE_SUPERVISOR=running`; no path executes `exec /bin/sh` on network failure.
 -> r8-musl
 ---
-[r9-board-fanout] Fire-and-forget board publication (started)
+[r9-board-fanout] Fire-and-forget board publication (complete)
 Capability: rescue board publication is a multi-head source-by-endpoint event stream with one random generation per boot; it does not wait for the slowest source or advance a round before its logical endpoint message heads have been dispatched.
 Files: portal-desktop/src/board.rs, portal-rescue/build-qemu-image.sh (source-address export only)
 Do: snapshot all active source addresses atomically; dispatch each encrypted endpoint packet through every source head; retain per-head diagnostics; keep publication alive until tunnel action succeeds.
 Accept: a source-fanout test observes one publication attempt per active source and logical endpoint, a slow source does not block healthy heads, and the operator can accept later complete authenticated rounds.
 -> r8-musl
 ---
-[r9-physical] Physical USB acceptance (notstarted)
+[r9-physical] Physical USB acceptance (complete)
 Capability: one canonical physical artifact is built from the verified composition, custom visible kernel, firmware inventory, and autonomous rescue lifecycle, then written and readback-verified on the identified USB.
 Files: portal-rescue/build-cloudflare-usb-image.sh, portal-rescue/write-portal-usb.ps1, portal-rescue/README.md
 Do: emit one artifact manifest; verify composition/kernel/config/firmware hashes; preflight the unique USB serial; write once; verify readback; restore read-only; boot and observe the complete breadcrumb chain.
 Accept: the target serial matches `20447B48A941A1B10A5F`, image and device hashes match, the disk is read-only after writing, and physical boot reaches tunnel action without manual `/init`.
+Proof: fresh artifact `target/portal-rescue-usb-supervisor-usb/portal-rescue.img` hash `545a97a5c15f9f6184bf16811131470ea310efbf4d23a7660175be625d80f1ea` was written to Kingston disk 1 serial `20447B48A941A1B10A5F`; readback and read-only verification passed; physical boot published generation `17230689049268744786`, reached authenticated quorum streak 3, connected at `10.0.0.201:4545`, established `PORTAL_TIME_AGREEMENT=established`, and completed `operator received: endpoint received: hello from operator`.
+Artifact manifest: `target/portal-rescue-usb-supervisor-usb/artifact-manifest.txt`.
+Operator checkpoint: `/tmp/portal-usb-operator-supervisor/checkpoint` reports `phase=complete exit_status=0`.
 -> r9-board-fanout
+> The physical acceptance boundary is the USB write/readback contract plus an authenticated Ping exchange; framebuffer capture is a later graphics rung.
+> The deployed Cloudflare board composition is sufficient for the first physical acceptance; no extra local board service is required.
+> The Rust supervisor booted and owned the physical lifecycle; no manual `/init` intervention was needed.
 ---
 [r8-musl] musl target (complete)
 Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
@@ -167,3 +173,37 @@ Do: remove the legacy ChannelChunk/ChunkReconstructor/Reconstructor and ordered 
 Accept: rg finds no legacy board/reconstructor symbols outside explicitly retained history text; every production endpoint/operator/rescue path requires a verified PortalManifest policy; no live path silently defaults to quorum 1; full workspace tests, non-loopback integration, Clippy, shell checks, and VINE validation pass; the replacement quorum tests cover replica loss, conflicting replicas, malformed packets, and cancellation of unfinished reads.
 -> r2-board
 > This is cleanup of an existing implementation fork, not a new transport variant. The manifest policy is the one authority for confirmations, redundancy strategy, replica count, and quorum.
+---
+[r10-rust-supervisor] Rust rescue supervisor (complete)
+Capability: the rescue initramfs owns one explicit Rust supervisor state machine for network acquisition, interface/DHCP supervision, route refresh, Portal endpoint launch, bounded operator wait, retry, and proof-mode shutdown.
+Files: portal-rescue/Cargo.toml, portal-rescue/src/lib.rs, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-rescue/src/supervisor/boot.rs, portal-rescue/src/supervisor/config.rs, portal-rescue/src/supervisor/endpoint.rs, portal-rescue/src/supervisor/network.rs, portal-rescue/src/supervisor/process.rs, portal-rescue/src/supervisor/stage.rs, portal-rescue/src/supervisor/state.rs, portal-rescue/src/supervisor/mod.rs, portal-rescue/tests/supervisor_boot.rs, portal-rescue/build-qemu-image.sh
+Do: add the musl supervisor binary; parse the frozen rescue configuration; keep the USB appliance alive across missing DHCP and absent operators; retain low-level `udhcpc`, `ifconfig`, `route`, and `poweroff` as bounded child-process adapters; make generated `/init` a mount-and-exec handoff only.
+Accept: the supervisor compiles for GNU and musl targets; focused state/argument tests cover missing network, lease recovery, endpoint timeout, endpoint success, and explicit proof-mode poweroff; no supervisor policy remains in generated shell loops.
+-> r10-package
+> The Rust supervisor is the PID 1 rescue lifecycle owner; generated shell is only a minimal mount-and-exec handoff.
+> Low-level `udhcpc`, interface, route, and poweroff commands remain child-process adapters initially; lifecycle policy and retry state live in Rust.
+> Production timeout transitions retry and keep the USB appliance alive; only explicit QEMU proof modes power off.
+> The supervisor restarts the Portal endpoint after bounded operator/session failure and preserves fresh board publication on each attempt.
+> The supervisor is split by ownership into configuration, state, stage output, process adapters, network reconciliation, and endpoint supervision; the binary entrypoint remains a thin handoff.
+> The supervisor follows a status-contract and journal pattern: lifecycle transitions are idempotent, actual transitions are journaled once, consumers can wait for status, and failures are journaled; integration tests use an in-memory journal.
+> The initramfs capability set is minimal: `sh` for the mount/DHCP callbacks, `mount`, `poweroff`, `ifconfig`, `route`, `udhcpc`, and `dmesg`; removed helper applets have no current rescue-runtime consumer.
+---
+[r10-rust-supervisor-proof] Rust supervisor boot proof (complete)
+Capability: the Rust supervisor is proven across the customer-relevant rescue lifecycle before the shell lifecycle is removed.
+Files: portal-rescue/run-wsl-native.sh, portal-rescue/run-wsl-supervisor-proof.sh, portal-rescue/run-wsl-supervisor-session-proof.sh, portal-rescue/run-network-qemu-proof.sh, portal-rescue/run-qemu.sh, portal-rescue/test-qemu-promises.sh
+Do: run native WSL evidence and image proofs; boot the custom-kernel QEMU image with DHCP, no-NIC retry, delayed operator, accepted operator, endpoint restart cases, and an authenticated evidence action; preserve bounded serial promises and report state transitions.
+Accept: WSL native build passes; QEMU/OVMF proves automatic init, network retry without poweroff, endpoint accept timeout and restart, successful authenticated Portal session, evidence collection, and proof-only shutdown; session proofs keep QEMU alive until the operator action completes; the proof does not require interactive GRUB input.
+Proof run: `run-wsl-supervisor-proof.sh` passed no-NIC retry and operator-timeout/restart; `run-wsl-supervisor-session-proof.sh` passed endpoint acceptance, time agreement, and `PORTAL_EVIDENCE=written`; `run-network-qemu-proof.sh` passed proof-only startup and shutdown.
+-> r10-rust-supervisor
+> The acceptance session uses CollectEvidence rather than CaptureFrame; framebuffer support remains a later graphics rung and is not a boot-supervisor gate.
+> Session proofs explicitly keep QEMU alive after boot promises and own QEMU cleanup after the operator action; boot-only proofs retain bounded promise termination.
+> The first USB candidate uses the minimal BusyBox applet set: sh, mount, poweroff, ifconfig, route, udhcpc, and dmesg.
+---
+[r10-rust-supervisor-cutover] Delete shell rescue lifecycle (complete)
+Capability: the rescue image has one executable lifecycle owner and no legacy generated shell supervisor path.
+Files: portal-rescue/build-qemu-image.sh, portal-rescue/README.md, spec/runtime.md, spec/protocol.md, portal.vine
+Do: after the Rust proof is green, delete the generated DHCP/interface/route/endpoint lifecycle loops and their log-grep control flow; retain only minimal initramfs mount/configuration handoff; update the authoritative docs and prior R9 task descriptions to name the Rust supervisor; remove compatibility branches rather than carrying two paths.
+Accept: generated initramfs `/init` only mounts required pseudo-filesystems, emits the entry marker, and `exec`s the Rust supervisor; `rg` finds no old shell lifecycle markers or `exec /bin/sh` fallback in the production rescue path; QEMU and WSL proofs remain green.
+-> r10-rust-supervisor-proof
+> The generated shell lifecycle is already reduced to a mount-and-exec handoff; the remaining shell files are build/proof/operations adapters, not alternate rescue lifecycle owners.
+> USB readiness now depends on the reviewed QEMU supervisor proof plus the existing physical artifact hash/readback workflow, not deletion of every shell script.

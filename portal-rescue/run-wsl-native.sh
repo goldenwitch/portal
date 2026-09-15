@@ -6,6 +6,10 @@ if [ "$#" -eq 0 ]; then
 	exit 2
 fi
 
+if [ -f "$HOME/.cargo/env" ]; then
+	. "$HOME/.cargo/env"
+fi
+
 source_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 native_root=${PORTAL_WSL_ROOT:-"$HOME/src/linuximage"}
 if [ -z "${PORTAL_SOURCE_REVISION:-}" ]; then

@@ -4,7 +4,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use bytes::Bytes;
@@ -19,10 +19,13 @@ use portal_compose::BoardManifest;
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 type BoardError = Box<dyn Error + Send + Sync>;
 
 const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
+const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const BOARD_ROUND_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct BoardConfig {
@@ -409,20 +412,29 @@ impl BoardRendezvousProvider {
                         let confirmation_sender = confirmation_sender.clone();
                         let packet = packet.clone();
                         posts.spawn(async move {
-                            if let Err(error) = transport
-                                .post_from_source(endpoint, packet, source_address)
-                                .await
+                            match timeout(
+                                BOARD_REQUEST_TIMEOUT,
+                                transport.post_from_source(endpoint, packet, source_address),
+                            )
+                            .await
                             {
-                                eprintln!(
+                                Ok(Ok(())) => {
+                                    let _ = confirmation_sender.send(PublishConfirmation {
+                                        round,
+                                        endpoint,
+                                    });
+                                }
+                                Ok(Err(error)) => eprintln!(
                                     "endpoint board publish head failed endpoint={} source={:?}: {error}",
                                     endpoint.index(),
                                     source_address
-                                );
-                            } else {
-                                let _ = confirmation_sender.send(PublishConfirmation {
-                                    round,
-                                    endpoint,
-                                });
+                                ),
+                                Err(_) => eprintln!(
+                                    "endpoint board publish head timed out endpoint={} source={:?} after {}s",
+                                    endpoint.index(),
+                                    source_address,
+                                    BOARD_REQUEST_TIMEOUT.as_secs()
+                                ),
                             }
                         });
                     }
@@ -457,9 +469,22 @@ impl BoardRendezvousProvider {
             }
             println!("endpoint board round {round} dispatched heads={dispatched} failed={failed}");
             let mut confirmations = HashSet::new();
+            let mut round_timed_out = false;
             while confirmations.len() < self.redundancy_quorum {
-                let Some(confirmation) = confirmation_receiver.recv().await else {
-                    return Err("board publication confirmation stream closed".into());
+                let confirmation = match timeout(BOARD_ROUND_TIMEOUT, confirmation_receiver.recv())
+                    .await
+                {
+                    Ok(Some(confirmation)) => confirmation,
+                    Ok(None) => return Err("board publication confirmation stream closed".into()),
+                    Err(_) => {
+                        eprintln!(
+                            "endpoint board round {round} quorum timed out after {}s confirmations={}",
+                            BOARD_ROUND_TIMEOUT.as_secs(),
+                            confirmations.len()
+                        );
+                        round_timed_out = true;
+                        break;
+                    }
                 };
                 if confirmation.round == round {
                     record_endpoint_confirmation(
@@ -468,6 +493,10 @@ impl BoardRendezvousProvider {
                         self.redundancy_quorum,
                     );
                 }
+            }
+            if round_timed_out {
+                round = round.saturating_add(1);
+                continue;
             }
             println!(
                 "endpoint board round {round} quorum_confirmed={}",
@@ -887,15 +916,32 @@ impl HttpBoardTransport {
                 server.server_name.clone(),
             ),
         };
-        let mut addresses = tokio::net::lookup_host(&server.address)
-            .await
-            .map_err(|error| BoardRequestError {
-                node: Box::new(node.clone()),
-                restriction: BoardNetworkRestriction::DnsResolution,
-                attempts: Vec::new(),
-                detail: error.to_string(),
-            })?
-            .collect::<Vec<_>>();
+        let mut addresses = match timeout(
+            BOARD_REQUEST_TIMEOUT,
+            tokio::net::lookup_host(&server.address),
+        )
+        .await
+        {
+            Ok(result) => result
+                .map_err(|error| BoardRequestError {
+                    node: Box::new(node.clone()),
+                    restriction: BoardNetworkRestriction::DnsResolution,
+                    attempts: Vec::new(),
+                    detail: error.to_string(),
+                })?
+                .collect::<Vec<_>>(),
+            Err(_) => {
+                return Err(BoardRequestError {
+                    node: Box::new(node.clone()),
+                    restriction: BoardNetworkRestriction::DnsResolution,
+                    attempts: Vec::new(),
+                    detail: format!(
+                        "board DNS lookup timed out after {}s",
+                        BOARD_REQUEST_TIMEOUT.as_secs()
+                    ),
+                })
+            }
+        };
         if addresses.is_empty() {
             return Err(BoardRequestError {
                 node: Box::new(node.clone()),
@@ -959,8 +1005,8 @@ impl HttpBoardTransport {
                         continue;
                     }
                 };
-                match connecting.await {
-                    Ok(connection) => {
+                match timeout(BOARD_REQUEST_TIMEOUT, connecting).await {
+                    Ok(Ok(connection)) => {
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
                             family,
@@ -969,7 +1015,7 @@ impl HttpBoardTransport {
                         });
                         break 'connect (endpoint_handle, connection);
                     }
-                    Err(error) => {
+                    Ok(Err(error)) => {
                         let error = format!("{error:?}");
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
@@ -980,6 +1026,18 @@ impl HttpBoardTransport {
                             },
                         });
                         connection_errors.push(format!("{address}: {error}"));
+                    }
+                    Err(_) => {
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: BoardAddressOutcome::TimedOut,
+                        });
+                        connection_errors.push(format!(
+                            "{address}: QUIC connect timed out after {}s",
+                            BOARD_REQUEST_TIMEOUT.as_secs()
+                        ));
                     }
                 }
             }
@@ -995,14 +1053,25 @@ impl HttpBoardTransport {
         };
         let h3_connection = h3_quinn::Connection::new(connection.clone());
         let (mut driver, mut send_request) =
-            h3::client::new(h3_connection)
-                .await
-                .map_err(|error| BoardRequestError {
+            match timeout(BOARD_REQUEST_TIMEOUT, h3::client::new(h3_connection)).await {
+                Ok(result) => result.map_err(|error| BoardRequestError {
                     node: Box::new(node.clone()),
                     restriction: BoardNetworkRestriction::Http3,
                     attempts: attempts.clone(),
                     detail: format!("board HTTP/3 setup failed: {error:?}"),
-                })?;
+                })?,
+                Err(_) => {
+                    return Err(BoardRequestError {
+                        node: Box::new(node.clone()),
+                        restriction: BoardNetworkRestriction::Http3,
+                        attempts: attempts.clone(),
+                        detail: format!(
+                            "board HTTP/3 setup timed out after {}s",
+                            BOARD_REQUEST_TIMEOUT.as_secs()
+                        ),
+                    })
+                }
+            };
         let operation = if body.is_some() { "post" } else { "read" };
         let port = server_port(&server.address).map_err(|error| BoardRequestError {
             node: Box::new(node.clone()),
@@ -1064,9 +1133,9 @@ impl HttpBoardTransport {
         };
 
         let drive_handle = tokio::spawn(drive);
-        let response_body = match request.await {
-            Ok(response_body) => response_body,
-            Err(error) => {
+        let response_body = match timeout(BOARD_REQUEST_TIMEOUT, request).await {
+            Ok(Ok(response_body)) => response_body,
+            Ok(Err(error)) => {
                 connection.close(quinn::VarInt::from_u32(0), b"board request failed");
                 drive_handle.abort();
                 let detail = error.to_string();
@@ -1082,10 +1151,23 @@ impl HttpBoardTransport {
                     detail,
                 });
             }
+            Err(_) => {
+                connection.close(quinn::VarInt::from_u32(0), b"board request timeout");
+                drive_handle.abort();
+                return Err(BoardRequestError {
+                    node: Box::new(node),
+                    restriction: BoardNetworkRestriction::Http3,
+                    attempts,
+                    detail: format!(
+                        "board HTTP/3 request timed out after {}s",
+                        BOARD_REQUEST_TIMEOUT.as_secs()
+                    ),
+                });
+            }
         };
         connection.close(quinn::VarInt::from_u32(0), b"board request complete");
         drive_handle.abort();
-        endpoint_handle.wait_idle().await;
+        let _ = timeout(BOARD_REQUEST_TIMEOUT, endpoint_handle.wait_idle()).await;
         Ok(BoardRequestResponse {
             body: response_body,
             attempts,

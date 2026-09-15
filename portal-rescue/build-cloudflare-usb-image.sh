@@ -4,6 +4,7 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 target=${PORTAL_TARGET:-x86_64-unknown-linux-musl}
 endpoint="$repo_root/target/$target/release/portal-rescue-endpoint"
+supervisor="$repo_root/target/$target/release/portal-rescue-supervisor"
 board_host=${PORTAL_BOARD_HOST:?PORTAL_BOARD_HOST must be the deployed Worker hostname}
 kernel_path=${PORTAL_KERNEL:-"$repo_root/target/portal-kernel-minimal/vmlinuz"}
 kernel_config=${PORTAL_KERNEL_CONFIG:-"$(dirname -- "$kernel_path")/config"}
@@ -12,10 +13,12 @@ output_directory=${1:-"$repo_root/target/portal-rescue-usb"}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
 source_revision=${PORTAL_SOURCE_REVISION:-unknown}
 
-if [ ! -x "$endpoint" ]; then
-	echo "required musl binary is missing: $endpoint" >&2
-	exit 1
-fi
+for input_path in "$endpoint" "$supervisor"; do
+	if [ ! -x "$input_path" ]; then
+		echo "required musl binary is missing: $input_path" >&2
+		exit 1
+	fi
+done
 if [ ! -f "$kernel_path" ]; then
 	echo "required custom rescue kernel is missing: $kernel_path" >&2
 	exit 1
@@ -54,6 +57,7 @@ done
 eval "cargo run -p portal-compose -- mint --output '$composition' --composition-id portal-usb-test$board_args --entrypoint desktop desktop $target --entrypoint rescue uefi-initramfs $target"
 
 PORTAL_BINARY="$endpoint" \
+PORTAL_SUPERVISOR_BINARY="$supervisor" \
 PORTAL_KERNEL="$kernel_path" \
 PORTAL_COMPOSITION="$composition" \
 PORTAL_FIRMWARE_ROOT="$firmware_root" \

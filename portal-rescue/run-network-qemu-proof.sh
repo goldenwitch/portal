@@ -5,13 +5,14 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 target=${PORTAL_TARGET:-x86_64-unknown-linux-musl}
 desktop="$repo_root/target/$target/release/portal-desktop"
 endpoint="$repo_root/target/$target/release/portal-rescue-endpoint"
+supervisor="$repo_root/target/$target/release/portal-rescue-supervisor"
 board_address=${PORTAL_BOARD_ADDRESS:-10.0.2.2:4646}
 board_listen=${PORTAL_BOARD_LISTEN:-0.0.0.0:4646}
 composition="$repo_root/target/portal-network-composition"
 output_directory=${1:-"$repo_root/target/portal-rescue-network-qemu"}
 work_directory=${PORTAL_NETWORK_PROOF_WORK:-/tmp/portal-network-qemu-proof}
 
-for input_path in "$desktop" "$endpoint"; do
+for input_path in "$desktop" "$endpoint" "$supervisor"; do
 	if [ ! -x "$input_path" ]; then
 		echo "required musl binary is missing: $input_path" >&2
 		exit 1
@@ -44,6 +45,7 @@ done
 [ -f "$board_certificate" ]
 
 PORTAL_BINARY="$endpoint" \
+PORTAL_SUPERVISOR_BINARY="$supervisor" \
 PORTAL_COMPOSITION="$composition" \
 PORTAL_BOARD_CERTIFICATE="$board_certificate" \
 PORTAL_BOOT_PROOF_ONLY=1 \

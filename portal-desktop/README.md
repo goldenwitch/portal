@@ -46,7 +46,7 @@ The board-backed operator keeps attempting wake reconstruction indefinitely unti
 
 Before that application exchange, the operator and endpoint prove possession of the minted channel over the fresh board rendezvous nonce. A valid board read alone cannot open the tunnel.
 
-The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. The Ping action carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
+The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. Each typed action, including Ping and `WriteBootImage`, carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
 
 The command accepts a listener address and certificate for the endpoint. Both endpoint and operator accept an optional pinned board certificate and frozen composition path:
 
@@ -58,6 +58,40 @@ portal-desktop probe <public-board-host>
 portal-desktop probe-roundtrip <synthetic-board-host>
 portal-desktop watch <public-board-host> [seconds] [--require-churn]
 ```
+
+Collect a read-only evidence report from the rescue Portal through the authenticated session:
+
+```powershell
+cargo run -p portal-desktop -- operator `
+	--board-certificate .\target\portal-desktop\board.der `
+	--composition .\target\portal-composition `
+	--evidence-output .\target\rescue-evidence.tsv
+```
+
+The report includes the rescue kernel and command line, mounts and memory, dmesg, block devices, network interfaces, PCI/USB bindings, DRM connector state, framebuffer, and `/dev/dri` visibility. The endpoint exposes fixed evidence collectors rather than arbitrary remote command execution.
+
+## Rescue instructions
+
+The operator can use the same authenticated Portal session to send a typed boot-image instruction to the rescue box. Fetch the pinned Void live image on demand; the 1 GB payload is not stored in this repository:
+
+```powershell
+.\portal-rescue\fetch-void-image.ps1 `
+	-Flavor base `
+	-OutputDirectory (Join-Path $env:TEMP 'portal-void')
+$voidImage = Join-Path $env:TEMP 'portal-void\void-live-x86_64-20250202-base.iso'
+```
+
+After the rescue endpoint has booted and announced through the board, send the image to the target whole disk from the desktop Portal:
+
+```powershell
+cargo run -p portal-desktop -- operator `
+	--board-certificate .\target\portal-desktop\board.der `
+	--composition .\target\portal-composition `
+	--boot-image $voidImage `
+	--target-device /dev/nvme0n1
+```
+
+The target device is a path on the rescue box. The rescue side rejects partitions, removable disks, disks with mounted children or active holders, and targets smaller than the declared image. The endpoint hashes the received stream, flushes the device, and returns the completed byte count and digest. This instruction raw-writes the Void live image so the disk boots the Void live environment; it does not run `void-installer`.
 
 The board remains an anonymous opaque value service. The verified composition owns channel identity, authenticated encryption, confirmation streak, replica count, and read quorum. The runtime prints `PORTAL_BOARD_POLICY_SOURCE=verified-manifest`, `PORTAL_BOARD_REPLICATION=full-packet-replication-v1`, `quorum_confirmed=`, and `BOARD_READ_QUORUM=` as the positive architecture indicators to preserve.
 

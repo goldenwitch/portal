@@ -19,16 +19,31 @@ It is a local boot and diagnostics workflow. It does not implement a remote tran
 | `void-userspace-setup.sh` | Mounts the `VOID_DATA` filesystem at `/mnt/void-data`. |
 | `void-diagnostics.sh` | Writes a timestamped boot and graphics report to the writable partition. |
 | `void-install-onboard.sh` | Validates a non-removable whole-disk target and launches `void-installer` after exact-path confirmation. |
-| `void-downloads/` | Release checksums, the checksum signature, and the locally ignored ISO artifact. |
+| `void-downloads/` | Release checksums and the checksum signature. The large Void image is fetched on demand and is not kept in the workspace. |
 
 ## Inputs
 
-The checked-in checksum list identifies the current local image as:
+The checked-in checksum list identifies the x86_64 live images for the pinned release:
 
 ```text
+void-live-x86_64-20250202-base.iso
+SHA256 0f7439f500740f62dd18972cae448cec7d8a85032c7eb8f1bf946100d9a92161
+
 void-live-x86_64-20250202-xfce.iso
-SHA-256 40ff378e6cbc74680b30eb0af0003af0abc750b2589f18d4733f9f30bcc79d5b
+SHA256 40ff378e6cbc74680b30eb0af0003af0abc750b2589f18d4733f9f30bcc79d5b
 ```
+
+Void does not publish a raw x86_64 disk image in this release directory. The live ISO is the bootable image; the ROOTFS tarball is not a boot image. Fetch the selected ISO from the official mirror only when preparing an artifact or sending it through the Portal instruction channel:
+
+```powershell
+$voidImage = Join-Path $env:TEMP 'void-live-x86_64-20250202-base.iso'
+Invoke-WebRequest `
+    -Uri 'https://repo-default.voidlinux.org/live/current/void-live-x86_64-20250202-base.iso' `
+    -OutFile $voidImage
+(Get-FileHash $voidImage -Algorithm SHA256).Hash.ToLowerInvariant()
+```
+
+The expected digest must match `sha256sum.txt` before the image is written to any disk. Do not add the downloaded image to this workspace.
 
 Before writing media, verify `sha256sum.sig` and `sha256sum.txt` with a trusted Void release key, then compare the image hash with the signed checksum list. The scripts also require the expected hash as an explicit argument.
 
@@ -36,7 +51,7 @@ From PowerShell, the verification sequence is:
 
 ```powershell
 gpg --verify .\void-downloads\sha256sum.sig .\void-downloads\sha256sum.txt
-(Get-FileHash .\void-downloads\void-live-x86_64-20250202-xfce.iso -Algorithm SHA256).Hash
+    (Get-FileHash $voidImage -Algorithm SHA256).Hash
 ```
 
 ## Build workflow
@@ -54,8 +69,8 @@ For the full UEFI adapter, run from this directory:
 ```powershell
 .\make-void-uefi-usb.ps1 `
     -DiskSerial '<exact USB serial>' `
-    -ImagePath .\void-downloads\void-live-x86_64-20250202-xfce.iso `
-    -ExpectedSha256 '40ff378e6cbc74680b30eb0af0003af0abc750b2589f18d4733f9f30bcc79d5b'
+    -ImagePath $voidImage `
+    -ExpectedSha256 '0f7439f500740f62dd18972cae448cec7d8a85032c7eb8f1bf946100d9a92161'
 ```
 
 The script disables Windows automount, takes the disk offline, attaches it to WSL, and refuses ambiguous disk identity or mounted child devices. It creates:
