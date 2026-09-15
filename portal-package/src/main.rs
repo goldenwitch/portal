@@ -159,11 +159,12 @@ fn mint_arguments(arguments: MintCommand) -> Result<MintArguments, Box<dyn Error
 }
 
 fn triplets(values: Vec<String>, option: &str) -> Result<Vec<[String; 3]>, Box<dyn Error>> {
-    if !values.len().is_multiple_of(3) {
+    let (triplets, remainder) = values.as_chunks::<3>();
+    if !remainder.is_empty() {
         return Err(format!("{option} requires three values per occurrence").into());
     }
-    Ok(values
-        .chunks_exact(3)
+    Ok(triplets
+        .iter()
         .map(|values| [values[0].clone(), values[1].clone(), values[2].clone()])
         .collect())
 }
