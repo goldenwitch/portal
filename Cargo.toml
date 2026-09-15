@@ -3,10 +3,12 @@ members = [
     "portal",
     "portal-desktop",
     "portal-package",
-    "portal-fixture",
     "portal-rescue",
 ]
 resolver = "2"
+
+[workspace.dependencies]
+clap = { version = "4.5", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

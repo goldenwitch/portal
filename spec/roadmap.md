@@ -33,7 +33,7 @@ State: `reviewing`
 
 Capability: one Rust library exposes the flat public surface used by both Portal instances and hosts a generic interaction-protocol boundary.
 
-Artifact: a compiling `portal` crate, an initial phased protocol profile, and a small root-level consumer fixture.
+Artifact: a compiling `portal` crate, an initial phased protocol profile, and root-level consumer proofs.
 
 Proof: two Portal consumers compile against the same public surface while the phased protocol profile remains behind it.
 
@@ -43,11 +43,11 @@ Advance: the library can host the first board and tunnel adapters.
 
 State: `reviewing`
 
-Capability: two Portal instances move a message through an initial 16-endpoint lossy reconstruction profile.
+Capability: two Portal instances move a message through a 16-endpoint full-packet replication profile.
 
-Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
+Artifact: a canonical board endpoint service, HTTP/3 board service, known endpoint profile, manifest-backed replica quorum, phased protocol-payload path, and focused quorum decision tests.
 
-Proof: the writer posts one packet to every listed endpoint and the reader visits all 16 one at a time across the writer/reader ordering matrix, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Valid write/read pairs preserve consistent results; loss, empty, malformed, and conflicting payloads have explicit outcomes.
+Proof: the writer posts a full authenticated replica to every listed endpoint and the reader reads all 16 concurrently, accepts the configured matching-replica quorum, and yields a library-level wake plus tunnel-handshake negotiation state. Replica loss, empty, malformed, and conflicting payloads have explicit outcomes.
 
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 
@@ -59,7 +59,7 @@ Capability: two Portal instances share a typed rendezvous context reconstructed 
 
 Artifact: the board-backed rendezvous provider and the portal-owned protocol phase boundary.
 
-Proof: two independent Portal processes read the board announcement and reach the tunnel handshake.
+Proof: separate Portal processes read the board announcement and reach the tunnel handshake; loopback and host-local routed paths are reported as different evidence levels.
 
 Advance: continue the shared protocol context into a direct transport handshake.
 
@@ -107,7 +107,7 @@ Capability: board movement leads through one generic protocol profile to a compl
 
 Artifact: a three-process local board proof with two Portal consumers, the HTTP/3 board service, a board-backed rendezvous provider, and the phased protocol/tunnel layers.
 
-Proof: an automated run starts the board service, publishes a rendezvous across the 16 slots, reconstructs it serially, and completes the Portal-to-Portal Ping exchange.
+Proof: an automated run starts the board service, publishes a rendezvous across the 16 slots, accepts the replica quorum without a slowest-endpoint barrier, and completes the Portal-to-Portal Ping exchange.
 
 Advance: move the same library boundary onto the rescue target.
 
@@ -129,9 +129,9 @@ State: `reviewing`
 
 Capability: a reproducible GPT/UEFI rescue image lets GRUB start the musl rescue environment and its `portal` adapter.
 
-Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, musl library, and SHA-256 evidence.
+Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, manifest-backed musl endpoint, and SHA-256 evidence.
 
-Proof: QEMU/OVMF boots the real image, serial output reaches `/init`, the initramfs launches `portal-rescue`, and the runner records `QEMU_BOOT_PROOF=ok`.
+Proof: QEMU/OVMF boots the real image, serial output fulfills the initramfs and boot promises, the initramfs launches `portal-rescue-endpoint`, and the runner reports `QEMU_BOOT_PROOF=ok` with any pending promise on failure.
 
 Advance: validate the image on target hardware, then attach the operator's actual rescue workflow.
 
@@ -143,7 +143,7 @@ Capability: a user composes one Portal definition that desktop, rescue, and mini
 
 Artifact: the `portal-compose` tool, canonical `portal-composition-v1` descriptor, detached composition hash, and named execution entry points.
 
-Proof: one descriptor verifies, both desktop and rescue launchers consume its frozen channel, the musl rescue endpoint reaches the desktop operator through encrypted chunks and continuous rounds, and verification rejects a tampered composition hash without requiring runtime binaries to be copied into the composition.
+Proof: one descriptor verifies, both desktop and rescue launchers consume its frozen policy/channel, the musl rescue endpoint reaches the desktop operator through full-packet replicas and continuous rounds, and verification rejects a tampered composition hash without requiring runtime binaries to be copied into the composition.
 
 Advance: have the desktop and rescue launchers consume the same composition during execution, then validate the composition on physical USB hardware.
 

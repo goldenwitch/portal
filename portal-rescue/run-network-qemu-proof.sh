@@ -43,16 +43,12 @@ for _attempt in $(seq 1 100); do
 done
 [ -f "$board_certificate" ]
 
-PORTAL_RESCUE_MODE=network \
 PORTAL_BINARY="$endpoint" \
 PORTAL_COMPOSITION="$composition" \
 PORTAL_BOARD_CERTIFICATE="$board_certificate" \
-PORTAL_BOARD_ADDRESS="$board_address" \
 PORTAL_BOOT_PROOF_ONLY=1 \
 sh "$repo_root/portal-rescue/build-qemu-image.sh" "$output_directory"
+QEMU_PROMISES='PORTAL_INITRAMFS_READY=1 PORTAL_NETWORK_READY=1 PORTAL_ENDPOINT_READY=1 PORTAL_NETWORK_BOOT_PROOF=ok PORTAL_BOOT_PROOF=ok' \
 sh "$repo_root/portal-rescue/run-qemu.sh" "$output_directory/portal-rescue.img"
-
-grep -q 'PORTAL_NETWORK_READY=1' "$output_directory/portal-rescue.img.serial.log"
-grep -q 'PORTAL_NETWORK_BOOT_PROOF=ok' "$output_directory/portal-rescue.img.serial.log"
 echo "network_qemu_boot_proof=ok"
 echo "proof logs: $work_directory"

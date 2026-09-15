@@ -13,16 +13,20 @@ The wake plane is a shared posting board that is:
 
 The board is a rendezvous surface carrying encrypted movement, wake information, and the first negotiation state for the tunnel handshake. The tunnel carries the rescue session after that negotiation. Board activity expresses nodes moving through a rendezvous; its mechanism remains an open design layer.
 
-## Initial reconstruction profile
+## Initial full-packet quorum profile
 
-The first board profile uses 16 known endpoints as a lossy channel:
+The first board profile uses 16 known endpoints as a replicated channel:
 
-1. A writer posts a different authenticated chunk to each listed endpoint.
-2. A reader visits the complete list, one packet at a time.
-3. The reader attempts decryption across the complete returned set.
-4. Consumer-owned reconstruction attempts every usable decrypted chunk and extracts board movement, the wake, and the negotiation state for the tunnel handshake.
+1. A writer dispatches the same rendezvous payload as a separately authenticated packet to each listed endpoint through every active source head; dispatch is fire-and-forget.
+2. A reader schedules reads concurrently and accepts the configured replica quorum as soon as matching authenticated packets arrive.
+3. A slow or missing endpoint is not a round barrier; unfinished reads are cancelled after the logical quorum is satisfied.
+4. The confirmation count remains a separate continuous-round policy, so a single replica quorum does not by itself advance the wake.
 
-The 16-endpoint count is an initial operational profile chosen to make reachability, loss, reconstruction, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. The reconstruction layer reasons about loss; cryptographic construction remains a separate design layer.
+Each encrypted packet carries a public round number and a random per-process generation in its nonce header. The generation is not board meaning; it separates rescue boots so a reader cannot reuse a prior boot's nonce sequence or combine a stale current value with a new round stream.
+
+The verified composition owns two policy values: `policy.confirmations` is the number of consecutive authenticated logical rounds required before wake acceptance, and `policy.redundancy` names the replication strategy, replica count, and matching-replica quorum for each logical round. The board manifest carries the same policy and composition validation rejects drift between the two copies.
+
+The 16-endpoint count is an initial operational profile chosen to make reachability, loss, redundancy, and handshake negotiation visible together. It is a channel parameter, not a cryptographic claim. Redundancy is a transport scheduling policy; cryptographic construction remains a separate design layer.
 
 The known server list is frozen into the Portal composition carried by the USB and desktop entry points. Each server identity is a board location the client will attempt; the servers do not share or interpret the composition.
 
@@ -34,37 +38,39 @@ Each listed endpoint has one canonical service identity and one current opaque p
 2. `read` returns a snapshot of the current public value.
 3. The endpoint identity remains attached to every service instance.
 4. The board service does not interpret protocol or channel meaning.
-5. The board client supplies the serial order across the endpoint set.
+5. The board client owns logical endpoint coverage; transport scheduling does not change the logical round.
 
 Cloudflare is one possible anonymous board host: a Worker routes the 16 endpoint identities to independent Durable Objects, each holding one opaque current value. Public TLS authenticates the transport host; Portal channel authentication decides whether returned content counts. The Worker does not receive the channel key.
 
-The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter, while the in-memory fixture exercises the same ownership and replacement semantics locally. Multiple encrypted protocol channels share the same board surface; channel identity and encryption remain above the board service.
+The service contract is transport-independent. The current desktop proof hosts it through a QUIC/HTTP/3 adapter; focused quorum tests exercise the decision boundary without creating a second runtime provider. Multiple encrypted protocol channels may share the same board surface; channel identity and encryption remain above the board service.
 
 ## Continuous decryption
 
 Board movement is a sequence of channel rounds. A consumer channel may require a contiguous run of successfully authenticated and decoded rounds before it yields usable wake or handshake state:
 
-1. A writer posts a fresh encrypted packet for its channel across the endpoint set.
-2. A reader scans that channel serially and attempts authenticated decryption at every endpoint.
-3. The channel reconstructor records a successful round only when its protocol payload is valid and consistent.
-4. A missing, malformed, conflicting, or wrong-key round interrupts the streak.
+1. A writer dispatches a fresh encrypted full-payload replica across every logical endpoint and active source head.
+2. A reader records a replica confirmation only when the packet authenticates and its payload agrees with the candidate round.
+3. A missing or slow endpoint does not block a round after the configured replica quorum is reached.
+4. A malformed, conflicting, or wrong-key candidate cannot contribute a confirmation.
 5. The Portal advances wake negotiation only after the configured continuous-decryption condition is met.
 
-The board client owns repeated ordered scans. The consumer profile owns channel identity, authenticated encryption, chunk reconstruction, streak policy, and meaning of the reconstructed payload. The fixture and desktop proof keep those semantics above the anonymous board.
+The continuous streak is scoped to one packet generation. Observing a different authenticated generation resets the streak and starts a new logical sequence at that generation's first accepted round.
 
-## Reader-order invariants
+The board client owns concurrent replica reads, quorum accounting, and cancellation of unfinished reads. The consumer profile owns channel identity, authenticated encryption, confirmation streak policy, and meaning of the redundant payload. The desktop and rescue proof keep those semantics above the anonymous board.
 
-Writer and reader order are transport choices, not board meaning. A valid write/read cycle uses a permutation of the complete known endpoint profile for each direction:
+## Quorum invariants
 
-- every known endpoint appears exactly once;
-- no unknown endpoint, duplicate, or missing endpoint can enter a scan;
-- each write and read visits endpoints serially in its requested order;
-- a consistent reconstructable payload produces the same result under every valid write/read order pair;
-- loss changes availability, not the result, while the reconstruction profile remains solvable;
+Arrival order is a transport detail, not board meaning. Acceptance may complete as soon as the configured matching-replica quorum arrives:
+
+- every known endpoint is an eligible replica head;
+- no unknown endpoint, duplicate, or malformed replica can contribute a confirmation;
+- a consistent full-payload replica produces the same result under every valid arrival order;
+- a logical round may complete before every endpoint responds once the replica quorum is satisfied;
+- loss changes availability, not the result, while the configured replica quorum remains reachable;
 - conflicting decoded payloads produce no result regardless of order;
 - an empty or entirely malformed set produces no result.
 
-The executable matrix covers canonical, reverse, every cyclic rotation, odd/even interleaving, block reversal, and deterministic shuffled orders for both writers and readers. It evaluates their cross-product with loss and conflict cases. The full write/read permutation space has $16!^2$ pairs; the invariant makes class coverage meaningful because the reconstructor's result is order-independent by contract.
+The focused decision-boundary tests cover quorum success, loss, conflicting replicas, malformed packets, and cancellation of unfinished reads. The process proof separately preserves the routed HTTP/3 and tunnel behavior.
 
 ## Tunnel plane
 
@@ -128,7 +134,7 @@ Wake fields, polling, cadence, handshake fields, protocol profile contents, cryp
 
 ## Open questions
 
-- What reconstruction scheme carries meaning across loss in the 16-endpoint profile?
+- How should a future transport preserve full-packet replica quorum without introducing a second runtime path?
 - What does a board post contain, and how does a node recognize relevance?
 - What does "anonymous access" mean for reading, posting, and proving authority?
 - What is the smallest handshake negotiation state the board needs to carry?

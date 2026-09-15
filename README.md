@@ -33,8 +33,7 @@ The operator and rescue target are deployment contexts, not different business o
 ### Core objects
 
 - **`Portal`**: the flat public application object and live protocol participant.
-- **`BoardProfile`**: the ordered set of 16 known board endpoint identities; the USB composition freezes the corresponding server list and trust names.
-- **`BoardOrder`**: a validated permutation of the complete board profile used for a serial write or read scan.
+- **`BoardProfile`**: the fixed set of 16 known board endpoint identities; the USB composition freezes the corresponding server list and trust names.
 - **`BoardEndpoint`**: one identity in the board profile.
 - **`BoardEndpointService`**: the canonical per-endpoint service with one current opaque public value. `post` attempts to replace it; `read` returns a snapshot.
 - **`BoardPacket`**: opaque material stored at one board endpoint.
@@ -64,16 +63,15 @@ After the tunnel handshake, the hint binds a consumer-owned typed session. Both 
 
 The objects carry meaning. Providers and adapters carry them through a chosen environment:
 
-- **Board transport** moves packets to and from endpoint services.
-- **Packet codec** converts protocol payloads into board packets and back.
-- **Reconstructor** combines usable decoded packets across loss.
-- **Rendezvous provider** produces a validated `RendezvousContext`.
+- **Board provider** publishes and reads full authenticated packet replicas through endpoint services.
+- **Packet codec** converts protocol payloads into authenticated board packets and back.
+- **Replica quorum** accepts matching `(generation, round, payload)` values and cancels unfinished reads once the manifest quorum is met.
 - **Tunnel adapter** carries the negotiated context through QUIC.
 - **HTTP/3 adapter** carries request and response streams over QUIC.
 - **Protocol adapter** maps a profile onto application messages.
 - **Runtime adapter** supplies desktop or musl sockets, clock, entropy, filesystem, and local capabilities.
 
-The board-backed provider now supplies the same `RendezvousContext` without changing the tunnel service. Loopback remains available as the smallest transport fixture.
+The verified composition is the only endpoint/operator/rescue runtime authority. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
 
 ## Protocol conversation
 
@@ -86,12 +84,12 @@ Board movement
 	-> Rescue session
 ```
 
-The board is the wake plane. It uses an initial 16-endpoint lossy reconstruction profile:
+The board is the wake plane. It uses a 16-endpoint full-packet replication profile:
 
-1. Post a different authenticated chunk to every known endpoint.
-2. Read the complete endpoint set serially.
+1. Post the same rendezvous payload as an independently authenticated replica to every known endpoint.
+2. Read endpoints concurrently and accept the configured replica quorum without waiting for the slowest endpoint.
 3. Attempt decryption across every returned packet, without asking the board to interpret any value.
-4. Reconstruct the chunk set from every usable result and require the frozen continuous-round policy before advancing.
+4. Require the frozen continuous-confirmation policy before advancing.
 
 The tunnel is the active plane:
 
@@ -99,20 +97,20 @@ The tunnel is the active plane:
 QUIC -> HTTP/3 -> gRPC/application profile
 ```
 
-The board endpoint service is transport-independent. An in-memory fixture, a hosted QUIC/HTTP/3 service, and future board implementations all honor the same one-value public-surface contract. Multiple encrypted protocols share the board by interpreting values above it.
+The board endpoint service is transport-independent. The hosted QUIC/HTTP/3 service stores one opaque value per endpoint; the Portal client owns authentication, replica quorum, and wake meaning above it.
 
 ## Current proof
 
-The repository now proves two independent Portal processes finding their tunnel rendezvous through a board service and communicating over the lower tunnel stack:
+The repository has two desktop integration levels: a loopback process proof and a host-local routed IPv4 proof. Neither is physical acceptance, but the non-loopback path catches customer-relevant socket-binding and route assumptions that loopback can hide:
 
 - both processes instantiate the shared `portal` library;
 - a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
-- one Portal publishes a different authenticated rendezvous chunk at every board endpoint;
-- the other Portal attempts every endpoint, reconstructs all chunks, and gates access on continuous decryption;
+- one Portal publishes the same rendezvous payload as an independently authenticated full packet at every board endpoint;
+- the other Portal attempts every endpoint, accepts the configured replica quorum, and gates access on continuous decryption;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
-- an automated process test starts both instances and verifies the response.
+- an automated process test starts both instances and verifies the response on loopback and a host-local non-loopback address.
 
 Run the board-backed proof from the repository root in three terminals:
 
@@ -128,7 +126,7 @@ Run the automated version with:
 cargo test -p portal-desktop --test two_process -- --nocapture
 ```
 
-The board service is the current local network proof. It stores one opaque current value per endpoint and knows nothing about chunks, channels, identities, or protocol meaning. Those behaviors live in the minted composition and the consumer-owned channel codec.
+The board service is the current local network proof. It stores one opaque current value per endpoint and knows nothing about channels, identities, or protocol meaning. Those behaviors live in the verified composition and the consumer-owned channel codec.
 
 ## Repository map
 
@@ -140,7 +138,6 @@ The board service is the current local network proof. It stores one opaque curre
 - [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
-- [`portal-fixture`](portal-fixture/Cargo.toml) contains deterministic board and loss fixtures.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
 - [Cloudflare board Worker](cloudflare/portal-board-worker/README.md) provides the anonymous Durable Object board service.
 - [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
@@ -156,7 +153,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior.
+New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests must protect customer-observable behavior without validating an implementation only against itself; see [Testing and evidence](spec/testing.md).
 
 CI runs four validation boundaries on every push and pull request:
 
@@ -175,7 +172,7 @@ The first rescue-target checks are:
 rustup target add x86_64-unknown-linux-musl
 cargo build -p portal --target x86_64-unknown-linux-musl
 cargo check -p portal-rescue --target x86_64-unknown-linux-musl
-cargo run -p portal-rescue
+cargo build -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
 ```
 
 The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
@@ -187,17 +184,16 @@ The rescue boot tree can be staged without touching a disk:
 	-KernelPath .\vmlinuz `
 	-InitramfsPath .\initramfs `
 	-GrubEfiPath .\BOOTX64.EFI `
-	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue `
+	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
 	-OutputDirectory .\target\portal-rescue-tree
 ```
 
 The real QEMU/OVMF boot proof runs in WSL and leaves serial evidence beside the image:
 
 ```sh
-./portal-rescue/build-qemu-image.sh
-./portal-rescue/run-qemu.sh
+./portal-rescue/run-network-qemu-proof.sh
 ```
 
-The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, and `portal-rescue` have completed their handoff.
+The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, and `portal-rescue-endpoint` have completed their handoff.
 
 The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.

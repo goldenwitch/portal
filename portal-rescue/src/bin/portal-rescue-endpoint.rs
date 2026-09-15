@@ -2,50 +2,38 @@
 
 use std::{error::Error, net::SocketAddr, path::PathBuf};
 
-use portal_desktop::{run_rescue_endpoint_with_address, BoardConfig};
+use clap::Parser;
+use portal_desktop::run_rescue_endpoint_with_address;
+
+#[derive(Debug, Parser)]
+#[command(name = "portal-rescue-endpoint")]
+struct Arguments {
+    #[arg(value_name = "LISTEN")]
+    listen: SocketAddr,
+    #[arg(value_name = "CERTIFICATE")]
+    certificate: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    board_certificate: Option<PathBuf>,
+    #[arg(value_name = "COMPOSITION")]
+    composition: PathBuf,
+    #[arg(long, value_name = "ADDRESS")]
+    announce: Option<SocketAddr>,
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     rustls::crypto::ring::default_provider()
         .install_default()
         .map_err(|_| "Rustls crypto provider was already installed")?;
-    let mut arguments = std::env::args().skip(1);
-    let listen: SocketAddr = arguments
-        .next()
-        .ok_or("listen address is required")?
-        .parse()?;
-    let cert_path = PathBuf::from(arguments.next().ok_or("certificate path is required")?);
-    let mut remaining: Vec<String> = arguments.collect();
-    let rendezvous_address =
-        if remaining.len() >= 2 && remaining[remaining.len() - 2] == "--announce" {
-            let address = remaining
-                .pop()
-                .ok_or("--announce needs an address")?
-                .parse()?;
-            remaining.pop();
-            address
-        } else {
-            listen
-        };
-    if remaining.iter().any(|argument| argument == "--announce") {
-        return Err("--announce must be the final option".into());
-    }
-    let (board, composition) =
-        match remaining.as_slice() {
-            [composition] => (None, PathBuf::from(composition)),
-            [board_address, board_certificate, composition] => (
-                Some(BoardConfig::new(
-                    board_address.parse()?,
-                    PathBuf::from(board_certificate),
-                )),
-                PathBuf::from(composition),
-            ),
-            _ => return Err(
-                "usage: portal-rescue-endpoint LISTEN CERT [BOARD_ADDRESS BOARD_CERT] COMPOSITION"
-                    .into(),
-            ),
-        };
+    let arguments = Arguments::parse();
+    let rendezvous_address = arguments.announce.unwrap_or(arguments.listen);
 
-    run_rescue_endpoint_with_address(listen, rendezvous_address, &cert_path, board, &composition)
-        .await
+    run_rescue_endpoint_with_address(
+        arguments.listen,
+        rendezvous_address,
+        &arguments.certificate,
+        arguments.board_certificate.as_deref(),
+        &arguments.composition,
+    )
+    .await
 }

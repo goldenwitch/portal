@@ -3,13 +3,17 @@ use std::{
     io::{BufRead, BufReader, Read},
     net::UdpSocket,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Mutex, OnceLock,
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use portal_compose::{
-    mint, BoardManifest, BoardServerManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest,
+    mint, BoardManifest, BoardPolicyManifest, BoardServerManifest, ExecutionEntryPoint,
+    MintOptions, ProtocolManifest,
 };
 
 enum WorkerEvent {
@@ -123,11 +127,33 @@ fn spawn_line_forwarder<R: Read + Send + 'static>(
 }
 
 #[test]
-fn portal_instances_complete_ping_through_board() {
+fn portal_instances_complete_ping_through_loopback_board() {
+    run_portal_instances(false);
+}
+
+#[test]
+fn portal_instances_complete_ping_through_non_loopback_board() {
+    run_portal_instances(true);
+}
+
+fn run_portal_instances(non_loopback: bool) {
+    static PROCESS_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _process_test_guard = PROCESS_TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .expect("lock Portal process proof");
     let board_family =
         std::env::var("PORTAL_TEST_BOARD_FAMILY").unwrap_or_else(|_| "ipv4".to_owned());
-    let board_address = reserve_loopback_address(&board_family);
-    let tunnel_address = reserve_loopback_address("ipv4");
+    let board_address = if non_loopback {
+        reserve_non_loopback_address()
+    } else {
+        reserve_loopback_address(&board_family)
+    };
+    let tunnel_address = if non_loopback {
+        reserve_non_loopback_address()
+    } else {
+        reserve_loopback_address("ipv4")
+    };
     let board_certificate_path = std::env::temp_dir().join(format!(
         "portal-desktop-board-test-{}-{}.der",
         std::process::id(),
@@ -162,7 +188,9 @@ fn portal_instances_complete_ping_through_board() {
                     server_name: "localhost".to_owned(),
                 })
                 .collect(),
+            policy: BoardPolicyManifest::default(),
         }),
+        policy: None,
         channel: None,
         entrypoints: vec![
             ExecutionEntryPoint {
@@ -201,28 +229,28 @@ fn portal_instances_complete_ping_through_board() {
             "endpoint".to_owned(),
             tunnel_address_text.clone(),
             tunnel_certificate_text.clone(),
-            board_address_text.clone(),
+            "--board-certificate".to_owned(),
             board_certificate_text.clone(),
             "--composition".to_owned(),
             composition_text.clone(),
         ],
     );
     endpoint.wait_for("endpoint listening on");
-    endpoint.wait_for("endpoint board round 0 posted");
+    endpoint.wait_for("endpoint board round 0 dispatched");
+    endpoint.wait_for("quorum_confirmed=3");
 
     let mut operator = spawn_worker(
         executable,
         &[
             "operator".to_owned(),
-            tunnel_address_text,
-            tunnel_certificate_text,
-            board_address_text,
+            "--board-certificate".to_owned(),
             board_certificate_text,
             "--composition".to_owned(),
             composition_text,
         ],
     );
     if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        operator.wait_for("BOARD_READ_QUORUM");
         operator.wait_for("operator received: endpoint received: hello from operator");
     })) {
         panic!(
@@ -252,6 +280,28 @@ fn reserve_loopback_address(family: &str) -> std::net::SocketAddr {
     };
     let socket = UdpSocket::bind(bind_address).expect("reserve loopback port");
     let address = socket.local_addr().expect("read loopback port");
+    drop(socket);
+    address
+}
+
+fn reserve_non_loopback_address() -> std::net::SocketAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").expect("bind non-loopback route probe");
+    socket
+        .connect("192.0.2.1:9")
+        .expect("select non-loopback IPv4 route");
+    let local_ip = socket
+        .local_addr()
+        .expect("read non-loopback route address")
+        .ip();
+    assert!(
+        !local_ip.is_loopback(),
+        "route probe selected loopback address"
+    );
+    drop(socket);
+
+    let socket =
+        UdpSocket::bind(std::net::SocketAddr::new(local_ip, 0)).expect("reserve non-loopback port");
+    let address = socket.local_addr().expect("read non-loopback port");
     drop(socket);
     address
 }

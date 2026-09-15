@@ -41,8 +41,8 @@ for _attempt in $(seq 1 100); do
 done
 [ -f "$board_certificate" ]
 
-"$rescue" "$rescue_address" "$rescue_certificate" "$board_address" \
-	"$board_certificate" "$composition" >"$rescue_log" 2>&1 &
+"$rescue" "$rescue_address" "$rescue_certificate" \
+	--board-certificate "$board_certificate" "$composition" >"$rescue_log" 2>&1 &
 rescue_pid=$!
 for _attempt in $(seq 1 100); do
 	[ -f "$rescue_certificate" ] && break
@@ -50,8 +50,8 @@ for _attempt in $(seq 1 100); do
 done
 [ -f "$rescue_certificate" ]
 
-"$desktop" operator "$rescue_address" "$rescue_certificate" "$board_address" \
-	"$board_certificate" --composition "$composition" >"$operator_log" 2>&1
+"$desktop" operator --board-certificate "$board_certificate" \
+	--composition "$composition" >"$operator_log" 2>&1
 grep -q "operator received: endpoint received: hello from operator" "$operator_log"
 wait "$rescue_pid"
 

@@ -28,7 +28,7 @@ In the third terminal:
 cargo run -p portal-desktop -- operator
 ```
 
-The endpoint loads one frozen composition, publishes an authenticated chunk at every board endpoint, and continues publishing channel rounds. The operator loads the same composition, attempts decryption at every endpoint, reconstructs the complete chunk set, requires the configured continuous-round streak, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
+The endpoint loads one frozen composition, publishes an independently authenticated full-payload replica at every board endpoint, and advances rounds after the configured replica quorum confirms. The operator loads the same composition, reads endpoints concurrently, accepts the configured replica quorum without waiting for the slowest endpoint, requires the configured continuous-round streak, reads the published tunnel certificate, connects to the endpoint, sends `hello from operator` to `/portal.v1.Portal/Ping`, and prints the endpoint response.
 
 The same proof runs as an automated process test:
 
@@ -48,18 +48,24 @@ Before that application exchange, the operator and endpoint prove possession of 
 
 The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. The Ping action carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
 
-The command accepts an optional address, certificate path, board address, board certificate path, and frozen composition path:
+The command accepts a listener address and certificate for the endpoint. Both endpoint and operator accept an optional pinned board certificate and frozen composition path:
 
 ```text
-portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]
+portal-desktop endpoint [address] [certificate] [--board-certificate path] [--composition path]
+portal-desktop operator [--board-certificate path] [--composition path]
 portal-desktop board [address] [certificate]
 portal-desktop probe <public-board-host>
 portal-desktop probe-roundtrip <synthetic-board-host>
+portal-desktop watch <public-board-host> [seconds] [--require-churn]
 ```
 
-The board remains an anonymous opaque value service. Channel identity, authenticated encryption, chunk reconstruction, and continuous decryption are consumer-owned and frozen by the verified composition.
+The board remains an anonymous opaque value service. The verified composition owns channel identity, authenticated encryption, confirmation streak, replica count, and read quorum. The runtime prints `PORTAL_BOARD_POLICY_SOURCE=verified-manifest`, `PORTAL_BOARD_REPLICATION=full-packet-replication-v1`, `quorum_confirmed=`, and `BOARD_READ_QUORUM=` as the positive architecture indicators to preserve.
 
 `probe` performs read-only HTTP/3 availability checks against all 16 board endpoints and is safe to run against a live production board. Each line identifies the logical board node, configured address, observing environment, resolved address family, elapsed time, and restriction class. `probe-roundtrip` posts and reads an opaque payload at every endpoint; use it only with a separate synthetic board deployment so it cannot replace a live Portal rendezvous.
+
+`watch` repeatedly reads the production board, hashes opaque values with SHA-256, reports which logical endpoints change between scans, and reports the public round header as `round:count` groups. It does not decrypt or write the board, so round movement and changing hashes indicate live board traffic without exposing payload contents.
+
+With `--require-churn`, `watch` fulfills `BOARD_WATCH_CHURN=ok` only after all 16 logical endpoints have changed at least once. It fails with the number of endpoints that remained unchanged when the time budget expires. The Cloudflare desktop QEMU proof runs this invariant probe alongside the rescue publisher and operator.
 
 Network restrictions are reported at the transport boundary: `dns-resolution`, `ipv6-unavailable`, `udp-timeout`, `quic-handshake`, `http3`, and `board-response`. A single node can show multiple address-level facts, such as an unusable IPv6 route plus a blocked IPv4 UDP/443 path.
 

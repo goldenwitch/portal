@@ -1,4 +1,4 @@
-[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
+[CmdletBinding()]
 param(
 	[Parameter(Mandatory)]
 	[string]$DiskSerial,
@@ -127,14 +127,6 @@ if (-not $WriteImage) {
 
 Assert-Administrator
 $physicalPath = "\\.\PhysicalDrive$($disk.Number)"
-$confirmation = "WRITE PORTAL USB $($disk.Number) $($disk.SerialNumber)"
-if (-not $PSCmdlet.ShouldProcess($physicalPath, 'write and verify Portal rescue image')) {
-	return
-}
-$typedConfirmation = Read-Host "Type '$confirmation' to continue"
-if ($typedConfirmation -cne $confirmation) {
-	throw 'Confirmation did not match; no USB write was attempted.'
-}
 
 $offline = $false
 $source = $null

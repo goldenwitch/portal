@@ -7,7 +7,6 @@ use chacha20poly1305::{
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use std::collections::BTreeMap;
 
 use prost::Message;
 
@@ -157,12 +156,6 @@ struct RendezvousAnnouncement {
     certificate_der: Vec<u8>,
     #[prost(bytes, tag = "4")]
     session_nonce: Vec<u8>,
-}
-
-pub trait RendezvousProvider {
-    type Error;
-
-    fn resolve(&self) -> Result<RendezvousContext, Self::Error>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +343,18 @@ impl WakeTimeAgreement {
         Ok(TimeWindow {
             earliest_millis: earliest as i64,
             latest_millis: latest as i64,
+        })
+    }
+
+    pub fn action_window(&self) -> Result<TimeWindow, TimeAgreementError> {
+        let earliest =
+            i128::from(self.established_at_shared_millis) - i128::from(self.uncertainty_millis);
+        if earliest < i128::from(i64::MIN) || earliest > i128::from(i64::MAX) {
+            return Err(TimeAgreementError::Overflow);
+        }
+        Ok(TimeWindow {
+            earliest_millis: earliest as i64,
+            latest_millis: self.valid_until_shared_millis,
         })
     }
 
@@ -600,6 +605,7 @@ pub enum ChannelError {
     InvalidKeyHex,
     InvalidEntropyLength { actual: usize },
     InvalidRequiredRounds,
+    EntropyUnavailable,
     EncryptionFailed,
 }
 
@@ -620,6 +626,9 @@ impl std::fmt::Display for ChannelError {
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
+            Self::EntropyUnavailable => {
+                formatter.write_str("portal channel entropy is unavailable")
+            }
             Self::EncryptionFailed => formatter.write_str("portal channel encryption failed"),
         }
     }
@@ -633,6 +642,7 @@ pub struct PortalChannel {
     domain: String,
     key: [u8; PORTAL_CHANNEL_KEY_LENGTH],
     required_rounds: usize,
+    generation: u64,
 }
 
 impl PortalChannel {
@@ -664,6 +674,7 @@ impl PortalChannel {
             domain,
             key: key_bytes,
             required_rounds,
+            generation: 0,
         })
     }
 
@@ -725,6 +736,18 @@ impl PortalChannel {
         hex_encode(&self.key)
     }
 
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
+    }
+
+    pub fn with_random_generation(mut self) -> Result<Self, ChannelError> {
+        let mut generation = [0u8; 8];
+        getrandom::fill(&mut generation).map_err(|_| ChannelError::EntropyUnavailable)?;
+        self.generation = u64::from_le_bytes(generation);
+        Ok(self)
+    }
+
     pub fn session_proof(&self, session_nonce: &[u8], role: &str) -> [u8; 32] {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.key)
             .expect("HMAC accepts a 32-byte Portal channel key");
@@ -746,6 +769,7 @@ impl PortalChannel {
         PortalChannelCodec {
             channel: self,
             round,
+            generation: self.generation,
         }
     }
 }
@@ -753,12 +777,14 @@ impl PortalChannel {
 pub struct PortalChannelCodec<'a> {
     channel: &'a PortalChannel,
     round: u64,
+    generation: u64,
 }
 
 impl<'a> PortalChannelCodec<'a> {
     fn nonce(&self, endpoint: BoardEndpoint) -> [u8; 24] {
         let mut nonce = [0u8; 24];
         nonce[..8].copy_from_slice(&self.round.to_le_bytes());
+        nonce[8..16].copy_from_slice(&self.generation.to_le_bytes());
         nonce[16..].copy_from_slice(&(endpoint.index() as u64).to_le_bytes());
         nonce
     }
@@ -778,6 +804,16 @@ impl<'a> PortalChannelCodec<'a> {
         endpoint: BoardEndpoint,
         packet: &BoardPacket,
     ) -> Result<Option<(u64, ProtocolPayload)>, ChannelError> {
+        Ok(self
+            .decode_with_generation(endpoint, packet)?
+            .map(|(_, round, payload)| (round, payload)))
+    }
+
+    pub fn decode_with_generation(
+        &self,
+        endpoint: BoardEndpoint,
+        packet: &BoardPacket,
+    ) -> Result<Option<(u64, u64, ProtocolPayload)>, ChannelError> {
         if packet.as_bytes().len() < 24 {
             return Ok(None);
         }
@@ -785,6 +821,11 @@ impl<'a> PortalChannelCodec<'a> {
             packet.as_bytes()[..8]
                 .try_into()
                 .expect("a packet with 24 bytes has an eight-byte round"),
+        );
+        let generation = u64::from_le_bytes(
+            packet.as_bytes()[8..16]
+                .try_into()
+                .expect("a packet with 24 bytes has an eight-byte generation"),
         );
         let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
         let plaintext = cipher
@@ -796,7 +837,7 @@ impl<'a> PortalChannelCodec<'a> {
                 },
             )
             .ok();
-        Ok(plaintext.map(|bytes| (round, ProtocolPayload::new(bytes))))
+        Ok(plaintext.map(|bytes| (generation, round, ProtocolPayload::new(bytes))))
     }
 }
 
@@ -835,159 +876,12 @@ impl PacketCodec for PortalChannelCodec<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChunkError {
-    EmptyTotal,
-    IndexOutOfRange { index: u32, total: u32 },
-    InvalidEncoding,
-}
-
-impl std::fmt::Display for ChunkError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::EmptyTotal => formatter.write_str("portal chunk total is zero"),
-            Self::IndexOutOfRange { index, total } => {
-                write!(
-                    formatter,
-                    "portal chunk index {index} is outside total {total}"
-                )
-            }
-            Self::InvalidEncoding => formatter.write_str("portal chunk encoding is invalid"),
-        }
-    }
-}
-
-impl std::error::Error for ChunkError {}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelChunk {
-    index: u32,
-    total: u32,
-    payload: ProtocolPayload,
-}
-
-impl ChannelChunk {
-    pub fn new(index: u32, total: u32, payload: ProtocolPayload) -> Result<Self, ChunkError> {
-        if total == 0 {
-            return Err(ChunkError::EmptyTotal);
-        }
-        if index >= total {
-            return Err(ChunkError::IndexOutOfRange { index, total });
-        }
-        Ok(Self {
-            index,
-            total,
-            payload,
-        })
-    }
-
-    pub const fn index(&self) -> u32 {
-        self.index
-    }
-
-    pub const fn total(&self) -> u32 {
-        self.total
-    }
-
-    pub fn payload(&self) -> &ProtocolPayload {
-        &self.payload
-    }
-
-    pub fn encode_payload(&self) -> ProtocolPayload {
-        let mut bytes = Vec::with_capacity(12 + self.payload.as_bytes().len());
-        bytes.extend_from_slice(b"PCH1");
-        bytes.extend_from_slice(&self.index.to_le_bytes());
-        bytes.extend_from_slice(&self.total.to_le_bytes());
-        bytes.extend_from_slice(self.payload.as_bytes());
-        ProtocolPayload::new(bytes)
-    }
-
-    pub fn decode_payload(payload: &ProtocolPayload) -> Result<Self, ChunkError> {
-        let bytes = payload.as_bytes();
-        if bytes.len() < 12 || &bytes[..4] != b"PCH1" {
-            return Err(ChunkError::InvalidEncoding);
-        }
-        let index = u32::from_le_bytes(
-            bytes[4..8]
-                .try_into()
-                .map_err(|_| ChunkError::InvalidEncoding)?,
-        );
-        let total = u32::from_le_bytes(
-            bytes[8..12]
-                .try_into()
-                .map_err(|_| ChunkError::InvalidEncoding)?,
-        );
-        Self::new(index, total, ProtocolPayload::new(bytes[12..].to_vec()))
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct ChunkReconstructor {
-    total: Option<u32>,
-    chunks: BTreeMap<u32, ProtocolPayload>,
-    invalid: bool,
-}
-
-impl ChunkReconstructor {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Reconstructor for ChunkReconstructor {
-    type Output = Option<ProtocolPayload>;
-    type Error = ChunkError;
-
-    fn accept(
-        &mut self,
-        _endpoint: BoardEndpoint,
-        payload: ProtocolPayload,
-    ) -> Result<(), Self::Error> {
-        let chunk = match ChannelChunk::decode_payload(&payload) {
-            Ok(chunk) => chunk,
-            Err(_) => {
-                self.invalid = true;
-                return Ok(());
-            }
-        };
-        if self.total.is_some_and(|total| total != chunk.total) {
-            self.invalid = true;
-            return Ok(());
-        }
-        self.total = Some(chunk.total);
-        if let Some(existing) = self.chunks.get(&chunk.index) {
-            if existing != &chunk.payload {
-                self.invalid = true;
-            }
-        } else {
-            self.chunks.insert(chunk.index, chunk.payload);
-        }
-        Ok(())
-    }
-
-    fn finish(self) -> Result<Self::Output, Self::Error> {
-        let Some(total) = self.total else {
-            return Ok(None);
-        };
-        if self.invalid || self.chunks.len() != total as usize {
-            return Ok(None);
-        }
-        let mut bytes = Vec::new();
-        for index in 0..total {
-            let Some(payload) = self.chunks.get(&index) else {
-                return Ok(None);
-            };
-            bytes.extend_from_slice(payload.as_bytes());
-        }
-        Ok(Some(ProtocolPayload::new(bytes)))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContinuousDecryption {
     required_rounds: usize,
     streak: usize,
     last_round: Option<u64>,
+    last_generation: Option<u64>,
 }
 
 impl ContinuousDecryption {
@@ -999,6 +893,7 @@ impl ContinuousDecryption {
             required_rounds,
             streak: 0,
             last_round: None,
+            last_generation: None,
         })
     }
 
@@ -1007,27 +902,41 @@ impl ContinuousDecryption {
             self.streak = self.streak.saturating_add(1);
         } else {
             self.streak = 0;
+            self.last_round = None;
+            self.last_generation = None;
         }
         self.complete()
     }
 
     pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
+        self.accept_generation_round(0, round, authenticated)
+    }
+
+    pub fn accept_generation_round(
+        &mut self,
+        generation: u64,
+        round: u64,
+        authenticated: bool,
+    ) -> bool {
         if !authenticated {
             self.streak = 0;
             self.last_round = None;
+            self.last_generation = None;
             return false;
         }
-        if self.last_round == Some(round) {
+        if self.last_generation == Some(generation) && self.last_round == Some(round) {
             return self.complete();
         }
-        let contiguous = self
-            .last_round
-            .is_none_or(|last_round| round == last_round.saturating_add(1));
+        let contiguous = self.last_generation == Some(generation)
+            && self
+                .last_round
+                .is_some_and(|last_round| round == last_round.saturating_add(1));
         if contiguous {
             self.streak = self.streak.saturating_add(1);
         } else {
             self.streak = 1;
         }
+        self.last_generation = Some(generation);
         self.last_round = Some(round);
         self.complete()
     }
@@ -1099,19 +1008,6 @@ mod tests {
     }
 
     #[test]
-    fn board_order_rejects_an_unknown_endpoint() {
-        let mut endpoints = BoardProfile::standard().endpoints().to_vec();
-        endpoints[0] = BoardEndpoint(BOARD_ENDPOINT_COUNT as u8);
-
-        assert_eq!(
-            BoardOrder::from_endpoints(&endpoints),
-            Err(BoardOrderError::UnknownEndpoint {
-                index: BOARD_ENDPOINT_COUNT
-            })
-        );
-    }
-
-    #[test]
     fn rendezvous_rejects_empty_boundary_values() {
         assert_eq!(
             RendezvousContext::new("", "localhost", vec![1]),
@@ -1138,11 +1034,15 @@ mod tests {
     }
 
     #[test]
-    fn portal_channel_decrypts_only_for_the_minted_channel() {
+    fn portal_channel_accepts_recorded_wire_vector_and_rejects_wrong_identity() {
         let endpoint = BoardProfile::standard().endpoint(3).unwrap();
         let payload = ProtocolPayload::new(b"wake-round".to_vec());
         let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
-        let packet = channel.codec(7).encode(endpoint, &payload).unwrap();
+        let packet = BoardPacket::new(vec![
+            7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 125, 125, 78,
+            102, 114, 247, 203, 171, 170, 243, 91, 15, 65, 82, 124, 62, 236, 190, 146, 223, 164,
+            237, 144, 142, 35, 142,
+        ]);
 
         assert_eq!(
             channel.codec(7).decode(endpoint, &packet).unwrap(),
@@ -1157,6 +1057,33 @@ mod tests {
             None
         );
         assert_eq!(channel.key_hex().len(), PORTAL_CHANNEL_KEY_LENGTH * 2);
+    }
+
+    #[test]
+    fn portal_channel_generation_separates_boots_and_rounds() {
+        let endpoint = BoardProfile::standard().endpoint(3).unwrap();
+        let payload = ProtocolPayload::new(b"wake-round".to_vec());
+        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 2).unwrap();
+        let packet = channel
+            .clone()
+            .with_generation(7)
+            .codec(2)
+            .encode(endpoint, &payload)
+            .unwrap();
+
+        assert_eq!(
+            channel
+                .codec(0)
+                .decode_with_generation(endpoint, &packet)
+                .unwrap(),
+            Some((7, 2, payload))
+        );
+
+        let mut decryption = ContinuousDecryption::new(2).unwrap();
+        assert!(!decryption.accept_generation_round(7, 2, true));
+        assert!(decryption.accept_generation_round(7, 3, true));
+        assert!(!decryption.accept_generation_round(8, 4, true));
+        assert!(decryption.accept_generation_round(8, 5, true));
     }
 
     #[test]
@@ -1240,6 +1167,10 @@ mod tests {
             agreement.accepts_action(&wrong_basis, ClockRole::Operator, 1_005),
             Err(TimeAgreementError::ActionBasisMismatch)
         );
+
+        let session_window = agreement.action_window().unwrap();
+        assert_eq!(session_window.earliest_millis(), 1_050);
+        assert_eq!(session_window.latest_millis(), 2_055);
     }
 
     #[test]
@@ -1264,26 +1195,6 @@ mod tests {
         assert!(!decryption.accept_round(6, true));
         assert!(!decryption.accept_round(7, true));
         assert!(decryption.accept_round(8, true));
-    }
-
-    #[test]
-    fn chunk_reconstructor_attempts_all_chunks_in_any_order() {
-        let mut reconstructor = ChunkReconstructor::new();
-        let chunks = [
-            ChannelChunk::new(2, 3, ProtocolPayload::new(b"c".to_vec())).unwrap(),
-            ChannelChunk::new(0, 3, ProtocolPayload::new(b"a".to_vec())).unwrap(),
-            ChannelChunk::new(1, 3, ProtocolPayload::new(b"b".to_vec())).unwrap(),
-        ];
-        for (endpoint, chunk) in chunks.iter().enumerate() {
-            reconstructor
-                .accept(BoardEndpoint(endpoint as u8), chunk.encode_payload())
-                .unwrap();
-        }
-
-        assert_eq!(
-            reconstructor.finish().unwrap(),
-            Some(ProtocolPayload::new(b"abc".to_vec()))
-        );
     }
 
     #[test]
@@ -1373,83 +1284,6 @@ impl BoardProfile {
     pub fn endpoint(&self, index: usize) -> Option<BoardEndpoint> {
         self.endpoints.get(index).copied()
     }
-
-    pub fn order(&self) -> BoardOrder {
-        BoardOrder::from_endpoints(&self.endpoints).expect("standard board profile is valid")
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BoardOrder {
-    endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoardOrderError {
-    WrongLength { expected: usize, actual: usize },
-    UnknownEndpoint { index: usize },
-    DuplicateEndpoint { index: usize },
-}
-
-impl std::fmt::Display for BoardOrderError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::WrongLength { expected, actual } => {
-                write!(
-                    formatter,
-                    "board order needs {expected} endpoints, got {actual}"
-                )
-            }
-            Self::UnknownEndpoint { index } => {
-                write!(formatter, "board order contains unknown endpoint {index}")
-            }
-            Self::DuplicateEndpoint { index } => {
-                write!(formatter, "board order repeats endpoint {index}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for BoardOrderError {}
-
-impl BoardOrder {
-    pub fn standard() -> Self {
-        BoardProfile::standard().order()
-    }
-
-    pub fn from_endpoints(endpoints: &[BoardEndpoint]) -> Result<Self, BoardOrderError> {
-        if endpoints.len() != BOARD_ENDPOINT_COUNT {
-            return Err(BoardOrderError::WrongLength {
-                expected: BOARD_ENDPOINT_COUNT,
-                actual: endpoints.len(),
-            });
-        }
-
-        let mut seen = [false; BOARD_ENDPOINT_COUNT];
-        for &endpoint in endpoints {
-            let index = endpoint.index();
-            if index >= BOARD_ENDPOINT_COUNT {
-                return Err(BoardOrderError::UnknownEndpoint { index });
-            }
-            if seen[index] {
-                return Err(BoardOrderError::DuplicateEndpoint { index });
-            }
-            seen[index] = true;
-        }
-
-        let endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT] =
-            endpoints
-                .try_into()
-                .map_err(|_| BoardOrderError::WrongLength {
-                    expected: BOARD_ENDPOINT_COUNT,
-                    actual: endpoints.len(),
-                })?;
-        Ok(Self { endpoints })
-    }
-
-    pub const fn endpoints(&self) -> &[BoardEndpoint; BOARD_ENDPOINT_COUNT] {
-        &self.endpoints
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1505,33 +1339,6 @@ impl ProtocolPayload {
     }
 }
 
-pub trait BoardTransport {
-    type Error;
-
-    fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), Self::Error>;
-
-    fn read(&mut self, endpoint: BoardEndpoint) -> Result<Option<BoardPacket>, Self::Error>;
-}
-
-pub type BoardPostFuture<'a, Error> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>>;
-
-pub type BoardReadFuture<'a, Error> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Option<BoardPacket>, Error>> + Send + 'a>,
->;
-
-pub trait AsyncBoardTransport {
-    type Error;
-
-    fn post<'a>(
-        &'a mut self,
-        endpoint: BoardEndpoint,
-        packet: BoardPacket,
-    ) -> BoardPostFuture<'a, Self::Error>;
-
-    fn read<'a>(&'a mut self, endpoint: BoardEndpoint) -> BoardReadFuture<'a, Self::Error>;
-}
-
 pub trait PacketCodec {
     type Error;
 
@@ -1546,241 +1353,4 @@ pub trait PacketCodec {
         endpoint: BoardEndpoint,
         packet: &BoardPacket,
     ) -> Result<Option<ProtocolPayload>, Self::Error>;
-}
-
-pub trait Reconstructor {
-    type Output;
-    type Error;
-
-    fn accept(
-        &mut self,
-        endpoint: BoardEndpoint,
-        payload: ProtocolPayload,
-    ) -> Result<(), Self::Error>;
-
-    fn finish(self) -> Result<Self::Output, Self::Error>;
-}
-
-#[derive(Debug)]
-pub enum BoardError<TransportError, CodecError, ReconstructionError> {
-    Transport(TransportError),
-    Codec(CodecError),
-    Reconstruction(ReconstructionError),
-}
-
-pub type BoardReadResult<TransportError, CodecError, ReconstructionError, Output> =
-    Result<ReadReport<Output>, BoardError<TransportError, CodecError, ReconstructionError>>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PostReport {
-    attempted: usize,
-}
-
-impl PostReport {
-    pub const fn attempted(self) -> usize {
-        self.attempted
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct ReadReport<Output> {
-    reads: usize,
-    decode_attempts: usize,
-    reconstructed: Output,
-}
-
-impl<Output> ReadReport<Output> {
-    pub const fn reads(&self) -> usize {
-        self.reads
-    }
-
-    pub const fn decode_attempts(&self) -> usize {
-        self.decode_attempts
-    }
-
-    pub const fn reconstructed(&self) -> &Output {
-        &self.reconstructed
-    }
-}
-
-pub fn post_all<T, C>(
-    transport: &mut T,
-    codec: &C,
-    profile: &BoardProfile,
-    payload: &ProtocolPayload,
-) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
-where
-    T: BoardTransport,
-    C: PacketCodec,
-{
-    post_all_in_order(transport, codec, &profile.order(), payload)
-}
-
-pub fn read_all<T, C, R>(
-    transport: &mut T,
-    codec: &C,
-    profile: &BoardProfile,
-    reconstructor: R,
-) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
-where
-    T: BoardTransport,
-    C: PacketCodec,
-    R: Reconstructor,
-{
-    read_all_in_order(transport, codec, &profile.order(), reconstructor)
-}
-
-pub fn post_all_in_order<T, C>(
-    transport: &mut T,
-    codec: &C,
-    order: &BoardOrder,
-    payload: &ProtocolPayload,
-) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
-where
-    T: BoardTransport,
-    C: PacketCodec,
-{
-    let mut attempted = 0;
-    for &endpoint in order.endpoints() {
-        let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
-        transport
-            .post(endpoint, packet)
-            .map_err(BoardError::Transport)?;
-        attempted += 1;
-    }
-
-    Ok(PostReport { attempted })
-}
-
-pub fn read_all_in_order<T, C, R>(
-    transport: &mut T,
-    codec: &C,
-    order: &BoardOrder,
-    mut reconstructor: R,
-) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
-where
-    T: BoardTransport,
-    C: PacketCodec,
-    R: Reconstructor,
-{
-    let mut reads = 0;
-    let mut decode_attempts = 0;
-
-    for &endpoint in order.endpoints() {
-        reads += 1;
-        let packet = transport.read(endpoint).map_err(BoardError::Transport)?;
-        let Some(packet) = packet else {
-            continue;
-        };
-
-        decode_attempts += 1;
-        let payload = codec.decode(endpoint, &packet).map_err(BoardError::Codec)?;
-        let Some(payload) = payload else {
-            continue;
-        };
-
-        reconstructor
-            .accept(endpoint, payload)
-            .map_err(BoardError::Reconstruction)?;
-    }
-
-    let reconstructed = reconstructor.finish().map_err(BoardError::Reconstruction)?;
-    Ok(ReadReport {
-        reads,
-        decode_attempts,
-        reconstructed,
-    })
-}
-
-pub async fn post_all_async<T, C>(
-    transport: &mut T,
-    codec: &C,
-    profile: &BoardProfile,
-    payload: &ProtocolPayload,
-) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
-where
-    T: AsyncBoardTransport,
-    C: PacketCodec,
-{
-    post_all_async_in_order(transport, codec, &profile.order(), payload).await
-}
-
-pub async fn post_all_async_in_order<T, C>(
-    transport: &mut T,
-    codec: &C,
-    order: &BoardOrder,
-    payload: &ProtocolPayload,
-) -> Result<PostReport, BoardError<T::Error, C::Error, std::convert::Infallible>>
-where
-    T: AsyncBoardTransport,
-    C: PacketCodec,
-{
-    let mut attempted = 0;
-    for &endpoint in order.endpoints() {
-        let packet = codec.encode(endpoint, payload).map_err(BoardError::Codec)?;
-        transport
-            .post(endpoint, packet)
-            .await
-            .map_err(BoardError::Transport)?;
-        attempted += 1;
-    }
-
-    Ok(PostReport { attempted })
-}
-
-pub async fn read_all_async<T, C, R>(
-    transport: &mut T,
-    codec: &C,
-    profile: &BoardProfile,
-    reconstructor: R,
-) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
-where
-    T: AsyncBoardTransport,
-    C: PacketCodec,
-    R: Reconstructor,
-{
-    read_all_async_in_order(transport, codec, &profile.order(), reconstructor).await
-}
-
-pub async fn read_all_async_in_order<T, C, R>(
-    transport: &mut T,
-    codec: &C,
-    order: &BoardOrder,
-    mut reconstructor: R,
-) -> BoardReadResult<T::Error, C::Error, R::Error, R::Output>
-where
-    T: AsyncBoardTransport,
-    C: PacketCodec,
-    R: Reconstructor,
-{
-    let mut reads = 0;
-    let mut decode_attempts = 0;
-
-    for &endpoint in order.endpoints() {
-        reads += 1;
-        let packet = transport
-            .read(endpoint)
-            .await
-            .map_err(BoardError::Transport)?;
-        let Some(packet) = packet else {
-            continue;
-        };
-
-        decode_attempts += 1;
-        let payload = codec.decode(endpoint, &packet).map_err(BoardError::Codec)?;
-        let Some(payload) = payload else {
-            continue;
-        };
-
-        reconstructor
-            .accept(endpoint, payload)
-            .map_err(BoardError::Reconstruction)?;
-    }
-
-    let reconstructed = reconstructor.finish().map_err(BoardError::Reconstruction)?;
-    Ok(ReadReport {
-        reads,
-        decode_attempts,
-        reconstructed,
-    })
 }
