@@ -30,8 +30,7 @@ write_atomic "$checkpoint_path" \
 	"output=$output_path" \
 	"heartbeat=$heartbeat_path"
 
-"$operator_binary" operator 0.0.0.0:0 \
-	"$composition_directory/unused.der" \
+"$operator_binary" operator \
 	--composition "$composition_directory" > "$output_path" 2>&1 &
 operator_pid=$!
 

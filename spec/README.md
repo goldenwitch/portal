@@ -56,7 +56,6 @@ The library is the architectural unit. The desktop and boot images may package d
 
 The following are deliberately open rather than silently guessed:
 
-- What reconstruction scheme carries meaning across loss in the 16-endpoint profile.
 - How the endpoint set is hosted, versioned, and updated alongside rescue artifacts.
 - How the wake is recognized while the board remains a rendezvous surface.
 - Which Rust QUIC, HTTP/3, and gRPC libraries actually satisfy the priority order on desktop and musl.

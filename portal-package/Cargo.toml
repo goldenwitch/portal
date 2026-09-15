@@ -9,6 +9,7 @@ portal = { path = "../portal" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+clap.workspace = true
 
 [lints]
 workspace = true

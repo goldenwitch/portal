@@ -48,17 +48,18 @@ Before that application exchange, the operator and endpoint prove possession of 
 
 The first HTTP/3 exchange after that proof negotiates a four-timestamp wake-time basis. The Ping action carries its validity window and is accepted only when the full clock-uncertainty window fits inside it.
 
-The command accepts an optional address, certificate path, board address, board certificate path, and frozen composition path:
+The command accepts a listener address and certificate for the endpoint. Both endpoint and operator accept an optional pinned board certificate and frozen composition path:
 
 ```text
-portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]
+portal-desktop endpoint [address] [certificate] [--board-certificate path] [--composition path]
+portal-desktop operator [--board-certificate path] [--composition path]
 portal-desktop board [address] [certificate]
 portal-desktop probe <public-board-host>
 portal-desktop probe-roundtrip <synthetic-board-host>
 portal-desktop watch <public-board-host> [seconds] [--require-churn]
 ```
 
-The board remains an anonymous opaque value service. Channel identity, authenticated encryption, chunk reconstruction, and continuous decryption are consumer-owned and frozen by the verified composition.
+The board remains an anonymous opaque value service. The verified composition owns channel identity, authenticated encryption, confirmation streak, replica count, and read quorum. The runtime prints `PORTAL_BOARD_POLICY_SOURCE=verified-manifest`, `PORTAL_BOARD_REPLICATION=full-packet-replication-v1`, `quorum_confirmed=`, and `BOARD_READ_QUORUM=` as the positive architecture indicators to preserve.
 
 `probe` performs read-only HTTP/3 availability checks against all 16 board endpoints and is safe to run against a live production board. Each line identifies the logical board node, configured address, observing environment, resolved address family, elapsed time, and restriction class. `probe-roundtrip` posts and reads an opaque payload at every endpoint; use it only with a separate synthetic board deployment so it cannot replace a live Portal rendezvous.
 

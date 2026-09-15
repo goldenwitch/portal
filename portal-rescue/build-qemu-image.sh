@@ -2,17 +2,11 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-rescue_mode=${PORTAL_RESCUE_MODE:-self-test}
-if [ "$rescue_mode" = network ]; then
-	portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
-else
-	portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue"}
-fi
+portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
 kernel_path=${PORTAL_KERNEL:-"$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)"}
 output_directory=${1:-"$repo_root/target/portal-rescue-qemu"}
 composition_path=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
 board_certificate_path=${PORTAL_BOARD_CERTIFICATE:-}
-board_address=${PORTAL_BOARD_ADDRESS:-10.0.2.2:4646}
 rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
 rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
@@ -38,17 +32,15 @@ for input_path in "$portal_binary" "$kernel_path"; do
 	fi
 done
 
-if [ "$rescue_mode" = network ]; then
-	for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256"; do
-		if [ ! -f "$input_path" ]; then
-			echo "required network rescue input is missing: $input_path" >&2
-			exit 1
-		fi
-	done
-	if [ -n "$board_certificate_path" ] && [ ! -f "$board_certificate_path" ]; then
-		echo "configured board certificate is missing: $board_certificate_path" >&2
+for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256"; do
+	if [ ! -f "$input_path" ]; then
+		echo "required network rescue input is missing: $input_path" >&2
 		exit 1
 	fi
+done
+if [ -n "$board_certificate_path" ] && [ ! -f "$board_certificate_path" ]; then
+	echo "configured board certificate is missing: $board_certificate_path" >&2
+	exit 1
 fi
 
 if [ -e "$output_directory" ]; then
@@ -76,7 +68,7 @@ mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
 	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
 cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
-for applet in mount poweroff ip ifconfig route udhcpc grep sleep kill cat tee tail; do
+for applet in mount poweroff ip ifconfig route udhcpc grep sleep kill cat tee tail mv; do
 	ln -s busybox "$initramfs_root/bin/$applet"
 done
 if [ -d "$firmware_root/rtl_nic" ]; then
@@ -107,7 +99,6 @@ if [ -d "$initramfs_root/lib/firmware/rtl_nic" ]; then
 	echo "Portal initramfs includes rtl_nic firmware files: $firmware_count"
 fi
 cp "$portal_binary" "$initramfs_root/portal/portal-rescue"
-if [ "$rescue_mode" = network ]; then
 	mkdir -p "$initramfs_root/portal/composition"
 	cp "$composition_path/composition.json" "$initramfs_root/portal/composition/composition.json"
 	cp "$composition_path/composition.sha256" "$initramfs_root/portal/composition/composition.sha256"
@@ -122,9 +113,6 @@ PORTAL_BOOT_PROOF_ONLY='$boot_proof_only'
 PORTAL_SESSION_PROOF_ONLY='$session_proof_only'
 PORTAL_BOARD_CERTIFICATE_PRESENT='$([ -n "$board_certificate_path" ] && echo 1 || echo 0)'
 EOF
-	if [ -n "$board_certificate_path" ]; then
-		printf "PORTAL_BOARD_ADDRESS='%s'\n" "$board_address" >> "$initramfs_root/portal/rescue.conf"
-	fi
 	mkdir -p "$initramfs_root/etc/udhcpc"
 	cat > "$initramfs_root/etc/udhcpc/default.script" <<'EOF'
 #!/bin/sh
@@ -368,11 +356,36 @@ if [ -z "$PORTAL_RESCUE_ANNOUNCE" ]; then
 fi
 portal_stage "PORTAL_RESCUE_ANNOUNCE=$PORTAL_RESCUE_ANNOUNCE"
 
+portal_run_endpoint() {
+	: > /tmp/portal.log
+	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			--board-certificate /portal/board.der /portal/composition \
+			--announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
+	else
+		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
+			/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" \
+			> /tmp/portal.log 2>&1 &
+	fi
+	rescue_pid=$!
+	(tail -f /tmp/portal.log | tee /dev/tty0 /dev/ttyS0 >/dev/null) &
+	log_pid=$!
+	if wait "$rescue_pid"; then
+		status=0
+	else
+		status=$?
+	fi
+	kill "$log_pid" 2>/dev/null || true
+	wait "$log_pid" 2>/dev/null || true
+	portal_stage "PORTAL_RESCUE_EXIT=$status"
+	return "$status"
+}
+
 if [ "$PORTAL_BOOT_PROOF_ONLY" = 1 ]; then
 	portal_stage "PORTAL_ENDPOINT_LAUNCH=1"
 	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
 		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
+			--board-certificate /portal/board.der /portal/composition \
 			--announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
 	else
 		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
@@ -398,17 +411,11 @@ fi
 
 if [ "$PORTAL_SESSION_PROOF_ONLY" = 1 ]; then
 	portal_stage "PORTAL_ENDPOINT_LAUNCH=1"
-	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
-		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
-			--announce "$PORTAL_RESCUE_ANNOUNCE" 2>&1 | tee /tmp/portal.log /dev/tty0 /dev/ttyS0
+	if portal_run_endpoint; then
+		status=0
 	else
-		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" \
-			2>&1 | tee /tmp/portal.log /dev/tty0 /dev/ttyS0
+		status=$?
 	fi
-	status=$?
-	portal_stage "PORTAL_RESCUE_EXIT=$status"
 	if [ "$status" -eq 0 ]; then
 		portal_stage "PORTAL_BOOT_PROOF=ok"
 	else
@@ -417,28 +424,6 @@ if [ "$PORTAL_SESSION_PROOF_ONLY" = 1 ]; then
 	sleep 1
 	poweroff -f
 fi
-
-portal_run_endpoint() {
-	: > /tmp/portal.log
-	if [ "$PORTAL_BOARD_CERTIFICATE_PRESENT" = 1 ]; then
-		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			"$PORTAL_BOARD_ADDRESS" /portal/board.der /portal/composition \
-			--announce "$PORTAL_RESCUE_ANNOUNCE" > /tmp/portal.log 2>&1 &
-	else
-		/portal/portal-rescue "$PORTAL_RESCUE_LISTEN" /portal/rescue.der \
-			/portal/composition --announce "$PORTAL_RESCUE_ANNOUNCE" \
-			> /tmp/portal.log 2>&1 &
-	fi
-	rescue_pid=$!
-	(tail -f /tmp/portal.log | tee /dev/tty0 /dev/ttyS0 >/dev/null) &
-	log_pid=$!
-	wait "$rescue_pid"
-	status=$?
-	kill "$log_pid" 2>/dev/null || true
-	wait "$log_pid" 2>/dev/null || true
-	portal_stage "PORTAL_RESCUE_EXIT=$status"
-	return "$status"
-}
 
 while :; do
 	portal_stage "PORTAL_RESCUE_LAUNCH=1"
@@ -453,25 +438,6 @@ while :; do
 	sleep 1
 done
 EOF
-else
-	cat > "$initramfs_root/init" <<'EOF'
-#!/bin/sh
-
-mount -t devtmpfs dev /dev 2>/dev/null || true
-mount -t proc proc /proc
-mount -t sysfs sysfs /sys
-echo "PORTAL_INITRAMFS_READY=1"
-/portal/portal-rescue
-status=$?
-echo "PORTAL_RESCUE_EXIT=$status"
-if [ "$status" -eq 0 ]; then
-	echo "PORTAL_BOOT_PROOF=ok"
-else
-	echo "PORTAL_BOOT_PROOF=failed"
-fi
-poweroff -f
-EOF
-fi
 chmod 0755 "$initramfs_root/init" "$initramfs_root/portal/portal-rescue"
 if [ "$(head -c 2 "$initramfs_root/init")" != '#!' ]; then
 	echo "generated initramfs /init does not begin with a shebang" >&2

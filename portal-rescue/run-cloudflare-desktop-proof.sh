@@ -31,7 +31,6 @@ for index in $(seq 0 15); do
 done
 eval "cargo run -p portal-compose -- mint --output '$composition' --composition-id cloudflare-desktop-proof$board_args --entrypoint desktop desktop $target --entrypoint rescue uefi-initramfs $target"
 
-PORTAL_RESCUE_MODE=network \
 PORTAL_BINARY="$endpoint" \
 PORTAL_COMPOSITION="$composition" \
 PORTAL_RESCUE_ANNOUNCE="127.0.0.1:$host_forward" \
@@ -65,8 +64,7 @@ grep -q 'PORTAL_ENDPOINT_READY=1' "$serial_log"
 
 operator_status=0
 timeout "${PORTAL_OPERATOR_TIMEOUT:-${QEMU_TIMEOUT:-45s}}" \
-	"$desktop" operator "127.0.0.1:$host_forward" "$composition/unused.der" \
-	--composition "$composition" >"$operator_log" 2>&1 || operator_status=$?
+	"$desktop" operator --composition "$composition" >"$operator_log" 2>&1 || operator_status=$?
 if [ "$operator_status" -ne 0 ]; then
 	echo "cloudflare desktop operator proof failed with status $operator_status" >&2
 	cat "$operator_log" >&2

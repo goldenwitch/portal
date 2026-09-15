@@ -11,6 +11,7 @@ use std::{
 };
 
 use bytes::{Buf, Bytes};
+use clap::{Args, Parser, Subcommand};
 use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn::{self, crypto::rustls::QuicServerConfig};
 use http::{
@@ -19,14 +20,13 @@ use http::{
 };
 use portal::{
     ActionValidity, BoardMovement, ClockRole, Portal, PortalChannel, RendezvousContext,
-    RendezvousProvider, WakeTimeAgreement,
+    WakeTimeAgreement,
 };
 use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 mod board;
 mod protocol;
-mod rendezvous;
 
 pub use board::{
     observed_network_restrictions, probe_board_reads, probe_board_roundtrip, BoardAddressAttempt,
@@ -35,14 +35,13 @@ pub use board::{
 };
 use board::{run_board, BoardRendezvousProvider};
 use protocol::{PingProfile, PingRequest, PingResponse};
-use rendezvous::LoopbackRendezvous;
 
 const ALPN: &[u8] = b"h3";
 const DEFAULT_LISTEN: &str = "127.0.0.1:4545";
 const DEFAULT_CERT_PATH: &str = "target/portal-desktop/server.der";
 const DEFAULT_BOARD_LISTEN: &str = "127.0.0.1:4646";
 const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
-const DEFAULT_COMPOSITION_PATH: &str = "target/portal/composition";
+const DEFAULT_COMPOSITION_PATH: &str = "target/portal-composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 const SESSION_PROOF_HEADER: &str = "portal-session-proof";
 const TIME_PATH: &str = "https://localhost/portal.v1.Portal/Time";
@@ -78,130 +77,108 @@ pub enum Command {
     Endpoint {
         listen: SocketAddr,
         cert_path: PathBuf,
-        board: Option<BoardConfig>,
+        board_certificate: Option<PathBuf>,
         composition: PathBuf,
     },
     Operator {
-        connect: SocketAddr,
-        cert_path: PathBuf,
-        board: Option<BoardConfig>,
+        board_certificate: Option<PathBuf>,
         composition: PathBuf,
     },
 }
 
+#[derive(Debug, Parser)]
+#[command(name = "portal-desktop")]
+struct DesktopArguments {
+    #[command(subcommand)]
+    command: DesktopCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum DesktopCommand {
+    Board(BoardArguments),
+    Probe(HostArguments),
+    ProbeRoundtrip(HostArguments),
+    Watch(WatchArguments),
+    Endpoint(EndpointArguments),
+    Operator(OperatorArguments),
+}
+
+#[derive(Debug, Args)]
+struct BoardArguments {
+    #[arg(value_name = "ADDRESS", default_value = DEFAULT_BOARD_LISTEN)]
+    listen: SocketAddr,
+    #[arg(value_name = "CERTIFICATE", default_value = DEFAULT_BOARD_CERT_PATH)]
+    certificate: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct HostArguments {
+    #[arg(value_name = "HOST")]
+    host: String,
+}
+
+#[derive(Debug, Args)]
+struct WatchArguments {
+    #[arg(value_name = "HOST")]
+    host: String,
+    #[arg(value_name = "SECONDS", default_value_t = 60)]
+    seconds: u64,
+    #[arg(long)]
+    require_churn: bool,
+}
+
+#[derive(Debug, Args)]
+struct EndpointArguments {
+    #[arg(value_name = "ADDRESS", default_value = DEFAULT_LISTEN)]
+    listen: SocketAddr,
+    #[arg(value_name = "CERTIFICATE", default_value = DEFAULT_CERT_PATH)]
+    certificate: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    board_certificate: Option<PathBuf>,
+    #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
+    composition: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct OperatorArguments {
+    #[arg(long, value_name = "PATH")]
+    board_certificate: Option<PathBuf>,
+    #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
+    composition: PathBuf,
+}
+
 pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
-    let mut args = std::env::args().skip(1);
-    let role = args
-        .next()
-        .ok_or("role is required: endpoint or operator")?;
-
-    if role == "board" {
-        let address = args
-            .next()
-            .unwrap_or_else(|| DEFAULT_BOARD_LISTEN.to_owned())
-            .parse()?;
-        let cert_path = PathBuf::from(
-            args.next()
-                .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned()),
-        );
-        if args.next().is_some() {
-            return Err("usage: portal-desktop board [address] [certificate]".into());
-        }
-        return Ok(Command::Board {
-            listen: address,
-            cert_path,
-        });
-    }
-
-    if role == "probe" {
-        let host = args.next().ok_or("probe needs a public board host")?;
-        if args.next().is_some() {
-            return Err("usage: portal-desktop probe <public-board-host>".into());
-        }
-        return Ok(Command::Probe {
-            board: BoardConfig::from_public_host(host)?,
-        });
-    }
-
-    if role == "probe-roundtrip" {
-        let host = args
-            .next()
-            .ok_or("probe-roundtrip needs a synthetic board host")?;
-        if args.next().is_some() {
-            return Err("usage: portal-desktop probe-roundtrip <synthetic-board-host>".into());
-        }
-        return Ok(Command::ProbeRoundtrip {
-            board: BoardConfig::from_public_host(host)?,
-        });
-    }
-
-    if role == "watch" {
-        let host = args.next().ok_or("watch needs a public board host")?;
-        let seconds = args
-            .next()
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(60);
-        let require_churn =
-            match args.next() {
-                Some(flag) if flag == "--require-churn" => true,
-                Some(_) => return Err(
-                    "usage: portal-desktop watch <public-board-host> [seconds] [--require-churn]"
-                        .into(),
-                ),
-                None => false,
-            };
-        return Ok(Command::ProbeWatch {
-            board: BoardConfig::from_public_host(host)?,
-            seconds,
-            require_churn,
-        });
-    }
-
-    let address = args
-        .next()
-        .unwrap_or_else(|| DEFAULT_LISTEN.to_owned())
-        .parse()?;
-    let cert_path = PathBuf::from(args.next().unwrap_or_else(|| DEFAULT_CERT_PATH.to_owned()));
-    let mut board = None;
-    let mut composition = PathBuf::from(DEFAULT_COMPOSITION_PATH);
-    if let Some(first) = args.next() {
-        if first == "--composition" {
-            composition = PathBuf::from(args.next().ok_or("--composition needs a path")?);
-        } else {
-            let board_address = first.parse()?;
-            let board_certificate = args
-                .next()
-                .unwrap_or_else(|| DEFAULT_BOARD_CERT_PATH.to_owned());
-            board = Some(BoardConfig::new(board_address, board_certificate));
-            if let Some(flag) = args.next() {
-                if flag != "--composition" {
-                    return Err("expected --composition after board arguments".into());
-                }
-                composition = PathBuf::from(args.next().ok_or("--composition needs a path")?);
-            }
-        }
-    }
-
-    if args.next().is_some() {
-        return Err("usage: portal-desktop <endpoint|operator> [address] [certificate] [board-address] [board-certificate] [--composition path]".into());
-    }
-
-    match role.as_str() {
-        "endpoint" => Ok(Command::Endpoint {
-            listen: address,
-            cert_path,
-            board,
-            composition,
-        }),
-        "operator" => Ok(Command::Operator {
-            connect: address,
-            cert_path,
-            board,
-            composition,
-        }),
-        _ => Err("role must be endpoint or operator".into()),
-    }
+    let arguments = match DesktopArguments::try_parse() {
+        Ok(arguments) => arguments,
+        Err(error) => error.exit(),
+    };
+    Ok(match arguments.command {
+        DesktopCommand::Board(arguments) => Command::Board {
+            listen: arguments.listen,
+            cert_path: arguments.certificate,
+        },
+        DesktopCommand::Probe(arguments) => Command::Probe {
+            board: BoardConfig::diagnostic_host(arguments.host)?,
+        },
+        DesktopCommand::ProbeRoundtrip(arguments) => Command::ProbeRoundtrip {
+            board: BoardConfig::diagnostic_host(arguments.host)?,
+        },
+        DesktopCommand::Watch(arguments) => Command::ProbeWatch {
+            board: BoardConfig::diagnostic_host(arguments.host)?,
+            seconds: arguments.seconds,
+            require_churn: arguments.require_churn,
+        },
+        DesktopCommand::Endpoint(arguments) => Command::Endpoint {
+            listen: arguments.listen,
+            cert_path: arguments.certificate,
+            board_certificate: arguments.board_certificate,
+            composition: arguments.composition,
+        },
+        DesktopCommand::Operator(arguments) => Command::Operator {
+            board_certificate: arguments.board_certificate,
+            composition: arguments.composition,
+        },
+    })
 }
 
 pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -217,15 +194,22 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::Endpoint {
             listen,
             cert_path,
-            board,
+            board_certificate,
             composition,
-        } => run_endpoint(listen, listen, &cert_path, board, &composition).await,
+        } => {
+            run_endpoint(
+                listen,
+                listen,
+                &cert_path,
+                board_certificate.as_deref(),
+                &composition,
+            )
+            .await
+        }
         Command::Operator {
-            connect,
-            cert_path,
-            board,
+            board_certificate,
             composition,
-        } => run_operator(connect, &cert_path, board, &composition).await,
+        } => run_operator(board_certificate.as_deref(), &composition).await,
     }
 }
 
@@ -461,24 +445,31 @@ fn format_restrictions(attempts: &[BoardAddressAttempt]) -> String {
 pub async fn run_rescue_endpoint(
     listen: SocketAddr,
     cert_path: &Path,
-    board: Option<BoardConfig>,
+    board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_rescue_endpoint_with_address(listen, listen, cert_path, board, composition_path).await
+    run_rescue_endpoint_with_address(
+        listen,
+        listen,
+        cert_path,
+        board_certificate,
+        composition_path,
+    )
+    .await
 }
 
 pub async fn run_rescue_endpoint_with_address(
     listen: SocketAddr,
     rendezvous_address: SocketAddr,
     cert_path: &Path,
-    board: Option<BoardConfig>,
+    board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     run_endpoint(
         listen,
         rendezvous_address,
         cert_path,
-        board,
+        board_certificate,
         composition_path,
     )
     .await
@@ -488,7 +479,7 @@ async fn run_endpoint(
     listen: SocketAddr,
     rendezvous_address: SocketAddr,
     cert_path: &Path,
-    board: Option<BoardConfig>,
+    board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
@@ -496,11 +487,7 @@ async fn run_endpoint(
         &composition.portal_entropy_hex,
         composition.policy.confirmations,
     )?;
-    let board = match board {
-        Some(config) => Some(config.with_manifest(&composition.board)?),
-        None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),
-        None => None,
-    };
+    let board = BoardConfig::from_manifest(&composition.board, board_certificate)?;
     let portal = Portal::new();
     let (server_config, certificate) = server_config()?;
     write_certificate(cert_path, &certificate)?;
@@ -511,20 +498,21 @@ async fn run_endpoint(
     )?;
     let session_nonce = rendezvous.session_nonce().to_vec();
     let endpoint = quinn::Endpoint::server(server_config, listen)?;
-    let mut publish_handle = if let Some(board) = board {
-        let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
-        let announcement = rendezvous.clone();
-        Some(tokio::spawn(async move {
-            provider.publish_forever(&announcement).await
-        }))
-    } else {
-        None
-    };
+    let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
+    let announcement = rendezvous.clone();
+    let mut publish_handle = Some(tokio::spawn(async move {
+        provider.publish_forever(&announcement).await
+    }));
     let session = BoardMovement::new()
         .negotiate(rendezvous)
         .begin_tunnel()
         .bind(PingProfile::new()?);
     println!("portal endpoint phase: {:?}", portal.phase());
+    println!("PORTAL_BOARD_POLICY_SOURCE=verified-manifest");
+    println!(
+        "PORTAL_BOARD_REPLICATION=full-packet-replication-v1 quorum={}",
+        composition.policy.redundancy.quorum
+    );
     println!("endpoint protocol: {}", session.hint().identifier());
     println!("endpoint rendezvous: {}", session.rendezvous().address());
     println!("endpoint listening on {listen}");
@@ -772,9 +760,7 @@ where
 }
 
 async fn run_operator(
-    connect: SocketAddr,
-    cert_path: &Path,
-    board: Option<BoardConfig>,
+    board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
@@ -782,32 +768,23 @@ async fn run_operator(
         &composition.portal_entropy_hex,
         composition.policy.confirmations,
     )?;
-    let board = match board {
-        Some(config) => Some(config.with_manifest(&composition.board)?),
-        None if composition_path.exists() => Some(BoardConfig::from_manifest(&composition.board)?),
-        None => None,
-    };
-    let board_backed = board.is_some();
+    let board = BoardConfig::from_manifest(&composition.board, board_certificate)?;
     let portal = Portal::new();
-    let rendezvous = match board {
-        Some(board) => {
-            let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
-            println!("operator waiting for board rendezvous; press Ctrl-C to cancel");
-            tokio::select! {
-                rendezvous = provider.resolve() => rendezvous?,
-                signal = tokio::signal::ctrl_c() => {
-                    signal?;
-                    return Err("operator cancelled while waiting for board rendezvous".into());
-                }
-            }
+    let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
+    println!("operator waiting for board rendezvous; press Ctrl-C to cancel");
+    let rendezvous = tokio::select! {
+        rendezvous = provider.resolve() => rendezvous?,
+        signal = tokio::signal::ctrl_c() => {
+            signal?;
+            return Err("operator cancelled while waiting for board rendezvous".into());
         }
-        None => LoopbackRendezvous::new(connect, cert_path).resolve()?,
     };
-    let connect = if board_backed {
-        rendezvous.address().parse()?
-    } else {
-        connect
-    };
+    println!("PORTAL_BOARD_POLICY_SOURCE=verified-manifest");
+    println!(
+        "PORTAL_BOARD_REPLICATION=full-packet-replication-v1 quorum={}",
+        composition.policy.redundancy.quorum
+    );
+    let connect: SocketAddr = rendezvous.address().parse()?;
     println!(
         "operator rendezvous candidate: {} server_name={} connect={}",
         rendezvous.address(),
@@ -1080,4 +1057,30 @@ where
         body.extend_from_slice(chunk.chunk());
     }
     Ok(body)
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_cli_accepts_composition_before_optional_positionals() {
+        let arguments = DesktopArguments::try_parse_from([
+            "portal-desktop",
+            "endpoint",
+            "--composition",
+            "target/portal-composition",
+        ])
+        .unwrap();
+
+        let DesktopCommand::Endpoint(arguments) = arguments.command else {
+            panic!("expected endpoint command");
+        };
+        assert_eq!(arguments.listen, DEFAULT_LISTEN.parse().unwrap());
+        assert_eq!(arguments.certificate, PathBuf::from(DEFAULT_CERT_PATH));
+        assert_eq!(
+            arguments.composition,
+            PathBuf::from("target/portal-composition")
+        );
+    }
 }

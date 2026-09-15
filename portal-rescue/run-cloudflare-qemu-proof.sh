@@ -23,10 +23,8 @@ for index in $(seq 0 15); do
 done
 eval "cargo run -p portal-compose -- mint --output '$composition' --composition-id cloudflare-proof$board_args --entrypoint desktop desktop $target --entrypoint rescue uefi-initramfs $target"
 
-PORTAL_RESCUE_MODE=network \
 PORTAL_BINARY="$endpoint" \
 PORTAL_COMPOSITION="$composition" \
-PORTAL_BOARD_ADDRESS="$board_host:443" \
 PORTAL_BOOT_PROOF_ONLY=1 \
 sh "$repo_root/portal-rescue/build-qemu-image.sh" "$output_directory"
 QEMU_PROMISES='PORTAL_INITRAMFS_READY=1 PORTAL_NETWORK_READY=1 PORTAL_ENDPOINT_READY=1 PORTAL_NETWORK_BOOT_PROOF=ok PORTAL_BOOT_PROOF=ok' \

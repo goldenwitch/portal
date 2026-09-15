@@ -1,12 +1,6 @@
 # Portal rescue bootstrap
 
-This package contains the rescue target adapters. The self-test binary exercises the core `portal` boundary; `portal-rescue-endpoint` reuses the QUIC/HTTP/3 adapter, loads the frozen composition, and carries its authenticated channel across the standard 16-endpoint board profile.
-
-Run the host harness from the repository root:
-
-```powershell
-cargo run -p portal-rescue
-```
+This package contains one rescue target adapter. `portal-rescue-endpoint` reuses the desktop QUIC/HTTP/3 path, verifies the frozen composition, and carries its authenticated full-packet replicas across the standard 16-endpoint board profile.
 
 Verify the rescue library and target harness for musl:
 
@@ -83,7 +77,7 @@ To exercise the pending-promise failure contract against an existing image:
 	target/portal-rescue-network-qemu/portal-rescue.img
 ```
 
-The rescue listener and rendezvous address are separate. The networked initramfs binds the endpoint on `0.0.0.0:4545`, records the DHCP lease, and announces `<lease-ip>:4545` to the operator. The musl entrypoint also accepts an optional final `--announce ADDRESS` argument for an explicit reachable address; without it, desktop proofs retain their bind address as the announcement.
+The rescue listener and rendezvous address are separate. The networked initramfs binds the endpoint on `0.0.0.0:4545`, records the DHCP lease, and announces `<lease-ip>:4545` to the operator. The musl entrypoint accepts an optional final `--announce ADDRESS` argument for an explicit reachable address.
 
 ## Boot tree
 
@@ -94,7 +88,7 @@ The first boot boundary is a non-destructive UEFI tree packager. It places the G
 	-KernelPath .\vmlinuz `
 	-InitramfsPath .\initramfs `
 	-GrubEfiPath .\BOOTX64.EFI `
-	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue `
+	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
 	-OutputDirectory .\target\portal-rescue-tree
 ```
 
@@ -133,7 +127,7 @@ PORTAL_BOARD_HOST=portal-board.portal-board-worker.workers.dev \
 	./target/portal-rescue-usb-bdf7309
 ```
 
-For a networked rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and board certificate, and supplies the board address through the initramfs configuration. The default `build-qemu-image.sh` path remains the bounded self-test image.
+For a rescue image, use `run-network-qemu-proof.sh` as the image builder. It selects `portal-rescue-endpoint`, embeds the composition and optional board certificate, and takes all board addresses and quorum from the verified composition.
 
 ## Cloudflare board deployment
 
@@ -165,8 +159,7 @@ PORTAL_BOARD_HOST=portal-board.example.workers.dev ./portal-rescue/run-cloudflar
 WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, the installed Ubuntu guest kernel, BusyBox initramfs, GRUB EFI loader, and musl Portal binary:
 
 ```sh
-./portal-rescue/build-qemu-image.sh
-./portal-rescue/run-qemu.sh
+./portal-rescue/run-network-qemu-proof.sh
 ```
 
-The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The initramfs prints that marker after the kernel and GRUB path have launched `portal-rescue`, then powers the guest off. This proves the firmware, partition, boot, and userspace launch units. The separate `portal-rescue-endpoint` binary is the networked musl entrypoint used by the rescue-to-desktop proof above.
+The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The initramfs prints that marker after the kernel and GRUB path have launched `portal-rescue-endpoint`, then powers the guest off. This proves the firmware, partition, boot, and userspace launch units.

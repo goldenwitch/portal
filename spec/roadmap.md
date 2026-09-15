@@ -33,7 +33,7 @@ State: `reviewing`
 
 Capability: one Rust library exposes the flat public surface used by both Portal instances and hosts a generic interaction-protocol boundary.
 
-Artifact: a compiling `portal` crate, an initial phased protocol profile, and a small root-level consumer fixture.
+Artifact: a compiling `portal` crate, an initial phased protocol profile, and root-level consumer proofs.
 
 Proof: two Portal consumers compile against the same public surface while the phased protocol profile remains behind it.
 
@@ -43,11 +43,11 @@ Advance: the library can host the first board and tunnel adapters.
 
 State: `reviewing`
 
-Capability: two Portal instances move a message through an initial 16-endpoint lossy reconstruction profile.
+Capability: two Portal instances move a message through a 16-endpoint full-packet replication profile.
 
-Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind `portal`.
+Artifact: a canonical board endpoint service, HTTP/3 board service, known endpoint profile, manifest-backed replica quorum, phased protocol-payload path, and focused quorum decision tests.
 
-Proof: the writer posts a full authenticated replica to every listed endpoint and the reader reads all 16 concurrently, accepts the configured matching-replica quorum, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset. Replica loss, empty, malformed, and conflicting payloads have explicit outcomes.
+Proof: the writer posts a full authenticated replica to every listed endpoint and the reader reads all 16 concurrently, accepts the configured matching-replica quorum, and yields a library-level wake plus tunnel-handshake negotiation state. Replica loss, empty, malformed, and conflicting payloads have explicit outcomes.
 
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 
@@ -129,9 +129,9 @@ State: `reviewing`
 
 Capability: a reproducible GPT/UEFI rescue image lets GRUB start the musl rescue environment and its `portal` adapter.
 
-Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, musl library, and SHA-256 evidence.
+Artifact: the GPT/EFI image builder, GRUB serial menu, selected kernel, BusyBox initramfs, manifest-backed musl endpoint, and SHA-256 evidence.
 
-Proof: QEMU/OVMF boots the real image, serial output fulfills the initramfs and boot promises, the initramfs launches `portal-rescue`, and the runner reports `QEMU_BOOT_PROOF=ok` with any pending promise on failure.
+Proof: QEMU/OVMF boots the real image, serial output fulfills the initramfs and boot promises, the initramfs launches `portal-rescue-endpoint`, and the runner reports `QEMU_BOOT_PROOF=ok` with any pending promise on failure.
 
 Advance: validate the image on target hardware, then attach the operator's actual rescue workflow.
 

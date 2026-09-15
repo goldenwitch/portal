@@ -12,9 +12,8 @@ use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn;
 use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
 use portal::{
-    AsyncBoardTransport, BoardEndpoint, BoardEndpointService, BoardOrder, BoardPacket,
-    BoardPostFuture, BoardProfile, BoardReadFuture, ContinuousDecryption, PacketCodec,
-    PortalChannel, ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
+    BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, ContinuousDecryption,
+    PacketCodec, PortalChannel, ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use portal_compose::BoardManifest;
 use sha2::{Digest, Sha256};
@@ -40,21 +39,7 @@ struct BoardServerTarget {
 }
 
 impl BoardConfig {
-    pub fn new(address: SocketAddr, certificate_path: impl AsRef<Path>) -> Self {
-        Self {
-            servers: (0..BOARD_ENDPOINT_COUNT)
-                .map(|index| BoardServerTarget {
-                    id: format!("board-{index:02}"),
-                    address: address.to_string(),
-                    server_name: "localhost".to_owned(),
-                })
-                .collect(),
-            certificate_path: Some(certificate_path.as_ref().to_owned()),
-            redundancy_quorum: 1,
-        }
-    }
-
-    pub fn from_public_host(host: impl Into<String>) -> Result<Self, BoardError> {
+    pub(crate) fn diagnostic_host(host: impl Into<String>) -> Result<Self, BoardError> {
         let host = host.into();
         if host.is_empty() || host.contains(['/', ':']) {
             return Err("public board host must be a DNS name without a scheme or port".into());
@@ -68,11 +53,14 @@ impl BoardConfig {
                 })
                 .collect(),
             certificate_path: None,
-            redundancy_quorum: 1,
+            redundancy_quorum: BOARD_ENDPOINT_COUNT,
         })
     }
 
-    pub fn from_manifest(manifest: &BoardManifest) -> Result<Self, BoardError> {
+    pub fn from_manifest(
+        manifest: &BoardManifest,
+        certificate_path: Option<&Path>,
+    ) -> Result<Self, BoardError> {
         if manifest.servers.len() != BOARD_ENDPOINT_COUNT {
             return Err("board manifest does not contain 16 servers".into());
         }
@@ -87,30 +75,8 @@ impl BoardConfig {
             .collect();
         Ok(Self {
             servers,
-            certificate_path: None,
+            certificate_path: certificate_path.map(Path::to_path_buf),
             redundancy_quorum: manifest.policy.redundancy.quorum,
-        })
-    }
-
-    pub fn with_manifest(self, manifest: &BoardManifest) -> Result<Self, BoardError> {
-        if manifest.servers.len() != BOARD_ENDPOINT_COUNT {
-            return Err("board manifest does not contain 16 servers".into());
-        }
-        let servers = manifest
-            .servers
-            .iter()
-            .map(|server| {
-                Ok(BoardServerTarget {
-                    id: server.id.clone(),
-                    address: server.address.clone(),
-                    server_name: server.server_name.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
-        Ok(Self {
-            servers,
-            redundancy_quorum: manifest.policy.redundancy.quorum,
-            ..self
         })
     }
 }
@@ -393,7 +359,6 @@ pub struct BoardRendezvousProvider {
 struct PublishConfirmation {
     round: u64,
     endpoint: BoardEndpoint,
-    source_address: Option<SocketAddr>,
 }
 
 impl BoardRendezvousProvider {
@@ -411,7 +376,7 @@ impl BoardRendezvousProvider {
         rendezvous: &RendezvousContext,
     ) -> Result<(), BoardError> {
         let redundant_payload = ProtocolPayload::new(rendezvous.encode_board_payload());
-        let order = self.profile.order();
+        let endpoints = *self.profile.endpoints();
         let mut round = 0u64;
         let mut head_workers = JoinSet::new();
         let channel = self
@@ -419,60 +384,75 @@ impl BoardRendezvousProvider {
             .clone()
             .with_random_generation()
             .map_err(|error| format!("board publish generation failed: {error}"))?;
-        let source_bindings = self.transport.source_bindings();
-        if source_bindings.is_empty() {
-            return Err("board publication has no active source addresses".into());
-        }
         let mut head_senders = Vec::new();
         let (confirmation_sender, mut confirmation_receiver) = mpsc::unbounded_channel();
-        for &endpoint in order.endpoints() {
-            let mut endpoint_senders = Vec::new();
-            for source_address in source_bindings.iter().copied() {
-                let (sender, mut receiver) = watch::channel::<Option<(u64, BoardPacket)>>(None);
-                let transport = self.transport.clone();
-                let confirmation_sender = confirmation_sender.clone();
-                head_workers.spawn(async move {
-                    while receiver.changed().await.is_ok() {
-                        let Some((round, packet)) = receiver.borrow_and_update().clone() else {
-                            continue;
-                        };
-                        if let Err(error) = transport
-                            .post_from_source(endpoint, packet, source_address)
-                            .await
-                        {
+        for endpoint in endpoints {
+            let (sender, mut receiver) = watch::channel::<Option<(u64, BoardPacket)>>(None);
+            let transport = self.transport.clone();
+            let confirmation_sender = confirmation_sender.clone();
+            head_workers.spawn(async move {
+                let mut posts = JoinSet::new();
+                while receiver.changed().await.is_ok() {
+                    let Some((round, packet)) = receiver.borrow_and_update().clone() else {
+                        continue;
+                    };
+                    let source_bindings = transport.source_bindings();
+                    if source_bindings.is_empty() {
+                        eprintln!(
+                            "endpoint board publish skipped endpoint={} reason=no-active-source",
+                            endpoint.index()
+                        );
+                        continue;
+                    }
+                    for source_address in source_bindings {
+                        let transport = transport.clone();
+                        let confirmation_sender = confirmation_sender.clone();
+                        let packet = packet.clone();
+                        posts.spawn(async move {
+                            if let Err(error) = transport
+                                .post_from_source(endpoint, packet, source_address)
+                                .await
+                            {
+                                eprintln!(
+                                    "endpoint board publish head failed endpoint={} source={:?}: {error}",
+                                    endpoint.index(),
+                                    source_address
+                                );
+                            } else {
+                                let _ = confirmation_sender.send(PublishConfirmation {
+                                    round,
+                                    endpoint,
+                                });
+                            }
+                        });
+                    }
+                    while let Some(result) = posts.try_join_next() {
+                        if let Err(error) = result {
                             eprintln!(
-                                "endpoint board publish head failed endpoint={} source={:?}: {error}",
-                                endpoint.index(),
-                                source_address
+                                "endpoint board publish task failed endpoint={}: {error}",
+                                endpoint.index()
                             );
-                        } else {
-                            let _ = confirmation_sender.send(PublishConfirmation {
-                                round,
-                                endpoint,
-                                source_address,
-                            });
                         }
                     }
-                });
-                endpoint_senders.push(sender);
-            }
-            head_senders.push(endpoint_senders);
+                }
+                posts.abort_all();
+                while posts.join_next().await.is_some() {}
+            });
+            head_senders.push(sender);
         }
 
         loop {
             let codec = channel.codec(round);
             let mut dispatched = 0usize;
             let mut failed = 0usize;
-            for (position, endpoint_senders) in head_senders.iter().enumerate() {
-                let endpoint = order.endpoints()[position];
+            for (position, sender) in head_senders.iter().enumerate() {
+                let endpoint = endpoints[position];
                 let packet = codec
                     .encode(endpoint, &redundant_payload)
                     .map_err(|error| format!("board publish encode failed: {error}"))?;
-                for sender in endpoint_senders {
-                    match sender.send(Some((round, packet.clone()))) {
-                        Ok(()) => dispatched += 1,
-                        Err(_) => failed += 1,
-                    }
+                match sender.send(Some((round, packet))) {
+                    Ok(()) => dispatched += 1,
+                    Err(_) => failed += 1,
                 }
             }
             println!("endpoint board round {round} dispatched heads={dispatched} failed={failed}");
@@ -482,8 +462,11 @@ impl BoardRendezvousProvider {
                     return Err("board publication confirmation stream closed".into());
                 };
                 if confirmation.round == round {
-                    confirmations
-                        .insert((confirmation.endpoint.index(), confirmation.source_address));
+                    record_endpoint_confirmation(
+                        &mut confirmations,
+                        confirmation.endpoint,
+                        self.redundancy_quorum,
+                    );
                 }
             }
             println!(
@@ -498,9 +481,8 @@ impl BoardRendezvousProvider {
     pub async fn resolve(&mut self) -> Result<RendezvousContext, BoardError> {
         let mut decryption = ContinuousDecryption::new(self.channel.required_rounds())
             .map_err(|error| format!("invalid board channel: {error}"))?;
-        let order = self.profile.order();
         loop {
-            if let Some((generation, round, payload)) = self.read_round(&order).await? {
+            if let Some((generation, round, payload)) = self.read_round().await? {
                 match RendezvousContext::decode_board_payload(payload.as_bytes()) {
                     Ok(rendezvous) => {
                         let accepted = decryption.accept_generation_round(generation, round, true);
@@ -530,19 +512,20 @@ impl BoardRendezvousProvider {
         }
     }
 
-    async fn read_round(
-        &mut self,
-        order: &BoardOrder,
-    ) -> Result<Option<(u64, u64, ProtocolPayload)>, BoardError> {
+    async fn read_round(&mut self) -> Result<Option<(u64, u64, ProtocolPayload)>, BoardError> {
         let channel = self.channel.clone();
         let codec = channel.codec(0);
         let mut read_tasks = JoinSet::new();
         let mut candidates = Vec::<(u64, u64, ProtocolPayload)>::new();
+        let endpoints = *self.profile.endpoints();
 
-        for &endpoint in order.endpoints() {
-            let mut transport = self.transport.clone();
+        for endpoint in endpoints {
+            let transport = self.transport.clone();
             read_tasks.spawn(async move {
-                let result = transport.read(endpoint).await;
+                let result = transport
+                    .request(endpoint, None)
+                    .await
+                    .map(|packet| packet.map(BoardPacket::new));
                 (endpoint, result)
             });
         }
@@ -569,28 +552,71 @@ impl BoardRendezvousProvider {
             let Some((generation, packet_round, decoded)) = decoded else {
                 continue;
             };
-            candidates.push((generation, packet_round, decoded.clone()));
-            let confirmations = candidates
-                .iter()
-                .filter(|(candidate_generation, candidate_round, candidate)| {
-                    *candidate_generation == generation
-                        && *candidate_round == packet_round
-                        && candidate == &decoded
-                })
-                .count();
-            if confirmations >= self.redundancy_quorum {
-                read_tasks.abort_all();
-                while read_tasks.join_next().await.is_some() {}
+            if let Some((generation, packet_round, payload)) = select_quorum_candidate(
+                &mut candidates,
+                (generation, packet_round, decoded),
+                self.redundancy_quorum,
+            ) {
+                let confirmations = candidates
+                    .iter()
+                    .filter(|(candidate_generation, candidate_round, candidate)| {
+                        *candidate_generation == generation
+                            && *candidate_round == packet_round
+                            && candidate == &payload
+                    })
+                    .count()
+                    + 1;
+                cancel_pending_reads(&mut read_tasks).await;
                 println!(
                     "BOARD_READ_QUORUM generation={} round={} confirmations={}",
                     generation, packet_round, confirmations
                 );
-                return Ok(Some((generation, packet_round, decoded)));
+                return Ok(Some((generation, packet_round, payload)));
             }
         }
 
         Ok(None)
     }
+}
+
+fn record_endpoint_confirmation(
+    confirmations: &mut HashSet<usize>,
+    endpoint: BoardEndpoint,
+    quorum: usize,
+) -> bool {
+    if quorum == 0 {
+        return false;
+    }
+    confirmations.insert(endpoint.index());
+    confirmations.len() >= quorum
+}
+
+fn select_quorum_candidate(
+    candidates: &mut Vec<(u64, u64, ProtocolPayload)>,
+    candidate: (u64, u64, ProtocolPayload),
+    quorum: usize,
+) -> Option<(u64, u64, ProtocolPayload)> {
+    if quorum == 0 {
+        return None;
+    }
+    let confirmations = candidates
+        .iter()
+        .filter(|(generation, round, payload)| {
+            *generation == candidate.0 && *round == candidate.1 && payload == &candidate.2
+        })
+        .count()
+        + 1;
+    if confirmations >= quorum {
+        Some(candidate)
+    } else {
+        candidates.push(candidate);
+        None
+    }
+}
+
+async fn cancel_pending_reads<T: 'static>(tasks: &mut JoinSet<T>) {
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
 }
 
 fn transport_for_config(config: &BoardConfig) -> Result<HttpBoardTransport, BoardError> {
@@ -1080,27 +1106,110 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
     bindings
 }
 
-impl AsyncBoardTransport for HttpBoardTransport {
-    type Error = BoardError;
+#[cfg(test)]
+mod quorum_tests {
+    use super::*;
+    use std::time::Duration;
 
-    fn post<'a>(
-        &'a mut self,
-        endpoint: BoardEndpoint,
-        packet: BoardPacket,
-    ) -> BoardPostFuture<'a, Self::Error> {
-        Box::pin(async move {
-            self.request(endpoint, Some(packet.as_bytes().to_vec()))
-                .await
-                .map(|_| ())
-        })
+    #[test]
+    fn quorum_accepts_matching_full_packet_replicas() {
+        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
+        let mut candidates = Vec::new();
+
+        assert_eq!(
+            select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
+            None
+        );
+        assert_eq!(
+            select_quorum_candidate(
+                &mut candidates,
+                (7, 4, ProtocolPayload::new(b"conflict".to_vec())),
+                3,
+            ),
+            None
+        );
+        assert_eq!(
+            select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
+            None
+        );
+        assert_eq!(
+            select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
+            Some((7, 4, payload))
+        );
     }
 
-    fn read<'a>(&'a mut self, endpoint: BoardEndpoint) -> BoardReadFuture<'a, Self::Error> {
-        Box::pin(async move {
-            self.request(endpoint, None)
-                .await
-                .map(|body| body.map(BoardPacket::new))
-        })
+    #[test]
+    fn quorum_does_not_accept_loss_or_a_mismatched_round() {
+        let mut candidates = Vec::new();
+        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
+
+        assert_eq!(
+            select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
+            None
+        );
+        assert_eq!(
+            select_quorum_candidate(&mut candidates, (7, 5, payload), 3),
+            None
+        );
+        assert_eq!(candidates.len(), 2);
+    }
+
+    #[test]
+    fn publication_quorum_counts_distinct_endpoints_not_source_heads() {
+        let mut confirmations = HashSet::new();
+        let profile = BoardProfile::standard();
+        let endpoint = profile.endpoint(0).unwrap();
+
+        assert!(!record_endpoint_confirmation(
+            &mut confirmations,
+            endpoint,
+            3
+        ));
+        assert!(!record_endpoint_confirmation(
+            &mut confirmations,
+            endpoint,
+            3
+        ));
+        assert!(!record_endpoint_confirmation(
+            &mut confirmations,
+            profile.endpoint(1).unwrap(),
+            3
+        ));
+        assert!(record_endpoint_confirmation(
+            &mut confirmations,
+            profile.endpoint(2).unwrap(),
+            3
+        ));
+    }
+
+    #[test]
+    fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
+        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
+        let endpoint = BoardProfile::standard().endpoint(0).unwrap();
+        let malformed = BoardPacket::new(vec![0; 24]);
+
+        assert_eq!(
+            channel
+                .codec(0)
+                .decode_with_generation(endpoint, &malformed)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn reaching_quorum_cancels_unfinished_reads() {
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async {
+            tokio::task::yield_now().await;
+        });
+        tasks.spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+
+        let _ = tasks.join_next().await;
+        cancel_pending_reads(&mut tasks).await;
+        assert!(tasks.is_empty());
     }
 }
 

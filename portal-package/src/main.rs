@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use std::{env, error::Error, path::PathBuf};
+use std::{error::Error, path::PathBuf};
+
+use clap::{ArgAction, Args, Parser, Subcommand};
 
 use portal_compose::{
     mint, verify_composition, BoardManifest, BoardPolicyManifest, BoardServerManifest,
@@ -8,18 +10,85 @@ use portal_compose::{
     RedundancyStrategy,
 };
 
+#[derive(Debug, Parser)]
+#[command(name = "portal-compose")]
+struct Cli {
+    #[command(subcommand)]
+    command: CliCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CliCommand {
+    #[command(alias = "compose")]
+    Mint(Box<MintCommand>),
+    Verify(CompositionCommand),
+    Select(SelectCommand),
+}
+
+#[derive(Debug, Args)]
+struct MintCommand {
+    #[arg(long, value_name = "DIR")]
+    output: PathBuf,
+    #[arg(long)]
+    composition_id: Option<String>,
+    #[arg(long)]
+    portal_entropy: Option<String>,
+    #[arg(long, default_value = "portal.rescue")]
+    protocol_id: String,
+    #[arg(long, default_value = "1")]
+    protocol_version: String,
+    #[arg(long, default_value = "grpc")]
+    encoding: String,
+    #[arg(
+        long = "board-server",
+        value_names = ["ID", "ADDRESS", "SERVER_NAME"],
+        num_args = 3,
+        action = ArgAction::Append
+    )]
+    board_servers: Vec<String>,
+    #[arg(long, default_value = "portal-target")]
+    channel_id: String,
+    #[arg(long, default_value = "portal.wake.v1")]
+    channel_domain: String,
+    #[arg(long, default_value_t = 3)]
+    confirmations: usize,
+    #[arg(long, default_value = "full-packet-replication-v1")]
+    redundancy_strategy: String,
+    #[arg(long, default_value_t = portal::BOARD_ENDPOINT_COUNT)]
+    redundancy_replicas: usize,
+    #[arg(long, default_value_t = 3)]
+    redundancy_quorum: usize,
+    #[arg(
+        long = "entrypoint",
+        value_names = ["NAME", "KIND", "TARGET"],
+        num_args = 3,
+        action = ArgAction::Append
+    )]
+    entrypoints: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct CompositionCommand {
+    #[arg(long, value_name = "DIR")]
+    composition: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct SelectCommand {
+    #[arg(long, value_name = "DIR")]
+    composition: PathBuf,
+    #[arg(long)]
+    entrypoint: String,
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut arguments = env::args().skip(1);
-    let command = arguments.next().ok_or_else(usage)?;
-    match command.as_str() {
-        "mint" | "compose" => mint_command(parse_mint_arguments(&mut arguments)?),
-        "verify" => verify_command(parse_composition_path(&mut arguments)?),
-        "select" => select_command(parse_select_arguments(&mut arguments)?),
-        "help" | "--help" | "-h" => {
-            print_usage();
-            Ok(())
-        }
-        _ => Err(usage().into()),
+    match Cli::parse().command {
+        CliCommand::Mint(arguments) => mint_command(mint_arguments(*arguments)?),
+        CliCommand::Verify(arguments) => verify_command(arguments.composition),
+        CliCommand::Select(arguments) => select_command(SelectArguments {
+            composition: arguments.composition,
+            entrypoint: arguments.entrypoint,
+        }),
     }
 }
 
@@ -39,144 +108,64 @@ struct SelectArguments {
     entrypoint: String,
 }
 
-fn parse_mint_arguments(
-    arguments: &mut impl Iterator<Item = String>,
-) -> Result<MintArguments, Box<dyn Error>> {
-    let mut output = None;
-    let mut composition_id = None;
-    let mut portal_entropy_hex = None;
-    let mut protocol = ProtocolManifest::default();
-    let mut board_servers = Vec::new();
-    let mut channel_id = "portal-target".to_owned();
-    let mut channel_domain = "portal.wake.v1".to_owned();
-    let mut confirmations = 3usize;
-    let mut redundancy_quorum = 3usize;
-    let mut redundancy_replicas = portal::BOARD_ENDPOINT_COUNT;
-    let mut redundancy_strategy = RedundancyStrategy::FullPacketReplicationV1;
-    let mut entrypoints = Vec::new();
-
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--output" => output = Some(PathBuf::from(next_value(arguments, "--output")?)),
-            "--composition-id" => composition_id = Some(next_value(arguments, "--composition-id")?),
-            "--portal-entropy" => {
-                portal_entropy_hex = Some(next_value(arguments, "--portal-entropy")?)
-            }
-            "--protocol-id" => protocol.identifier = next_value(arguments, "--protocol-id")?,
-            "--protocol-version" => protocol.version = next_value(arguments, "--protocol-version")?,
-            "--encoding" => protocol.encoding = next_value(arguments, "--encoding")?,
-            "--board-server" => {
-                board_servers.push(BoardServerManifest {
-                    id: next_value(arguments, "--board-server id")?,
-                    address: next_value(arguments, "--board-server address")?,
-                    server_name: next_value(arguments, "--board-server name")?,
-                });
-            }
-            "--channel-id" => channel_id = next_value(arguments, "--channel-id")?,
-            "--channel-domain" => channel_domain = next_value(arguments, "--channel-domain")?,
-            "--confirmations" | "--required-rounds" => {
-                confirmations = next_value(arguments, "--confirmations")?.parse()?
-            }
-            "--redundancy-quorum" => {
-                redundancy_quorum = next_value(arguments, "--redundancy-quorum")?.parse()?
-            }
-            "--redundancy-replicas" => {
-                redundancy_replicas = next_value(arguments, "--redundancy-replicas")?.parse()?
-            }
-            "--redundancy-strategy" => {
-                let strategy = next_value(arguments, "--redundancy-strategy")?;
-                if strategy != "full-packet-replication-v1" {
-                    return Err(format!("unsupported redundancy strategy: {strategy}").into());
-                }
-                redundancy_strategy = RedundancyStrategy::FullPacketReplicationV1;
-            }
-            "--entrypoint" => {
-                entrypoints.push(ExecutionEntryPoint {
-                    name: next_value(arguments, "--entrypoint name")?,
-                    kind: next_value(arguments, "--entrypoint kind")?,
-                    target: next_value(arguments, "--entrypoint target")?,
-                });
-            }
-            "--help" | "-h" => {
-                print_usage();
-                return Err("help requested".into());
-            }
-            _ => return Err(format!("unknown mint option: {argument}").into()),
-        }
+fn mint_arguments(arguments: MintCommand) -> Result<MintArguments, Box<dyn Error>> {
+    let board_servers = triplets(arguments.board_servers, "--board-server")?
+        .into_iter()
+        .map(|values| BoardServerManifest {
+            id: values[0].clone(),
+            address: values[1].clone(),
+            server_name: values[2].clone(),
+        })
+        .collect();
+    let entrypoints = triplets(arguments.entrypoints, "--entrypoint")?
+        .into_iter()
+        .map(|values| ExecutionEntryPoint {
+            name: values[0].clone(),
+            kind: values[1].clone(),
+            target: values[2].clone(),
+        })
+        .collect();
+    if arguments.redundancy_strategy != "full-packet-replication-v1" {
+        return Err(format!(
+            "unsupported redundancy strategy: {}",
+            arguments.redundancy_strategy
+        )
+        .into());
     }
-
     Ok(MintArguments {
-        output: output.ok_or("--output is required")?,
-        composition_id,
-        portal_entropy_hex,
-        protocol,
+        output: arguments.output,
+        composition_id: arguments.composition_id,
+        portal_entropy_hex: arguments.portal_entropy,
+        protocol: ProtocolManifest {
+            identifier: arguments.protocol_id,
+            version: arguments.protocol_version,
+            encoding: arguments.encoding,
+        },
         board_servers,
         channel: Some(ChannelManifest {
-            id: channel_id,
-            domain: channel_domain,
+            id: arguments.channel_id,
+            domain: arguments.channel_domain,
         }),
         policy: Some(BoardPolicyManifest {
-            confirmations,
+            confirmations: arguments.confirmations,
             redundancy: RedundancyManifest {
-                strategy: redundancy_strategy,
-                replicas: redundancy_replicas,
-                quorum: redundancy_quorum,
+                strategy: RedundancyStrategy::FullPacketReplicationV1,
+                replicas: arguments.redundancy_replicas,
+                quorum: arguments.redundancy_quorum,
             },
         }),
         entrypoints,
     })
 }
 
-fn parse_composition_path(
-    arguments: &mut impl Iterator<Item = String>,
-) -> Result<PathBuf, Box<dyn Error>> {
-    let mut composition = None;
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--composition" => {
-                composition = Some(PathBuf::from(next_value(arguments, "--composition")?));
-            }
-            "--help" | "-h" => {
-                print_usage();
-                return Err("help requested".into());
-            }
-            _ => return Err(format!("unknown option: {argument}").into()),
-        }
+fn triplets(values: Vec<String>, option: &str) -> Result<Vec<[String; 3]>, Box<dyn Error>> {
+    if !values.len().is_multiple_of(3) {
+        return Err(format!("{option} requires three values per occurrence").into());
     }
-    composition.ok_or_else(|| "--composition is required".into())
-}
-
-fn parse_select_arguments(
-    arguments: &mut impl Iterator<Item = String>,
-) -> Result<SelectArguments, Box<dyn Error>> {
-    let mut composition = None;
-    let mut entrypoint = None;
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--composition" => {
-                composition = Some(PathBuf::from(next_value(arguments, "--composition")?));
-            }
-            "--entrypoint" => entrypoint = Some(next_value(arguments, "--entrypoint")?),
-            "--help" | "-h" => {
-                print_usage();
-                return Err("help requested".into());
-            }
-            _ => return Err(format!("unknown select option: {argument}").into()),
-        }
-    }
-    Ok(SelectArguments {
-        composition: composition.ok_or("--composition is required")?,
-        entrypoint: entrypoint.ok_or("--entrypoint is required")?,
-    })
-}
-
-fn next_value(
-    arguments: &mut impl Iterator<Item = String>,
-    name: &str,
-) -> Result<String, Box<dyn Error>> {
-    arguments
-        .next()
-        .ok_or_else(|| format!("{name} needs a value").into())
+    Ok(values
+        .chunks_exact(3)
+        .map(|values| [values[0].clone(), values[1].clone(), values[2].clone()])
+        .collect())
 }
 
 fn mint_command(arguments: MintArguments) -> Result<(), Box<dyn Error>> {
@@ -228,16 +217,4 @@ fn select_command(arguments: SelectArguments) -> Result<(), Box<dyn Error>> {
         composition.protocol.identifier, composition.protocol.version
     );
     Ok(())
-}
-
-fn usage() -> String {
-    "use `portal-compose --help` for usage".to_owned()
-}
-
-fn print_usage() {
-    println!(
-        "portal-compose mint --output DIR [--composition-id ID] [--board-server ID ADDRESS SERVER_NAME]... [--channel-id ID] [--channel-domain DOMAIN] [--confirmations N] [--redundancy-strategy full-packet-replication-v1] [--redundancy-replicas N] [--redundancy-quorum N] [--protocol-id ID] [--protocol-version VERSION] [--encoding ENCODING] --entrypoint NAME KIND TARGET"
-    );
-    println!("portal-compose verify --composition DIR");
-    println!("portal-compose select --composition DIR --entrypoint NAME");
 }

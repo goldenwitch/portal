@@ -14,7 +14,7 @@ The flat surface is a stability boundary that permits the implementation to grow
 
 The first rescue profile gives the library an executable conversation across board movement, wake negotiation, tunnel handshake, and rescue session phases. The reusable boundary lets later profiles share the same board and tunnel machinery while varying interaction meaning.
 
-Rendezvous providers produce the validated context consumed by those phases. The desktop proof now uses the board service provider; a loopback provider remains as the smallest local fixture.
+The manifest-backed board provider produces the validated context consumed by those phases. Loopback remains a process-test address, not a second runtime rendezvous provider.
 
 The Portal handshake carries a small protocol hint. The consumer supplies the compiled protocol profile and binds a typed session after the tunnel is established; desktop and musl carry the same message types and protocol implementation.
 
@@ -24,7 +24,7 @@ The first consumers are two ordinary Rust desktop processes running the same Por
 
 The public API names Portal lifecycle, protocol profiles, and rescue behavior while the selected QUIC, HTTP/3, gRPC, crypto, and async implementation stays behind it.
 
-The desktop bootstrap participates in the same 16-endpoint board profile as the rescue bootstrap. Its first visible success is the complete movement: desktop post, rescue-side reconstruction, wake negotiation, and tunnel attempt.
+The desktop bootstrap participates in the same 16-endpoint board profile as the rescue bootstrap. Its first visible success is the complete movement: full-packet publication, replica quorum, wake negotiation, and tunnel attempt.
 
 ## musl target
 
@@ -34,7 +34,7 @@ Transport and library research selects the dependency, runtime, entropy, time, f
 
 The rescue artifact packages the musl library beside the known board endpoint set and its board profile. The booted side therefore carries the initial call-home path as part of the same flashable unit.
 
-The first target adapter is `portal-rescue`. It depends on the shared desktop transport adapter, carries the standard 16-server board profile, posts and reads the board rendezvous through the public transport traits, and exercises the shared wake-to-tunnel-to-profile binding path. Desktop and musl share the Portal phase, frozen channel, fresh nonce, and reciprocal tunnel-proof boundaries; each target may compile its consumer profile locally. The library target build and harness target-check are independent of the desktop QUIC and HTTP/3 adapters. A runnable musl executable additionally requires an ELF musl linker in the build environment.
+The first target adapter is `portal-rescue-endpoint`. It depends on the shared desktop transport adapter, consumes the standard 16-server board profile from the verified composition, publishes full authenticated packet replicas, and exercises the shared wake-to-tunnel-to-profile binding path. Desktop and musl share the Portal phase, frozen channel, fresh nonce, and reciprocal tunnel-proof boundaries; each target may compile its consumer profile locally. The library target build and endpoint target-check are independent of the desktop QUIC and HTTP/3 adapters. A runnable musl executable additionally requires an ELF musl linker in the build environment.
 
 ## GRUB and rescue boot
 

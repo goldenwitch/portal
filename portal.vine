@@ -5,6 +5,7 @@ title: Portal rescue tunnel staircase
 [portal] Portal rescue tunnel (planning)
 North star: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side of portal, reconstruct the wake and tunnel-handshake negotiation through the moving encrypted board, establish the tunnel, and reach a controlled rescue workflow.
 -> r10-consumer
+-> r11-legacy-cleanup
 > The north star is a GRUB-booted musl rescue endpoint reached through the moving encrypted board and carried by the portal library.
 > The top experience is USB boot plus desktop start, with board movement, handshake negotiation, and tunnel establishment making the two sides find one another.
 > The initial rescue interaction protocol is one profile over a reusable protocol boundary hosted by portal.
@@ -28,10 +29,10 @@ Artifact: the portal-rescue GPT/EFI image builder, network initramfs, GRUB seria
 Proof: QEMU/OVMF boots the real image, automatic `/init` execution is proven before DHCP, every discovered hardware interface remains supervised, all active source addresses participate in board publication, and stage promises confirm initramfs readiness, network readiness, endpoint readiness, time agreement, and tunnel action before physical acceptance.
 Advance: validate the selected boot inputs on target hardware, then attach the operator workflow.
 -> r8-musl
--> r9-physical
 -> r9-board-fanout
--> r9-network-lifecycle
 -> r9-init-visibility
+-> r9-network-lifecycle
+-> r9-physical
 > The rescue image uses a GPT disk with one EF00 FAT32 EFI System Partition; the QEMU runner captures serial output and requires an explicit Portal boot marker.
 @guidance text/markdown spec/runtime.md
 ---
@@ -65,8 +66,8 @@ Accept: the target serial matches `20447B48A941A1B10A5F`, image and device hashe
 ---
 [r8-musl] musl target (complete)
 Capability: the rescue library and its known board endpoint profile run in the first musl target environment.
-Artifact: a musl build, known endpoint profile, and minimal target harness.
-Proof: the target harness posts and reads the 16-endpoint board profile, reconstructs a rendezvous, and reaches the shared board-to-tunnel lifecycle.
+Artifact: a musl build, known endpoint profile, and manifest-backed rescue endpoint.
+Proof: the target endpoint publishes and reads the 16-endpoint full-packet profile, accepts the configured replica quorum, and reaches the shared board-to-tunnel lifecycle.
 Advance: package the target through the boot path.
 -> r7-desktop
 > The initial musl artifact carries the board profile alongside the portal library.
@@ -75,7 +76,7 @@ Advance: package the target through the boot path.
 [r7-desktop] Desktop Portal flow (reviewing)
 Capability: board movement leads through one generic protocol profile, wake-handshake negotiation, and transport to a complete Portal-to-Portal desktop session.
 Artifact: two thin desktop Portal consumers, the HTTP/3 board endpoint service, a board-backed rendezvous provider, and the phased protocol, QUIC, HTTP/3, and application layers.
-Proof: an automated three-process run starts the board service, dispatches a rendezvous across the 16 logical slots, reconstructs complete authenticated rounds, and completes the Portal-to-Portal Ping exchange.
+Proof: an automated three-process run starts the board service, dispatches authenticated full-packet replicas across the 16 logical slots, accepts complete rounds at quorum, and completes the Portal-to-Portal Ping exchange.
 Advance: move the same library and protocol boundary onto the rescue target.
 -> r6-grpc
 > The board-backed proof keeps the board service opaque; the Portal composition supplies the authenticated channel codec, full-packet replica quorum, and continuous-round policy consumed by both desktop and rescue entrypoints.
@@ -112,21 +113,21 @@ Artifact: the portal-desktop board rendezvous provider and the portal-owned phas
 Proof: separate Portal processes read the board announcement, reach the tunnel handshake, and complete the existing transport proof; the host-local non-loopback regression covers the routed socket boundary.
 Advance: carry richer wake negotiation through the same provider boundary.
 -> r2-board
-> The board-backed provider now supplies the rendezvous context used by the desktop tunnel; loopback remains a fixture provider.
+> The manifest-backed board provider supplies the rendezvous context used by the desktop tunnel; loopback is process-test evidence only.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
 ---
 [r2-board] Board movement (reviewing)
-Capability: two Portal instances move a phased protocol message through an initial 16-endpoint lossy reconstruction profile.
-Artifact: a canonical board endpoint service, HTTP/3 board service, validated reader-order boundary, known endpoint profile, phased protocol-payload path, and movement fixture behind portal.
-Proof: the writer dispatches one packet to every listed endpoint through its active heads; the reader covers all 16 logical slots, attempts decryption across the set, and reconstructs a library-level wake plus tunnel-handshake negotiation state from the usable subset.
+Capability: two Portal instances move a phased protocol message through a 16-endpoint full-packet replication profile.
+Artifact: a canonical board endpoint service, HTTP/3 board service, known endpoint profile, manifest-backed replica quorum, phased protocol-payload path, and focused quorum decision tests.
+Proof: the writer dispatches one authenticated full packet to every listed endpoint through its active heads; the reader covers all 16 logical slots, accepts matching authenticated replicas at quorum, and yields the library-level wake plus tunnel-handshake negotiation state without waiting for the slowest endpoint.
 Advance: define the wake-negotiation phase and its transition into the shared protocol context.
 -> r1-library
 > The board service hosts one current opaque public value per endpoint over HTTP/3 while publication uses independent source/endpoint heads and replica quorum owns logical round acceptance.
 > The consumer channel encrypts and authenticates the same full rendezvous payload separately for every endpoint; a configured quorum of matching authenticated replicas is sufficient and the slowest endpoint is not a round barrier.
 > The signed composition policy owns confirmation count, redundancy strategy, replica count, and read quorum; the nested board policy must match it exactly.
 > Each encrypted packet carries a public round and per-boot generation; generation changes reset the reader's continuous streak and prevent stale board values from joining a new boot.
-> Valid writer and reader orders are permutations of the complete profile; reconstruction outcome is invariant under their pair, while loss and conflict cases have explicit expected results.
+> Matching full-packet replica quorum is independent of arrival order; loss, malformed packets, and conflicting replicas have explicit expected results.
 > Continuous decryption requires a configured contiguous run of authenticated channel rounds; duplicate snapshots are idempotent, while a wrong-key, malformed, missing, skipped, or conflicting round interrupts the streak.
 @guidance text/markdown spec/protocol.md
 @guidance text/markdown spec/security.md
@@ -134,7 +135,7 @@ Advance: define the wake-negotiation phase and its transition into the shared pr
 ---
 [r1-library] Portal library (complete)
 Capability: one Rust library exposes the flat public surface used by both Portal instances and hosts a generic interaction-protocol boundary.
-Artifact: a compiling portal crate, an initial phased protocol profile, validated rendezvous context, consuming phase transitions, and root-level consumer fixtures.
+Artifact: a compiling portal crate, an initial phased protocol profile, validated rendezvous context, consuming phase transitions, and root-level consumer proofs.
 Proof: portal tests reject invalid rendezvous construction, exercise phase transitions, and round-trip the initial Ping profile while both Portal consumers compile against the public surface.
 Advance: the library can host protocol profiles, rendezvous providers, board, and tunnel adapters.
 -> r0-shape
@@ -158,3 +159,11 @@ Artifact: the portal-compose mint tool, canonical portal-composition-v1 descript
 Proof: one descriptor verifies, both desktop and rescue launchers consume the same confirmation/redundancy policy, the musl rescue endpoint reaches the desktop operator through full-packet replicas and continuous rounds, and a tampered composition hash is rejected.
 Advance: place the same verified composition into the booted initramfs and validate the flow on physical USB hardware.
 -> r9-grub
+---
+[r11-legacy-cleanup] Remove legacy board paths (complete)
+Capability: the repository has one executable customer board path: manifest-driven full-packet replication with explicit confirmation count and replica quorum.
+Files: Cargo.toml, portal/src/lib.rs, portal-desktop/src/board.rs, portal-desktop/src/lib.rs, portal-rescue/**, portal-package/**, README.md, spec/**
+Do: remove the legacy ChannelChunk/ChunkReconstructor/Reconstructor and ordered BoardTransport helpers from the public core; migrate or delete fixture and rescue self-test consumers; remove production-reachable quorum-1 fallback constructors; preserve useful loss/conflict/duplicate evidence as full-packet quorum tests; update docs and VINE so no stale chunk/serial path remains described as runtime behavior.
+Accept: rg finds no legacy board/reconstructor symbols outside explicitly retained history text; every production endpoint/operator/rescue path requires a verified PortalManifest policy; no live path silently defaults to quorum 1; full workspace tests, non-loopback integration, Clippy, shell checks, and VINE validation pass; the replacement quorum tests cover replica loss, conflicting replicas, malformed packets, and cancellation of unfinished reads.
+-> r2-board
+> This is cleanup of an existing implementation fork, not a new transport variant. The manifest policy is the one authority for confirmations, redundancy strategy, replica count, and quorum.
