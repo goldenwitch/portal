@@ -3,7 +3,10 @@ use std::{
     io::{BufRead, BufReader, Read},
     net::UdpSocket,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Mutex, OnceLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -134,6 +137,11 @@ fn portal_instances_complete_ping_through_non_loopback_board() {
 }
 
 fn run_portal_instances(non_loopback: bool) {
+    static PROCESS_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _process_test_guard = PROCESS_TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .expect("lock Portal process proof");
     let board_family =
         std::env::var("PORTAL_TEST_BOARD_FAMILY").unwrap_or_else(|_| "ipv4".to_owned());
     let board_address = if non_loopback {
