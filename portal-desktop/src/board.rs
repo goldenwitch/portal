@@ -32,6 +32,7 @@ pub use board_rendezvous::BoardRendezvousProvider;
 const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const BOARD_ROUND_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const BOARD_ROUND_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct BoardConfig {

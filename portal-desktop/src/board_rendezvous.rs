@@ -145,6 +145,7 @@ impl BoardRendezvousProvider {
             }
             if round_timed_out {
                 round = round.saturating_add(1);
+                tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
                 continue;
             }
             println!(
@@ -152,7 +153,7 @@ impl BoardRendezvousProvider {
                 confirmations.len()
             );
             round = round.saturating_add(1);
-            tokio::task::yield_now().await;
+            tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
         }
     }
 
@@ -186,7 +187,7 @@ impl BoardRendezvousProvider {
             } else {
                 decryption.accept(false);
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
         }
     }
 
