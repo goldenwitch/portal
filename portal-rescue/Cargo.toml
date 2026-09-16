@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 portal-desktop = { path = "../portal-desktop" }
 rustls = { version = "0.23.40", features = ["ring"] }
+sha2 = "0.10.9"
 tokio = { version = "1.53.1", features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
 clap.workspace = true
 

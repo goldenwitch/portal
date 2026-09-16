@@ -266,6 +266,10 @@ Files: portal-rescue/void-firstboot/, portal-rescue/build-target-image.sh, propo
 Do: choose the Void payload shape that can carry a one-shot runit first-boot service; report target identity, image identity, boot generation, and completion; leave recovery as the failure path when completion is absent.
 Accept: a successful Void first boot marks complete; a failed or missing callback leaves the next boot in Portal recovery; no Portal transport timeout is used to infer failure.
 -> r11-target-qemu
+> Void first-boot packaging is owned by Rust portal-target; the shell entrypoint is only an argument/environment adapter.
+> The Portal agent package is built with Void's own xbps-create and xbps-rindex inside the matching Void root, then installed offline into the composed VOID root.
+> The runit service remains shell payload data because runit executes it at target runtime; host-side extraction, staging, hashing, and package orchestration remain Rust-owned.
+> The current package proof uses an installed Void root, local XBPS repository, and optional board certificate/announce inputs; physical repartitioning remains gated on the QEMU callback proof.
 ---
 [r11-target-physical] Physical NVMe repartition and Portal-first handoff (notstarted)
 Capability: the confirmed internal NVMe is repartitioned only after the composed target artifact and power-cycle proofs pass, then boots disk-local Portal recovery before explicit Void handoff.

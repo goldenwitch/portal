@@ -2,7 +2,8 @@
 
 use std::{error::Error, path::PathBuf, str::FromStr};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use portal_rescue::package::{build_agent, PackageAgentOptions};
 use portal_rescue::target::{HandoffState, TargetMetadata};
 
 #[derive(Debug, Parser)]
@@ -15,6 +16,7 @@ struct Arguments {
 #[derive(Debug, Subcommand)]
 enum Command {
     WriteMetadata(MetadataArguments),
+    PackageAgent(PackageAgentArguments),
 }
 
 #[derive(Debug, Parser)]
@@ -41,10 +43,43 @@ struct MetadataArguments {
     void_root: Option<String>,
 }
 
+#[derive(Debug, Args)]
+struct PackageAgentArguments {
+    #[arg(long)]
+    void_image: PathBuf,
+    #[arg(long)]
+    endpoint_binary: PathBuf,
+    #[arg(long)]
+    composition: PathBuf,
+    #[arg(long)]
+    board_certificate: Option<PathBuf>,
+    #[arg(long)]
+    agent_announce: Option<String>,
+    #[arg(long)]
+    output_directory: PathBuf,
+    #[arg(long)]
+    work_directory: Option<PathBuf>,
+    #[arg(long, default_value = "portal-agent")]
+    package_name: String,
+    #[arg(long, default_value = "0.1.0_1")]
+    package_version: String,
+}
+
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let Arguments { command } = Arguments::parse();
     match command {
         Command::WriteMetadata(arguments) => write_metadata(arguments),
+        Command::PackageAgent(arguments) => build_agent(PackageAgentOptions {
+            void_image: arguments.void_image,
+            endpoint_binary: arguments.endpoint_binary,
+            composition: arguments.composition,
+            board_certificate: arguments.board_certificate,
+            agent_announce: arguments.agent_announce,
+            output_directory: arguments.output_directory,
+            work_directory: arguments.work_directory,
+            package_name: arguments.package_name,
+            package_version: arguments.package_version,
+        }),
     }
 }
 
