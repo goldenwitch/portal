@@ -11,6 +11,57 @@ pub(super) fn boot_image_instruction(
     .map_err(|error| format!("invalid boot-image instruction: {error:?}").into())
 }
 
+pub(super) fn target_identity(
+    headers: &HeaderMap,
+) -> Result<TargetIdentity, Box<dyn Error + Send + Sync>> {
+    TargetIdentity::new(
+        header_text(headers, BOOT_IMAGE_TARGET_MODEL_HEADER)?,
+        header_text(headers, BOOT_IMAGE_TARGET_SERIAL_HEADER)?,
+        header_u64(headers, BOOT_IMAGE_TARGET_SIZE_HEADER)?,
+    )
+    .map_err(Into::into)
+}
+
+pub(super) fn validate_target_identity(
+    target_path: &str,
+    expected: &TargetIdentity,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let inventory = collect_target_inventory();
+    if !inventory.complete() {
+        return Err(
+            "target inventory was incomplete during destructive-action revalidation".into(),
+        );
+    }
+    let current = inventory
+        .devices()
+        .iter()
+        .find(|device| device.path() == target_path)
+        .ok_or_else(|| format!("target disappeared during revalidation: {target_path}"))?;
+    if !current.eligible() {
+        return Err(format!(
+            "target is no longer eligible during revalidation: {}",
+            current.reason()
+        )
+        .into());
+    }
+    if current.model() != expected.model()
+        || current.serial() != expected.serial()
+        || current.size_bytes() != expected.size_bytes()
+    {
+        return Err(format!(
+            "target identity changed during revalidation: expected model={} serial={} bytes={}, found model={} serial={} bytes={}",
+            expected.model(),
+            expected.serial(),
+            expected.size_bytes(),
+            current.model(),
+            current.serial(),
+            current.size_bytes()
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TargetFacts {
     size_bytes: u64,

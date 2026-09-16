@@ -53,7 +53,7 @@ impl FromStr for HandoffState {
 pub const TARGET_SECTOR_BYTES: u64 = 512;
 const GPT_ALIGNMENT_SECTORS: u64 = 2048;
 const GPT_FIRST_USABLE_SECTOR: u64 = 34;
-const GPT_LAST_RESERVED_SECTORS: u64 = 33;
+const GPT_LAST_RESERVED_SECTORS: u64 = 34;
 const PORTAL_ESP_SECTORS: u64 = 512 * 1024 * 1024 / TARGET_SECTOR_BYTES;
 const PORTAL_RECOVERY_SECTORS: u64 = 256 * 1024 * 1024 / TARGET_SECTOR_BYTES;
 
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(plan.partitions[1].end_sector, 1_574_911);
         assert_eq!(plan.partitions[2].name, "VOID");
         assert_eq!(plan.partitions[2].start_sector, 1_574_912);
-        assert_eq!(plan.partitions[2].end_sector, plan.target_sectors - 33);
+        assert_eq!(plan.partitions[2].end_sector, plan.target_sectors - 34);
     }
 
     #[test]

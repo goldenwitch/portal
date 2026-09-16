@@ -280,5 +280,6 @@ Do: revalidate the exact target immediately before each destructive step: /dev/n
 Accept: exact target identity is revalidated immediately before partitioning and immediately before image flash; GPT ownership and image contents are verified; disk-local Portal recovery reconnects after reboot; explicit Void handoff reaches state=complete; no raw whole-disk Void ISO write or automatic destructive handoff is used.
 -> r11-target-qemu
 -> r11-void-firstboot
-> First implementation slice is the Rust-owned portal-target plan-partitions command; it is non-destructive and was validated against the confirmed 2,000,398,934,016-byte target.
-> The physical node remains partition/flash/reboot/handoff only; target-specific driver minimization is deferred.
+> The first destructive-action safety slice now carries the immediately inventoried target model, serial, and capacity into both prepare and write requests; rescue re-inventories and rejects any mismatch before either action.
+> The Rust partition planner uses a 34-sector GPT backup reserve; the confirmed 2 TB plan ends VOID at sector 3907029134.
+> A broad USB rescue remains the fallback; no target-specific minimization is required for this attempt.

@@ -341,6 +341,9 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
                 target.size_bytes(),
                 target.reason()
             );
+            let target_identity =
+                TargetIdentity::new(target.model(), target.serial(), target.size_bytes())
+                    .map_err(|error| format!("invalid target identity: {error}"))?;
             let prepare_action = ActionValidity::new(
                 PREPARE_BOOT_IMAGE_ACTION_ID,
                 2,
@@ -370,6 +373,12 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
                     prepare_action.expires_at_millis().to_string(),
                 )
                 .header(BOOT_IMAGE_TARGET_HEADER, instruction.target())
+                .header(BOOT_IMAGE_TARGET_MODEL_HEADER, target_identity.model())
+                .header(BOOT_IMAGE_TARGET_SERIAL_HEADER, target_identity.serial())
+                .header(
+                    BOOT_IMAGE_TARGET_SIZE_HEADER,
+                    target_identity.size_bytes().to_string(),
+                )
                 .header(
                     BOOT_IMAGE_BYTES_HEADER,
                     instruction.image_bytes().to_string(),
@@ -429,6 +438,12 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
                 )
                 .header(BOOT_IMAGE_PLAN_HEADER, plan.plan_id())
                 .header(BOOT_IMAGE_TARGET_HEADER, instruction.target())
+                .header(BOOT_IMAGE_TARGET_MODEL_HEADER, target_identity.model())
+                .header(BOOT_IMAGE_TARGET_SERIAL_HEADER, target_identity.serial())
+                .header(
+                    BOOT_IMAGE_TARGET_SIZE_HEADER,
+                    target_identity.size_bytes().to_string(),
+                )
                 .header(
                     BOOT_IMAGE_BYTES_HEADER,
                     instruction.image_bytes().to_string(),

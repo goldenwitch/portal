@@ -47,9 +47,9 @@ pub use endpoint::{
 use protocol::{
     AdminProfile, BootImageInstruction, BootImagePlanResponse, CompletionResponse, EvidenceEntry,
     EvidenceResponse, FrameResponse, PingRequest, PingResponse, RebootResponse, TargetDevice,
-    TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH, BOOT_IMAGE_PLAN_HEADER,
-    COMPLETE_ACTION_ID, COMPLETE_PATH, EVIDENCE_ACTION_ID, EVIDENCE_PATH, FRAME_ACTION_ID,
-    FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
+    TargetIdentity, TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH,
+    BOOT_IMAGE_PLAN_HEADER, COMPLETE_ACTION_ID, COMPLETE_PATH, EVIDENCE_ACTION_ID, EVIDENCE_PATH,
+    FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
     PREPARE_BOOT_IMAGE_PATH, REBOOT_ACTION_ID, REBOOT_PATH,
 };
 
@@ -81,6 +81,9 @@ const ACTION_SEQUENCE_HEADER: &str = "portal-action-sequence";
 const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
 const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
 const BOOT_IMAGE_TARGET_HEADER: &str = "portal-boot-image-target";
+const BOOT_IMAGE_TARGET_MODEL_HEADER: &str = "portal-boot-image-target-model";
+const BOOT_IMAGE_TARGET_SERIAL_HEADER: &str = "portal-boot-image-target-serial";
+const BOOT_IMAGE_TARGET_SIZE_HEADER: &str = "portal-boot-image-target-size";
 const BOOT_IMAGE_BYTES_HEADER: &str = "portal-boot-image-bytes";
 const BOOT_IMAGE_SHA256_HEADER: &str = "portal-boot-image-sha256";
 const BOOT_IMAGE_RESULT_HEADER: &str = "portal-boot-image-result";

@@ -88,6 +88,50 @@ impl BootImageInstruction {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetIdentity {
+    model: String,
+    serial: String,
+    size_bytes: u64,
+}
+
+impl TargetIdentity {
+    pub fn new(
+        model: impl Into<String>,
+        serial: impl Into<String>,
+        size_bytes: u64,
+    ) -> Result<Self, &'static str> {
+        let model = model.into();
+        let serial = serial.into();
+        if model.is_empty() {
+            return Err("target model is empty");
+        }
+        if serial.is_empty() {
+            return Err("target serial is empty");
+        }
+        if size_bytes == 0 {
+            return Err("target size is zero");
+        }
+        Ok(Self {
+            model,
+            serial,
+            size_bytes,
+        })
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn serial(&self) -> &str {
+        &self.serial
+    }
+
+    pub const fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+}
+
 #[derive(Clone, PartialEq, Message)]
 pub struct TargetDevice {
     #[prost(string, tag = "1")]
@@ -613,6 +657,18 @@ mod tests {
             BootImageInstruction::new("/dev/disk/by-id/target", 1024, "00"),
             Err(BootImageInstructionError::InvalidTarget)
         );
+    }
+
+    #[test]
+    fn target_identity_requires_model_serial_and_capacity() {
+        let identity =
+            TargetIdentity::new("CT2000E100SSD8", "2533EAEDED10", 2_000_398_934_016).unwrap();
+        assert_eq!(identity.model(), "CT2000E100SSD8");
+        assert_eq!(identity.serial(), "2533EAEDED10");
+        assert_eq!(identity.size_bytes(), 2_000_398_934_016);
+        assert!(TargetIdentity::new("", "serial", 1).is_err());
+        assert!(TargetIdentity::new("model", "", 1).is_err());
+        assert!(TargetIdentity::new("model", "serial", 0).is_err());
     }
 
     #[test]

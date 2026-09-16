@@ -270,7 +270,9 @@ where
                 return Err("boot-image prepare request used the wrong action id".into());
             }
             let instruction = admin::boot_image_instruction(request.headers())?;
+            let identity = admin::target_identity(request.headers())?;
             admin::validate_boot_target(&instruction)?;
+            admin::validate_target_identity(instruction.target(), &identity)?;
             let plan = BootImagePlanResponse::new(
                 "prepared",
                 instruction.target(),
@@ -343,7 +345,9 @@ where
                 return Err("boot-image request used the wrong action id".into());
             }
             let instruction = admin::boot_image_instruction(request.headers())?;
+            let identity = admin::target_identity(request.headers())?;
             admin::validate_boot_target(&instruction)?;
+            admin::validate_target_identity(instruction.target(), &identity)?;
             if header_text(request.headers(), BOOT_IMAGE_PLAN_HEADER)? != "prepared" {
                 return Err("boot-image write did not present the current prepare plan".into());
             }
