@@ -50,6 +50,109 @@ impl FromStr for HandoffState {
     }
 }
 
+pub const TARGET_SECTOR_BYTES: u64 = 512;
+const GPT_ALIGNMENT_SECTORS: u64 = 2048;
+const GPT_FIRST_USABLE_SECTOR: u64 = 34;
+const GPT_LAST_RESERVED_SECTORS: u64 = 33;
+const PORTAL_ESP_SECTORS: u64 = 512 * 1024 * 1024 / TARGET_SECTOR_BYTES;
+const PORTAL_RECOVERY_SECTORS: u64 = 256 * 1024 * 1024 / TARGET_SECTOR_BYTES;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetPartition {
+    pub name: &'static str,
+    pub start_sector: u64,
+    pub end_sector: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetPartitionPlan {
+    pub target_bytes: u64,
+    pub target_sectors: u64,
+    pub partitions: [TargetPartition; 3],
+}
+
+impl TargetPartitionPlan {
+    pub fn for_target_bytes(target_bytes: u64) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        if !target_bytes.is_multiple_of(TARGET_SECTOR_BYTES) {
+            return Err(format!("target size is not sector-aligned: {target_bytes} bytes").into());
+        }
+        let target_sectors = target_bytes / TARGET_SECTOR_BYTES;
+        let first = align_up(GPT_FIRST_USABLE_SECTOR, GPT_ALIGNMENT_SECTORS)?;
+        let esp_end = first
+            .checked_add(PORTAL_ESP_SECTORS - 1)
+            .ok_or("ESP sector range overflowed")?;
+        let recovery_start = align_up(
+            esp_end.checked_add(1).ok_or("recovery start overflowed")?,
+            GPT_ALIGNMENT_SECTORS,
+        )?;
+        let recovery_end = recovery_start
+            .checked_add(PORTAL_RECOVERY_SECTORS - 1)
+            .ok_or("recovery sector range overflowed")?;
+        let void_start = align_up(
+            recovery_end.checked_add(1).ok_or("VOID start overflowed")?,
+            GPT_ALIGNMENT_SECTORS,
+        )?;
+        let last_usable = target_sectors
+            .checked_sub(GPT_LAST_RESERVED_SECTORS)
+            .ok_or("target is smaller than the GPT reserve")?;
+        if void_start > last_usable {
+            return Err("target is too small for Portal ESP, recovery, and VOID partitions".into());
+        }
+
+        Ok(Self {
+            target_bytes,
+            target_sectors,
+            partitions: [
+                TargetPartition {
+                    name: "PORTAL-ESP",
+                    start_sector: first,
+                    end_sector: esp_end,
+                },
+                TargetPartition {
+                    name: "PORTAL-RECOVERY",
+                    start_sector: recovery_start,
+                    end_sector: recovery_end,
+                },
+                TargetPartition {
+                    name: "VOID",
+                    start_sector: void_start,
+                    end_sector: last_usable,
+                },
+            ],
+        })
+    }
+
+    pub fn write(&self, path: &Path) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let mut contents = format!(
+            "partition_plan=portal-gpt-layout-v1\ntarget_bytes={}\ntarget_sectors={}\n",
+            self.target_bytes, self.target_sectors
+        );
+        for (index, partition) in self.partitions.iter().enumerate() {
+            contents.push_str(&format!(
+                "partition.{}.name={}\npartition.{}.start_sector={}\npartition.{}.end_sector={}\n",
+                index + 1,
+                partition.name,
+                index + 1,
+                partition.start_sector,
+                index + 1,
+                partition.end_sector,
+            ));
+        }
+        write_atomic(path, contents.as_bytes())
+    }
+}
+
+fn align_up(value: u64, alignment: u64) -> Result<u64, Box<dyn Error + Send + Sync>> {
+    let remainder = value % alignment;
+    if remainder == 0 {
+        Ok(value)
+    } else {
+        value
+            .checked_add(alignment - remainder)
+            .ok_or_else(|| "partition alignment overflowed".into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetMetadata {
     pub target_image: PathBuf,
@@ -231,5 +334,26 @@ mod tests {
 
         assert!(complete_journal(&path).is_err());
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn plans_aligned_portal_partitions_with_remaining_void_space() {
+        let plan = TargetPartitionPlan::for_target_bytes(2_000_398_934_016).unwrap();
+
+        assert_eq!(plan.partitions[0].name, "PORTAL-ESP");
+        assert_eq!(plan.partitions[0].start_sector, 2048);
+        assert_eq!(plan.partitions[0].end_sector, 1_050_623);
+        assert_eq!(plan.partitions[1].name, "PORTAL-RECOVERY");
+        assert_eq!(plan.partitions[1].start_sector, 1_050_624);
+        assert_eq!(plan.partitions[1].end_sector, 1_574_911);
+        assert_eq!(plan.partitions[2].name, "VOID");
+        assert_eq!(plan.partitions[2].start_sector, 1_574_912);
+        assert_eq!(plan.partitions[2].end_sector, plan.target_sectors - 33);
+    }
+
+    #[test]
+    fn rejects_unaligned_and_too_small_targets() {
+        assert!(TargetPartitionPlan::for_target_bytes(513).is_err());
+        assert!(TargetPartitionPlan::for_target_bytes(1024 * 1024).is_err());
     }
 }

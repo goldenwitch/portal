@@ -4,7 +4,7 @@ use std::{error::Error, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand};
 use portal_rescue::package::{build_agent, PackageAgentOptions};
-use portal_rescue::target::{complete_journal, HandoffState, TargetMetadata};
+use portal_rescue::target::{complete_journal, HandoffState, TargetMetadata, TargetPartitionPlan};
 
 #[derive(Debug, Parser)]
 #[command(name = "portal-target")]
@@ -18,6 +18,7 @@ enum Command {
     WriteMetadata(MetadataArguments),
     PackageAgent(PackageAgentArguments),
     Complete(CompleteArguments),
+    PlanPartitions(PartitionPlanArguments),
 }
 
 #[derive(Debug, Parser)]
@@ -74,6 +75,14 @@ struct CompleteArguments {
     handoff_journal: PathBuf,
 }
 
+#[derive(Debug, Args)]
+struct PartitionPlanArguments {
+    #[arg(long)]
+    target_bytes: u64,
+    #[arg(long)]
+    output: PathBuf,
+}
+
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let Arguments { command } = Arguments::parse();
     match command {
@@ -93,6 +102,15 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::Complete(arguments) => {
             complete_journal(&arguments.handoff_journal)?;
             println!("portal_target_handoff=complete");
+            Ok(())
+        }
+        Command::PlanPartitions(arguments) => {
+            let plan = TargetPartitionPlan::for_target_bytes(arguments.target_bytes)?;
+            plan.write(&arguments.output)?;
+            println!(
+                "portal_target_partition_plan={}",
+                arguments.output.display()
+            );
             Ok(())
         }
     }
