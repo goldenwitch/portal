@@ -15,6 +15,7 @@ target_image="$output_directory/portal-installed-void.img"
 target_image_size=${PORTAL_TARGET_IMAGE_SIZE:-8G}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
 void_handoff=${PORTAL_VOID_HANDOFF:-0}
+rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 
 require_command() {
 	command -v "$1" >/dev/null 2>&1 || {
@@ -147,6 +148,7 @@ PORTAL_FIRMWARE_ROOT="$firmware_root" \
 PORTAL_REQUIRE_FIRMWARE=1 \
 PORTAL_TARGET_RECOVERY=1 \
 PORTAL_GRUB_CONFIG="$target_grub_config" \
+PORTAL_RESCUE_ANNOUNCE="$rescue_announce" \
 sh "$repo_root/portal-rescue/build-qemu-image.sh" "$recovery_tree"
 
 for directory in EFI EFI/BOOT boot boot/grub portal; do
