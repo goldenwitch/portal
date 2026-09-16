@@ -260,7 +260,7 @@ Accept: QEMU boots disk-local Portal recovery from the target image, the recover
 > Explicit Void chainload proof passed at QEMU 2G: GRUB selected the Void entry, the Void kernel/initramfs reached runit stage 1 and emitted Welcome to Void; the raw ISO has no Portal first-boot callback yet.
 > Void first-boot callback integration is the next gate; physical repartitioning remains gated on that decision.
 ---
-[r11-void-firstboot] Void first-boot completion callback (started)
+[r11-void-firstboot] Void first-boot completion callback (reviewing)
 Capability: after Portal recovery explicitly hands off, Void reports first boot and controlled post-image work back to the durable handoff journal.
 Files: portal-rescue/void-firstboot/, portal-rescue/build-target-image.sh, proposals/portal-managed-target-handoff.md, spec/runtime.md.
 Do: choose the Void payload shape that can carry a one-shot runit first-boot service; report target identity, image identity, boot generation, and completion; leave recovery as the failure path when completion is absent.
@@ -270,6 +270,8 @@ Accept: a successful Void first boot marks complete; a failed or missing callbac
 > The Portal agent package is built with Void's own xbps-create and xbps-rindex inside the matching Void root, then installed offline into the composed VOID root.
 > The runit service remains shell payload data because runit executes it at target runtime; host-side extraction, staging, hashing, and package orchestration remain Rust-owned.
 > The current package proof uses an installed Void root, local XBPS repository, and optional board certificate/announce inputs; physical repartitioning remains gated on the QEMU callback proof.
+> Typed completion proof passed in QEMU: the installed Void agent reached authenticated board quorum streak 3, the operator received PORTAL_VOID_FIRST_BOOT=complete, and PORTAL-RECOVERY/handoff.journal read state=complete with the Void image and package digests preserved.
+> The completion action is owned by Rust: the endpoint creates a runtime marker after the authenticated response, and the packaged portal-target complete command performs the strict atomic void-first-boot to complete transition.
 ---
 [r11-target-physical] Physical NVMe repartition and Portal-first handoff (notstarted)
 Capability: the confirmed internal NVMe is repartitioned only after the composed target artifact and power-cycle proofs pass, then boots disk-local Portal recovery before explicit Void handoff.

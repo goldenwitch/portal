@@ -23,12 +23,32 @@ pub async fn run_rescue_endpoint_with_address(
     board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    run_rescue_endpoint_with_address_and_completion_marker(
+        listen,
+        rendezvous_address,
+        cert_path,
+        board_certificate,
+        composition_path,
+        None,
+    )
+    .await
+}
+
+pub async fn run_rescue_endpoint_with_address_and_completion_marker(
+    listen: SocketAddr,
+    rendezvous_address: SocketAddr,
+    cert_path: &Path,
+    board_certificate: Option<&Path>,
+    composition_path: &Path,
+    completion_marker: Option<&Path>,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     run(
         listen,
         rendezvous_address,
         cert_path,
         board_certificate,
         composition_path,
+        completion_marker,
     )
     .await
 }
@@ -39,6 +59,7 @@ pub(super) async fn run(
     cert_path: &Path,
     board_certificate: Option<&Path>,
     composition_path: &Path,
+    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
     let channel = composition.channel.channel(
@@ -93,7 +114,9 @@ pub(super) async fn run(
         println!("endpoint accepted {}", connection.remote_address());
         println!("PORTAL_ENDPOINT_ACCEPTED=1");
         std::io::stdout().flush()?;
-        match handle_endpoint_connection(connection, &channel, &session_nonce).await {
+        match handle_endpoint_connection(connection, &channel, &session_nonce, completion_marker)
+            .await
+        {
             Ok(()) => break Ok(()),
             Err(error) => {
                 eprintln!("endpoint connection failed: {error}");
@@ -113,6 +136,7 @@ async fn handle_endpoint_connection(
     connection: quinn::Connection,
     channel: &PortalChannel,
     session_nonce: &[u8],
+    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut h3_connection =
         h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
@@ -135,6 +159,7 @@ async fn handle_endpoint_connection(
     println!("PORTAL_TIME_AGREEMENT=established");
     let mut prepared_boot_image = None;
     let mut reboot_requested = false;
+    let mut completion_requested = false;
     loop {
         let action_resolver = match h3_connection.accept().await {
             Ok(Some(resolver)) => resolver,
@@ -148,11 +173,16 @@ async fn handle_endpoint_connection(
             &agreement,
             &mut prepared_boot_image,
             &mut reboot_requested,
+            &mut completion_requested,
+            completion_marker,
         )
         .await?;
         println!("PORTAL_RESPONSE_FLUSH=begin");
         println!("PORTAL_RESPONSE_FLUSH=complete");
         if reboot_requested {
+            return Ok(());
+        }
+        if completion_requested {
             return Ok(());
         }
     }
@@ -164,6 +194,8 @@ async fn handle_request<C>(
     agreement: &WakeTimeAgreement,
     prepared_boot_image: &mut Option<BootImageInstruction>,
     reboot_requested: &mut bool,
+    completion_requested: &mut bool,
+    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     C: h3::quic::Connection<Bytes>,
@@ -375,6 +407,38 @@ where
             admin::schedule_reboot();
             println!("PORTAL_REBOOT=scheduled");
             *reboot_requested = true;
+        }
+        COMPLETE_PATH => {
+            if action.action_id() != COMPLETE_ACTION_ID {
+                return Err("Void first-boot completion used the wrong action id".into());
+            }
+            let completion_marker = completion_marker
+                .ok_or("Void first-boot completion is not enabled for this endpoint")?;
+            let request_body = collect_server_body(&mut stream).await?;
+            if !request_body.is_empty() {
+                return Err("Void first-boot completion request must not contain a body".into());
+            }
+            let response = Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
+                )
+                .body(())?;
+            stream.send_response(response).await?;
+            stream
+                .send_data(Bytes::from(
+                    CompletionResponse::completed().encode_grpc_frame(),
+                ))
+                .await?;
+            let mut trailers = HeaderMap::new();
+            trailers.insert("grpc-status", HeaderValue::from_static("0"));
+            stream.send_trailers(trailers).await?;
+            finish_server_stream(&mut stream).await?;
+            fs::write(completion_marker, b"complete\n")?;
+            *completion_requested = true;
+            println!("PORTAL_VOID_FIRST_BOOT=completion-accepted");
         }
         EVIDENCE_PATH => {
             if action.action_id() != EVIDENCE_ACTION_ID {

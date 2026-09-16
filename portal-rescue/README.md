@@ -260,8 +260,9 @@ The runner performs these phases in order:
 4. Compose `PORTAL-ESP`, `PORTAL-RECOVERY`, and an ext4 `VOID` root, installing
 	`portal-agent` from the local repository and recording `void-handoff-armed`.
 5. Boot the target with the external USB absent, run the one-shot desktop
-	operator, and assert `Welcome to Void!`, runit stage 1, and a successful
-	Portal response.
+	operator's typed completion action, and assert `Welcome to Void!`, runit
+	stage 1, the authenticated completion response, and
+	`PORTAL-RECOVERY/handoff.journal` reaching `state=complete`.
 
 The default inputs target the Debian-native mirror and the D: drive Void ISO.
 Override `PORTAL_VOID_IMAGE`, `PORTAL_KERNEL`, `PORTAL_TARGET_IMAGE_SIZE`,

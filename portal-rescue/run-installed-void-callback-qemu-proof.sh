@@ -28,6 +28,7 @@ image_log="$work_directory/image.log"
 qemu_log="$work_directory/qemu.log"
 operator_log="$work_directory/operator.log"
 serial_log="$work_directory/void.serial.log"
+completion_journal="$work_directory/completion.journal"
 target_image="$image_directory/portal-installed-void.img"
 board_listen=${PORTAL_BOARD_LISTEN:-0.0.0.0:4646}
 board_address=${PORTAL_BOARD_ADDRESS:-10.0.2.2:4646}
@@ -140,12 +141,17 @@ board_pid=
 qemu_pid=
 operator_pid=
 qemu_started_at=
+recovery_loop=
+recovery_offset=
 cleanup() {
         for process_id in "$operator_pid" "$qemu_pid" "$board_pid"; do
                 if [ -n "$process_id" ] && kill -0 "$process_id" 2>/dev/null; then
                         kill "$process_id" 2>/dev/null || true
                 fi
         done
+        if [ -n "$recovery_loop" ]; then
+                losetup --detach "$recovery_loop" 2>/dev/null || true
+        fi
 }
 trap cleanup EXIT INT TERM
 
@@ -156,6 +162,12 @@ command -v cargo >/dev/null 2>&1 || {
         echo "required command is missing: cargo" >&2
         exit 1
 }
+for command_name in grep losetup mcopy sgdisk; do
+        command -v "$command_name" >/dev/null 2>&1 || {
+                echo "required command is missing: $command_name" >&2
+                exit 1
+        }
+done
 
 rm -rf "$work_directory" "$package_work"
 mkdir -p "$work_directory"
@@ -196,6 +208,7 @@ mint_composition "$operator_composition" "$operator_board_address" "$operator_co
 echo "portal_proof_phase=package"
 run_logged package "$package_log" env \
         PORTAL_TARGET_BINARY="$target_binary" \
+        PORTAL_AGENT_TARGET_BINARY="$target_binary" \
         PORTAL_ENDPOINT_BINARY="$endpoint_binary" \
         PORTAL_VOID_IMAGE="$void_image" \
         PORTAL_COMPOSITION="$composition" \
@@ -221,6 +234,25 @@ run_logged image "$image_log" env \
         PORTAL_RESCUE_ANNOUNCE="$agent_announce" \
         sh "$repo_root/portal-rescue/build-installed-void-target-image.sh" "$image_directory"
 require_file "$target_image"
+recovery_start=$(sgdisk -i 2 "$target_image" | sed -n 's/^First sector: \([0-9][0-9]*\).*/\1/p')
+if [ -z "$recovery_start" ]; then
+        echo "could not determine PORTAL-RECOVERY start sector" >&2
+        exit 1
+fi
+recovery_offset=$((recovery_start * 512))
+
+read_completion_journal() {
+        rm -f "$completion_journal"
+        recovery_loop=$(losetup --find --show --offset "$recovery_offset" "$target_image")
+        if mcopy -i "$recovery_loop" ::/handoff.journal "$completion_journal" 2>/dev/null; then
+                status=0
+        else
+                status=1
+        fi
+        losetup --detach "$recovery_loop" 2>/dev/null || true
+        recovery_loop=
+        return "$status"
+}
 
 echo "portal_proof_phase=qemu"
 QEMU_PROMISES='Welcome to Void!' \
@@ -235,7 +267,8 @@ qemu_started_at=$(date +%s)
 
 "$desktop_binary" operator \
         --board-certificate "$board_certificate" \
-        --composition "$operator_composition" >"$operator_log" 2>&1 &
+        --composition "$operator_composition" \
+        --complete >"$operator_log" 2>&1 &
 operator_pid=$!
 
 deadline=$(( $(date +%s) + proof_timeout ))
@@ -267,7 +300,19 @@ if ! wait "$operator_pid"; then
 fi
 operator_pid=
 
-grep -F -q 'operator received:' "$operator_log"
+grep -F -q 'PORTAL_VOID_FIRST_BOOT=complete' "$operator_log"
+completion_deadline=$(( $(date +%s) + proof_timeout ))
+while :; do
+        if read_completion_journal && grep -F -q 'state=complete' "$completion_journal"; then
+                break
+        fi
+        if [ "$(date +%s)" -ge "$completion_deadline" ]; then
+                cat "$operator_log" "$image_log" >&2 || true
+                echo "timed out waiting for durable complete journal state" >&2
+                exit 124
+        fi
+        sleep 1
+done
 grep -F -q 'Welcome to Void!' "$serial_log"
 grep -F -q 'runit: enter stage: /etc/runit/1' "$serial_log"
 kill "$qemu_pid" 2>/dev/null || true
@@ -281,3 +326,4 @@ echo "package_repository=$package_repository"
 echo "board_log=$board_log"
 echo "operator_log=$operator_log"
 echo "serial_log=$serial_log"
+echo "completion_journal=$completion_journal"

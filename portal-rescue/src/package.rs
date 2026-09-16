@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 pub struct PackageAgentOptions {
     pub void_image: PathBuf,
     pub endpoint_binary: PathBuf,
+    pub target_binary: PathBuf,
     pub composition: PathBuf,
     pub board_certificate: Option<PathBuf>,
     pub agent_announce: Option<String>,
@@ -23,6 +24,7 @@ pub struct PackageAgentOptions {
 pub fn build_agent(options: PackageAgentOptions) -> Result<(), Box<dyn Error + Send + Sync>> {
     require_file(&options.void_image)?;
     require_file(&options.endpoint_binary)?;
+    require_file(&options.target_binary)?;
     require_file(&options.composition.join("composition.json"))?;
     require_file(&options.composition.join("composition.sha256"))?;
     if let Some(path) = &options.board_certificate {
@@ -190,6 +192,10 @@ fn stage_package_files(
         &options.endpoint_binary,
         stage.join("usr/libexec/portal-rescue-endpoint"),
     )?;
+    fs::copy(
+        &options.target_binary,
+        stage.join("usr/libexec/portal-target"),
+    )?;
     for name in ["composition.json", "composition.sha256"] {
         fs::copy(
             options.composition.join(name),
@@ -210,6 +216,7 @@ fn stage_package_files(
     fs::write(stage.join("etc/sv/portal-agent/run"), service_script())?;
     make_executable(&stage.join("etc/sv/portal-agent/run"))?;
     make_executable(&stage.join("usr/libexec/portal-rescue-endpoint"))?;
+    make_executable(&stage.join("usr/libexec/portal-target"))?;
     Ok(())
 }
 
@@ -228,6 +235,10 @@ if [ ! -f "$journal" ]; then
     exit 1
 fi
 state=$(sed -n 's/^state=//p' "$journal")
+if [ "$state" = "complete" ]; then
+    rm -f /etc/runit/runsvdir/default/portal-agent
+    exit 0
+fi
 if [ "$state" != "void-handoff-armed" ]; then
     echo "portal-agent: unexpected handoff state: $state"
     exit 1
@@ -252,9 +263,18 @@ set -- 0.0.0.0:4545 /var/lib/portal/rescue.der
 if [ -f /etc/portal/board.der ]; then
     set -- "$@" --board-certificate /etc/portal/board.der
 fi
-set -- "$@" /etc/portal/composition --announce "$announce"
+set -- "$@" /etc/portal/composition --announce "$announce" \
+    --completion-marker /run/portal-completion
 echo "portal-agent: starting endpoint announce=$announce"
-exec /usr/libexec/portal-rescue-endpoint "$@"
+if ! /usr/libexec/portal-rescue-endpoint "$@"; then
+    exit 1
+fi
+if [ ! -f /run/portal-completion ]; then
+    echo "portal-agent: endpoint exited without completion"
+    exit 1
+fi
+rm -f /run/portal-completion
+exec /usr/libexec/portal-target complete --handoff-journal "$journal"
 "##
 }
 
@@ -364,7 +384,11 @@ mod tests {
 
         assert!(script.contains("set -- \"$@\" --board-certificate /etc/portal/board.der"));
         assert!(script.contains("set -- \"$@\" /etc/portal/composition --announce"));
-        assert!(script.contains("exec /usr/libexec/portal-rescue-endpoint \"$@\""));
+        assert!(script.contains("--completion-marker /run/portal-completion"));
+        assert!(
+            script.contains("/usr/libexec/portal-target complete --handoff-journal \"$journal\"")
+        );
+        assert!(script.contains("/usr/libexec/portal-rescue-endpoint \"$@\""));
         assert!(!script.contains("--composition /etc/portal/composition"));
     }
 }

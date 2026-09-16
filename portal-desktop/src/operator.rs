@@ -6,6 +6,7 @@ pub(super) struct OperatorOptions<'a> {
     pub(super) boot_image: Option<&'a Path>,
     pub(super) target_device: Option<&'a str>,
     pub(super) inventory_output: Option<&'a Path>,
+    pub(super) complete: bool,
     pub(super) reboot: bool,
     pub(super) evidence_output: Option<&'a Path>,
     pub(super) screenshot_output: Option<&'a Path>,
@@ -18,6 +19,7 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
         boot_image,
         target_device,
         inventory_output,
+        complete,
         reboot,
         evidence_output,
         screenshot_output,
@@ -155,6 +157,8 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
             EVIDENCE_ACTION_ID
         } else if screenshot_output.is_some() {
             FRAME_ACTION_ID
+        } else if complete {
+            COMPLETE_ACTION_ID
         } else {
             "portal.ping"
         };
@@ -167,7 +171,55 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
         )?;
         agreement.accepts_action(&action, ClockRole::Operator, unix_millis()?)?;
 
-        if let Some(output_path) = inventory_output {
+        if complete {
+            let request = Request::builder()
+                .method("POST")
+                .uri(COMPLETE_URI)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+                )
+                .header(ACTION_ID_HEADER, action.action_id())
+                .header(ACTION_SEQUENCE_HEADER, action.sequence().to_string())
+                .header(
+                    ACTION_NOT_BEFORE_HEADER,
+                    action.not_before_millis().to_string(),
+                )
+                .header(
+                    ACTION_EXPIRES_HEADER,
+                    action.expires_at_millis().to_string(),
+                )
+                .body(())?;
+            let mut stream = send_request.send_request(request).await?;
+            stream.finish().await?;
+            let response = stream.recv_response().await?;
+            if response.status() != StatusCode::OK {
+                return Err(format!(
+                    "unexpected Void first-boot completion status: {}",
+                    response.status()
+                )
+                .into());
+            }
+            let endpoint_proof = header_text(response.headers(), SESSION_PROOF_HEADER)?;
+            if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
+                return Err("endpoint completion proof was invalid".into());
+            }
+            let response_body = collect_client_body(&mut stream).await?;
+            let completion = CompletionResponse::decode_grpc_frame(&response_body)
+                .map_err(|error| format!("invalid completion response: {error:?}"))?;
+            if completion.status() != "completed" {
+                return Err("endpoint did not accept Void first-boot completion".into());
+            }
+            let trailers = stream
+                .recv_trailers()
+                .await?
+                .ok_or("missing completion gRPC trailers")?;
+            if trailers.get("grpc-status") != Some(&HeaderValue::from_static("0")) {
+                return Err("completion gRPC status was not successful".into());
+            }
+            println!("PORTAL_VOID_FIRST_BOOT=complete");
+        } else if let Some(output_path) = inventory_output {
             let request = Request::builder()
                 .method("POST")
                 .uri(INVENTORY_URI)

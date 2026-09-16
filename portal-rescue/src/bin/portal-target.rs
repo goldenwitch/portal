@@ -4,7 +4,7 @@ use std::{error::Error, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand};
 use portal_rescue::package::{build_agent, PackageAgentOptions};
-use portal_rescue::target::{HandoffState, TargetMetadata};
+use portal_rescue::target::{complete_journal, HandoffState, TargetMetadata};
 
 #[derive(Debug, Parser)]
 #[command(name = "portal-target")]
@@ -17,6 +17,7 @@ struct Arguments {
 enum Command {
     WriteMetadata(MetadataArguments),
     PackageAgent(PackageAgentArguments),
+    Complete(CompleteArguments),
 }
 
 #[derive(Debug, Parser)]
@@ -50,6 +51,8 @@ struct PackageAgentArguments {
     #[arg(long)]
     endpoint_binary: PathBuf,
     #[arg(long)]
+    target_binary: PathBuf,
+    #[arg(long)]
     composition: PathBuf,
     #[arg(long)]
     board_certificate: Option<PathBuf>,
@@ -65,6 +68,12 @@ struct PackageAgentArguments {
     package_version: String,
 }
 
+#[derive(Debug, Args)]
+struct CompleteArguments {
+    #[arg(long)]
+    handoff_journal: PathBuf,
+}
+
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let Arguments { command } = Arguments::parse();
     match command {
@@ -72,6 +81,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::PackageAgent(arguments) => build_agent(PackageAgentOptions {
             void_image: arguments.void_image,
             endpoint_binary: arguments.endpoint_binary,
+            target_binary: arguments.target_binary,
             composition: arguments.composition,
             board_certificate: arguments.board_certificate,
             agent_announce: arguments.agent_announce,
@@ -80,6 +90,11 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             package_name: arguments.package_name,
             package_version: arguments.package_version,
         }),
+        Command::Complete(arguments) => {
+            complete_journal(&arguments.handoff_journal)?;
+            println!("portal_target_handoff=complete");
+            Ok(())
+        }
     }
 }
 

@@ -5,6 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 target_binary=${PORTAL_TARGET_BINARY:-"$repo_root/target/x86_64-unknown-linux-gnu/release/portal-target"}
 void_image=${PORTAL_VOID_IMAGE:?PORTAL_VOID_IMAGE must point to the Void live ISO}
 endpoint_binary=${PORTAL_ENDPOINT_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
+agent_target_binary=${PORTAL_AGENT_TARGET_BINARY:-"$repo_root/target/x86_64-unknown-linux-gnu/release/portal-target"}
 composition=${PORTAL_COMPOSITION:?PORTAL_COMPOSITION must point to a verified Portal composition}
 output_directory=${1:-"$repo_root/target/portal-void-packages"}
 
@@ -16,6 +17,7 @@ fi
 set -- package-agent \
 	--void-image "$void_image" \
 	--endpoint-binary "$endpoint_binary" \
+	--target-binary "$agent_target_binary" \
 	--composition "$composition" \
 	--output-directory "$output_directory"
 

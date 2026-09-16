@@ -40,14 +40,17 @@ pub use board::{
     BoardNodeIdentity, BoardReadObservation, BoardReadState, BoardRoundtripObservation,
 };
 use board::{run_board, BoardRendezvousProvider};
-pub use endpoint::{run_rescue_endpoint, run_rescue_endpoint_with_address};
+pub use endpoint::{
+    run_rescue_endpoint, run_rescue_endpoint_with_address,
+    run_rescue_endpoint_with_address_and_completion_marker,
+};
 use protocol::{
-    AdminProfile, BootImageInstruction, BootImagePlanResponse, EvidenceEntry, EvidenceResponse,
-    FrameResponse, PingRequest, PingResponse, RebootResponse, TargetDevice,
+    AdminProfile, BootImageInstruction, BootImagePlanResponse, CompletionResponse, EvidenceEntry,
+    EvidenceResponse, FrameResponse, PingRequest, PingResponse, RebootResponse, TargetDevice,
     TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH, BOOT_IMAGE_PLAN_HEADER,
-    EVIDENCE_ACTION_ID, EVIDENCE_PATH, FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID,
-    INVENTORY_PATH, PREPARE_BOOT_IMAGE_ACTION_ID, PREPARE_BOOT_IMAGE_PATH, REBOOT_ACTION_ID,
-    REBOOT_PATH,
+    COMPLETE_ACTION_ID, COMPLETE_PATH, EVIDENCE_ACTION_ID, EVIDENCE_PATH, FRAME_ACTION_ID,
+    FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
+    PREPARE_BOOT_IMAGE_PATH, REBOOT_ACTION_ID, REBOOT_PATH,
 };
 
 const ALPN: &[u8] = b"h3";
@@ -61,6 +64,7 @@ const BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/BootImage";
 const INVENTORY_URI: &str = "https://localhost/portal.v1.Portal/InventoryTargets";
 const PREPARE_BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/PrepareBootImage";
 const REBOOT_URI: &str = "https://localhost/portal.v1.Portal/Reboot";
+const COMPLETE_URI: &str = "https://localhost/portal.v1.Portal/CompleteVoidFirstBoot";
 const EVIDENCE_URI: &str = "https://localhost/portal.v1.Portal/Evidence";
 const FRAME_URI: &str = "https://localhost/portal.v1.Portal/Frame";
 const SERVICE_PATH_ONLY: &str = "/portal.v1.Portal/Ping";
@@ -110,6 +114,7 @@ pub enum Command {
         cert_path: PathBuf,
         board_certificate: Option<PathBuf>,
         composition: PathBuf,
+        completion_marker: Option<PathBuf>,
     },
     Operator {
         board_certificate: Option<PathBuf>,
@@ -117,6 +122,7 @@ pub enum Command {
         boot_image: Option<PathBuf>,
         target_device: Option<String>,
         inventory_output: Option<PathBuf>,
+        complete: bool,
         reboot: bool,
         evidence_output: Option<PathBuf>,
         screenshot_output: Option<PathBuf>,
@@ -174,6 +180,8 @@ struct EndpointArguments {
     board_certificate: Option<PathBuf>,
     #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
     composition: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    completion_marker: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -182,6 +190,18 @@ struct OperatorArguments {
     board_certificate: Option<PathBuf>,
     #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
     composition: PathBuf,
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "boot_image",
+            "target_device",
+            "inventory_output",
+            "reboot",
+            "evidence_output",
+            "screenshot_output"
+        ]
+    )]
+    complete: bool,
     #[arg(
         long,
         value_name = "PATH",
@@ -244,6 +264,7 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             cert_path: arguments.certificate,
             board_certificate: arguments.board_certificate,
             composition: arguments.composition,
+            completion_marker: arguments.completion_marker,
         },
         DesktopCommand::Operator(arguments) => Command::Operator {
             board_certificate: arguments.board_certificate,
@@ -251,6 +272,7 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             boot_image: arguments.boot_image,
             target_device: arguments.target_device,
             inventory_output: arguments.inventory_output,
+            complete: arguments.complete,
             reboot: arguments.reboot,
             evidence_output: arguments.evidence_output,
             screenshot_output: arguments.screenshot_output,
@@ -273,6 +295,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             cert_path,
             board_certificate,
             composition,
+            completion_marker,
         } => {
             endpoint::run(
                 listen,
@@ -280,6 +303,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
                 &cert_path,
                 board_certificate.as_deref(),
                 &composition,
+                completion_marker.as_deref(),
             )
             .await
         }
@@ -289,6 +313,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             boot_image,
             target_device,
             inventory_output,
+            complete,
             reboot,
             evidence_output,
             screenshot_output,
@@ -299,6 +324,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
                 boot_image: boot_image.as_deref(),
                 target_device: target_device.as_deref(),
                 inventory_output: inventory_output.as_deref(),
+                complete,
                 reboot,
                 evidence_output: evidence_output.as_deref(),
                 screenshot_output: screenshot_output.as_deref(),

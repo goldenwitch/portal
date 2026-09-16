@@ -9,6 +9,8 @@ pub const PREPARE_BOOT_IMAGE_ACTION_ID: &str = "portal.prepare-boot-image";
 pub const PREPARE_BOOT_IMAGE_PATH: &str = "/portal.v1.Portal/PrepareBootImage";
 pub const REBOOT_ACTION_ID: &str = "portal.reboot";
 pub const REBOOT_PATH: &str = "/portal.v1.Portal/Reboot";
+pub const COMPLETE_ACTION_ID: &str = "portal.complete-void-first-boot";
+pub const COMPLETE_PATH: &str = "/portal.v1.Portal/CompleteVoidFirstBoot";
 pub const EVIDENCE_ACTION_ID: &str = "portal.collect-evidence";
 pub const EVIDENCE_PATH: &str = "/portal.v1.Portal/Evidence";
 pub const FRAME_ACTION_ID: &str = "portal.capture-frame";
@@ -281,6 +283,32 @@ impl RebootResponse {
     pub fn scheduled() -> Self {
         Self {
             status: "scheduled".to_owned(),
+        }
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, PingError> {
+        decode_grpc_frame(frame)
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct CompletionResponse {
+    #[prost(string, tag = "1")]
+    status: String,
+}
+
+impl CompletionResponse {
+    pub fn completed() -> Self {
+        Self {
+            status: "completed".to_owned(),
         }
     }
 
@@ -643,6 +671,11 @@ mod tests {
         let reboot = RebootResponse::scheduled();
         let decoded = RebootResponse::decode_grpc_frame(&reboot.encode_grpc_frame()).unwrap();
         assert_eq!(decoded.status(), "scheduled");
+
+        let completion = CompletionResponse::completed();
+        let decoded =
+            CompletionResponse::decode_grpc_frame(&completion.encode_grpc_frame()).unwrap();
+        assert_eq!(decoded.status(), "completed");
     }
 
     #[test]

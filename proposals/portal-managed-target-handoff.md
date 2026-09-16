@@ -100,7 +100,9 @@ selected payload boundary is an installed Void root that carries a Portal agent
 as an offline XBPS package. `portal-target package-agent` owns extraction,
 staging, package creation, repository indexing, and manifest/hash output; the
 installed-target shell adapter owns only low-level filesystem and image tools.
-The remaining proof is the end-to-end callback: boot the installed root,
-observe the runit service connect through Portal, and verify the journal reaches
-`complete`. No physical repartitioning occurs until that callback path is
-proven.
+The completion action is now typed and authenticated: the endpoint creates a
+runtime marker only after returning the completion response, then the packaged
+Rust `portal-target complete` command performs the strict atomic
+`void-first-boot` to `complete` journal transition. The end-to-end QEMU proof
+must observe the response and read `state=complete` from `PORTAL-RECOVERY`.
+No physical repartitioning occurs until that callback path is proven.

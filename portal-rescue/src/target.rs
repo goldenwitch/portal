@@ -117,6 +117,39 @@ impl TargetMetadata {
     }
 }
 
+pub fn complete_journal(handoff_journal: &Path) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let contents = fs::read_to_string(handoff_journal)?;
+    let current_state = journal_state(&contents)?;
+    if current_state != HandoffState::VoidFirstBoot {
+        return Err(format!(
+            "cannot complete handoff from state {current_state}; expected void-first-boot"
+        )
+        .into());
+    }
+
+    let mut updated = String::new();
+    for line in contents.lines() {
+        if line.starts_with("state=") {
+            updated.push_str("state=complete\n");
+        } else {
+            updated.push_str(line);
+            updated.push('\n');
+        }
+    }
+    write_atomic(handoff_journal, updated.as_bytes())?;
+    Ok(())
+}
+
+fn journal_state(contents: &str) -> Result<HandoffState, Box<dyn Error + Send + Sync>> {
+    let state = contents
+        .lines()
+        .find_map(|line| line.strip_prefix("state="))
+        .ok_or("handoff journal has no state")?;
+    state
+        .parse::<HandoffState>()
+        .map_err(|error: String| error.into())
+}
+
 fn append_optional(output: &mut String, key: &str, value: Option<&str>) {
     if let Some(value) = value {
         output.push_str(&format!("{key}={value}\n"));
@@ -136,6 +169,7 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), Box<dyn Error + Send
     ));
     fs::write(&temporary, contents)?;
     fs::rename(temporary, path)?;
+    fs::File::open(path)?.sync_all()?;
     Ok(())
 }
 
@@ -168,5 +202,34 @@ mod tests {
     #[test]
     fn rejects_unknown_handoff_state() {
         assert!("unknown".parse::<HandoffState>().is_err());
+    }
+
+    #[test]
+    fn completes_only_from_void_first_boot() {
+        let path = std::env::temp_dir().join(format!(
+            "portal-handoff-complete-{}.journal",
+            std::process::id()
+        ));
+        fs::write(&path, "journal_version=1\nstate=void-first-boot\n").unwrap();
+
+        complete_journal(&path).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "journal_version=1\nstate=complete\n"
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_completion_from_another_state() {
+        let path = std::env::temp_dir().join(format!(
+            "portal-handoff-reject-complete-{}.journal",
+            std::process::id()
+        ));
+        fs::write(&path, "journal_version=1\nstate=void-handoff-armed\n").unwrap();
+
+        assert!(complete_journal(&path).is_err());
+        let _ = fs::remove_file(path);
     }
 }
