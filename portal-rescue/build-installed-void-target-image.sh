@@ -6,6 +6,7 @@ void_image=${PORTAL_VOID_IMAGE:?PORTAL_VOID_IMAGE must point to the Void live IS
 package_repository=${PORTAL_VOID_PACKAGE_REPOSITORY:?PORTAL_VOID_PACKAGE_REPOSITORY must point to the local XBPS repository}
 portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
 supervisor_binary=${PORTAL_SUPERVISOR_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-supervisor"}
+target_binary=${PORTAL_TARGET_BINARY:-"$repo_root/target/x86_64-unknown-linux-gnu/release/portal-target"}
 kernel_path=${PORTAL_KERNEL:?PORTAL_KERNEL must point to the Portal recovery kernel}
 kernel_config=${PORTAL_KERNEL_CONFIG:-"$(dirname -- "$kernel_path")/config"}
 composition_path=${PORTAL_COMPOSITION:?PORTAL_COMPOSITION must point to the Portal recovery composition}
@@ -26,7 +27,7 @@ require_command() {
 for command_name in blkid blockdev chroot dd losetup mcopy mmd mkfs.ext4 mkfs.fat mount sgdisk truncate umount unsquashfs; do
 	require_command "$command_name"
 done
-for input_path in "$void_image" "$portal_binary" "$supervisor_binary" "$kernel_path" "$kernel_config" \
+for input_path in "$void_image" "$portal_binary" "$supervisor_binary" "$target_binary" "$kernel_path" "$kernel_config" \
 	"$composition_path/composition.json" "$composition_path/composition.sha256"; do
 	if [ ! -f "$input_path" ]; then
 		echo "required installed-void input is missing: $input_path" >&2
@@ -160,29 +161,23 @@ mcopy -i "$esp_partition" "$recovery_tree/boot/vmlinuz" ::/boot/vmlinuz
 mcopy -i "$esp_partition" "$recovery_tree/boot/initramfs" ::/boot/initramfs
 mcopy -i "$esp_partition" "$recovery_tree/portal/portal-rescue" ::/portal/portal-rescue
 
-cat > "$work_directory/handoff.journal" <<EOF
-journal_version=1
-state=void-handoff-armed
-target_layout=portal-installed-void-layout-v1
-portal_agent=portal-agent-0.1.0_1
-void_kernel=$void_kernel_name
-void_initrd=$void_initrd_name
-EOF
-cat > "$work_directory/layout-manifest.txt" <<EOF
-layout_version=portal-installed-void-layout-v1
-partition.1.name=PORTAL-ESP
-partition.1.role=portal-boot
-partition.2.name=PORTAL-RECOVERY
-partition.2.role=portal-journal
-partition.3.name=VOID
-partition.3.role=installed-void-root
-void_image=$void_image
+void_image_bytes=$(wc -c < "$void_image")
 void_image_sha256=$(sha256sum "$void_image" | awk '{print $1}')
-portal_package_repository=$package_repository
-portal_package_sha256=$(sha256sum "$package_repository"/portal-agent-0.1.0_1.x86_64.xbps | awk '{print $1}')
-EOF
+portal_package="portal-agent-0.1.0_1"
+portal_package_sha256=$(sha256sum "$package_repository/portal-agent-0.1.0_1.x86_64.xbps" | awk '{print $1}')
+"$target_binary" write-metadata \
+	--layout-manifest "$work_directory/layout.manifest" \
+	--handoff-journal "$work_directory/handoff.journal" \
+	--target-image "$target_image" \
+	--void-image "$void_image" \
+	--void-image-bytes "$void_image_bytes" \
+	--void-image-sha256 "$void_image_sha256" \
+	--state void-handoff-armed \
+	--void-root installed-from-live-root \
+	--portal-package "$portal_package" \
+	--portal-package-sha256 "$portal_package_sha256"
 mcopy -i "$recovery_partition" "$work_directory/handoff.journal" ::/handoff.journal
-mcopy -i "$recovery_partition" "$work_directory/layout-manifest.txt" ::/layout.manifest
+mcopy -i "$recovery_partition" "$work_directory/layout.manifest" ::/layout.manifest
 
 cat > "$output_directory/artifact-manifest.txt" <<EOF
 portal_installed_void_artifact_manifest=1
@@ -192,8 +187,8 @@ image_sha256=$(sha256sum "$target_image" | awk '{print $1}')
 void_image=$void_image
 void_image_sha256=$(sha256sum "$void_image" | awk '{print $1}')
 void_root=installed-from-live-root
-portal_package=portal-agent-0.1.0_1
-portal_package_sha256=$(sha256sum "$package_repository"/portal-agent-0.1.0_1.x86_64.xbps | awk '{print $1}')
+portal_package=$portal_package
+portal_package_sha256=$portal_package_sha256
 handoff_state=void-handoff-armed
 EOF
 

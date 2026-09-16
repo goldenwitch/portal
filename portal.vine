@@ -246,6 +246,7 @@ Accept: the layout manifest names stable partitions and ownership; Portal recove
 > Target-local state is execution state; existing authenticated Portal actions remain the authority boundary.
 > The physical NVMe is not repartitioned until the QEMU artifact proves the boot and recovery contract.
 > The first composed target artifact uses a 512 MiB PORTAL-ESP, 64 MiB PORTAL-RECOVERY journal partition, and remaining VOID payload partition; sizes remain implementation inputs until the power-cycle proof settles them.
+> Rust portal-target owns handoff-state parsing, atomic journal writes, and layout-manifest serialization; shell remains a low-level adapter for mounts, partition tools, and image file operations.
 ---
 [r11-target-qemu] GPT handoff and recovery power-cycle proof (complete)
 Capability: a composed target disk boots disk-local Portal recovery without the USB, reconnects through the board, survives interrupted handoff states, and explicitly chains toward the Void payload.

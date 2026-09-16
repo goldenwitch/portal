@@ -115,7 +115,7 @@ exec /usr/libexec/portal-rescue-endpoint \
 	0.0.0.0:4545 \
 	/var/lib/portal/rescue.der \
 	$board_args \
-	--composition /etc/portal/composition \
+	/etc/portal/composition \
 	--announce "$announce"
 EOF
 chmod 0755 "$stage/etc/sv/portal-agent/run" "$stage/usr/libexec/portal-rescue-endpoint"
