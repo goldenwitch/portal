@@ -95,4 +95,12 @@ The composed target now has measured proof for:
 - explicit GRUB chainload into the Void payload partition;
 - Void kernel/initramfs boot through runit stage 1 and `Welcome to Void!`.
 
-The raw Void live ISO does not contain the Portal first-boot callback. The remaining design decision is the payload integration boundary: repack the concatenated Void initramfs and/or live squashfs with a one-shot callback, or replace the live ISO payload with an installed Void root that can carry a runit service. No physical repartitioning occurs until that callback path is selected and proven.
+The raw Void live ISO does not contain the Portal first-boot callback. The
+selected payload boundary is an installed Void root that carries a Portal agent
+as an offline XBPS package. `portal-target package-agent` owns extraction,
+staging, package creation, repository indexing, and manifest/hash output; the
+installed-target shell adapter owns only low-level filesystem and image tools.
+The remaining proof is the end-to-end callback: boot the installed root,
+observe the runit service connect through Portal, and verify the journal reaches
+`complete`. No physical repartitioning occurs until that callback path is
+proven.

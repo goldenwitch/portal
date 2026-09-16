@@ -232,3 +232,42 @@ PORTAL_KERNEL=/mnt/d/git/linuximage/target/portal-kernel-minimal-admin/vmlinuz \
 PORTAL_VOID_IMAGE=/mnt/d/git/linuximage/target/portal-void/void-live-x86_64-20250202-base.iso \
 ./portal-rescue/run-target-handoff-qemu-proof.sh
 ```
+
+## Installed Void first-boot proof
+
+The current target workflow replaces the raw `VOID` payload with an installed
+Void root that carries the Portal agent as an offline XBPS package. The host
+side package decisions are owned by `portal-target`; the shell scripts only
+adapt arguments to filesystem, partition, and QEMU tools.
+
+The workflow has two layers. PowerShell/WSL copies the source into the native
+Debian mirror; the Linux runner owns the proof phases and keeps all artifacts
+under one work directory:
+
+```sh
+wsl -d Debian -- sh /mnt/d/git/linuximage/portal-rescue/run-wsl-native.sh \
+	 sh portal-rescue/run-installed-void-callback-qemu-proof.sh
+```
+
+The runner performs these phases in order:
+
+1. Build the current GNU and musl Portal binaries unless
+	`PORTAL_BUILD_BINARIES=0` is set.
+2. Start the local board and mint/verify paired 16-endpoint guest/operator
+	compositions with the same channel identity and namespace-specific board
+	addresses.
+3. Build the offline agent repository through `portal-target package-agent`.
+4. Compose `PORTAL-ESP`, `PORTAL-RECOVERY`, and an ext4 `VOID` root, installing
+	`portal-agent` from the local repository and recording `void-handoff-armed`.
+5. Boot the target with the external USB absent, run the one-shot desktop
+	operator, and assert `Welcome to Void!`, runit stage 1, and a successful
+	Portal response.
+
+The default inputs target the Debian-native mirror and the D: drive Void ISO.
+Override `PORTAL_VOID_IMAGE`, `PORTAL_KERNEL`, `PORTAL_TARGET_IMAGE_SIZE`,
+`PORTAL_QEMU_MEMORY`, or `PORTAL_INSTALLED_VOID_WORK` when testing another
+artifact. The runner's logs and target image are reported at the end of the
+single work directory. While package, image, and QEMU phases run, it emits a
+bounded `portal_heartbeat` with elapsed time, process IDs, log sizes, and the
+latest captured line; adjust `PORTAL_HEARTBEAT_SECONDS` for a different cadence.
+This proof does not repartition the physical NVMe.

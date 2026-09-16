@@ -216,18 +216,23 @@ fn stage_package_files(
 fn service_script() -> &'static [u8] {
     br##"#!/bin/sh
 set -eu
+exec >/dev/console 2>&1
+echo "portal-agent: service starting"
 
 recovery=/run/portal-recovery
 mkdir -p "$recovery"
 mount -L PORTALREC "$recovery" 2>/dev/null || true
 journal="$recovery/handoff.journal"
 if [ ! -f "$journal" ]; then
+    echo "portal-agent: handoff journal missing: $journal"
     exit 1
 fi
 state=$(sed -n 's/^state=//p' "$journal")
 if [ "$state" != "void-handoff-armed" ]; then
+    echo "portal-agent: unexpected handoff state: $state"
     exit 1
 fi
+echo "portal-agent: handoff state accepted: $state"
 sed "s/^state=.*/state=void-first-boot/" "$journal" > "$journal.tmp"
 mv "$journal.tmp" "$journal"
 
@@ -243,16 +248,13 @@ else
     announce="$address:4545"
 fi
 
-board_args=
+set -- 0.0.0.0:4545 /var/lib/portal/rescue.der
 if [ -f /etc/portal/board.der ]; then
-    board_args="--board-certificate /etc/portal/board.der"
+    set -- "$@" --board-certificate /etc/portal/board.der
 fi
-exec /usr/libexec/portal-rescue-endpoint \
-    0.0.0.0:4545 \
-    /var/lib/portal/rescue.der \
-    $board_args \
-    --composition /etc/portal/composition \
-    --announce "$announce"
+set -- "$@" /etc/portal/composition --announce "$announce"
+echo "portal-agent: starting endpoint announce=$announce"
+exec /usr/libexec/portal-rescue-endpoint "$@"
 "##
 }
 
@@ -349,5 +351,20 @@ impl MountGuard {
 impl Drop for MountGuard {
     fn drop(&mut self) {
         let _ = Command::new("umount").arg(&self.path).status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service_script;
+
+    #[test]
+    fn service_script_uses_positional_composition_and_safe_optional_args() {
+        let script = std::str::from_utf8(service_script()).expect("service script is UTF-8");
+
+        assert!(script.contains("set -- \"$@\" --board-certificate /etc/portal/board.der"));
+        assert!(script.contains("set -- \"$@\" /etc/portal/composition --announce"));
+        assert!(script.contains("exec /usr/libexec/portal-rescue-endpoint \"$@\""));
+        assert!(!script.contains("--composition /etc/portal/composition"));
     }
 }
