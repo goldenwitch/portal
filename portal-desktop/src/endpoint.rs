@@ -307,6 +307,37 @@ where
                 instruction.image_sha256()
             );
         }
+        PARTITION_TARGET_PATH => {
+            if action.action_id() != PARTITION_TARGET_ACTION_ID {
+                return Err("target partition request used the wrong action id".into());
+            }
+            let target_path = header_text(request.headers(), TARGET_PATH_HEADER)?;
+            let identity = admin::target_identity(request.headers())?;
+            let request_body = collect_server_body(&mut stream).await?;
+            if !request_body.is_empty() {
+                return Err("target partition request must not contain a body".into());
+            }
+            admin::partition_target(&target_path, &identity).await?;
+            let response = Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
+                )
+                .body(())?;
+            stream.send_response(response).await?;
+            stream
+                .send_data(Bytes::from(
+                    TargetPartitionResponse::partitioned().encode_grpc_frame(),
+                ))
+                .await?;
+            let mut trailers = HeaderMap::new();
+            trailers.insert("grpc-status", HeaderValue::from_static("0"));
+            stream.send_trailers(trailers).await?;
+            finish_server_stream(&mut stream).await?;
+            println!("PORTAL_TARGET_PARTITIONED target={target_path}");
+        }
         SERVICE_PATH_ONLY => {
             if action.action_id() != "portal.ping" {
                 return Err("Ping request used the wrong action id".into());

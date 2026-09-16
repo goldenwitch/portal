@@ -7,6 +7,8 @@ pub const INVENTORY_ACTION_ID: &str = "portal.inventory-targets";
 pub const INVENTORY_PATH: &str = "/portal.v1.Portal/InventoryTargets";
 pub const PREPARE_BOOT_IMAGE_ACTION_ID: &str = "portal.prepare-boot-image";
 pub const PREPARE_BOOT_IMAGE_PATH: &str = "/portal.v1.Portal/PrepareBootImage";
+pub const PARTITION_TARGET_ACTION_ID: &str = "portal.partition-target";
+pub const PARTITION_TARGET_PATH: &str = "/portal.v1.Portal/PartitionTarget";
 pub const REBOOT_ACTION_ID: &str = "portal.reboot";
 pub const REBOOT_PATH: &str = "/portal.v1.Portal/Reboot";
 pub const COMPLETE_ACTION_ID: &str = "portal.complete-void-first-boot";
@@ -93,6 +95,39 @@ pub struct TargetIdentity {
     model: String,
     serial: String,
     size_bytes: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TargetPartitionResponse {
+    #[prost(string, tag = "1")]
+    status: String,
+    #[prost(string, tag = "2")]
+    layout: String,
+}
+
+impl TargetPartitionResponse {
+    pub fn partitioned() -> Self {
+        Self {
+            status: "partitioned".to_owned(),
+            layout: "portal-gpt-layout-v1".to_owned(),
+        }
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn layout(&self) -> &str {
+        &self.layout
+    }
+
+    pub fn encode_grpc_frame(&self) -> Vec<u8> {
+        encode_grpc_frame(self)
+    }
+
+    pub fn decode_grpc_frame(frame: &[u8]) -> Result<Self, PingError> {
+        decode_grpc_frame(frame)
+    }
 }
 
 impl TargetIdentity {

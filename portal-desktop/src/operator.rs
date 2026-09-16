@@ -6,6 +6,7 @@ pub(super) struct OperatorOptions<'a> {
     pub(super) boot_image: Option<&'a Path>,
     pub(super) target_device: Option<&'a str>,
     pub(super) inventory_output: Option<&'a Path>,
+    pub(super) partition_target: Option<&'a str>,
     pub(super) complete: bool,
     pub(super) reboot: bool,
     pub(super) evidence_output: Option<&'a Path>,
@@ -19,6 +20,7 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
         boot_image,
         target_device,
         inventory_output,
+        partition_target,
         complete,
         reboot,
         evidence_output,
@@ -149,7 +151,7 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
         }
         println!("PORTAL_TIME_AGREEMENT=established");
         let action_window = agreement.action_window()?;
-        let action_id = if inventory_output.is_some() {
+        let action_id = if inventory_output.is_some() || partition_target.is_some() {
             INVENTORY_ACTION_ID
         } else if prepared_boot_image.is_some() {
             BOOT_IMAGE_ACTION_ID
@@ -265,6 +267,128 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
                 output_path.display(),
                 inventory.devices().len(),
                 inventory.complete()
+            );
+        } else if let Some(target_path) = partition_target {
+            let inventory_action = ActionValidity::new(
+                INVENTORY_ACTION_ID,
+                1,
+                rendezvous.session_nonce(),
+                action_window.earliest_millis(),
+                agreement.valid_until_shared_millis(),
+            )?;
+            let inventory_request = Request::builder()
+                .method("POST")
+                .uri(INVENTORY_URI)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+                )
+                .header(ACTION_ID_HEADER, inventory_action.action_id())
+                .header(
+                    ACTION_SEQUENCE_HEADER,
+                    inventory_action.sequence().to_string(),
+                )
+                .header(
+                    ACTION_NOT_BEFORE_HEADER,
+                    inventory_action.not_before_millis().to_string(),
+                )
+                .header(
+                    ACTION_EXPIRES_HEADER,
+                    inventory_action.expires_at_millis().to_string(),
+                )
+                .body(())?;
+            let mut inventory_stream = send_request.send_request(inventory_request).await?;
+            inventory_stream.finish().await?;
+            let inventory_response = inventory_stream.recv_response().await?;
+            if inventory_response.status() != StatusCode::OK {
+                return Err(format!(
+                    "unexpected inventory status: {}",
+                    inventory_response.status()
+                )
+                .into());
+            }
+            let inventory_body = collect_client_body(&mut inventory_stream).await?;
+            let inventory = TargetInventoryResponse::decode_grpc_frame(&inventory_body)
+                .map_err(|error| format!("invalid inventory response: {error:?}"))?;
+            let target = inventory
+                .devices()
+                .iter()
+                .find(|device| device.path() == target_path)
+                .ok_or_else(|| {
+                    format!("target device was not present in inventory: {target_path}")
+                })?;
+            if !target.eligible() {
+                return Err(format!(
+                    "target device is not eligible: {} reason={}",
+                    target.path(),
+                    target.reason()
+                )
+                .into());
+            }
+            let target_identity =
+                TargetIdentity::new(target.model(), target.serial(), target.size_bytes())
+                    .map_err(|error| format!("invalid target identity: {error}"))?;
+            let partition_action = ActionValidity::new(
+                PARTITION_TARGET_ACTION_ID,
+                2,
+                rendezvous.session_nonce(),
+                action_window.earliest_millis(),
+                agreement.valid_until_shared_millis(),
+            )?;
+            let partition_request = Request::builder()
+                .method("POST")
+                .uri(PARTITION_TARGET_URI)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
+                )
+                .header(ACTION_ID_HEADER, partition_action.action_id())
+                .header(
+                    ACTION_SEQUENCE_HEADER,
+                    partition_action.sequence().to_string(),
+                )
+                .header(
+                    ACTION_NOT_BEFORE_HEADER,
+                    partition_action.not_before_millis().to_string(),
+                )
+                .header(
+                    ACTION_EXPIRES_HEADER,
+                    partition_action.expires_at_millis().to_string(),
+                )
+                .header(TARGET_PATH_HEADER, target.path())
+                .header(TARGET_MODEL_HEADER, target_identity.model())
+                .header(TARGET_SERIAL_HEADER, target_identity.serial())
+                .header(TARGET_SIZE_HEADER, target_identity.size_bytes().to_string())
+                .body(())?;
+            let mut partition_stream = send_request.send_request(partition_request).await?;
+            partition_stream.finish().await?;
+            let partition_response = partition_stream.recv_response().await?;
+            if partition_response.status() != StatusCode::OK {
+                return Err(format!(
+                    "unexpected target partition status: {}",
+                    partition_response.status()
+                )
+                .into());
+            }
+            let endpoint_proof = header_text(partition_response.headers(), SESSION_PROOF_HEADER)?;
+            if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
+                return Err("endpoint partition proof was invalid".into());
+            }
+            let response_body = collect_client_body(&mut partition_stream).await?;
+            let partition = TargetPartitionResponse::decode_grpc_frame(&response_body)
+                .map_err(|error| format!("invalid target partition response: {error:?}"))?;
+            if partition.status() != "partitioned" {
+                return Err("endpoint did not report a completed target partition".into());
+            }
+            println!(
+                "PORTAL_TARGET_PARTITIONED path={} model={} serial={} bytes={} layout={}",
+                target.path(),
+                target.model(),
+                target.serial(),
+                target.size_bytes(),
+                partition.layout()
             );
         } else if let Some(image) = &prepared_boot_image {
             let target_device = target_device.ok_or("boot-image target is required")?;

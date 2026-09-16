@@ -25,7 +25,10 @@ use portal::{
 use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
-use tokio::{fs as tokio_fs, io::AsyncReadExt, io::AsyncWriteExt};
+use tokio::{
+    fs as tokio_fs,
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom},
+};
 
 mod admin;
 mod board;
@@ -47,9 +50,10 @@ pub use endpoint::{
 use protocol::{
     AdminProfile, BootImageInstruction, BootImagePlanResponse, CompletionResponse, EvidenceEntry,
     EvidenceResponse, FrameResponse, PingRequest, PingResponse, RebootResponse, TargetDevice,
-    TargetIdentity, TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH,
-    BOOT_IMAGE_PLAN_HEADER, COMPLETE_ACTION_ID, COMPLETE_PATH, EVIDENCE_ACTION_ID, EVIDENCE_PATH,
-    FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
+    TargetIdentity, TargetInventoryResponse, TargetPartitionResponse, BOOT_IMAGE_ACTION_ID,
+    BOOT_IMAGE_PATH, BOOT_IMAGE_PLAN_HEADER, COMPLETE_ACTION_ID, COMPLETE_PATH, EVIDENCE_ACTION_ID,
+    EVIDENCE_PATH, FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH,
+    PARTITION_TARGET_ACTION_ID, PARTITION_TARGET_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
     PREPARE_BOOT_IMAGE_PATH, REBOOT_ACTION_ID, REBOOT_PATH,
 };
 
@@ -63,6 +67,7 @@ const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 const BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/BootImage";
 const INVENTORY_URI: &str = "https://localhost/portal.v1.Portal/InventoryTargets";
 const PREPARE_BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/PrepareBootImage";
+const PARTITION_TARGET_URI: &str = "https://localhost/portal.v1.Portal/PartitionTarget";
 const REBOOT_URI: &str = "https://localhost/portal.v1.Portal/Reboot";
 const COMPLETE_URI: &str = "https://localhost/portal.v1.Portal/CompleteVoidFirstBoot";
 const EVIDENCE_URI: &str = "https://localhost/portal.v1.Portal/Evidence";
@@ -84,6 +89,10 @@ const BOOT_IMAGE_TARGET_HEADER: &str = "portal-boot-image-target";
 const BOOT_IMAGE_TARGET_MODEL_HEADER: &str = "portal-boot-image-target-model";
 const BOOT_IMAGE_TARGET_SERIAL_HEADER: &str = "portal-boot-image-target-serial";
 const BOOT_IMAGE_TARGET_SIZE_HEADER: &str = "portal-boot-image-target-size";
+const TARGET_PATH_HEADER: &str = BOOT_IMAGE_TARGET_HEADER;
+const TARGET_MODEL_HEADER: &str = BOOT_IMAGE_TARGET_MODEL_HEADER;
+const TARGET_SERIAL_HEADER: &str = BOOT_IMAGE_TARGET_SERIAL_HEADER;
+const TARGET_SIZE_HEADER: &str = BOOT_IMAGE_TARGET_SIZE_HEADER;
 const BOOT_IMAGE_BYTES_HEADER: &str = "portal-boot-image-bytes";
 const BOOT_IMAGE_SHA256_HEADER: &str = "portal-boot-image-sha256";
 const BOOT_IMAGE_RESULT_HEADER: &str = "portal-boot-image-result";
@@ -125,6 +134,7 @@ pub enum Command {
         boot_image: Option<PathBuf>,
         target_device: Option<String>,
         inventory_output: Option<PathBuf>,
+        partition_target: Option<String>,
         complete: bool,
         reboot: bool,
         evidence_output: Option<PathBuf>,
@@ -193,6 +203,20 @@ struct OperatorArguments {
     board_certificate: Option<PathBuf>,
     #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
     composition: PathBuf,
+    #[arg(
+        long,
+        value_name = "DEVICE",
+        conflicts_with_all = [
+            "boot_image",
+            "target_device",
+            "inventory_output",
+            "complete",
+            "reboot",
+            "evidence_output",
+            "screenshot_output"
+        ]
+    )]
+    partition_target: Option<String>,
     #[arg(
         long,
         conflicts_with_all = [
@@ -275,6 +299,7 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             boot_image: arguments.boot_image,
             target_device: arguments.target_device,
             inventory_output: arguments.inventory_output,
+            partition_target: arguments.partition_target,
             complete: arguments.complete,
             reboot: arguments.reboot,
             evidence_output: arguments.evidence_output,
@@ -316,6 +341,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             boot_image,
             target_device,
             inventory_output,
+            partition_target,
             complete,
             reboot,
             evidence_output,
@@ -327,6 +353,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
                 boot_image: boot_image.as_deref(),
                 target_device: target_device.as_deref(),
                 inventory_output: inventory_output.as_deref(),
+                partition_target: partition_target.as_deref(),
                 complete,
                 reboot,
                 evidence_output: evidence_output.as_deref(),

@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+pub mod target_layout;
+
+pub use target_layout::{TargetPartition, TargetPartitionPlan, TARGET_SECTOR_BYTES};
+
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,

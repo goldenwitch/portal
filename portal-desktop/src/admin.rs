@@ -62,6 +62,41 @@ pub(super) fn validate_target_identity(
     Ok(())
 }
 
+pub(super) async fn partition_target(
+    target_path: &str,
+    expected: &TargetIdentity,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    validate_target_identity(target_path, expected)?;
+    let plan = portal::TargetPartitionPlan::for_target_bytes(expected.size_bytes())?;
+    let gpt = plan.gpt_write_plan(&format!("{}|{}", expected.model(), expected.serial()))?;
+    let mut target = tokio_fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(target_path)
+        .await?;
+
+    target.seek(SeekFrom::Start(gpt.backup_offset)).await?;
+    target.write_all(&gpt.backup).await?;
+    target.sync_all().await?;
+    target.seek(SeekFrom::Start(0)).await?;
+    target.write_all(&gpt.primary).await?;
+    target.sync_all().await?;
+
+    let mut backup = vec![0u8; gpt.backup.len()];
+    target.seek(SeekFrom::Start(gpt.backup_offset)).await?;
+    target.read_exact(&mut backup).await?;
+    if backup != gpt.backup {
+        return Err("backup GPT readback did not match the planned bytes".into());
+    }
+    let mut primary = vec![0u8; gpt.primary.len()];
+    target.seek(SeekFrom::Start(0)).await?;
+    target.read_exact(&mut primary).await?;
+    if primary != gpt.primary {
+        return Err("primary GPT readback did not match the planned bytes".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TargetFacts {
     size_bytes: u64,
