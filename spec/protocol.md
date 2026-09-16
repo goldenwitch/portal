@@ -89,9 +89,11 @@ The current tunnel proof has two authentication layers:
 
 This binds the tunnel to the current wake and proves possession of the minted channel on both sides. QUIC supplies transport encryption and server certificate validation. Exporter-bound session keys and richer authorization remain later work.
 
-## First admin instruction
+## Historical raw-image instruction
 
-The first consumer instruction is `WriteBootImage`. The desktop Portal declares the target whole-disk path, byte length, and SHA-256 digest in the authenticated action request, then streams the boot image over the established HTTP/3 session. The rescue Portal validates the target locally before opening it, rejects partitions, removable disks, mounted children, and active holders, writes the stream, flushes the target, and accepts the instruction only when the received length and digest match the declaration.
+`WriteBootImage` is the historical raw-image experiment. The desktop Portal declares the target whole-disk path, byte length, and SHA-256 digest in the authenticated action request, then streams the boot image over the established HTTP/3 session. The rescue Portal validates the target locally before opening it, rejects partitions, removable disks, mounted children, and active holders, writes the stream, flushes the target, and accepts the instruction only when the received length and digest match the declaration.
+
+The production physical workflow uses `PartitionTarget` first. It carries the freshly inventoried target identity, revalidates model, serial, capacity, mounts, and holders immediately before mutation, writes the Rust-owned GPT layout, and reads the GPT structures back. Subsequent Void provisioning targets the resulting `VOID` partition; it does not stream a raw whole-disk ISO.
 
 The initial x86_64 Void payload is the official pinned live image fetched on demand by the operator. It is a raw boot image, not a `void-installer` session. The large payload is not embedded in the rescue artifact or stored in the repository.
 

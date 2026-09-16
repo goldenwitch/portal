@@ -221,7 +221,7 @@ Accept: no write starts without a successful prepare plan; target selection is b
 > Target inventory is read-only and never mutates the target disk.
 > Preparation records target identity, image length, and image SHA-256 as session-local state; WriteBootImage accepts only a matching prepared instruction in that authenticated session.
 > Reboot is a separate explicit typed action and is never implicit after writing; the endpoint responds and flushes before invoking reboot.
-> The raw Void ISO is written to a validated whole disk; partition selection and arbitrary remote commands remain outside the action surface.
+> The raw Void whole-disk write is retained only as a historical experiment; the production physical path uses typed PartitionTarget plus direct partition provisioning, with no arbitrary remote commands.
 > CONFIG_BLOCK is a required rescue-kernel capability; without it `/sys/class/block` is unavailable and target selection cannot be made safely.
 > Proof-only reboot mode acknowledges and journals the reboot action without invoking the physical reboot adapter; production mode invokes `/bin/reboot -f` only after the response is flushed.
 > Reboot is terminal: a clean `H3_NO_ERROR` after the request stream is finished is an accepted client outcome because the target may close the pipe while shutting down; rescue-side scheduled/completed markers remain authoritative.
@@ -234,7 +234,7 @@ Files: portal-rescue/run-wsl-admin-workflow-proof.sh, portal-rescue/README.md, s
 Do: add a native/QEMU proof that requests inventory, prepares the pinned Void image against the selected target fixture, streams the image through the authenticated session, verifies the completion receipt, and exercises explicit reboot in a proof-safe mode; preserve a physical mode that stops before reboot unless the operator opts in.
 Accept: the proof rejects an unprepared write and unsafe target fixture, reports stable target identity and image digest, completes a prepared write with matching bytes/hash, and proves the reboot request is explicit and delayed until response flush; the physical USB workflow remains manual and guarded.
 -> r10-admin-contract
-> The first proof uses a loopback/file-backed target fixture for write behavior and a proof-only reboot adapter; physical whole-disk writing remains behind the existing guarded PowerShell workflow.
+> The first proof uses a loopback/file-backed target fixture for the legacy raw-image contract; production physical mutation uses the typed partition action and remains explicitly gated.
 ---
 [r11-target-layout] Portal-managed GPT target layout and handoff contract (reviewing)
 Capability: the target disk carries a durable Portal recovery plane alongside the Void payload, so reboot can return to a disk-local authenticated rescue before an explicit Void handoff.
@@ -275,7 +275,7 @@ Accept: a successful Void first boot marks complete; a failed or missing callbac
 ---
 [r11-target-physical] Physical NVMe repartition and Portal-first handoff (started)
 Capability: on the confirmed target desktop, replace the current disk layout with the Portal-managed installed-Void target and complete one Portal-to-Portal handoff before leaving rescue.
-Files: portal-rescue/write-portal-target.ps1, portal-rescue/README.md, portal.vine, spec/runtime.md.
+Files: portal/src/target_layout.rs, portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-desktop/src/protocol.rs, portal-rescue/README.md, portal.vine, spec/runtime.md.
 Do: revalidate the exact target immediately before each destructive step: /dev/nvme0n1, model CT2000E100SSD8, serial 2533EAEDED10, whole disk, non-removable, no mounted children or holders, and sufficient capacity. Partition the target as GPT with PORTAL-ESP, PORTAL-RECOVERY, and VOID; record prepared. Flash the prepared Portal-managed installed-Void image, flush and read back the declared contents, and record written then verified. Reboot into disk-local Portal recovery, verify the Portal reconnect, arm the explicit Void handoff, and require state=complete. On any mismatch or failure, leave the journal recoverable and do not arm Void; the USB remains the independent fallback.
 Accept: exact target identity is revalidated immediately before partitioning and immediately before image flash; GPT ownership and image contents are verified; disk-local Portal recovery reconnects after reboot; explicit Void handoff reaches state=complete; no raw whole-disk Void ISO write or automatic destructive handoff is used.
 -> r11-target-qemu

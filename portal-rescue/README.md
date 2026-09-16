@@ -71,7 +71,7 @@ The proof starts the anonymous board, waits for the rescue publisher's replica q
 
 ## Portal instruction channel
 
-The rescue endpoint is the agent on the booted PC. After the board wake, tunnel authorization, and wake-time agreement, the desktop operator can send a typed instruction over the authenticated HTTP/3 session. The first destructive instruction is `WriteBootImage`.
+The rescue endpoint is the agent on the booted PC. After the board wake, tunnel authorization, and wake-time agreement, the desktop operator can send typed instructions over the authenticated HTTP/3 session. `WriteBootImage` below is a historical raw-image experiment; the production physical mutation starts with `PartitionTarget` and direct partition provisioning.
 
 Fetch the official pinned Void x86_64 live image only when needed:
 
@@ -82,7 +82,7 @@ Fetch the official pinned Void x86_64 live image only when needed:
 $voidImage = Join-Path $env:TEMP 'portal-void\void-live-x86_64-20250202-base.iso'
 ```
 
-Then run the desktop operator with the rescue-side whole-disk path:
+For the historical raw-image fixture, run the desktop operator with a rescue-side whole-disk path:
 
 ```powershell
 cargo run -p portal-desktop -- operator `
@@ -93,6 +93,18 @@ cargo run -p portal-desktop -- operator `
 ```
 
 The operator hashes the image before opening the action window. The rescue endpoint validates the target as a non-removable whole disk with no mounted children or active holders, streams the image, verifies the byte count and SHA-256, flushes the device, and reports completion. The Void live ISO is used as a raw boot image; this path does not invoke `void-installer`.
+
+For the production physical workflow, use the typed partition action instead:
+
+```powershell
+cargo run -p portal-desktop -- operator `
+	--board-certificate .\target\portal-desktop\board.der `
+	--composition .\target\portal-composition `
+	--partition-target /dev/nvme0n1
+```
+
+This revalidates the exact inventoried target immediately before writing the
+Rust-owned GPT layout. It does not stream a raw whole-disk Void ISO.
 
 The rescue USB stays alive after boot. It waits 120 seconds by default for a DHCP lease, emits `PORTAL_NETWORK_TIMEOUT=1` and `PORTAL_NETWORK_RETRY=1`, then starts a fresh bounded acquisition window; set `PORTAL_NETWORK_WAIT_SECONDS` while building an image to choose another finite window. Each endpoint instance then waits 60 seconds by default for an accepted tunnel, emits `PORTAL_RESCUE_ACCEPT_TIMEOUT=1`, and restarts its wake publisher; set `PORTAL_RESCUE_ACCEPT_WAIT_SECONDS` for another finite window. Board publication heads have five-second request deadlines and each replica round has a fifteen-second quorum deadline, so unavailable board paths retry instead of holding rescue startup indefinitely. Only the explicit QEMU proof-only modes power off by design.
 
@@ -213,7 +225,7 @@ WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, 
 
 The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The supervisor prints that marker after the kernel, GRUB, network, and endpoint path are ready, then the proof mode powers the guest off. This proves the firmware, partition, boot, and userspace launch units.
 
-## Portal-managed target image
+## Portal-managed target image (QEMU artifact)
 
 The raw Void ISO is an input payload for the target-image experiment, not the final disk layout. Build a QEMU-only composed GPT target with a Portal ESP, a Portal recovery journal partition, and a Void payload partition:
 

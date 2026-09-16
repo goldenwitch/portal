@@ -70,9 +70,9 @@ cargo run -p portal-desktop -- operator `
 
 The report includes the rescue kernel and command line, mounts and memory, dmesg, block devices, network interfaces, PCI/USB bindings, DRM connector state, framebuffer, and `/dev/dri` visibility. The endpoint exposes fixed evidence collectors rather than arbitrary remote command execution.
 
-## Rescue instructions
+## Historical raw-image experiment
 
-The operator can use the same authenticated Portal session to send a typed boot-image instruction to the rescue box. Fetch the pinned Void live image on demand; the 1 GB payload is not stored in this repository:
+The original admin proof can still send a typed raw boot-image instruction to a rescue fixture. This path is retained for compatibility and testing; it is not the production physical handoff. Fetch the pinned Void live image on demand; the 1 GB payload is not stored in this repository:
 
 ```powershell
 .\portal-rescue\fetch-void-image.ps1 `
@@ -91,7 +91,9 @@ cargo run -p portal-desktop -- operator `
 	--target-device /dev/nvme0n1
 ```
 
-The target device is a path on the rescue box. The rescue side rejects partitions, removable disks, disks with mounted children or active holders, and targets smaller than the declared image. The endpoint hashes the received stream, flushes the device, and returns the completed byte count and digest. This instruction raw-writes the Void live image so the disk boots the Void live environment; it does not run `void-installer`.
+The target device is a path on the rescue box. The rescue side rejects partitions, removable disks, disks with mounted children or active holders, and targets smaller than the declared image. The endpoint hashes the received stream, flushes the device, and returns the completed byte count and digest. This raw-writes the Void live image for the historical fixture experiment; it does not create the production Portal-managed GPT layout.
+
+The production physical workflow keeps the same verified composition and Portal session but uses `--partition-target /dev/nvme0n1`. The rescue revalidates the inventoried model, serial, capacity, mounts, and holders immediately before writing the Rust-owned GPT layout; Void content is provisioned into the resulting `VOID` partition afterward.
 
 The board remains an anonymous opaque value service. The verified composition owns channel identity, authenticated encryption, confirmation streak, replica count, and read quorum. The runtime prints `PORTAL_BOARD_POLICY_SOURCE=verified-manifest`, `PORTAL_BOARD_REPLICATION=full-packet-replication-v1`, `quorum_confirmed=`, and `BOARD_READ_QUORUM=` as the positive architecture indicators to preserve.
 
