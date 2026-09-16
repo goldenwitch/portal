@@ -12,6 +12,7 @@ grub_config=${PORTAL_GRUB_CONFIG:-"$repo_root/portal-rescue/boot/grub.cfg"}
 rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
 rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
+busybox_binary=${PORTAL_BUSYBOX:-$(command -v busybox || true)}
 require_firmware=${PORTAL_REQUIRE_FIRMWARE:-0}
 boot_proof_only=${PORTAL_BOOT_PROOF_ONLY:-0}
 session_proof_only=${PORTAL_SESSION_PROOF_ONLY:-0}
@@ -27,7 +28,7 @@ require_command() {
 	}
 }
 
-for command_name in cpio grub-mkstandalone losetup mcopy mmd mkfs.fat sgdisk; do
+for command_name in cpio grub-mkstandalone ldd losetup mcopy mmd mkfs.fat sgdisk; do
 	require_command "$command_name"
 done
 
@@ -37,6 +38,19 @@ for input_path in "$portal_binary" "$supervisor_binary" "$kernel_path"; do
 		exit 1
 	fi
 done
+if [ ! -f "$busybox_binary" ]; then
+	echo "static BusyBox binary is missing: ${busybox_binary:-unset}" >&2
+	exit 1
+fi
+busybox_linkage=$(ldd "$busybox_binary" 2>&1 || true)
+case "$busybox_linkage" in
+	*"not a dynamic executable"*) ;;
+	*)
+		echo "BusyBox must be statically linked for the initramfs: $busybox_binary" >&2
+		printf '%s\n' "$busybox_linkage" >&2
+		exit 1
+		;;
+esac
 
 for input_path in "$composition_path/composition.json" "$composition_path/composition.sha256"; do
 	if [ ! -f "$input_path" ]; then
@@ -72,7 +86,7 @@ trap cleanup EXIT INT TERM
 
 mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
 	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
-cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
+cp "$busybox_binary" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
 for applet in cat mkdir mount poweroff reboot ifconfig route udhcpc dmesg; do
 	ln -s busybox "$initramfs_root/bin/$applet"
