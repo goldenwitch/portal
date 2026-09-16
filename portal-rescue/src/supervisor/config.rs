@@ -15,6 +15,8 @@ pub struct Config {
     pub announce: Option<String>,
     pub board_certificate_present: bool,
     pub mode: Mode,
+    pub reboot_proof_only: bool,
+    pub target_recovery: bool,
     pub network_wait_seconds: u64,
     pub accept_wait_seconds: u64,
 }
@@ -48,6 +50,8 @@ impl Config {
             announce: optional_value(&values, "PORTAL_RESCUE_ANNOUNCE"),
             board_certificate_present: is_enabled(&values, "PORTAL_BOARD_CERTIFICATE_PRESENT"),
             mode,
+            reboot_proof_only: is_enabled(&values, "PORTAL_REBOOT_PROOF_ONLY"),
+            target_recovery: is_enabled(&values, "PORTAL_TARGET_RECOVERY"),
             network_wait_seconds: positive_seconds(&values, "PORTAL_NETWORK_WAIT_SECONDS", 120),
             accept_wait_seconds: positive_seconds(&values, "PORTAL_RESCUE_ACCEPT_WAIT_SECONDS", 60),
         })

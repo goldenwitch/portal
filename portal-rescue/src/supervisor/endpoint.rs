@@ -31,7 +31,7 @@ pub async fn run_once(
     announce: &str,
 ) -> Result<EndpointOutcome, Box<dyn Error + Send + Sync>> {
     let arguments = endpoint_arguments(config, announce);
-    let child = process::spawn_endpoint(&arguments)?;
+    let child = process::spawn_endpoint(&arguments, config.reboot_proof_only)?;
     let mut endpoint = EndpointProcess::new(child);
     let started = Instant::now();
     let deadline = match config.mode {
@@ -65,7 +65,9 @@ pub async fn run_once(
                 accepted,
             });
         }
-        if started.elapsed() >= Duration::from_secs(deadline) {
+        if !endpoint.accepted.load(Ordering::Acquire)
+            && started.elapsed() >= Duration::from_secs(deadline)
+        {
             let accepted = endpoint.accepted.load(Ordering::Acquire);
             endpoint.terminate().await?;
             return Ok(EndpointOutcome {
@@ -178,6 +180,8 @@ mod tests {
             announce: None,
             board_certificate_present,
             mode: Mode::Production,
+            reboot_proof_only: false,
+            target_recovery: false,
             network_wait_seconds: 120,
             accept_wait_seconds: 60,
         }

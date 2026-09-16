@@ -7,9 +7,11 @@ ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 ovmf_vars_template=${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 serial_log=${QEMU_SERIAL_LOG:-"$image_path.serial.log"}
 qemu_nic=${QEMU_NIC:-user,model=virtio-net-pci}
+qemu_memory=${QEMU_MEMORY:-512M}
 qemu_timeout=${QEMU_TIMEOUT:-45s}
 qemu_promises=${QEMU_PROMISES:-'PORTAL_BOOT_PROOF=ok'}
 keep_running=${QEMU_KEEP_RUNNING:-0}
+extra_drive=${QEMU_EXTRA_DRIVE:-}
 
 for input_path in "$image_path" "$ovmf_code" "$ovmf_vars_template"; do
 	if [ ! -f "$input_path" ]; then
@@ -17,6 +19,14 @@ for input_path in "$image_path" "$ovmf_code" "$ovmf_vars_template"; do
 		exit 1
 	fi
 done
+if [ -n "$extra_drive" ] && [ ! -f "$extra_drive" ]; then
+	echo "configured QEMU extra drive is missing: $extra_drive" >&2
+	exit 1
+fi
+extra_drive_args=
+if [ -n "$extra_drive" ]; then
+	extra_drive_args="-drive format=raw,file=$extra_drive,if=virtio"
+fi
 
 ovmf_vars=$(mktemp)
 cleanup() {
@@ -47,7 +57,7 @@ trap cleanup_qemu EXIT INT TERM
 
 qemu-system-x86_64 \
 	-machine q35 \
-	-m 512M \
+	-m "$qemu_memory" \
 	-display none \
 	-monitor none \
 	-serial "file:$serial_log" \
@@ -57,6 +67,7 @@ qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
 	-drive "if=pflash,format=raw,file=$ovmf_vars" \
 	-drive "format=raw,file=$image_path" \
+	$extra_drive_args \
 	2>> "$serial_log" &
 qemu_system_pid=$!
 

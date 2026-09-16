@@ -13,10 +13,14 @@ const UDHCPC: &str = "/bin/udhcpc";
 const DHCP_SCRIPT: &str = "/etc/udhcpc/default.script";
 const ENDPOINT: &str = "/portal/portal-rescue";
 
-pub fn spawn_endpoint(arguments: &[String]) -> io::Result<Child> {
+pub fn spawn_endpoint(arguments: &[String], reboot_proof_only: bool) -> io::Result<Child> {
     Command::new(ENDPOINT)
         .args(arguments)
         .env("PORTAL_BOARD_SOURCE_FILE", "/tmp/portal-board-sources")
+        .env(
+            "PORTAL_REBOOT_PROOF_ONLY",
+            if reboot_proof_only { "1" } else { "0" },
+        )
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -6,6 +6,7 @@ title: Portal rescue tunnel staircase
 North star: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side of portal, reconstruct the wake and tunnel-handshake negotiation through the moving encrypted board, establish the tunnel, and reach a controlled rescue workflow.
 -> r10-consumer
 -> r11-legacy-cleanup
+-> r11-target-physical
 > The north star is a GRUB-booted musl rescue endpoint reached through the moving encrypted board and carried by the portal library.
 > The top experience is USB boot plus desktop start, with board movement, handshake negotiation, and tunnel establishment making the two sides find one another.
 > The initial rescue interaction protocol is one profile over a reusable protocol boundary hosted by portal.
@@ -21,6 +22,7 @@ Capability: an operator boots the rescue side, starts the desktop Portal, and mo
 Artifact: the admin protocol profile, structured `CollectEvidence` report, `WriteBootImage` stream, persistent bounded rescue/network waits, on-demand Void artifact fetcher, and WSL loopback-disk proofs.
 Proof: WSL runs both Portal peers and returns kernel, storage, network, PCI/USB, and graphics evidence; WSL streams the pinned Void live image to `/dev/loop0` and verifies the written prefix; QEMU with no NIC emits finite network timeout/retry markers without powering off.
 Advance: add target inventory, progress/cancellation, and physical/QEMU boot evidence before enabling further destructive instructions.
+-> r10-admin-proof
 -> r10-rust-supervisor-cutover
 ---
 [r9-grub] GRUB endpoint (complete)
@@ -188,7 +190,7 @@ Accept: the supervisor compiles for GNU and musl targets; focused state/argument
 > The supervisor restarts the Portal endpoint after bounded operator/session failure and preserves fresh board publication on each attempt.
 > The supervisor is split by ownership into configuration, state, stage output, process adapters, network reconciliation, and endpoint supervision; the binary entrypoint remains a thin handoff.
 > The supervisor follows a status-contract and journal pattern: lifecycle transitions are idempotent, actual transitions are journaled once, consumers can wait for status, and failures are journaled; integration tests use an in-memory journal.
-> The initramfs capability set is minimal: `sh` for the mount/DHCP callbacks, `mount`, `poweroff`, `ifconfig`, `route`, `udhcpc`, and `dmesg`; removed helper applets have no current rescue-runtime consumer.
+> The initramfs capability set is minimal: `sh` for the mount/DHCP callbacks, `mount`, `poweroff`, `reboot`, `ifconfig`, `route`, `udhcpc`, and `dmesg`; removed helper applets have no current rescue-runtime consumer.
 ---
 [r10-rust-supervisor-proof] Rust supervisor boot proof (complete)
 Capability: the Rust supervisor is proven across the customer-relevant rescue lifecycle before the shell lifecycle is removed.
@@ -209,3 +211,65 @@ Accept: generated initramfs `/init` only mounts required pseudo-filesystems, emi
 -> r10-rust-supervisor-proof
 > The generated shell lifecycle is already reduced to a mount-and-exec handoff; the remaining shell files are build/proof/operations adapters, not alternate rescue lifecycle owners.
 > USB readiness now depends on the reviewed QEMU supervisor proof plus the existing physical artifact hash/readback workflow, not deletion of every shell script.
+---
+[r10-admin-contract] Typed target inventory and guarded admin actions (complete)
+Capability: the authenticated admin portal can inspect target disks read-only, prepare a validated boot-image plan, require that plan for destructive writing, and request an explicit reboot.
+Files: portal-desktop/src/protocol.rs, portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/evidence.rs, portal-desktop/src/operator.rs, portal-desktop/src/lib.rs, portal-rescue/build-qemu-image.sh, portal-rescue/build-minimal-kernel.sh, portal-desktop/src tests only where needed for local contract tests.
+Do: add typed InventoryTargets, PrepareBootImage, guarded WriteBootImage, and Reboot actions; return structured disk identity/capacity/removable/mount/holder eligibility; keep the prepared instruction as session-local state matched against the declared image digest and length; keep reboot explicit and delayed until its response is flushed; enable the Linux block layer in the rescue kernel so inventory and whole-disk validation have a real sysfs source; fix the rescue capability set for any new adapter command.
+Accept: no write starts without a successful prepare plan; target selection is based on returned inventory rather than a guessed path; an explicit reboot action is required after a successful write; invalid, stale, mismatched, mounted, removable, partition, holder-backed, and undersized targets are rejected; existing Ping, evidence, and framebuffer actions remain compatible.
+-> r10-rust-supervisor-cutover
+> Target inventory is read-only and never mutates the target disk.
+> Preparation records target identity, image length, and image SHA-256 as session-local state; WriteBootImage accepts only a matching prepared instruction in that authenticated session.
+> Reboot is a separate explicit typed action and is never implicit after writing; the endpoint responds and flushes before invoking reboot.
+> The raw Void ISO is written to a validated whole disk; partition selection and arbitrary remote commands remain outside the action surface.
+> CONFIG_BLOCK is a required rescue-kernel capability; without it `/sys/class/block` is unavailable and target selection cannot be made safely.
+> Proof-only reboot mode acknowledges and journals the reboot action without invoking the physical reboot adapter; production mode invokes `/bin/reboot -f` only after the response is flushed.
+> Reboot is terminal: a clean `H3_NO_ERROR` after the request stream is finished is an accepted client outcome because the target may close the pipe while shutting down; rescue-side scheduled/completed markers remain authoritative.
+> Action validity gates opening the write stream; after the endpoint accepts the stream, write progress is owned by the HTTP/3 stream state and is not terminated by a fixed transfer timeout.
+> The first large-file QEMU proof exposed cross-filesystem throughput and fixture-lifetime cost; the admin contract proof therefore uses a small file-backed fixture while the physical Void write remains the customer acceptance path. The proof harness owns QEMU cleanup after reboot acknowledgment.
+---
+[r10-admin-proof] Admin inventory write and reboot proof (complete)
+Capability: the real admin portal proves the guarded target workflow from read-only inventory through prepared Void write, verified completion, and explicit reboot.
+Files: portal-rescue/run-wsl-admin-workflow-proof.sh, portal-rescue/README.md, spec/runtime.md, portal.vine.
+Do: add a native/QEMU proof that requests inventory, prepares the pinned Void image against the selected target fixture, streams the image through the authenticated session, verifies the completion receipt, and exercises explicit reboot in a proof-safe mode; preserve a physical mode that stops before reboot unless the operator opts in.
+Accept: the proof rejects an unprepared write and unsafe target fixture, reports stable target identity and image digest, completes a prepared write with matching bytes/hash, and proves the reboot request is explicit and delayed until response flush; the physical USB workflow remains manual and guarded.
+-> r10-admin-contract
+> The first proof uses a loopback/file-backed target fixture for write behavior and a proof-only reboot adapter; physical whole-disk writing remains behind the existing guarded PowerShell workflow.
+---
+[r11-target-layout] Portal-managed GPT target layout and handoff contract (reviewing)
+Capability: the target disk carries a durable Portal recovery plane alongside the Void payload, so reboot can return to a disk-local authenticated rescue before an explicit Void handoff.
+Files: proposals/portal-managed-target-handoff.md, portal-rescue/build-target-image.sh, portal-rescue/boot/grub.cfg, portal-rescue/build-qemu-image.sh, portal-desktop/src/protocol.rs, portal-desktop/src/admin.rs, portal.vine.
+Do: define the composed GPT layout, durable handoff journal states, Portal-first boot contract, payload boundary, and typed staging/verification actions; keep the current raw Void artifact as an input payload rather than the final disk layout; preserve USB as fallback; do not add a new transport timeout or security-token abstraction.
+Accept: the layout manifest names stable partitions and ownership; Portal recovery can be installed independently of Void payload bytes; handoff states represent prepared, written, verified, recovery-booted, Void-first-boot, complete, and failed; partial layout/write recovery is explicit.
+-> r10-admin-proof
+> The first reboot after staging lands in disk-local Portal recovery; Void handoff is explicit and remains armed only after recovery checks.
+> Target-local state is execution state; existing authenticated Portal actions remain the authority boundary.
+> The physical NVMe is not repartitioned until the QEMU artifact proves the boot and recovery contract.
+> The first composed target artifact uses a 512 MiB PORTAL-ESP, 64 MiB PORTAL-RECOVERY journal partition, and remaining VOID payload partition; sizes remain implementation inputs until the power-cycle proof settles them.
+---
+[r11-target-qemu] GPT handoff and recovery power-cycle proof (complete)
+Capability: a composed target disk boots disk-local Portal recovery without the USB, reconnects through the board, survives interrupted handoff states, and explicitly chains toward the Void payload.
+Files: portal-rescue/run-target-handoff-qemu-proof.sh, portal-rescue/run-qemu.sh, portal-rescue/README.md, spec/runtime.md.
+Do: build a QEMU target disk with the composed GPT layout; run with the external rescue medium absent; power-cycle across prepared, verified, recovery-booted, and failed states; assert authenticated recovery reconnect and bounded fallback behavior without wall-clock transfer deadlines.
+Accept: QEMU boots disk-local Portal recovery from the target image, the recovery session reports the durable state, a failed or interrupted handoff returns to recovery, and the proof does not depend on the USB image.
+-> r11-target-layout
+> Initial no-USB QEMU proof passed: the 2 GiB composed GPT image booted PORTAL_TARGET_RECOVERY=1 from its own ESP, reconnected through three authenticated board rounds, and completed Portal Ping.
+> Power-cycle proof passed: the same target image was terminated and restarted, remounted PORTAL-RECOVERY from /dev/sda2, re-emitted handoff state prepared, reconnected, and completed a second authenticated Ping.
+> Failed-state proof passed: a target image initialized with state=failed remounted the journal across power cycle and completed a second authenticated Ping without attempting Void handoff.
+> Explicit Void chainload proof passed at QEMU 2G: GRUB selected the Void entry, the Void kernel/initramfs reached runit stage 1 and emitted Welcome to Void; the raw ISO has no Portal first-boot callback yet.
+> Void first-boot callback integration is the next gate; physical repartitioning remains gated on that decision.
+---
+[r11-void-firstboot] Void first-boot completion callback (started)
+Capability: after Portal recovery explicitly hands off, Void reports first boot and controlled post-image work back to the durable handoff journal.
+Files: portal-rescue/void-firstboot/, portal-rescue/build-target-image.sh, proposals/portal-managed-target-handoff.md, spec/runtime.md.
+Do: choose the Void payload shape that can carry a one-shot runit first-boot service; report target identity, image identity, boot generation, and completion; leave recovery as the failure path when completion is absent.
+Accept: a successful Void first boot marks complete; a failed or missing callback leaves the next boot in Portal recovery; no Portal transport timeout is used to infer failure.
+-> r11-target-qemu
+---
+[r11-target-physical] Physical NVMe repartition and Portal-first handoff (notstarted)
+Capability: the confirmed internal NVMe is repartitioned only after the composed target artifact and power-cycle proofs pass, then boots disk-local Portal recovery before explicit Void handoff.
+Files: portal-rescue/write-portal-target.ps1, portal-rescue/README.md, portal.vine, spec/runtime.md.
+Do: preflight the stable NVMe identity and current state; repartition once; install and verify Portal recovery; install and verify the Void payload; boot with the USB available as fallback; observe recovery reconnect and only then arm the Void handoff.
+Accept: physical write/readback and partition verification pass; the USB remains an independent fallback; the target reconnects through disk-local Portal after reboot; no destructive Void handoff occurs without explicit operator action.
+-> r11-target-qemu
+-> r11-void-firstboot

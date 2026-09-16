@@ -78,6 +78,22 @@ async fn accepted_production_session_is_journaled_once_and_restarts() {
     );
 }
 
+#[test]
+fn accepted_sessions_are_not_bounded_by_pre_accept_timeout() {
+    let journal = Arc::new(InMemoryBootJournal::default());
+    let supervisor = BootSupervisor::new(journal, Mode::Production, 10, 1);
+
+    supervisor.startup().expect("enter network acquisition");
+    supervisor
+        .network_observation(0, 1)
+        .expect("acquire network");
+    supervisor.launch_endpoint(false).expect("launch endpoint");
+    supervisor
+        .endpoint_finished(0, true, true)
+        .expect("accepted session completes beyond wait window");
+    assert_eq!(supervisor.phase(), RescueState::AcquiringNetwork);
+}
+
 #[tokio::test]
 async fn boot_proof_reaches_poweroff_contract() {
     let journal = Arc::new(InMemoryBootJournal::default());

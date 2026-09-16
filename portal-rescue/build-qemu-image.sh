@@ -8,12 +8,15 @@ kernel_path=${PORTAL_KERNEL:-"$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*'
 output_directory=${1:-"$repo_root/target/portal-rescue-qemu"}
 composition_path=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
 board_certificate_path=${PORTAL_BOARD_CERTIFICATE:-}
+grub_config=${PORTAL_GRUB_CONFIG:-"$repo_root/portal-rescue/boot/grub.cfg"}
 rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
 rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
 require_firmware=${PORTAL_REQUIRE_FIRMWARE:-0}
 boot_proof_only=${PORTAL_BOOT_PROOF_ONLY:-0}
 session_proof_only=${PORTAL_SESSION_PROOF_ONLY:-0}
+reboot_proof_only=${PORTAL_REBOOT_PROOF_ONLY:-0}
+target_recovery=${PORTAL_TARGET_RECOVERY:-0}
 rescue_accept_wait_seconds=${PORTAL_RESCUE_ACCEPT_WAIT_SECONDS:-60}
 network_wait_seconds=${PORTAL_NETWORK_WAIT_SECONDS:-120}
 
@@ -54,12 +57,12 @@ fi
 mkdir -p "$output_directory/EFI/BOOT" "$output_directory/boot/grub" "$output_directory/portal"
 cp "$kernel_path" "$output_directory/boot/vmlinuz"
 cp "$portal_binary" "$output_directory/portal/portal-rescue"
-cp "$repo_root/portal-rescue/boot/grub.cfg" "$output_directory/boot/grub/grub.cfg"
+cp "$grub_config" "$output_directory/boot/grub/grub.cfg"
 
 grub-mkstandalone \
 	-O x86_64-efi \
 	-o "$output_directory/EFI/BOOT/BOOTX64.EFI" \
-	"boot/grub/grub.cfg=$repo_root/portal-rescue/boot/grub.cfg"
+	"boot/grub/grub.cfg=$grub_config"
 
 initramfs_root=$(mktemp -d)
 cleanup() {
@@ -71,7 +74,7 @@ mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
 	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
 cp "$(command -v busybox)" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
-for applet in mount poweroff ifconfig route udhcpc dmesg; do
+for applet in cat mkdir mount poweroff reboot ifconfig route udhcpc dmesg; do
 	ln -s busybox "$initramfs_root/bin/$applet"
 done
 if [ -d "$firmware_root/rtl_nic" ]; then
@@ -115,6 +118,8 @@ export PORTAL_BOARD_SOURCE_FILE='/tmp/portal-board-sources'
 PORTAL_RESCUE_ANNOUNCE='$rescue_announce'
 PORTAL_BOOT_PROOF_ONLY='$boot_proof_only'
 PORTAL_SESSION_PROOF_ONLY='$session_proof_only'
+PORTAL_REBOOT_PROOF_ONLY='$reboot_proof_only'
+PORTAL_TARGET_RECOVERY='$target_recovery'
 PORTAL_BOARD_CERTIFICATE_PRESENT='$([ -n "$board_certificate_path" ] && echo 1 || echo 0)'
 PORTAL_RESCUE_ACCEPT_WAIT_SECONDS='$rescue_accept_wait_seconds'
 PORTAL_NETWORK_WAIT_SECONDS='$network_wait_seconds'
@@ -171,6 +176,37 @@ mount -t devtmpfs dev /dev 2>/dev/null || true
 portal_stage "PORTAL_INIT_ENTRY=1"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+portal_stage "PORTAL_RECOVERY_SCAN=begin"
+recovery_device=
+for argument in $(cat /proc/cmdline); do
+	case "$argument" in
+		portal.recovery.device=*) recovery_device=${argument#*=} ;;
+	esac
+done
+portal_stage "PORTAL_RECOVERY_DEVICE=${recovery_device:-auto}"
+if [ "$recovery_device" = auto ] || [ -z "$recovery_device" ]; then
+	recovery_devices="/dev/vda2 /dev/sda2 /dev/nvme0n1p2 /dev/mmcblk0p2"
+else
+	recovery_devices="$recovery_device"
+fi
+mkdir -p /portal/recovery
+for recovery_candidate in $recovery_devices; do
+	portal_stage "PORTAL_RECOVERY_TRY=$recovery_candidate"
+	[ -b "$recovery_candidate" ] || continue
+	if mount -t vfat -o ro "$recovery_candidate" /portal/recovery 2>/dev/null; then
+		portal_stage "PORTAL_HANDOFF_MOUNT=$recovery_candidate"
+		if [ -f /portal/recovery/handoff.journal ]; then
+			while IFS='=' read -r key value; do
+				if [ "$key" = state ]; then
+					portal_stage "PORTAL_HANDOFF_STATE=$value"
+				fi
+			done < /portal/recovery/handoff.journal
+		fi
+		break
+	fi
+done
+portal_stage "PORTAL_RECOVERY_SCAN=complete"
+portal_stage "PORTAL_SUPERVISOR_EXEC=1"
 exec /portal/portal-rescue-supervisor
 EOF
 chmod 0755 "$initramfs_root/init" "$initramfs_root/portal/portal-rescue" \

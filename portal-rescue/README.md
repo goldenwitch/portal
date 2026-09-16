@@ -212,3 +212,23 @@ WSL can build and boot a real GPT disk image with a FAT32 EFI System Partition, 
 ```
 
 The runner writes serial output to `portal-rescue.img.serial.log`, prints it after QEMU exits, and requires `PORTAL_BOOT_PROOF=ok`. The supervisor prints that marker after the kernel, GRUB, network, and endpoint path are ready, then the proof mode powers the guest off. This proves the firmware, partition, boot, and userspace launch units.
+
+## Portal-managed target image
+
+The raw Void ISO is an input payload for the target-image experiment, not the final disk layout. Build a QEMU-only composed GPT target with a Portal ESP, a Portal recovery journal partition, and a Void payload partition:
+
+```sh
+PORTAL_KERNEL=/mnt/d/git/linuximage/target/portal-kernel-minimal-admin/vmlinuz \
+PORTAL_VOID_IMAGE=/mnt/d/git/linuximage/target/portal-void/void-live-x86_64-20250202-base.iso \
+PORTAL_COMPOSITION=/tmp/target-handoff-proof/composition/guest \
+PORTAL_BOARD_CERTIFICATE=/tmp/target-handoff-proof/board.der \
+./portal-rescue/build-target-image.sh /tmp/target-handoff-proof/target-image
+```
+
+The target image owns `PORTAL-ESP`, `PORTAL-RECOVERY`, and `VOID` partitions. Its default boot path is disk-local Portal recovery. The initial proof runs QEMU with only this target image attached, reconnects through the existing board, and completes Ping; physical NVMe repartitioning remains behind the QEMU power-cycle and Void first-boot proofs.
+
+```sh
+PORTAL_KERNEL=/mnt/d/git/linuximage/target/portal-kernel-minimal-admin/vmlinuz \
+PORTAL_VOID_IMAGE=/mnt/d/git/linuximage/target/portal-void/void-live-x86_64-20250202-base.iso \
+./portal-rescue/run-target-handoff-qemu-proof.sh
+```

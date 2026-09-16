@@ -22,6 +22,9 @@ use tokio::time::sleep;
 pub async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let config = Config::load(Path::new(CONFIG_PATH))?;
     stage::emit("PORTAL_SUPERVISOR_READY=1");
+    if config.target_recovery {
+        stage::emit("PORTAL_TARGET_RECOVERY=1");
+    }
     stage::emit("PORTAL_INITRAMFS_READY=1");
     let supervisor = BootSupervisor::new(
         Arc::new(StageJournal),

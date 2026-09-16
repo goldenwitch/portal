@@ -1,0 +1,409 @@
+use super::*;
+
+pub(super) fn boot_image_instruction(
+    headers: &HeaderMap,
+) -> Result<BootImageInstruction, Box<dyn Error + Send + Sync>> {
+    BootImageInstruction::new(
+        header_text(headers, BOOT_IMAGE_TARGET_HEADER)?,
+        header_u64(headers, BOOT_IMAGE_BYTES_HEADER)?,
+        header_text(headers, BOOT_IMAGE_SHA256_HEADER)?,
+    )
+    .map_err(|error| format!("invalid boot-image instruction: {error:?}").into())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetFacts {
+    size_bytes: u64,
+    removable: bool,
+    mounted: bool,
+    holders: bool,
+    whole_disk: bool,
+}
+
+impl TargetFacts {
+    fn reason(self) -> &'static str {
+        if !self.whole_disk {
+            "partition"
+        } else if self.removable {
+            "removable"
+        } else if self.mounted {
+            "mounted-child"
+        } else if self.holders {
+            "active-holder"
+        } else if self.size_bytes == 0 {
+            "unknown-capacity"
+        } else {
+            "eligible"
+        }
+    }
+
+    fn eligible(self) -> bool {
+        self.reason() == "eligible"
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn target_rejection_reason(facts: TargetFacts, image_bytes: u64) -> Option<&'static str> {
+    let reason = facts.reason();
+    if reason != "eligible" {
+        Some(reason)
+    } else if facts.size_bytes < image_bytes {
+        Some("undersized")
+    } else {
+        None
+    }
+}
+
+pub(super) fn prepared_instruction_matches(
+    prepared: Option<&BootImageInstruction>,
+    requested: &BootImageInstruction,
+) -> bool {
+    prepared.is_some_and(|prepared| {
+        prepared.target() == requested.target()
+            && prepared.image_bytes() == requested.image_bytes()
+            && prepared.image_sha256() == requested.image_sha256()
+    })
+}
+
+pub(super) fn collect_target_inventory() -> TargetInventoryResponse {
+    let mut devices = Vec::new();
+    let mut complete = true;
+    let mut source = "sysfs";
+    let entries = fs::read_dir("/sys/class/block").or_else(|_| fs::read_dir("/sys/block"));
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(_) => {
+            complete = false;
+            source = "proc-partitions";
+            return TargetInventoryResponse::new(source, complete, proc_partition_inventory());
+        }
+    };
+
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let sysfs = entry.path();
+        let whole_disk = !sysfs.join("partition").exists();
+        let size_bytes = read_sector_size(&sysfs).unwrap_or_else(|| {
+            complete = false;
+            0
+        });
+        let removable = read_trimmed(&sysfs.join("removable")).is_some_and(|value| value == "1");
+        let mounted = target_has_mounted_children(&name);
+        let holders = sysfs
+            .join("holders")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        let model = read_trimmed(&sysfs.join("device/model")).unwrap_or_default();
+        let serial = read_trimmed(&sysfs.join("device/serial")).unwrap_or_default();
+        let facts = TargetFacts {
+            size_bytes,
+            removable,
+            mounted,
+            holders,
+            whole_disk,
+        };
+        let eligible = facts.eligible();
+        let reason = facts.reason();
+        devices.push(TargetDevice::new(
+            format!("/dev/{name}"),
+            model,
+            serial,
+            size_bytes,
+            removable,
+            mounted,
+            holders,
+            whole_disk,
+            eligible,
+            reason,
+        ));
+    }
+    devices.sort_unstable_by(|left, right| left.path().cmp(right.path()));
+    TargetInventoryResponse::new(source, complete, devices)
+}
+
+fn proc_partition_inventory() -> Vec<TargetDevice> {
+    let Ok(contents) = fs::read_to_string("/proc/partitions") else {
+        return Vec::new();
+    };
+    let mut devices = Vec::new();
+    for line in contents.lines().skip(2) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.len() != 4 {
+            continue;
+        }
+        let name = fields[3];
+        let whole_disk = !looks_like_partition(name);
+        let size_bytes = fields[2]
+            .parse::<u64>()
+            .ok()
+            .and_then(|sectors| sectors.checked_mul(1024))
+            .unwrap_or(0);
+        devices.push(TargetDevice::new(
+            format!("/dev/{name}"),
+            String::new(),
+            String::new(),
+            size_bytes,
+            false,
+            target_has_mounted_children(name),
+            false,
+            whole_disk,
+            false,
+            "sysfs-unavailable",
+        ));
+    }
+    devices
+}
+
+fn read_trimmed(path: &Path) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn read_sector_size(sysfs: &Path) -> Option<u64> {
+    read_trimmed(&sysfs.join("size"))
+        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|sectors| sectors.checked_mul(512))
+}
+
+fn target_has_mounted_children(name: &str) -> bool {
+    let prefix = format!("/dev/{name}");
+    fs::read_to_string("/proc/mounts")
+        .map(|mounts| {
+            mounts.lines().any(|line| {
+                let Some(source) = line.split_whitespace().next() else {
+                    return false;
+                };
+                source == prefix
+                    || source.strip_prefix(&prefix).is_some_and(|suffix| {
+                        !suffix.is_empty()
+                            && suffix
+                                .chars()
+                                .all(|character| character == 'p' || character.is_ascii_digit())
+                    })
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn looks_like_partition(name: &str) -> bool {
+    name.chars().rev().take_while(char::is_ascii_digit).count() > 0
+        && (name.contains("nvme") || name.contains("mmcblk") || name.starts_with("sd"))
+}
+
+pub(super) fn schedule_reboot() {
+    if std::env::var("PORTAL_REBOOT_PROOF_ONLY").as_deref() != Ok("1") {
+        #[cfg(target_os = "linux")]
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            let _ = tokio::process::Command::new("/bin/reboot")
+                .arg("-f")
+                .status()
+                .await;
+        });
+    }
+}
+
+pub(super) async fn write_boot_image<S>(
+    stream: &mut h3::server::RequestStream<S, Bytes>,
+    instruction: &BootImageInstruction,
+) -> Result<(), Box<dyn Error + Send + Sync>>
+where
+    S: h3::quic::BidiStream<Bytes>,
+{
+    let target = validate_boot_target(instruction)?;
+    let mut target_file = tokio_fs::OpenOptions::new()
+        .write(true)
+        .open(target)
+        .await?;
+    let mut digest = Sha256::new();
+    let mut received = 0u64;
+
+    println!(
+        "PORTAL_BOOT_IMAGE_WRITE=begin target={} bytes={} sha256={}",
+        instruction.target(),
+        instruction.image_bytes(),
+        instruction.image_sha256()
+    );
+    while let Some(chunk) = stream.recv_data().await? {
+        let bytes = chunk.chunk();
+        received = received
+            .checked_add(bytes.len() as u64)
+            .ok_or("boot-image byte count overflowed")?;
+        if received > instruction.image_bytes() {
+            return Err("boot-image stream exceeded its declared length".into());
+        }
+        digest.update(bytes);
+        target_file.write_all(bytes).await?;
+    }
+    if received != instruction.image_bytes() {
+        return Err(format!(
+            "boot-image stream ended at {received} bytes; expected {}",
+            instruction.image_bytes()
+        )
+        .into());
+    }
+    target_file.flush().await?;
+    target_file.sync_all().await?;
+    let actual_digest = hex_digest(&digest.finalize());
+    if actual_digest != instruction.image_sha256() {
+        return Err(format!(
+            "boot-image digest mismatch: received {actual_digest}, expected {}",
+            instruction.image_sha256()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_boot_target(
+    instruction: &BootImageInstruction,
+) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+    let target = PathBuf::from(instruction.target());
+
+    #[cfg(target_os = "linux")]
+    {
+        let name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("boot-image target has no device name")?;
+        let sysfs = Path::new("/sys/class/block").join(name);
+        if !sysfs.is_dir() {
+            return Err(format!("boot-image target is not a block device: {target:?}").into());
+        }
+        let removable = fs::read_to_string(sysfs.join("removable"))?.trim() != "0";
+        let holders = fs::read_dir(sysfs.join("holders"))?.next().is_some();
+        let mounted = target_has_mounted_children(name);
+        let sectors: u64 = fs::read_to_string(sysfs.join("size"))?.trim().parse()?;
+        let capacity = sectors
+            .checked_mul(512)
+            .ok_or("boot-image target capacity overflowed")?;
+        let facts = TargetFacts {
+            size_bytes: capacity,
+            removable,
+            mounted,
+            holders,
+            whole_disk: !sysfs.join("partition").exists(),
+        };
+        if let Some(reason) = target_rejection_reason(facts, instruction.image_bytes()) {
+            let message = match reason {
+                "partition" => format!("boot-image target must be a whole disk: {target:?}"),
+                "removable" => format!("refusing removable boot-image target: {target:?}"),
+                "mounted-child" => {
+                    format!("boot-image target has mounted children: {target:?}")
+                }
+                "active-holder" => {
+                    format!("boot-image target has active holders: {target:?}")
+                }
+                "unknown-capacity" => {
+                    format!("boot-image target has unknown capacity: {target:?}")
+                }
+                "undersized" => format!(
+                    "boot-image target has {capacity} bytes; image needs {}",
+                    instruction.image_bytes()
+                ),
+                _ => unreachable!(),
+            };
+            return Err(message.into());
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let metadata = fs::metadata(&target)?;
+        if !metadata.is_file() || metadata.len() < instruction.image_bytes() {
+            return Err(format!("boot-image test target is too small: {target:?}").into());
+        }
+    }
+
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(
+        size_bytes: u64,
+        removable: bool,
+        mounted: bool,
+        holders: bool,
+        whole_disk: bool,
+    ) -> TargetFacts {
+        TargetFacts {
+            size_bytes,
+            removable,
+            mounted,
+            holders,
+            whole_disk,
+        }
+    }
+
+    #[test]
+    fn target_facts_classify_safety_reasons() {
+        let cases = [
+            (facts(1024, false, false, false, false), "partition"),
+            (facts(1024, true, false, false, true), "removable"),
+            (facts(1024, false, true, false, true), "mounted-child"),
+            (facts(1024, false, false, true, true), "active-holder"),
+            (facts(0, false, false, false, true), "unknown-capacity"),
+            (facts(1024, false, false, false, true), "eligible"),
+        ];
+        for (facts, expected) in cases {
+            assert_eq!(facts.reason(), expected);
+            assert_eq!(facts.eligible(), expected == "eligible");
+        }
+    }
+
+    #[test]
+    fn target_facts_reject_an_undersized_image() {
+        assert_eq!(
+            target_rejection_reason(facts(1024, false, false, false, true), 1025),
+            Some("undersized")
+        );
+        assert_eq!(
+            target_rejection_reason(facts(1024, false, false, false, true), 1024),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_target_is_rejected_before_writing() {
+        let instruction = BootImageInstruction::new(
+            "/dev/portal-admin-test-does-not-exist",
+            1024,
+            "00".repeat(32),
+        )
+        .unwrap();
+        assert!(validate_boot_target(&instruction).is_err());
+    }
+
+    #[test]
+    fn prepared_instruction_requires_matching_session_state() {
+        let prepared = BootImageInstruction::new("/dev/vda", 1024, "11".repeat(32)).unwrap();
+        let same = BootImageInstruction::new("/dev/vda", 1024, "11".repeat(32)).unwrap();
+        let different_target =
+            BootImageInstruction::new("/dev/vdb", 1024, "11".repeat(32)).unwrap();
+        let different_length =
+            BootImageInstruction::new("/dev/vda", 2048, "11".repeat(32)).unwrap();
+        let different_digest =
+            BootImageInstruction::new("/dev/vda", 1024, "22".repeat(32)).unwrap();
+
+        assert!(!prepared_instruction_matches(None, &same));
+        assert!(prepared_instruction_matches(Some(&prepared), &same));
+        assert!(!prepared_instruction_matches(
+            Some(&prepared),
+            &different_target
+        ));
+        assert!(!prepared_instruction_matches(
+            Some(&prepared),
+            &different_length
+        ));
+        assert!(!prepared_instruction_matches(
+            Some(&prepared),
+            &different_digest
+        ));
+    }
+}
