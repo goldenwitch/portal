@@ -26,11 +26,11 @@ Portal owns the default target boot path until Void reports first boot completio
 
 ```text
 USB Portal rescue
-  -> stage target layout and Portal recovery
-  -> write and verify Void payload
+  -> revalidate the exact target
+  -> partition the target
+  -> flash and verify the Portal-managed installed-Void image
   -> reboot
   -> disk-local Portal recovery reconnects
-  -> post-write checks
   -> explicit Void handoff
   -> Void first-boot agent reports completion
   -> journal complete
@@ -59,14 +59,13 @@ Journal records should include layout identity, target identity, payload identit
 
 ## Action Surface
 
-The current whole-disk `WriteBootImage` action remains useful for the raw-image experiment but is not the production handoff boundary. The composed target workflow needs distinct operations:
+The current whole-disk `WriteBootImage` action remains useful for the raw-image experiment but is not the production handoff boundary. The physical workflow needs only these visible steps:
 
-- `PrepareTargetLayout`
-- `InstallPortalRecovery`
-- `WriteVoidPayload`
-- `VerifyTargetLayout`
-- `ArmVoidHandoff`
-- `Reboot`
+- revalidate the exact target immediately before each destructive action;
+- partition the target as `PORTAL-ESP`, `PORTAL-RECOVERY`, and `VOID`;
+- flash and verify the Portal-managed installed-Void image;
+- reboot into disk-local Portal recovery;
+- explicitly arm Void and require the completion callback.
 
 These actions remain simple workflow operations. No additional transport timeout or cryptographic plan-token abstraction is introduced here.
 
@@ -82,7 +81,7 @@ Implementation proceeds in this order:
 6. Prove explicit Void handoff and the Void first-boot callback.
 7. Only then repartition the physical NVMe.
 
-The physical operation must verify target identity, partition geometry, written contents, journal state, and recovery reconnect before any Void handoff is armed. The current physical NVMe is not modified by the QEMU implementation work.
+The physical operation must verify target identity immediately before partitioning and immediately before image flash, then verify partition geometry, written contents, journal state, and disk-local recovery reconnect before any Void handoff is armed. The current physical NVMe is not modified by the QEMU implementation work.
 
 ## Measured QEMU Boundary
 

@@ -274,9 +274,13 @@ Accept: a successful Void first boot marks complete; a failed or missing callbac
 > The completion action is owned by Rust: the endpoint creates a runtime marker after the authenticated response, and the packaged portal-target complete command performs the strict atomic void-first-boot to complete transition.
 ---
 [r11-target-physical] Physical NVMe repartition and Portal-first handoff (notstarted)
-Capability: the confirmed internal NVMe is repartitioned only after the composed target artifact and power-cycle proofs pass, then boots disk-local Portal recovery before explicit Void handoff.
+Capability: on the confirmed target desktop, replace the current disk layout with the Portal-managed installed-Void target and complete one Portal-to-Portal handoff before leaving rescue.
 Files: portal-rescue/write-portal-target.ps1, portal-rescue/README.md, portal.vine, spec/runtime.md.
-Do: preflight the stable NVMe identity and current state; repartition once; install and verify Portal recovery; install and verify the Void payload; boot with the USB available as fallback; observe recovery reconnect and only then arm the Void handoff.
-Accept: physical write/readback and partition verification pass; the USB remains an independent fallback; the target reconnects through disk-local Portal after reboot; no destructive Void handoff occurs without explicit operator action.
+Do: revalidate the exact target immediately before each destructive step: /dev/nvme0n1, model CT2000E100SSD8, serial 2533EAEDED10, whole disk, non-removable, no mounted children or holders, and sufficient capacity. Partition the target as GPT with PORTAL-ESP, PORTAL-RECOVERY, and VOID; record prepared. Flash the prepared Portal-managed installed-Void image, flush and read back the declared contents, and record written then verified. Reboot into disk-local Portal recovery, verify the Portal reconnect, arm the explicit Void handoff, and require state=complete. On any mismatch or failure, leave the journal recoverable and do not arm Void; the USB remains the independent fallback.
+Accept: exact target identity is revalidated immediately before partitioning and immediately before image flash; GPT ownership and image contents are verified; disk-local Portal recovery reconnects after reboot; explicit Void handoff reaches state=complete; no raw whole-disk Void ISO write or automatic destructive handoff is used.
 -> r11-target-qemu
 -> r11-void-firstboot
+> The first physical workflow is intentionally small: revalidate, partition, flash and verify, reboot to disk-local Portal, then complete the explicit Void handoff.
+> Inventory-derived driver minimization is not a prerequisite for this physical attempt; the broad USB rescue remains the fallback.
+> Revalidation is required immediately before each destructive action, not only once at workflow start.
+> The target image is the already-proven installed-Void Portal target shape; the raw Void ISO is never written directly to the physical disk.
