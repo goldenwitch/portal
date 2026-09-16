@@ -99,7 +99,7 @@ chmod 0755 "$stage/etc/sv/portal-agent/run" "$stage/usr/libexec/portal-rescue-en
 
 mount --bind "$work_directory" "$void_root/tmp"
 chroot "$void_root" /bin/sh -eu -c \
-	"cd /tmp/out && xbps-create -A x86_64 -n '$package_name-$package_version' -s 'Portal first-boot rescue agent' -D 'runit' /tmp/stage"
+	"cd /tmp/out && xbps-create -A x86_64 -n '$package_name-$package_version' -s 'Portal first-boot rescue agent' /tmp/stage"
 chroot "$void_root" /bin/sh -eu -c \
 	"cd /tmp/out && xbps-rindex -a ./*.xbps"
 cp "$out"/*.xbps "$output_directory/"
