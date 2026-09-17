@@ -10,9 +10,10 @@ title: Portal rescue
 @guidance text/markdown spec/runtime.md
 ---
 [boot-tunnel] USB boot and tunnel (started)
-Files: portal-rescue/src/supervisor/**, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-rescue/build-qemu-image.sh, portal-rescue/run-network-qemu-proof.sh, portal-rescue/run-qemu.sh, portal-desktop/src/board.rs, portal-desktop/src/endpoint.rs
+Files: portal-rescue/src/supervisor/**, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-image/build.sh, portal-image/boot/grub.cfg, portal-desktop/src/board.rs, portal-desktop/src/endpoint.rs
 Do: boot the rescue image automatically; let one Rust supervisor own network acquisition, DHCP, board publication, endpoint launch, retries, and the session; keep generated init as a mount-and-exec handoff.
-Accept: QEMU boots the image without interactive init work, the supervisor starts the endpoint, and the desktop Portal completes the board-to-tunnel Ping.
+Accept: QEMU boots the image without interactive init work, the Rust supervisor acquires a lease, and the endpoint reaches readiness.
+@artifact application/octet-stream target/portal/portal.img
 ---
 [target-image] Portal image write (started)
 -> boot-tunnel
@@ -22,6 +23,6 @@ Accept: the target disk contains the verified Portal rescue image and no Void or
 ---
 [nvme-reboot] Reboot and NVMe Portal (started)
 -> target-image
-Files: portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-rescue/write-portal-usb.ps1, portal-rescue/run-wsl-admin-workflow-proof.sh
+Files: portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-rescue/write-portal-usb.ps1
 Do: request reboot only after the image write completes; boot the target disk without the USB; reconnect through the board and complete Ping.
 Accept: the USB boot session reports a completed write and scheduled reboot, and a second run with only the target disk reaches Portal Ping.

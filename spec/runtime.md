@@ -24,4 +24,4 @@ The current acceptance boundary is USB boot, automatic board/tunnel negotiation,
 
 ## Build and test boundaries
 
-The build image script and QEMU runner are host tooling. The PowerShell USB writer is the only physical-media adapter. They do not own rescue lifecycle policy.
+The image builder is host tooling. The PowerShell USB writer is the only physical-media adapter. They do not own rescue lifecycle policy.

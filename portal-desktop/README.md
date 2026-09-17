@@ -27,7 +27,7 @@ Write the verified Portal rescue image to the target disk and reboot:
 cargo run -p portal-desktop -- operator `
     --board-certificate .\target\portal-desktop\board.der `
     --composition .\target\portal-composition `
-    --boot-image .\target\portal-rescue-network-qemu\portal-rescue.img `
+    --boot-image .\target\portal\portal.img `
     --target-device /dev/nvme0n1 `
     --reboot
 ```

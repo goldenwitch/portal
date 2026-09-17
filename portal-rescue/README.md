@@ -9,14 +9,17 @@ cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
 cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
 ```
 
-Build and boot the QEMU image:
+Assemble the rescue image from Linux or WSL:
 
 ```sh
+PORTAL_BINARY=/path/to/portal-rescue-endpoint \
+PORTAL_SUPERVISOR_BINARY=/path/to/portal-rescue-supervisor \
 PORTAL_KERNEL=/path/to/vmlinuz \
-./portal-rescue/run-network-qemu-proof.sh
+PORTAL_COMPOSITION=/path/to/composition \
+sh ./portal-image/build.sh
 ```
 
-The image builder embeds the verified composition, endpoint, supervisor, kernel, initramfs, and optional board certificate. Generated `/init` only mounts `/dev`, `/proc`, and `/sys`, emits the entry marker, and executes the Rust supervisor.
+The image builder writes the canonical artifact to `target/portal/portal.img`. It embeds the verified composition, endpoint, supervisor, kernel, initramfs, and optional board certificate. Generated `/init` only mounts `/dev`, `/proc`, and `/sys`, emits the entry marker, and executes the Rust supervisor.
 
 After boot, the desktop operator can write a Portal rescue image to the target disk and explicitly reboot it:
 
@@ -24,7 +27,7 @@ After boot, the desktop operator can write a Portal rescue image to the target d
 cargo run -p portal-desktop -- operator `
     --board-certificate .\target\portal-desktop\board.der `
     --composition .\target\portal-composition `
-    --boot-image .\target\portal-rescue-network-qemu\portal-rescue.img `
+    --boot-image .\target\portal\portal.img `
     --target-device /dev/nvme0n1 `
     --reboot
 ```
@@ -36,11 +39,9 @@ Write the rescue image to a physical USB from elevated PowerShell:
 ```powershell
 .\portal-rescue\write-portal-usb.ps1 `
     -DiskSerial 'USB_SERIAL' `
-    -ImagePath .\target\portal-rescue-network-qemu\portal-rescue.img `
-    -ExpectedSha256 (Get-FileHash .\target\portal-rescue-network-qemu\portal-rescue.img -Algorithm SHA256).Hash `
+    -ImagePath .\target\portal\portal.img `
+    -ExpectedSha256 (Get-FileHash .\target\portal\portal.img -Algorithm SHA256).Hash `
     -WriteImage
 ```
 
-The USB writer checks the serial, image hash, disk role, readback hash, and read-only restoration. It is the only physical-media writer. The QEMU runner is test infrastructure; the Rust supervisor is the rescue runtime owner.
-
-The Portal-to-NVMe proof is `run-wsl-admin-workflow-proof.sh`. It boots the rescue image with a separate target drive, writes the same image through the authenticated session, reboots, boots the target drive without the rescue image, and completes a fresh Portal Ping.
+The USB writer checks the serial, image hash, disk role, readback hash, and read-only restoration. It is the only physical-media writer. The image builder is packaging infrastructure; the Rust supervisor is the rescue runtime owner.

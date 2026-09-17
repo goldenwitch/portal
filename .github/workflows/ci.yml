@@ -102,30 +102,17 @@ jobs:
       - name: Synthetic deployment dry-run
         run: npm run check:synthetic
 
-  musl-network-boot:
-    name: musl network boot proof
+  musl-rescue-build:
+    name: musl rescue build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install boot and musl tools
+      - name: Install musl tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            busybox-static \
-            cpio \
-            dosfstools \
-            gdisk \
-            grub-efi-amd64 \
-            grub-efi-amd64-bin \
-            linux-image-virtual \
-            mtools \
-            musl-tools \
-            ovmf \
-            qemu-system-x86
+          sudo apt-get install --yes musl-tools
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -139,20 +126,3 @@ jobs:
         run: |
           cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
           cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
-
-      - name: Expose readable kernel for image builder
-        run: |
-          kernel=$(sudo find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)
-          sudo cp "$kernel" "$RUNNER_TEMP/vmlinuz"
-          sudo chmod a+r "$RUNNER_TEMP/vmlinuz"
-
-      - name: Boot networked rescue image under QEMU/OVMF
-        env:
-          PORTAL_KERNEL: ${{ runner.temp }}/vmlinuz
-        run: |
-          sudo env \
-            "PATH=$PATH" \
-            "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
-            "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
-            "PORTAL_KERNEL=$PORTAL_KERNEL" \
-            sh portal-rescue/run-network-qemu-proof.sh

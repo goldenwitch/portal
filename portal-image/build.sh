@@ -5,10 +5,10 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 portal_binary=${PORTAL_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint"}
 supervisor_binary=${PORTAL_SUPERVISOR_BINARY:-"$repo_root/target/x86_64-unknown-linux-musl/release/portal-rescue-supervisor"}
 kernel_path=${PORTAL_KERNEL:-"$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)"}
-output_directory=${1:-"$repo_root/target/portal-rescue-qemu"}
+output_directory=${1:-"$repo_root/target/portal"}
 composition_path=${PORTAL_COMPOSITION:-"$repo_root/target/portal-composition"}
 board_certificate_path=${PORTAL_BOARD_CERTIFICATE:-}
-grub_config=${PORTAL_GRUB_CONFIG:-"$repo_root/portal-rescue/boot/grub.cfg"}
+grub_config=${PORTAL_GRUB_CONFIG:-"$repo_root/portal-image/boot/grub.cfg"}
 rescue_listen=${PORTAL_RESCUE_LISTEN:-0.0.0.0:4545}
 rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
@@ -195,7 +195,7 @@ fi
 (cd "$initramfs_root" && find . -print | cpio -o -H newc 2>/dev/null | gzip -9) \
 	> "$output_directory/boot/initramfs"
 
-image_path="$output_directory/portal-rescue.img"
+image_path="$output_directory/portal.img"
 truncate -s 256M "$image_path"
 sgdisk --clear \
 	--new=1:2048:0 \
@@ -236,6 +236,6 @@ mcopy -i "$esp_partition" "$output_directory/portal/portal-rescue" ::/portal/por
 	boot/vmlinuz \
 	boot/initramfs \
 	portal/portal-rescue \
-	portal-rescue.img) > "$output_directory/SHA256SUMS"
+	portal.img) > "$output_directory/SHA256SUMS"
 
-echo "Portal QEMU image created: $image_path"
+echo "Portal rescue image created: $image_path"
