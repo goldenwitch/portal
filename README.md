@@ -1,25 +1,25 @@
 # linuximage
 
-This repository develops Portal: a small, symmetric rescue system that lets a live Portal instance find a peer through a moving encrypted board and establish a point-to-point rescue tunnel.
+This repository develops Portal: a Rust library for moving authenticated
+rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
+session between Portal instances.
 
-The north-star experience is:
-
-1. Flash a USB with the rescue side.
-2. Boot it on the machine under repair.
-3. Start the desktop Portal.
-4. Let the two live instances find one another through the board, negotiate a tunnel, and begin a rescue session.
+The repository owns the shared library, composition tooling, host-side
+transport proof, and board service. The private `portal-rescue` repository owns
+the boot runtime and image packaging that consume these interfaces.
 
 ## Architecture
 
 Portal is one live object with one business surface. A Portal instance watches the board, recognizes a negotiation addressed to it, establishes a tunnel, communicates through the active protocol, and posts board movement when it wants to wake a peer.
 
-Desktop and musl are runtime bootstraps for the same Portal object:
+Host-side adapters provide the current executable proof for the same Portal
+object:
 
 ```mermaid
 flowchart LR
-	D[Desktop runtime] --> P1[Portal instance]
-	M[musl runtime] --> P2[Portal instance]
-	P1 <--> B[Moving encrypted board]
+	D[Host runtime] --> P1[Portal instance]
+	M[Peer runtime] --> P2[Portal instance]
+	P1 <--> B[Opaque board]
 	P2 <--> B
 	P1 <-->|negotiated tunnel| P2
 	P1 --> Q[QUIC]
@@ -28,7 +28,7 @@ flowchart LR
 	H --> G[gRPC and protocol profile]
 ```
 
-The operator and rescue target are deployment contexts, not different business objects. Their local capabilities and boot environments differ; the Portal conversation remains symmetric.
+The board and tunnel are adapters around one library boundary. Deployment-specific boot behavior is maintained outside this repository.
 
 ### Core objects
 
@@ -69,13 +69,13 @@ The objects carry meaning. Providers and adapters carry them through a chosen en
 - **Tunnel adapter** carries the negotiated context through QUIC.
 - **HTTP/3 adapter** carries request and response streams over QUIC.
 - **Protocol adapter** maps a profile onto application messages.
-- **Runtime adapter** supplies desktop or musl sockets, clock, entropy, filesystem, and local capabilities.
+- **Runtime adapter** supplies host sockets, clock, entropy, filesystem, and local capabilities.
 
-The verified composition is the only endpoint/operator/rescue runtime authority. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
+The verified composition is the runtime authority consumed by host adapters. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
 
 ## Protocol conversation
 
-The first rescue profile is one conversation carried by successive planes:
+The current library shape is one conversation carried by successive planes:
 
 ```text
 Board movement
@@ -130,10 +130,9 @@ The board service is the current local network proof. It stores one opaque curre
 
 ## Repository map
 
-- [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
+- [Specification](spec/README.md) owns the shared protocol, composition, and implementation design.
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
-- [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
