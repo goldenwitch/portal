@@ -137,7 +137,7 @@ The board service is the current local network proof. It stores one opaque curre
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
-- [Cloudflare board Worker](cloudflare/portal-board-worker/README.md) provides the anonymous Durable Object board service.
+- [Portal board Worker](portal-board/README.md) provides the anonymous Durable Object board service.
 - [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
 
 ## Development baseline
@@ -161,6 +161,6 @@ CI runs three validation boundaries on every push and pull request:
 
 The executable technology and network support table lives in [spec/support-matrix.md](spec/support-matrix.md).
 
-CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `cloudflare/portal-board-worker`.
+CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `portal-board`.
 
 The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service; image assembly and physical USB handling are outside this workspace.
