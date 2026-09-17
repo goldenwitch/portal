@@ -48,7 +48,6 @@ The library is the architectural unit. The desktop and boot images may package d
 - [`security.md`](security.md) owns the threat model, abuse limits, and security acceptance evidence.
 - [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
-- [`support-matrix.md`](support-matrix.md) records the executable technology and network-environment validation rows.
 
 ## Unresolved decisions
 

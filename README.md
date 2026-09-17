@@ -156,10 +156,8 @@ New work should preserve the flat `Portal` boundary, keep transport and board ch
 CI runs three validation boundaries on every push and pull request:
 
 - the full Rust format, check, Clippy, and test gate;
-- the Linux IPv4/IPv6 and Windows HTTP/3 support matrix;
+- the configured Linux and Windows HTTP/3 integration jobs;
 - the Cloudflare board Worker type and deployment dry-run;
-
-The executable technology and network support table lives in [spec/support-matrix.md](spec/support-matrix.md).
 
 CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `portal-board`.
 
