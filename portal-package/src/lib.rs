@@ -499,8 +499,8 @@ mod tests {
     fn entrypoints() -> Vec<ExecutionEntryPoint> {
         vec![
             ExecutionEntryPoint {
-                name: "desktop".to_owned(),
-                kind: "desktop".to_owned(),
+                name: "operator".to_owned(),
+                kind: "operator".to_owned(),
                 target: "x86_64-pc-windows-msvc".to_owned(),
             },
             ExecutionEntryPoint {
@@ -551,7 +551,7 @@ mod tests {
             portal::BOARD_ENDPOINT_COUNT
         );
         assert_eq!(verified.policy.redundancy.quorum, 3);
-        assert_eq!(verified.entrypoint("desktop").unwrap().kind, "desktop");
+        assert_eq!(verified.entrypoint("operator").unwrap().kind, "operator");
         assert_eq!(
             verified.entrypoint("rescue").unwrap().target,
             "x86_64-unknown-linux-musl"

@@ -12,7 +12,7 @@ portal-composition/
   composition.sha256
 ```
 
-The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. A desktop process, a rescue initramfs, a test harness, or a minimal launcher can all consume the same descriptor.
+The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. An operator process, a rescue initramfs, a test harness, or a minimal launcher can all consume the same descriptor.
 
 ## Descriptor
 
@@ -47,10 +47,10 @@ cargo run -p portal-compose -- mint `
     --redundancy-strategy full-packet-replication-v1 `
     --redundancy-replicas 16 `
     --redundancy-quorum 3 `
-    --entrypoint desktop desktop x86_64-pc-windows-msvc `
+    --entrypoint operator operator x86_64-pc-windows-msvc `
     --entrypoint rescue uefi-initramfs x86_64-unknown-linux-musl
 cargo run -p portal-compose -- verify --composition .\target\portal-composition
-cargo run -p portal-compose -- select --composition .\target\portal-composition --entrypoint desktop
+  cargo run -p portal-compose -- select --composition .\target\portal-composition --entrypoint operator
 cargo run -p portal-compose -- select --composition .\target\portal-composition --entrypoint rescue
 ```
 
@@ -62,4 +62,4 @@ The mint command writes the descriptor and its detached hash. The current minima
 
 ## Execution boundary
 
-The composition describes behavior shared by all entry points: protocol hint, board profile, and composition identity. Runtime adapters remain responsible for execution: a desktop adapter selects `desktop`, while UEFI and initramfs select `rescue`. The descriptor is a verified composition contract; runtime adapters execute the selected entry point.
+The composition describes behavior shared by all entry points: protocol hint, board profile, and composition identity. Runtime adapters remain responsible for execution: an operator runtime selects `operator`, while UEFI and initramfs select `rescue`. The descriptor is a verified composition contract; runtime adapters execute the selected entry point.

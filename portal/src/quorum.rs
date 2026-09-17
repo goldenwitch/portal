@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::{BoardEndpoint, ProtocolPayload};
+use super::{BoardEndpoint, BoardPacket, ProtocolPayload};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundCandidate {
@@ -39,6 +39,105 @@ impl ContiguousBlock {
 
     pub fn assignments(&self) -> &[RoundAssignment] {
         &self.assignments
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuorumObservation {
+    authenticated_candidates: usize,
+    block: Option<ContiguousBlock>,
+}
+
+impl QuorumObservation {
+    pub const fn authenticated_candidates(&self) -> usize {
+        self.authenticated_candidates
+    }
+
+    pub fn block(&self) -> Option<&ContiguousBlock> {
+        self.block.as_ref()
+    }
+
+    pub fn into_block(self) -> Option<ContiguousBlock> {
+        self.block
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct QuorumAccumulator {
+    channel: super::PortalChannel,
+    decryption: super::ContinuousDecryption,
+    candidates: Vec<RoundCandidate>,
+}
+
+impl QuorumAccumulator {
+    pub fn new(channel: super::PortalChannel) -> Result<Self, super::ChannelError> {
+        let decryption = super::ContinuousDecryption::new(channel.required_rounds())?;
+        Ok(Self {
+            channel,
+            decryption,
+            candidates: Vec::new(),
+        })
+    }
+
+    pub fn decryption(&self) -> &super::ContinuousDecryption {
+        &self.decryption
+    }
+
+    pub fn inspect_snapshot<I>(&mut self, endpoint: BoardEndpoint, packets: I) -> QuorumObservation
+    where
+        I: IntoIterator<Item = BoardPacket>,
+    {
+        let codec = self.channel.codec(0);
+        let mut authenticated_candidates = 0;
+        for packet in packets {
+            let Ok(decoded) = codec.decode_with_generation(endpoint, &packet) else {
+                continue;
+            };
+            let Some((generation, round, payload)) = decoded else {
+                continue;
+            };
+            authenticated_candidates += 1;
+            self.candidates.push(RoundCandidate {
+                endpoint,
+                generation,
+                round,
+                payload,
+            });
+        }
+        QuorumObservation {
+            authenticated_candidates,
+            block: self.take_continuity_block(),
+        }
+    }
+
+    pub fn commit(&mut self, block: &ContiguousBlock) -> bool {
+        for assignment in block.assignments() {
+            self.decryption
+                .accept_generation_round(block.generation, assignment.round, true);
+        }
+        self.decryption.complete()
+    }
+
+    pub fn reject(&mut self) {
+        self.decryption.accept(false);
+        self.candidates.clear();
+    }
+
+    fn take_continuity_block(&mut self) -> Option<ContiguousBlock> {
+        let block = select_contiguous_block(
+            &self.candidates,
+            self.decryption.required_rounds(),
+            self.decryption.last_generation_round(),
+        )?;
+        self.candidates.retain(|current| {
+            !block.assignments.iter().any(|assignment| {
+                current.generation == block.generation
+                    && current.round == assignment.round
+                    && current.payload == block.payload
+                    && current.endpoint == assignment.endpoint
+            })
+        });
+        Some(block)
     }
 }
 

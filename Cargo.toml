@@ -2,7 +2,6 @@
 members = [
     "portal",
     "portal-board",
-    "portal-desktop",
     "portal-package",
 ]
 resolver = "2"

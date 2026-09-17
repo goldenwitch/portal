@@ -1,6 +1,29 @@
 #![forbid(unsafe_code)]
 
-pub mod quorum;
+mod quorum;
+mod transport;
+mod tunnel;
+
+pub use quorum::{
+    select_contiguous_block, ContiguousBlock, QuorumAccumulator, QuorumObservation,
+    RoundAssignment, RoundCandidate,
+};
+
+pub use transport::{
+    client_config, collect_client_body, collect_server_body, observed_network_restrictions,
+    probe_board_reads, probe_board_roundtrip, public_client_config, server_config,
+    BoardAddressAttempt, BoardAddressFamily, BoardAddressOutcome, BoardConfig,
+    BoardNetworkRestriction, BoardNodeIdentity, BoardReadObservation, BoardReadState,
+    BoardRendezvousProvider, BoardRoundtripObservation, BoardServerTarget,
+};
+pub use tunnel::{
+    finish_server_stream, ClientRequestStream, PortalClientSession, PortalServerRequest,
+    PortalServerSession, ServerRequestStream, TunnelError, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
+    ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
+    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+};
 
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
@@ -1064,22 +1087,6 @@ mod tests {
     }
 
     #[test]
-    fn board_endpoint_service_owns_one_replaceable_packet() {
-        let profile = BoardProfile::standard();
-        let endpoint = profile.endpoint(3).unwrap();
-        let mut service = BoardEndpointService::new(endpoint);
-
-        assert_eq!(service.endpoint(), endpoint);
-        assert_eq!(service.read(), None);
-
-        service.post(BoardPacket::new(vec![1]));
-        assert_eq!(service.read(), Some(BoardPacket::new(vec![1])));
-
-        service.post(BoardPacket::new(vec![2]));
-        assert_eq!(service.read(), Some(BoardPacket::new(vec![2])));
-    }
-
-    #[test]
     fn rendezvous_rejects_empty_boundary_values() {
         assert_eq!(
             RendezvousContext::new("", "localhost", vec![1]),
@@ -1394,33 +1401,6 @@ impl BoardPacket {
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardEndpointService {
-    endpoint: BoardEndpoint,
-    current: Option<BoardPacket>,
-}
-
-impl BoardEndpointService {
-    pub const fn new(endpoint: BoardEndpoint) -> Self {
-        Self {
-            endpoint,
-            current: None,
-        }
-    }
-
-    pub const fn endpoint(&self) -> BoardEndpoint {
-        self.endpoint
-    }
-
-    pub fn post(&mut self, packet: BoardPacket) {
-        self.current = Some(packet);
-    }
-
-    pub fn read(&self) -> Option<BoardPacket> {
-        self.current.clone()
     }
 }
 

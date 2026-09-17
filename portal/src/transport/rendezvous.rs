@@ -4,15 +4,14 @@ use std::{
 };
 
 use super::*;
+use crate::quorum::{ContiguousBlock, QuorumAccumulator};
 use futures::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
-use portal::quorum::{select_contiguous_block, ContiguousBlock, RoundCandidate};
-use portal_board::BoardEndpointSnapshot;
 
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     channel: PortalChannel,
-    candidates: Vec<RoundCandidate>,
+    quorum: QuorumAccumulator,
 }
 
 struct MultiFrontQueue<T> {
@@ -104,8 +103,8 @@ impl BoardRendezvousProvider {
         Ok(Self {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
+            quorum: QuorumAccumulator::new(channel.clone())?,
             channel,
-            candidates: Vec::new(),
         })
     }
 
@@ -183,10 +182,8 @@ impl BoardRendezvousProvider {
     }
 
     pub async fn resolve(&mut self) -> Result<RendezvousContext, BoardError> {
-        let mut decryption = ContinuousDecryption::new(self.channel.required_rounds())
-            .map_err(|error| format!("invalid board channel: {error}"))?;
         loop {
-            if let Some(block) = self.read_round(&decryption).await? {
+            if let Some(block) = self.read_round().await? {
                 println!(
                     "BOARD_READ_BLOCK generation={} round={}..{} assignments={}",
                     block.generation(),
@@ -198,19 +195,13 @@ impl BoardRendezvousProvider {
                 );
                 match RendezvousContext::decode_board_payload(block.payload().as_bytes()) {
                     Ok(rendezvous) => {
-                        let accepted = block.assignments().iter().fold(false, |_, assignment| {
-                            decryption.accept_generation_round(
-                                block.generation(),
-                                assignment.round,
-                                true,
-                            )
-                        });
+                        let accepted = self.quorum.commit(&block);
                         println!(
                             "BOARD_RESOLVE_GENERATION={} ROUND={}..{} authenticated=1 streak={} accepted={}",
                             block.generation(),
                             block.start_round(),
                             block.start_round().saturating_add(block.assignments().len() as u64 - 1),
-                            decryption.streak(),
+                            self.quorum.decryption().streak(),
                             accepted
                         );
                         if accepted {
@@ -222,8 +213,7 @@ impl BoardRendezvousProvider {
                             "BOARD_RESOLVE_ROUND={} authenticated=0 reason=payload-decode",
                             block.start_round()
                         );
-                        decryption.accept(false);
-                        self.reset_read_progress();
+                        self.quorum.reject();
                     }
                 }
             }
@@ -231,15 +221,7 @@ impl BoardRendezvousProvider {
         }
     }
 
-    async fn read_round(
-        &mut self,
-        decryption: &ContinuousDecryption,
-    ) -> Result<Option<ContiguousBlock>, BoardError> {
-        if let Some(block) = self.take_continuity_block(decryption) {
-            return Ok(Some(block));
-        }
-        let channel = self.channel.clone();
-        let codec = channel.codec(0);
+    async fn read_round(&mut self) -> Result<Option<ContiguousBlock>, BoardError> {
         let mut reads = EndpointReadQueue::new(self.transport.clone(), *self.profile.endpoints());
 
         while let Some((endpoint, result)) = reads.next().await {
@@ -255,37 +237,19 @@ impl BoardRendezvousProvider {
                 reads.enqueue(endpoint, true);
                 continue;
             };
-            let mut found_candidate = false;
-            for slot in snapshot.slots() {
-                let packet = BoardPacket::new(slot.packet().as_bytes().to_vec());
-                let decoded = match codec.decode_with_generation(endpoint, &packet) {
-                    Ok(decoded) => decoded,
-                    Err(error) => {
-                        eprintln!(
-                            "board decode endpoint={} slot={} failed: {error}",
-                            endpoint.index(),
-                            slot.slot()
-                        );
-                        continue;
-                    }
-                };
-                let Some((generation, packet_round, payload)) = decoded else {
-                    continue;
-                };
-                found_candidate = true;
-                self.candidates.push(RoundCandidate {
-                    endpoint,
-                    generation,
-                    round: packet_round,
-                    payload,
-                });
-            }
-            if !found_candidate {
-                reads.enqueue(endpoint, true);
-            }
-
-            if let Some(block) = self.take_continuity_block(decryption) {
+            let observation = self.quorum.inspect_snapshot(
+                endpoint,
+                snapshot
+                    .slots()
+                    .iter()
+                    .map(|slot| BoardPacket::new(slot.packet().as_bytes().to_vec())),
+            );
+            let authenticated_candidates = observation.authenticated_candidates();
+            if let Some(block) = observation.into_block() {
                 return Ok(Some(block));
+            }
+            if authenticated_candidates == 0 {
+                reads.enqueue(endpoint, true);
             }
 
             if reads.is_empty() {
@@ -293,30 +257,6 @@ impl BoardRendezvousProvider {
             }
         }
         Ok(None)
-    }
-
-    fn take_continuity_block(
-        &mut self,
-        decryption: &ContinuousDecryption,
-    ) -> Option<ContiguousBlock> {
-        let block = select_contiguous_block(
-            &self.candidates,
-            decryption.required_rounds(),
-            decryption.last_generation_round(),
-        )?;
-        self.candidates.retain(|current| {
-            !block.assignments().iter().any(|assignment| {
-                current.generation == block.generation()
-                    && current.round == assignment.round
-                    && current.payload == *block.payload()
-                    && current.endpoint == assignment.endpoint
-            })
-        });
-        Some(block)
-    }
-
-    fn reset_read_progress(&mut self) {
-        self.candidates.clear();
     }
 }
 
@@ -583,7 +523,7 @@ impl HttpBoardTransport {
                     detail: error.to_string(),
                 })?;
                 (
-                    crate::client_config(&rendezvous).map_err(|error| BoardRequestError {
+                    super::client_config(&rendezvous).map_err(|error| BoardRequestError {
                         node: Box::new(node.clone()),
                         restriction: BoardNetworkRestriction::QuicHandshake,
                         attempts: Vec::new(),
@@ -593,7 +533,7 @@ impl HttpBoardTransport {
                 )
             }
             None => (
-                crate::public_client_config(&server.server_name).map_err(|error| {
+                super::public_client_config(&server.server_name).map_err(|error| {
                     BoardRequestError {
                         node: Box::new(node.clone()),
                         restriction: BoardNetworkRestriction::QuicHandshake,
@@ -810,7 +750,7 @@ impl HttpBoardTransport {
                 .map_err(|error| format!("board response headers failed: {error:?}"))?;
             let response_body = match response.status() {
                 StatusCode::OK => Some(
-                    crate::collect_client_body(&mut stream)
+                    super::collect_client_body(&mut stream)
                         .await
                         .map_err(|error| format!("board response body failed: {error:?}"))?,
                 ),

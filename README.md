@@ -4,15 +4,15 @@ This repository develops Portal: a Rust library for moving authenticated
 rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
 session between Portal instances.
 
-The repository owns the shared library, composition tooling, host-side
-transport proof, and board service. The private `portal-rescue` repository owns
-the boot runtime and image packaging that consume these interfaces.
+The repository owns the Portal product runtime, composition tooling, and board
+service. The private `portal-rescue` repository owns the rescue deployment,
+target effects, boot runtime, and image packaging that consume these interfaces.
 
 ## Architecture
 
 Portal is one live object with one business surface. A Portal instance watches the board, recognizes a negotiation addressed to it, establishes a tunnel, communicates through the active protocol, and posts board movement when it wants to wake a peer.
 
-Host-side adapters provide the current executable proof for the same Portal
+Deployment runtimes provide environment-specific effects for the same Portal
 object:
 
 ```mermaid
@@ -28,8 +28,8 @@ flowchart LR
 	H --> G[gRPC and protocol profile]
 ```
 
-The board and tunnel are adapters around one library boundary. The private
-`portal-rescue` repository owns deployment-specific boot behavior.
+The board and tunnel are product behavior in the `portal` library. The private
+`portal-rescue` repository supplies rescue deployment and target-device effects.
 
 ### Core objects
 
@@ -62,13 +62,13 @@ After the tunnel handshake, the hint binds a consumer-owned typed session. Both 
 
 ### Replaceable providers
 
-The objects carry meaning. Providers and adapters carry them through a chosen environment:
+The objects carry meaning. Runtime integrations carry them through a chosen environment:
 
-- **Board provider** publishes authenticated round packets to all 16 endpoint identities and reads every slot from each endpoint snapshot.
+- **Board provider** publishes authenticated round packets to all 16 endpoint identities and reads every slot from each endpoint snapshot. Its QUIC/TLS/HTTP/3 transport, fan-out, retries, timeouts, and polling policy live in `portal`.
 - **Packet codec** converts protocol payloads into authenticated board packets and back.
 - **Replica quorum** matches unordered contiguous authenticated round blocks to distinct endpoint identities and retains per-endpoint read frontiers.
-- **Tunnel adapter** carries the negotiated context through QUIC.
-- **HTTP/3 adapter** carries request and response streams over QUIC.
+- **Tunnel runtime** carries the negotiated context through QUIC.
+- **HTTP/3 session** carries request and response streams over QUIC.
 - **Protocol adapter** maps a profile onto application messages.
 - **Runtime adapter** supplies host sockets, clock, entropy, filesystem, and local capabilities.
 
@@ -103,29 +103,12 @@ The board endpoint service is transport-independent. It stores up to 16 opaque s
 
 ## Current proof
 
-The repository has two desktop integration levels: a loopback process proof and a host-local routed IPv4 proof. Neither is physical acceptance, but the non-loopback path catches customer-relevant socket-binding and route assumptions that loopback can hide:
-
-- both processes instantiate the shared `portal` library;
-- a third process hosts the canonical 16-endpoint by 16-slot board service over HTTP/3;
-- one Portal publishes a bounded window of authenticated rounds to every endpoint identity;
-- the other Portal reads every occupied slot, assigns unordered contiguous rounds to distinct endpoints, and advances through the authenticated block;
-- Quinn establishes QUIC;
-- `h3` and `h3-quinn` carry HTTP/3;
-- the initial Ping profile uses gRPC framing and trailers;
-- an automated process test starts both instances and verifies the response on loopback and a host-local non-loopback address.
-
-Run the board-backed proof from the repository root in three terminals:
+The shared library owns the product transport and protocol path. The rescue
+repository owns the deployment-level process proof and target-disk workflow.
+The board service remains independently runnable from this repository:
 
 ```powershell
-cargo run -p portal-desktop -- board
-cargo run -p portal-desktop -- endpoint --composition .\target\portal-composition
-cargo run -p portal-desktop -- operator --composition .\target\portal-composition
-```
-
-Run the automated version with:
-
-```powershell
-cargo test -p portal-desktop --test two_process -- --nocapture
+cargo run -p portal-board
 ```
 
 The board service is the current local network proof. It stores up to 16 opaque slots per endpoint; the verified composition, consumer-owned channel codec, and quorum matcher carry channel identity, authentication, and protocol meaning.
@@ -136,7 +119,7 @@ The board service is the current local network proof. It stores up to 16 opaque 
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
+- [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns the rescue endpoint, operator, supervisor, and deployment proof.
 - [`portal-compose`](portal-package/Cargo.toml) mints and verifies contract-bearing Portal descriptors.
 - [Portal board](portal-board/README.md) provides the anonymous opaque board surface and Rust reference server.
 - [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
@@ -162,4 +145,7 @@ CI runs three validation boundaries on every push and pull request:
 
 Hosted board deployment is an authenticated manual operation against the `portal-board` surface.
 
-The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service. The rescue repository owns image assembly and physical USB handling.
+The private rescue image repository consumes the shared Portal and composition
+crates at a pinned revision. This repository owns the library contract,
+product transport, composition tooling, and board service. The rescue
+repository owns rescue actions, image assembly, and physical USB handling.

@@ -5,7 +5,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 ## Public shape
 
 - `portal` is the application boundary. Consumers import from the crate root.
-- Internal modules and adapter crates carry transport, board, codec, runtime, and platform detail behind that boundary.
+- Internal modules carry Portal transport, board, and codec detail behind that boundary; deployment crates carry runtime and platform detail.
 - Public types describe Portal lifecycle, phases, profiles, capabilities, reports, and errors in the language of the rescue system.
 - Backend types stay behind adapter traits and protocol-owned types.
 
@@ -21,6 +21,11 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 ## Genericity
 
+- Product transport belongs to `portal`: board reads and writes, quorum polling,
+  QUIC/TLS, HTTP/3, and tunnel lifecycle are not deployment adapters.
+- Deployment crates own environment effects and lifecycle policy: target disks,
+  evidence, reboot, image assembly, and process supervision stay outside
+  `portal`.
 - Protocol profiles express interaction meaning.
 - Protocol hints select compiled consumer profiles; they do not carry schemas or code.
 - Board and transport adapters move protocol material.
