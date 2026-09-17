@@ -28,7 +28,8 @@ flowchart LR
 	H --> G[gRPC and protocol profile]
 ```
 
-The board and tunnel are adapters around one library boundary. Deployment-specific boot behavior is maintained outside this repository.
+The board and tunnel are adapters around one library boundary. The private
+`portal-rescue` repository owns deployment-specific boot behavior.
 
 ### Core objects
 
@@ -57,7 +58,7 @@ BoardMovement
 
 Private state, validated constructors, and consuming transitions keep invalid phase combinations out of the public surface.
 
-After the tunnel handshake, the hint binds a consumer-owned typed session. Both Portal instances already contain the message types and protocol implementation; the handshake selects the shared profile rather than transferring definitions.
+After the tunnel handshake, the hint binds a consumer-owned typed session. Both Portal instances contain the message types and protocol implementation; the handshake selects the shared profile.
 
 ### Replaceable providers
 
@@ -87,8 +88,8 @@ Board movement
 The board is the wake plane. It uses a 16-endpoint full-packet replication profile:
 
 1. Post the same rendezvous payload as an independently authenticated replica to every known endpoint.
-2. Read endpoints concurrently and accept the configured replica quorum without waiting for the slowest endpoint.
-3. Attempt decryption across every returned packet, without asking the board to interpret any value.
+2. Read endpoints concurrently and accept the configured replica quorum as soon as it is reached.
+3. Attempt decryption across every returned packet while the board stores opaque values.
 4. Require the frozen continuous-confirmation policy before advancing.
 
 The tunnel is the active plane:
@@ -126,7 +127,7 @@ Run the automated version with:
 cargo test -p portal-desktop --test two_process -- --nocapture
 ```
 
-The board service is the current local network proof. It stores one opaque current value per endpoint and knows nothing about channels, identities, or protocol meaning. Those behaviors live in the verified composition and the consumer-owned channel codec.
+The board service is the current local network proof. It stores one opaque current value per endpoint; the verified composition and consumer-owned channel codec carry channel identity, authentication, and protocol meaning.
 
 ## Repository map
 
@@ -158,6 +159,6 @@ CI runs three validation boundaries on every push and pull request:
 - the configured Linux and Windows HTTP/3 integration jobs;
 - the Cloudflare board Worker type and deployment dry-run;
 
-CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `portal-board`.
+Cloudflare deployment is an authenticated manual operation from `portal-board`.
 
-The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service; image assembly and physical USB handling are outside this workspace.
+The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service. The rescue repository owns image assembly and physical USB handling.

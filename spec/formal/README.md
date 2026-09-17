@@ -2,15 +2,15 @@
 
 These TLA+ modules formalize the shared Portal protocol boundaries that are
 implemented in `portal` and consumed by `portal-desktop`. They are abstract
-models, not a second Rust implementation and not a model of boot-image
-mechanics.
+models of the protocol layer; Rust remains the executable implementation and
+boot-image mechanics remain deployment contracts.
 
 | Module | Rust correspondence | Primary safety claim |
 | --- | --- | --- |
-| `PortalLifecycle.tla` | `BoardMovement`, `WakeNegotiation`, `TunnelHandshake`, `ProtocolSession` | phases advance only by consuming the previous valid phase |
+| `PortalLifecycle.tla` | `BoardMovement`, `WakeNegotiation`, `TunnelHandshake`, `ProtocolSession` | phases advance by consuming the previous valid phase |
 | `PortalChannel.tla` | `PortalChannelCodec`, `ContinuousDecryption` | packet identity is bound to channel/endpoint and authenticated rounds are contiguous |
-| `BoardQuorum.tla` | `BoardEndpointService`, `select_highest_quorum_candidate`, publication confirmations | quorum counts distinct endpoints and accepts only a freshest matching candidate |
-| `TimeAgreement.tla` | `WakeTimeAgreement`, `ActionValidity` | an action is accepted only under the same session basis and shared time window |
+| `BoardQuorum.tla` | `BoardEndpointService`, `select_highest_quorum_candidate`, publication confirmations | quorum counts distinct endpoints and accepts the freshest matching candidate |
+| `TimeAgreement.tla` | `WakeTimeAgreement`, `ActionValidity` | an action is accepted under the same session basis and shared time window |
 
 Each module has a finite TLC configuration. The configurations deliberately
 use small sets; they check invariants over representative state spaces rather

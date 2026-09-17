@@ -1,6 +1,6 @@
 # Portal composition
 
-This document owns the first user-facing composition contract for Portal. The composition is a small descriptor that can be carried into any minimal execution entry point; it is not a bundle of runtime binaries to hand out.
+This document owns the first user-facing composition contract for Portal. The composition is a small descriptor that can be carried into any minimal execution entry point.
 
 ## Portal manifest and board manifest
 
@@ -12,7 +12,7 @@ portal-composition/
   composition.sha256
 ```
 
-The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. A desktop process, a rescue initramfs, a test harness, or a future minimal launcher can all consume the same descriptor.
+The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. A desktop process, a rescue initramfs, a test harness, or a minimal launcher can all consume the same descriptor.
 
 ## Descriptor
 
@@ -55,10 +55,10 @@ cargo run -p portal-compose -- select --composition .\target\portal-composition 
 
 Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
 
-For a Cloudflare Worker deployment, use the Worker hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 entries. The board client uses public WebPKI roots when no local pinned board certificate is supplied. The Worker path remains `/board/v1/endpoint/{index}/{post|read}`.
+For a Cloudflare Worker deployment, use the Worker hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 entries. The board client accepts a local pinned board certificate or the public WebPKI roots. The Worker path remains `/board/v1/endpoint/{index}/{post|read}`.
 
-The mint command writes only the descriptor and its detached hash. It does not copy or distribute the desktop executable, rescue image, kernel, or initramfs. Those are runtime entry-point concerns and can be supplied by the local environment. The channel key is derived from the frozen Portal entropy, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
+The mint command writes the descriptor and its detached hash. Runtime entry points receive their executable, image, kernel, and initramfs artifacts from their local environment. The channel key is derived from the frozen Portal entropy, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary
 
-The composition describes behavior shared by all entry points: protocol hint, board profile, and composition identity. Runtime adapters remain responsible for execution: a desktop adapter selects `desktop`, while UEFI and initramfs select `rescue`. The descriptor is a verified composition contract, not a general-purpose command interpreter.
+The composition describes behavior shared by all entry points: protocol hint, board profile, and composition identity. Runtime adapters remain responsible for execution: a desktop adapter selects `desktop`, while UEFI and initramfs select `rescue`. The descriptor is a verified composition contract; runtime adapters execute the selected entry point.

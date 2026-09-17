@@ -19,10 +19,10 @@ The initial implementation is desktop to desktop in Rust. The roadmap points tow
 2. **Library-first flat surface.** Core rescue behavior ships as one Rust library crate named `portal`. Consumers use a small root-level API, with implementation modules supporting it behind the boundary. Desktop and boot executables are thin adapters.
 3. **Transport priority.** The priority order is QUIC, then HTTP/3, then gRPC. We research and prove the stack before compromising it. If a temporary compromise is necessary, gRPC is the first layer to give up; QUIC and HTTP/3 are preserved.
 4. **Separate wake and tunnel planes.** A Portal instance finds a peer through a shared, encrypted, anonymously accessible posting board. The board carries rendezvous movement; the tunnel carries the rescue session.
-5. **Replicated wake.** The initial board profile names 16 known endpoints. A writer posts the same rendezvous payload as a separately authenticated packet to every endpoint; a reader reads concurrently and accepts the configured matching-replica quorum. Multiple encrypted channels coexist on the same endpoint services, and continuous confirmations yield wake and tunnel-handshake state only after a configured authenticated streak.
+5. **Replicated wake.** The initial board profile names 16 known endpoints. A writer posts the same rendezvous payload as a separately authenticated packet to every endpoint; a reader reads concurrently and accepts the configured matching-replica quorum. Multiple encrypted channels coexist on the same endpoint services, and a configured authenticated streak yields wake and tunnel-handshake state.
 6. **Protocol genericity.** The initial rescue interaction protocol is one profile over a reusable protocol boundary. The board and tunnel carry protocol interactions; `portal` hosts the profile behind its flat surface.
 7. **Composed reachability.** The known board endpoint set is part of one hash-verified Portal composition that desktop, rescue, and minimal entry points can select consistently.
-8. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures are later work.
+8. **musl target.** The rescue endpoint is built for `x86_64-unknown-linux-musl` first. Additional architectures follow as the rescue repository expands its target set.
 9. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
 
 The wake trust model is an open choice among a PSK, a signature, or a combination. Wake recognition advances rendezvous; tunnel authorization governs session access.
@@ -35,7 +35,7 @@ The boot chain and network service are separate layers:
 2. The booted node reads the board set concurrently and accepts a verified replica quorum for the relevant wake plus the negotiation state for the tunnel handshake.
 3. The desktop bootstrap posts the corresponding board movement and watches the same set.
 4. The wake gives the two Portal instances a shared handshake context and enough rendezvous information to attempt a separate tunnel.
-5. GRUB loads the future rescue kernel and initramfs; the userspace layer carries the tunnel.
+5. GRUB loads the selected rescue kernel and initramfs; the userspace layer carries the tunnel.
 6. The initial interaction protocol describes the conversation across the wake and tunnel.
 7. The tunnel is established with QUIC, then HTTP/3, with gRPC as the preferred application layer.
 
@@ -49,9 +49,9 @@ The library is the architectural unit. The desktop and boot images may package d
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
 - [Formal protocol models](formal/README.md) check finite abstractions of the library lifecycle, channel continuity, board quorum, and time agreement.
 
-## Unresolved decisions
+## Open decisions
 
-The following are deliberately open rather than silently guessed:
+The following decisions remain explicit:
 
 - How the endpoint set is hosted, versioned, and updated alongside rescue artifacts.
 - How the wake is recognized while the board remains a rendezvous surface.
@@ -61,4 +61,4 @@ The following are deliberately open rather than silently guessed:
 - What first network and boot scope is supported.
 - What diagnostic and repair surface belongs in the first consumer experience.
 
-Each decision becomes binding only when its acceptance evidence is recorded in this directory or in the future implementation repository.
+Each decision becomes binding when its acceptance evidence is recorded in this directory or in the private rescue repository.
