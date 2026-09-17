@@ -22,6 +22,18 @@ pub(super) fn target_identity(
     .map_err(Into::into)
 }
 
+pub(super) fn partition_image_instruction(
+    headers: &HeaderMap,
+) -> Result<PartitionImageInstruction, Box<dyn Error + Send + Sync>> {
+    PartitionImageInstruction::new(
+        header_text(headers, PARTITION_DEVICE_HEADER)?,
+        header_text(headers, PARTITION_PARENT_HEADER)?,
+        header_u64(headers, BOOT_IMAGE_BYTES_HEADER)?,
+        header_text(headers, BOOT_IMAGE_SHA256_HEADER)?,
+    )
+    .map_err(Into::into)
+}
+
 pub(super) fn validate_target_identity(
     target_path: &str,
     expected: &TargetIdentity,
@@ -81,6 +93,13 @@ pub(super) async fn partition_target(
     target.seek(SeekFrom::Start(0)).await?;
     target.write_all(&gpt.primary).await?;
     target.sync_all().await?;
+    let reread = tokio::process::Command::new("/bin/blockdev")
+        .args(["--rereadpt", target_path])
+        .status()
+        .await?;
+    if !reread.success() {
+        return Err(format!("kernel refused to reread partition table for {target_path}").into());
+    }
 
     let mut backup = vec![0u8; gpt.backup.len()];
     target.seek(SeekFrom::Start(gpt.backup_offset)).await?;
@@ -93,6 +112,119 @@ pub(super) async fn partition_target(
     target.read_exact(&mut primary).await?;
     if primary != gpt.primary {
         return Err("primary GPT readback did not match the planned bytes".into());
+    }
+    Ok(())
+}
+
+pub(super) async fn write_partition_image<S>(
+    stream: &mut h3::server::RequestStream<S, Bytes>,
+    instruction: &PartitionImageInstruction,
+    expected: &TargetIdentity,
+) -> Result<(), Box<dyn Error + Send + Sync>>
+where
+    S: h3::quic::BidiStream<Bytes>,
+{
+    validate_target_identity(instruction.parent(), expected)?;
+    validate_partition_target(instruction)?;
+    let mut target_file = tokio_fs::OpenOptions::new()
+        .write(true)
+        .open(instruction.partition())
+        .await?;
+    let mut digest = Sha256::new();
+    let mut received = 0u64;
+    while let Some(chunk) = stream.recv_data().await? {
+        let bytes = chunk.chunk();
+        received = received
+            .checked_add(bytes.len() as u64)
+            .ok_or("partition image byte count overflowed")?;
+        if received > instruction.image_bytes() {
+            return Err("partition image stream exceeded its declared length".into());
+        }
+        digest.update(bytes);
+        target_file.write_all(bytes).await?;
+    }
+    if received != instruction.image_bytes() {
+        return Err(format!(
+            "partition image stream ended at {received} bytes; expected {}",
+            instruction.image_bytes()
+        )
+        .into());
+    }
+    target_file.flush().await?;
+    target_file.sync_all().await?;
+    let actual_digest = hex_digest(&digest.finalize());
+    if actual_digest != instruction.image_sha256() {
+        return Err(format!(
+            "partition image digest mismatch: received {actual_digest}, expected {}",
+            instruction.image_sha256()
+        )
+        .into());
+    }
+    target_file.seek(SeekFrom::Start(0)).await?;
+    let mut read_digest = Sha256::new();
+    let mut remaining = instruction.image_bytes();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    while remaining > 0 {
+        let count = remaining.min(buffer.len() as u64) as usize;
+        target_file.read_exact(&mut buffer[..count]).await?;
+        read_digest.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    let readback_digest = hex_digest(&read_digest.finalize());
+    if readback_digest != instruction.image_sha256() {
+        return Err(format!(
+            "partition readback digest mismatch: received {readback_digest}, expected {}",
+            instruction.image_sha256()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_partition_target(
+    instruction: &PartitionImageInstruction,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let partition_name = Path::new(instruction.partition())
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("partition target has no device name")?;
+    let parent_name = Path::new(instruction.parent())
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("partition parent has no device name")?;
+    let partition_sysfs = Path::new("/sys/class/block").join(partition_name);
+    let parent_sysfs = Path::new("/sys/class/block").join(parent_name);
+    if !partition_sysfs.join("partition").is_file() {
+        return Err(format!("target is not a partition: {}", instruction.partition()).into());
+    }
+    if !parent_sysfs.is_dir()
+        || std::fs::canonicalize(&partition_sysfs)?.parent()
+            != Some(std::fs::canonicalize(&parent_sysfs)?.as_path())
+    {
+        return Err(format!(
+            "partition {} does not belong to parent {}",
+            instruction.partition(),
+            instruction.parent()
+        )
+        .into());
+    }
+    if target_has_mounted_children(partition_name)
+        || partition_sysfs.join("holders").read_dir()?.next().is_some()
+    {
+        return Err(format!("partition is mounted or held: {}", instruction.partition()).into());
+    }
+    let sectors: u64 = fs::read_to_string(partition_sysfs.join("size"))?
+        .trim()
+        .parse()?;
+    let capacity = sectors
+        .checked_mul(512)
+        .ok_or("partition capacity overflowed")?;
+    if capacity < instruction.image_bytes() {
+        return Err(format!(
+            "partition has {capacity} bytes; image needs {}",
+            instruction.image_bytes()
+        )
+        .into());
     }
     Ok(())
 }

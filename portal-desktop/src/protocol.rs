@@ -9,6 +9,8 @@ pub const PREPARE_BOOT_IMAGE_ACTION_ID: &str = "portal.prepare-boot-image";
 pub const PREPARE_BOOT_IMAGE_PATH: &str = "/portal.v1.Portal/PrepareBootImage";
 pub const PARTITION_TARGET_ACTION_ID: &str = "portal.partition-target";
 pub const PARTITION_TARGET_PATH: &str = "/portal.v1.Portal/PartitionTarget";
+pub const INSTALL_PARTITION_ACTION_ID: &str = "portal.install-partition";
+pub const INSTALL_PARTITION_PATH: &str = "/portal.v1.Portal/InstallPartition";
 pub const REBOOT_ACTION_ID: &str = "portal.reboot";
 pub const REBOOT_PATH: &str = "/portal.v1.Portal/Reboot";
 pub const COMPLETE_ACTION_ID: &str = "portal.complete-void-first-boot";
@@ -103,6 +105,72 @@ pub struct TargetPartitionResponse {
     status: String,
     #[prost(string, tag = "2")]
     layout: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartitionImageInstruction {
+    partition: String,
+    parent: String,
+    image_bytes: u64,
+    image_sha256: String,
+}
+
+impl PartitionImageInstruction {
+    pub fn new(
+        partition: impl Into<String>,
+        parent: impl Into<String>,
+        image_bytes: u64,
+        image_sha256: impl Into<String>,
+    ) -> Result<Self, &'static str> {
+        let partition = partition.into();
+        let parent = parent.into();
+        let image_sha256 = image_sha256.into().to_ascii_lowercase();
+        for path in [&partition, &parent] {
+            let name = path
+                .strip_prefix("/dev/")
+                .ok_or("device path must start with /dev/")?;
+            if name.is_empty()
+                || name.contains('/')
+                || !name.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+                })
+            {
+                return Err("invalid device path");
+            }
+        }
+        if image_bytes == 0 {
+            return Err("partition image is empty");
+        }
+        if image_sha256.len() != 64
+            || !image_sha256
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        {
+            return Err("partition image digest is invalid");
+        }
+        Ok(Self {
+            partition,
+            parent,
+            image_bytes,
+            image_sha256,
+        })
+    }
+
+    pub fn partition(&self) -> &str {
+        &self.partition
+    }
+
+    pub fn parent(&self) -> &str {
+        &self.parent
+    }
+
+    pub const fn image_bytes(&self) -> u64 {
+        self.image_bytes
+    }
+
+    pub fn image_sha256(&self) -> &str {
+        &self.image_sha256
+    }
 }
 
 impl TargetPartitionResponse {
@@ -704,6 +772,22 @@ mod tests {
         assert!(TargetIdentity::new("", "serial", 1).is_err());
         assert!(TargetIdentity::new("model", "", 1).is_err());
         assert!(TargetIdentity::new("model", "serial", 0).is_err());
+    }
+
+    #[test]
+    fn partition_image_instruction_validates_paths_size_and_digest() {
+        let instruction =
+            PartitionImageInstruction::new("/dev/nvme0n1p1", "/dev/nvme0n1", 1024, "a".repeat(64))
+                .unwrap();
+        assert_eq!(instruction.partition(), "/dev/nvme0n1p1");
+        assert_eq!(instruction.parent(), "/dev/nvme0n1");
+        assert!(PartitionImageInstruction::new(
+            "/dev/nvme0n1p1/bad",
+            "/dev/nvme0n1",
+            1024,
+            "a".repeat(64),
+        )
+        .is_err());
     }
 
     #[test]

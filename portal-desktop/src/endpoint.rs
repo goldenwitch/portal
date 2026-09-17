@@ -338,6 +338,38 @@ where
             finish_server_stream(&mut stream).await?;
             println!("PORTAL_TARGET_PARTITIONED target={target_path}");
         }
+        INSTALL_PARTITION_PATH => {
+            if action.action_id() != INSTALL_PARTITION_ACTION_ID {
+                return Err("partition install request used the wrong action id".into());
+            }
+            let instruction = admin::partition_image_instruction(request.headers())?;
+            let identity = admin::target_identity(request.headers())?;
+            admin::write_partition_image(&mut stream, &instruction, &identity).await?;
+            let response = Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, "application/grpc")
+                .header(
+                    SESSION_PROOF_HEADER,
+                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
+                )
+                .body(())?;
+            stream.send_response(response).await?;
+            stream
+                .send_data(Bytes::from(
+                    TargetPartitionResponse::partitioned().encode_grpc_frame(),
+                ))
+                .await?;
+            let mut trailers = HeaderMap::new();
+            trailers.insert("grpc-status", HeaderValue::from_static("0"));
+            stream.send_trailers(trailers).await?;
+            finish_server_stream(&mut stream).await?;
+            println!(
+                "PORTAL_PARTITION_WRITTEN partition={} bytes={} sha256={}",
+                instruction.partition(),
+                instruction.image_bytes(),
+                instruction.image_sha256()
+            );
+        }
         SERVICE_PATH_ONLY => {
             if action.action_id() != "portal.ping" {
                 return Err("Ping request used the wrong action id".into());

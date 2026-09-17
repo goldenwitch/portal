@@ -88,7 +88,7 @@ mkdir -p "$initramfs_root/bin" "$initramfs_root/dev" "$initramfs_root/proc" \
 	"$initramfs_root/sys" "$initramfs_root/tmp" "$initramfs_root/portal"
 cp "$busybox_binary" "$initramfs_root/bin/busybox"
 ln -s busybox "$initramfs_root/bin/sh"
-for applet in cat mkdir mount poweroff reboot ifconfig route udhcpc dmesg; do
+for applet in blockdev cat mkdir mount poweroff reboot ifconfig route udhcpc dmesg; do
 	ln -s busybox "$initramfs_root/bin/$applet"
 done
 if [ -d "$firmware_root/rtl_nic" ]; then

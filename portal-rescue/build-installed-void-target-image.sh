@@ -17,6 +17,7 @@ target_image_size=${PORTAL_TARGET_IMAGE_SIZE:-8G}
 firmware_root=${PORTAL_FIRMWARE_ROOT:-/lib/firmware}
 void_handoff=${PORTAL_VOID_HANDOFF:-0}
 rescue_announce=${PORTAL_RESCUE_ANNOUNCE:-}
+initial_handoff_state=${PORTAL_INITIAL_HANDOFF_STATE:-void-handoff-armed}
 
 require_command() {
 	command -v "$1" >/dev/null 2>&1 || {
@@ -173,7 +174,7 @@ portal_package_sha256=$(sha256sum "$package_repository/portal-agent-0.1.0_1.x86_
 	--void-image "$void_image" \
 	--void-image-bytes "$void_image_bytes" \
 	--void-image-sha256 "$void_image_sha256" \
-	--state void-handoff-armed \
+	--state "$initial_handoff_state" \
 	--void-root installed-from-live-root \
 	--portal-package "$portal_package" \
 	--portal-package-sha256 "$portal_package_sha256"
@@ -190,7 +191,7 @@ void_image_sha256=$(sha256sum "$void_image" | awk '{print $1}')
 void_root=installed-from-live-root
 portal_package=$portal_package
 portal_package_sha256=$portal_package_sha256
-handoff_state=void-handoff-armed
+handoff_state=$initial_handoff_state
 EOF
 
 echo "portal_installed_void_image=$target_image"
