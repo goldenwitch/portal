@@ -133,7 +133,6 @@ The board service is the current local network proof. It stores one opaque curre
 - [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
-- [Roadmap](spec/roadmap.md) describes the active implementation order.
 - [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
