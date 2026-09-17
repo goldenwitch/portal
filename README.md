@@ -151,7 +151,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests must protect customer-observable behavior without validating an implementation only against itself; see [Testing and evidence](spec/testing.md).
+New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests should name the customer behavior and boundary they validate.
 
 CI runs three validation boundaries on every push and pull request:
 
