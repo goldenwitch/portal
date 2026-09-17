@@ -111,21 +111,21 @@ where
         "post" => {
             let body = collect_body(&mut stream).await?;
             let status = match state.lock().await.post(endpoint, BoardPacket::new(body)) {
-                Ok(()) => StatusCode::NO_CONTENT,
+                Ok(_) => StatusCode::NO_CONTENT,
                 Err(_) => StatusCode::PAYLOAD_TOO_LARGE,
             };
             send_response(&mut stream, status, None).await?;
         }
         "read" => {
-            let packet = state.lock().await.read(endpoint);
+            let snapshot = state.lock().await.read(endpoint);
             send_response(
                 &mut stream,
-                if packet.is_some() {
-                    StatusCode::OK
-                } else {
+                if snapshot.is_empty() {
                     StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::OK
                 },
-                packet.map(|packet| packet.as_bytes().to_vec()),
+                (!snapshot.is_empty()).then(|| snapshot.encode()),
             )
             .await?;
         }

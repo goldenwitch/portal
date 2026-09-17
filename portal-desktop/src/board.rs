@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     error::Error,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -12,12 +11,13 @@ use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn;
 use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
 use portal::{
-    BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, ContinuousDecryption,
-    PacketCodec, PortalChannel, ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
+    BoardEndpoint, BoardPacket, BoardProfile, ContinuousDecryption, PacketCodec, PortalChannel,
+    ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
+use portal_board::{BoardEndpoint as SurfaceEndpoint, BoardPacket as SurfacePacket, InMemoryBoard};
 use portal_compose::BoardManifest;
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -31,14 +31,12 @@ pub use board_rendezvous::BoardRendezvousProvider;
 
 const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const BOARD_ROUND_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const BOARD_ROUND_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct BoardConfig {
     servers: Vec<BoardServerTarget>,
     certificate_path: Option<PathBuf>,
-    redundancy_quorum: usize,
 }
 
 #[derive(Clone)]
@@ -63,7 +61,6 @@ impl BoardConfig {
                 })
                 .collect(),
             certificate_path: None,
-            redundancy_quorum: BOARD_ENDPOINT_COUNT,
         })
     }
 
@@ -86,7 +83,6 @@ impl BoardConfig {
         Ok(Self {
             servers,
             certificate_path: certificate_path.map(Path::to_path_buf),
-            redundancy_quorum: manifest.policy.redundancy.quorum,
         })
     }
 }
@@ -324,20 +320,26 @@ pub async fn probe_board_roundtrip(
         let (node, endpoint, elapsed_millis, result) =
             result.map_err(|error| format!("board read probe task failed: {error}"))?;
         match result {
-            Ok(response) => match response.body {
-                Some(bytes) if bytes == payload => {
+            Ok(response) => match response.snapshot {
+                Some(snapshot)
+                    if snapshot
+                        .slots()
+                        .iter()
+                        .any(|slot| slot.packet().as_bytes() == payload) =>
+                {
                     observations.push(BoardRoundtripObservation {
                         node,
                         post_elapsed_millis: post_elapsed_millis[endpoint],
                         read_elapsed_millis: elapsed_millis,
                         post_attempts: post_attempts[endpoint].clone(),
                         read_attempts: response.attempts,
-                        bytes: bytes.len(),
+                        bytes: payload.len(),
                     })
                 }
-                Some(_) => read_failures.push(format!(
-                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned a different payload",
-                    node.id
+                Some(snapshot) => read_failures.push(format!(
+                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned {} slots without the posted payload",
+                    node.id,
+                    snapshot.slots().len()
                 )),
                 None => read_failures.push(format!(
                     "node {} endpoint {endpoint} after {elapsed_millis}ms returned empty",
@@ -377,96 +379,6 @@ mod quorum_tests {
     use std::time::Duration;
 
     #[test]
-    fn quorum_accepts_matching_full_packet_replicas() {
-        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
-        let mut candidates = Vec::new();
-
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(
-                &mut candidates,
-                (7, 4, ProtocolPayload::new(b"conflict".to_vec())),
-                3,
-            ),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            Some((7, 4, payload))
-        );
-    }
-
-    #[test]
-    fn quorum_does_not_accept_loss_or_a_mismatched_round() {
-        let mut candidates = Vec::new();
-        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
-
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 5, payload), 3),
-            None
-        );
-        assert_eq!(candidates.len(), 2);
-    }
-
-    #[test]
-    fn read_selection_prefers_highest_quorum_round_over_stale_quorum() {
-        let stale = ProtocolPayload::new(b"stale".to_vec());
-        let fresh = ProtocolPayload::new(b"fresh".to_vec());
-        let candidates = vec![
-            (9, 33, stale.clone()),
-            (9, 33, stale.clone()),
-            (9, 33, stale),
-            (9, 34, fresh.clone()),
-            (9, 34, fresh.clone()),
-            (9, 34, fresh.clone()),
-        ];
-
-        assert_eq!(
-            board_rendezvous::select_highest_quorum_candidate(&candidates, 3),
-            Some((9, 34, fresh))
-        );
-    }
-
-    #[test]
-    fn publication_quorum_counts_distinct_endpoints_not_source_heads() {
-        let mut confirmations = HashSet::new();
-        let profile = BoardProfile::standard();
-        let endpoint = profile.endpoint(0).unwrap();
-
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            endpoint,
-            3
-        ));
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            endpoint,
-            3
-        ));
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            profile.endpoint(1).unwrap(),
-            3
-        ));
-        assert!(board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            profile.endpoint(2).unwrap(),
-            3
-        ));
-    }
-
-    #[test]
     fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
         let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
         let endpoint = BoardProfile::standard().endpoint(0).unwrap();
@@ -498,16 +410,13 @@ mod quorum_tests {
 }
 
 struct BoardState {
-    services: [BoardEndpointService; BOARD_ENDPOINT_COUNT],
+    board: InMemoryBoard,
 }
 
 impl BoardState {
     fn new() -> Self {
-        let profile = BoardProfile::standard();
         Self {
-            services: std::array::from_fn(|index| {
-                BoardEndpointService::new(profile.endpoints()[index])
-            }),
+            board: InMemoryBoard::new(),
         }
     }
 }
@@ -569,27 +478,35 @@ where
         .split_once('/')
         .ok_or("invalid board endpoint operation")?;
     let index = index_text.parse::<usize>()?;
-    if index >= BOARD_ENDPOINT_COUNT {
+    let Some(endpoint) = SurfaceEndpoint::from_index(index) else {
         send_board_response(&mut stream, StatusCode::BAD_REQUEST, None).await?;
         return Ok(());
-    }
+    };
 
     match operation {
         "post" => {
             let body = super::collect_server_body(&mut stream).await?;
-            state.lock().await.services[index].post(BoardPacket::new(body));
-            send_board_response(&mut stream, StatusCode::NO_CONTENT, None).await?;
+            let status = match state
+                .lock()
+                .await
+                .board
+                .post(endpoint, SurfacePacket::new(body))
+            {
+                Ok(_) => StatusCode::NO_CONTENT,
+                Err(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            };
+            send_board_response(&mut stream, status, None).await?;
         }
         "read" => {
-            let packet = state.lock().await.services[index].read();
+            let snapshot = state.lock().await.board.read(endpoint);
             send_board_response(
                 &mut stream,
-                if packet.is_some() {
-                    StatusCode::OK
-                } else {
+                if snapshot.is_empty() {
                     StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::OK
                 },
-                packet.map(|packet| packet.as_bytes().to_vec()),
+                (!snapshot.is_empty()).then(|| snapshot.encode()),
             )
             .await?;
         }

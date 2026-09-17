@@ -12,13 +12,13 @@ Accept: Each owned layer has a customer, a canonical artifact, an implementation
 > Contract authoring is a core product boundary, not an application-specific protocol detail. The first authoring example is a minimal remote-shell contract.
 > A contract commitment is minted into each compatible Portal and binds rendezvous admission, tunnel establishment, message authentication, state transitions, and declared effects.
 ---
-[board-surface] Public board surface and Rust reference (started)
-Files: portal-board/**, portal-desktop/src/board.rs, portal-board/README.md
-Customer: A public board host needs a tiny, durable, inspectable storage surface that can host opaque Portal packets without understanding their meaning.
-Do: Replace the TypeScript Worker with a Rust portal-board crate and reference server. Specify endpoint identity, post/read operations, current-value replacement, empty reads, packet limits, persistence expectations, and the HTTP/3 binding. Extract the Rust board server from portal-desktop while leaving Portal-specific rendezvous and quorum behavior to their owners.
-Accept: portal-board has a light surface specification, a Rust reference server, conformance tests for post/read semantics, and no Node Worker remains in the canonical repository.
-> The board surface stores opaque bytes. It does not interpret contracts, decrypt packets, select peers, or implement quorum.
-> The Rust reference implementation is the canonical executable board behavior. A Cloudflare or other hosted deployment is an adapter to the surface specification.
+[board-surface] Core packet surface and Rust reference (started)
+Files: portal-board/src/lib.rs, portal-board/src/server.rs, portal-board/spec/surface.md
+Customer: A public board host needs a tiny, durable, inspectable storage surface that accepts anonymous fixed-size packets and returns a batch of stored packets.
+Do: Specify the parameterized packet size N, anonymous write operation, read-batch output, empty storage behavior, packet limits, persistence expectations, and hosting bindings. Keep the Rust reference server as the executable surface contract.
+Accept: The core surface has conformance tests for exact packet size, anonymous write, batch read, replacement semantics, and packet limits. Hosting adapters can implement the surface without importing Portal contract semantics.
+> The core surface owns fixed-size packet I/O and batch output. It does not own canonical slots, random replacement, quorum, cryptography, or contract meaning.
+> The Rust reference implementation is the canonical executable surface behavior. Hosted deployments adapt the same operations to their storage and edge runtime.
 ---
 [substrate] Portal protocol substrate and contract-aware rendezvous (planning)
 Files: portal/src/**, portal-desktop/src/lib.rs
@@ -32,15 +32,23 @@ Accept: The portal crate exposes transport-neutral contract-aware rendezvous and
 > The existing architecture remains the substrate: board publication and reads, continuous authenticated decryption, peer match, then negotiated tunnel.
 > Generic Portal vocabulary describes peer matches and contract sessions. Rescue-specific session names belong to a contract adapter.
 ---
-[quorum] Parallel redundant quorum protocol (planning)
+[quorum] Parallel redundant quorum protocol (reviewing)
 Files: portal/src/quorum.rs, portal-desktop/src/board_rendezvous.rs, portal-desktop/src/board.rs tests
-Customer: A Portal operator and substrate implementer need wake publication and discovery to remain available across endpoint loss, delay, and reordering.
-Do: Isolate the pure quorum algorithm from board transport. Define publication confirmations, parallel reads, candidate identity, freshest candidate selection, continuous-round admission, cancellation, and measurement hooks. Build a deterministic fake board for exhaustive and load measurements.
-Accept: Pure quorum tests cover loss, duplicates, stale rounds, mismatched payloads, malformed packets, and delayed endpoints; reports include latency, fanout, quorum, timeout, and cancellation measurements.
--> board-surface
-> Count distinct endpoint identities, never source attempts or duplicate confirmations.
-> Accept a candidate only after the configured quorum of matching replicas agrees on generation, round, contract commitment, and payload digest.
-> Treat endpoint count, quorum, timeout, concurrency, and confirmation streak as measured parameters. Treat candidate identity, distinct counting, freshness ordering, and authenticated continuity as critical invariants.
+Customer: A Portal operator and substrate implementer needs wake publication and discovery to remain available across endpoint loss, delay, slot churn, and read reordering.
+Do: Dispatch all in-flight encrypted rounds to the 16 endpoint identities in parallel; track publication confirmations independently per endpoint and round. Maintain per-endpoint observed-round frontiers. Every endpoint read returns its occupied 16-slot snapshot; attempt decryption for every returned slot; collect authenticated candidates from all available rounds. Find an accepted contiguous round block of the configured width, using candidates from distinct endpoint identities, regardless of candidate arrival order. Use a matching/assignment step rather than greedy selection when endpoint candidates overlap. After a block is accepted, advance the committed generation/window and re-admit endpoints for the next block. Build a deterministic fake 16x16 board for exhaustive and load measurements.
+Function profile: the block selector is a pure bounded function from authenticated candidate records to either an endpoint-to-round assignment or rejection. With width 3 and at most 16 endpoints, it is deterministic, exhaustively testable, and independent of network timing, board storage, transport, and cryptographic implementation. Keep this function as a named seam before wiring it into asynchronous rendezvous.
+Accept: Pure quorum tests cover endpoint loss, duplicate slots, stale rounds, mismatched payloads, malformed packets, delayed endpoints, full-slot decryption, arbitrary candidate arrival order, contiguous-block matching, overlapping endpoint assignments, per-endpoint frontier reads, failure cancellation, and 16x16 read volume; reports include latency, fanout, occupancy, response size, block width, endpoint assignment, frontier, quorum, timeout, cancellation, and failure mode.
+-> board-sixteen
+> The required streak is an unordered authenticated block: for width 3, rounds {r, r+1, r+2} are accepted in any observation order.
+> Each round in an accepted block must be supplied by a different endpoint identity. A slot record identifies storage position; it never supplies independent board identity.
+> All rounds may be published in parallel to different endpoints. A reader continues polling endpoints whose observed candidates do not complete the current contiguous block.
+> Every endpoint snapshot is fully inspected before its candidate frontier advances.
+> Block acceptance binds one generation, contract commitment, and payload relation across all rounds. Arrival order does not become protocol order.
+> Treat endpoint count, block width, endpoint assignment, slot count, in-flight round window, timeout, concurrency, and confirmation policy as measured parameters. Treat contiguous-block membership, distinct-endpoint assignment, full-slot inspection, and authenticated continuity as critical invariants.
+> The authenticated continuity width is 3 by default: accept a contiguous three-round block, not three sequentially observed arrivals.
+> Arrival order is irrelevant. The accepted block is defined by its round set and authenticated contract/payload relation.
+> Each accepted round must map to a distinct endpoint identity. Endpoint assignment is an injective matching problem when candidates overlap.
+> The quorum/continuity layer must distinguish block width from any per-round replica policy; do not overload one integer with both meanings.
 ---
 [tunnel] QUIC and HTTP/3 tunnel protocol (planning)
 Files: portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-desktop/src/protocol.rs
@@ -90,3 +98,17 @@ Accept: Every retained formal invariant names its canonical source, has a Rust c
 -> quorum
 > Formal models are verification views of canonical contract/quorum artifacts. They are not an independent protocol authority.
 > Start proof effort with quorum invariants and a small contract state machine; expand the model only when an executable correspondence boundary exists.
+---
+[board-sixteen] Canonical 16-slot randomized board (reviewing)
+Files: portal-board/src/slots.rs, portal-board/spec/slots.md, portal-board/tests/slots.rs
+Customer: The rendezvous and quorum layers need a board profile with 16 public endpoint identities, each holding 16 canonical packet slots, while each accepted endpoint write updates a server-selected slot.
+Do: Specify endpoint identity, per-endpoint slot identity, snapshot output, empty slots, atomic replacement, random slot selection, random-source requirements, and the observable behavior of repeated writes. Measure occupancy, replacement frequency, endpoint response size, and snapshot latency. A snapshot exposes every occupied slot so the consumer can inspect the complete endpoint state.
+The board grid contains 256 packet slots: endpoint ids are the public replication domain; slot ids are storage positions within an endpoint. A write addresses one endpoint and the service chooses one of that endpoint's 16 slots.
+Accept: The 16x16 profile has deterministic reference tests with an injected random source, measured live randomness behavior, and an explicit endpoint-level quorum identity domain.
+-> board-surface
+> Candidate shape: each accepted anonymous write chooses one slot uniformly from 0..15 using host randomness; reads return occupied packets with endpoint and slot identifiers; the writer cannot select a slot.
+> Random replacement provides availability and storage churn. Cryptographic authenticity and contract admission remain Portal responsibilities above the board.
+> A board snapshot may contain up to 16 slot records per endpoint. Empty slots are omitted or represented explicitly by the surface specification.
+> The board profile is 16 endpoints x 16 slots. Endpoint identity is the replication/quorum domain; slot identity is local storage metadata.
+> Each endpoint write selects a slot uniformly from its own 16-slot set. The client addresses the endpoint and cannot select the slot.
+> Every occupied slot is returned for inspection; consumers do not stop at the first slot with a decryptable packet.

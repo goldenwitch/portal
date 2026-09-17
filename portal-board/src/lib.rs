@@ -2,7 +2,10 @@
 
 use std::array;
 
+use prost::Message;
+
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
+pub const BOARD_SLOT_COUNT: usize = 16;
 pub const MAX_PACKET_BYTES: usize = 256 * 1024;
 pub const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
@@ -67,16 +70,127 @@ impl BoardPacket {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSlotRecord {
+    slot: usize,
+    revision: u64,
+    packet: BoardPacket,
+}
+
+impl BoardSlotRecord {
+    pub const fn slot(&self) -> usize {
+        self.slot
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn packet(&self) -> &BoardPacket {
+        &self.packet
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardEndpointSnapshot {
+    endpoint: BoardEndpoint,
+    slots: Vec<BoardSlotRecord>,
+}
+
+impl BoardEndpointSnapshot {
+    pub const fn endpoint(&self) -> BoardEndpoint {
+        self.endpoint
+    }
+
+    pub fn slots(&self) -> &[BoardSlotRecord] {
+        &self.slots
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        SnapshotMessage {
+            slots: self
+                .slots
+                .iter()
+                .map(|slot| SlotMessage {
+                    slot: slot.slot as u32,
+                    revision: slot.revision,
+                    packet: slot.packet.as_bytes().to_vec(),
+                })
+                .collect(),
+        }
+        .encode_to_vec()
+    }
+
+    pub fn decode(endpoint: BoardEndpoint, bytes: &[u8]) -> Result<Self, BoardError> {
+        let message = SnapshotMessage::decode(bytes).map_err(|_| BoardError::InvalidSnapshot)?;
+        let mut slots = Vec::with_capacity(message.slots.len());
+        for slot in message.slots {
+            let slot_index = usize::try_from(slot.slot).map_err(|_| BoardError::InvalidSnapshot)?;
+            if slot_index >= BOARD_SLOT_COUNT
+                || slot.packet.len() > MAX_PACKET_BYTES
+                || slots
+                    .iter()
+                    .any(|existing: &BoardSlotRecord| existing.slot == slot_index)
+            {
+                return Err(BoardError::InvalidSnapshot);
+            }
+            slots.push(BoardSlotRecord {
+                slot: slot_index,
+                revision: slot.revision,
+                packet: BoardPacket::new(slot.packet),
+            });
+        }
+        Ok(Self { endpoint, slots })
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct SnapshotMessage {
+    #[prost(message, repeated, tag = "1")]
+    slots: Vec<SlotMessage>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct SlotMessage {
+    #[prost(uint32, tag = "1")]
+    slot: u32,
+    #[prost(uint64, tag = "2")]
+    revision: u64,
+    #[prost(bytes, tag = "3")]
+    packet: Vec<u8>,
+}
+
+pub trait SlotSelector: Send {
+    fn choose_slot(&mut self) -> Result<usize, BoardError>;
+}
+
+#[derive(Debug, Default)]
+pub struct SystemSlotSelector;
+
+impl SlotSelector for SystemSlotSelector {
+    fn choose_slot(&mut self) -> Result<usize, BoardError> {
+        let mut random = [0u8; 1];
+        getrandom::fill(&mut random).map_err(|_| BoardError::RandomnessUnavailable)?;
+        Ok(usize::from(random[0]) % BOARD_SLOT_COUNT)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardEndpointService {
     endpoint: BoardEndpoint,
-    current: Option<BoardPacket>,
+    slots: [Option<BoardSlotRecord>; BOARD_SLOT_COUNT],
+    next_revision: u64,
 }
 
 impl BoardEndpointService {
-    pub const fn new(endpoint: BoardEndpoint) -> Self {
+    pub fn new(endpoint: BoardEndpoint) -> Self {
         Self {
             endpoint,
-            current: None,
+            slots: array::from_fn(|_| None),
+            next_revision: 0,
         }
     }
 
@@ -84,45 +198,69 @@ impl BoardEndpointService {
         self.endpoint
     }
 
-    pub fn post(&mut self, packet: BoardPacket) -> Result<(), BoardError> {
+    fn post_at_slot(&mut self, slot: usize, packet: BoardPacket) -> Result<(), BoardError> {
+        if slot >= BOARD_SLOT_COUNT {
+            return Err(BoardError::InvalidSlot { slot });
+        }
         if packet.as_bytes().len() > MAX_PACKET_BYTES {
             return Err(BoardError::PacketTooLarge {
                 actual: packet.as_bytes().len(),
                 maximum: MAX_PACKET_BYTES,
             });
         }
-        self.current = Some(packet);
+        self.next_revision = self.next_revision.saturating_add(1);
+        self.slots[slot] = Some(BoardSlotRecord {
+            slot,
+            revision: self.next_revision,
+            packet,
+        });
         Ok(())
     }
 
-    pub fn read(&self) -> Option<BoardPacket> {
-        self.current.clone()
+    fn snapshot(&self) -> BoardEndpointSnapshot {
+        BoardEndpointSnapshot {
+            endpoint: self.endpoint,
+            slots: self.slots.iter().filter_map(Clone::clone).collect(),
+        }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InMemoryBoard {
+pub struct InMemoryBoard<S = SystemSlotSelector> {
     services: [BoardEndpointService; BOARD_ENDPOINT_COUNT],
+    selector: S,
 }
 
-impl InMemoryBoard {
+impl InMemoryBoard<SystemSlotSelector> {
     pub fn new() -> Self {
+        Self::with_selector(SystemSlotSelector)
+    }
+}
+
+impl<S: SlotSelector> InMemoryBoard<S> {
+    pub fn with_selector(selector: S) -> Self {
         let profile = BoardProfile::standard();
         Self {
             services: array::from_fn(|index| BoardEndpointService::new(profile.endpoints()[index])),
+            selector,
         }
     }
 
-    pub fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<(), BoardError> {
-        self.services[endpoint.index()].post(packet)
+    pub fn post(
+        &mut self,
+        endpoint: BoardEndpoint,
+        packet: BoardPacket,
+    ) -> Result<usize, BoardError> {
+        let slot = self.selector.choose_slot()?;
+        self.services[endpoint.index()].post_at_slot(slot, packet)?;
+        Ok(slot)
     }
 
-    pub fn read(&self, endpoint: BoardEndpoint) -> Option<BoardPacket> {
-        self.services[endpoint.index()].read()
+    pub fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
+        self.services[endpoint.index()].snapshot()
     }
 }
 
-impl Default for InMemoryBoard {
+impl Default for InMemoryBoard<SystemSlotSelector> {
     fn default() -> Self {
         Self::new()
     }
@@ -130,18 +268,24 @@ impl Default for InMemoryBoard {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
+    InvalidSlot { slot: usize },
+    InvalidSnapshot,
     PacketTooLarge { actual: usize, maximum: usize },
+    RandomnessUnavailable,
 }
 
 impl std::fmt::Display for BoardError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidSlot { slot } => write!(formatter, "invalid board slot: {slot}"),
+            Self::InvalidSnapshot => formatter.write_str("invalid board endpoint snapshot"),
             Self::PacketTooLarge { actual, maximum } => {
                 write!(
                     formatter,
                     "board packet has {actual} bytes; maximum is {maximum}"
                 )
             }
+            Self::RandomnessUnavailable => formatter.write_str("board slot randomness unavailable"),
         }
     }
 }
@@ -152,16 +296,43 @@ impl std::error::Error for BoardError {}
 mod tests {
     use super::*;
 
-    #[test]
-    fn current_value_replaces_per_endpoint() {
-        let endpoint = BoardEndpoint::from_index(3).unwrap();
-        let mut board = InMemoryBoard::new();
+    struct FixedSlotSelector(usize);
 
-        assert_eq!(board.read(endpoint), None);
+    impl SlotSelector for FixedSlotSelector {
+        fn choose_slot(&mut self) -> Result<usize, BoardError> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn endpoint_snapshot_replaces_one_canonical_slot() {
+        let endpoint = BoardEndpoint::from_index(3).unwrap();
+        let mut board = InMemoryBoard::with_selector(FixedSlotSelector(7));
+
+        assert!(board.read(endpoint).is_empty());
         board.post(endpoint, BoardPacket::new(vec![1])).unwrap();
-        assert_eq!(board.read(endpoint), Some(BoardPacket::new(vec![1])));
+        let snapshot = board.read(endpoint);
+        assert_eq!(snapshot.slots().len(), 1);
+        assert_eq!(snapshot.slots()[0].slot(), 7);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[1]);
+
         board.post(endpoint, BoardPacket::new(vec![2])).unwrap();
-        assert_eq!(board.read(endpoint), Some(BoardPacket::new(vec![2])));
+        let snapshot = board.read(endpoint);
+        assert_eq!(snapshot.slots().len(), 1);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[2]);
+    }
+
+    #[test]
+    fn snapshot_round_trip_preserves_all_slots() {
+        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let mut board = InMemoryBoard::with_selector(FixedSlotSelector(2));
+        board
+            .post(endpoint, BoardPacket::new(vec![1, 2, 3]))
+            .unwrap();
+        let snapshot = board.read(endpoint);
+        let decoded = BoardEndpointSnapshot::decode(endpoint, &snapshot.encode()).unwrap();
+
+        assert_eq!(decoded, snapshot);
     }
 
     #[test]
@@ -170,7 +341,7 @@ mod tests {
         assert!(BoardEndpoint::from_index(BOARD_ENDPOINT_COUNT).is_none());
 
         let endpoint = BoardEndpoint::from_index(0).unwrap();
-        let mut board = InMemoryBoard::new();
+        let mut board = InMemoryBoard::with_selector(FixedSlotSelector(0));
         let error = board
             .post(endpoint, BoardPacket::new(vec![0; MAX_PACKET_BYTES + 1]))
             .unwrap_err();

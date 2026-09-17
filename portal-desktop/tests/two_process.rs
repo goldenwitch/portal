@@ -237,8 +237,7 @@ fn run_portal_instances(non_loopback: bool) {
         ],
     );
     endpoint.wait_for("endpoint listening on");
-    endpoint.wait_for("endpoint board round 0 dispatched");
-    endpoint.wait_for("quorum_confirmed=3");
+    endpoint.wait_for("endpoint board round 2 confirmations=16");
 
     let mut operator = spawn_worker(
         executable,
@@ -251,7 +250,7 @@ fn run_portal_instances(non_loopback: bool) {
         ],
     );
     if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        operator.wait_for("BOARD_READ_QUORUM");
+        operator.wait_for("BOARD_READ_BLOCK");
         operator.wait_for("operator received: endpoint received: hello from operator");
     })) {
         panic!(

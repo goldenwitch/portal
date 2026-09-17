@@ -1,18 +1,20 @@
 # Portal board
 
 `portal-board` defines the public opaque board surface and provides the Rust
-reference server. The board owns one current byte value per endpoint; Portal
-rendezvous, cryptography, quorum, and contract meaning live above this surface.
+reference server. The board owns 16 canonical packet slots inside each of 16
+public endpoint identities; Portal rendezvous, cryptography, quorum, and
+contract meaning live above this surface.
 
 ## Surface
 
 ```text
 POST /board/v1/endpoint/{0..15}/post  -> 204
-POST /board/v1/endpoint/{0..15}/read  -> 200 bytes or 204 empty
+POST /board/v1/endpoint/{0..15}/read  -> 200 snapshot or 204 empty
 ```
 
-A post replaces the current value for one endpoint. Reads return a snapshot.
-Packets are opaque to the board and are limited to 256 KiB.
+A post addresses one endpoint and the server selects one of its 16 slots.
+Reads return every occupied slot in that endpoint snapshot. Packets are opaque
+to the board and are limited to 256 KiB.
 
 ## Reference server
 

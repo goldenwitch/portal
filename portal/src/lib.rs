@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod quorum;
+
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,
@@ -953,6 +955,27 @@ impl ContinuousDecryption {
         self.complete()
     }
 
+    pub fn accepts_generation_round(&self, generation: u64, round: u64) -> bool {
+        match (self.last_generation, self.last_round) {
+            (None, None) => true,
+            (Some(last_generation), _) if generation > last_generation => true,
+            (Some(last_generation), Some(last_round)) if generation == last_generation => {
+                round == last_round.saturating_add(1)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn next_generation_round(&self) -> Option<(u64, u64)> {
+        self.last_generation
+            .zip(self.last_round)
+            .map(|(generation, round)| (generation, round.saturating_add(1)))
+    }
+
+    pub fn last_generation_round(&self) -> Option<(u64, u64)> {
+        self.last_generation.zip(self.last_round)
+    }
+
     pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
         self.accept_generation_round(0, round, authenticated)
     }
@@ -988,6 +1011,10 @@ impl ContinuousDecryption {
 
     pub const fn streak(&self) -> usize {
         self.streak
+    }
+
+    pub const fn required_rounds(&self) -> usize {
+        self.required_rounds
     }
 
     pub const fn complete(&self) -> bool {
@@ -1310,6 +1337,10 @@ pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub struct BoardEndpoint(u8);
 
 impl BoardEndpoint {
+    pub fn from_index(index: usize) -> Option<Self> {
+        (index < BOARD_ENDPOINT_COUNT).then_some(Self(index as u8))
+    }
+
     pub const fn index(self) -> usize {
         self.0 as usize
     }

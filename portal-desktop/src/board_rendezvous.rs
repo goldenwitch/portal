@@ -1,16 +1,15 @@
+use std::collections::{HashMap, HashSet};
+
 use super::*;
+use portal::quorum::{select_contiguous_block, ContiguousBlock, RoundCandidate};
+use portal_board::BoardEndpointSnapshot;
 
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     channel: PortalChannel,
-    redundancy_quorum: usize,
-}
-
-#[derive(Debug)]
-struct PublishConfirmation {
-    round: u64,
-    endpoint: BoardEndpoint,
+    seen_rounds: [HashSet<(u64, u64)>; BOARD_ENDPOINT_COUNT],
+    candidates: Vec<RoundCandidate>,
 }
 
 impl BoardRendezvousProvider {
@@ -19,7 +18,8 @@ impl BoardRendezvousProvider {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             channel,
-            redundancy_quorum: config.redundancy_quorum,
+            seen_rounds: std::array::from_fn(|_| HashSet::new()),
+            candidates: Vec::new(),
         })
     }
 
@@ -29,130 +29,71 @@ impl BoardRendezvousProvider {
     ) -> Result<(), BoardError> {
         let redundant_payload = ProtocolPayload::new(rendezvous.encode_board_payload());
         let endpoints = *self.profile.endpoints();
-        let mut round = 0u64;
-        let mut head_workers = JoinSet::new();
         let channel = self
             .channel
             .clone()
             .with_random_generation()
             .map_err(|error| format!("board publish generation failed: {error}"))?;
-        let mut head_senders = Vec::new();
-        let (confirmation_sender, mut confirmation_receiver) = mpsc::unbounded_channel();
-        for endpoint in endpoints {
-            let (sender, mut receiver) = watch::channel::<Option<(u64, BoardPacket)>>(None);
-            let transport = self.transport.clone();
-            let confirmation_sender = confirmation_sender.clone();
-            head_workers.spawn(async move {
-                let mut posts = JoinSet::new();
-                while receiver.changed().await.is_ok() {
-                    let Some((round, packet)) = receiver.borrow_and_update().clone() else {
-                        continue;
-                    };
-                    let source_bindings = transport.source_bindings();
-                    if source_bindings.is_empty() {
-                        eprintln!(
-                            "endpoint board publish skipped endpoint={} reason=no-active-source",
-                            endpoint.index()
-                        );
-                        continue;
-                    }
-                    for source_address in source_bindings {
-                        let transport = transport.clone();
-                        let confirmation_sender = confirmation_sender.clone();
-                        let packet = packet.clone();
-                        posts.spawn(async move {
+        let window = self.channel.required_rounds() as u64;
+        let mut first_round = 0u64;
+        loop {
+            let mut posts = JoinSet::new();
+            let (confirmation_sender, mut confirmation_receiver) = mpsc::unbounded_channel();
+            for round in first_round..first_round.saturating_add(window) {
+                let codec = channel.codec(round);
+                for endpoint in endpoints {
+                    let packet = codec
+                        .encode(endpoint, &redundant_payload)
+                        .map_err(|error| format!("board publish encode failed: {error}"))?;
+                    let transport = self.transport.clone();
+                    let confirmation_sender = confirmation_sender.clone();
+                    posts.spawn(async move {
+                        for source_address in transport.source_bindings() {
                             match timeout(
                                 BOARD_REQUEST_TIMEOUT,
-                                transport.post_from_source(endpoint, packet, source_address),
+                                transport.post_from_source(endpoint, packet.clone(), source_address),
                             )
                             .await
                             {
                                 Ok(Ok(())) => {
-                                    let _ = confirmation_sender.send(PublishConfirmation {
-                                        round,
-                                        endpoint,
-                                    });
+                                    let _ = confirmation_sender.send((round, endpoint));
                                 }
                                 Ok(Err(error)) => eprintln!(
-                                    "endpoint board publish head failed endpoint={} source={:?}: {error}",
+                                    "endpoint board publish failed round={} endpoint={} source={:?}: {error}",
+                                    round,
                                     endpoint.index(),
                                     source_address
                                 ),
                                 Err(_) => eprintln!(
-                                    "endpoint board publish head timed out endpoint={} source={:?} after {}s",
+                                    "endpoint board publish timed out round={} endpoint={} source={:?} after {}s",
+                                    round,
                                     endpoint.index(),
                                     source_address,
                                     BOARD_REQUEST_TIMEOUT.as_secs()
                                 ),
                             }
-                        });
-                    }
-                    while let Some(result) = posts.try_join_next() {
-                        if let Err(error) = result {
-                            eprintln!(
-                                "endpoint board publish task failed endpoint={}: {error}",
-                                endpoint.index()
-                            );
                         }
-                    }
-                }
-                posts.abort_all();
-                while posts.join_next().await.is_some() {}
-            });
-            head_senders.push(sender);
-        }
-
-        loop {
-            let codec = channel.codec(round);
-            let mut dispatched = 0usize;
-            let mut failed = 0usize;
-            for (position, sender) in head_senders.iter().enumerate() {
-                let endpoint = endpoints[position];
-                let packet = codec
-                    .encode(endpoint, &redundant_payload)
-                    .map_err(|error| format!("board publish encode failed: {error}"))?;
-                match sender.send(Some((round, packet))) {
-                    Ok(()) => dispatched += 1,
-                    Err(_) => failed += 1,
+                    });
                 }
             }
-            println!("endpoint board round {round} dispatched heads={dispatched} failed={failed}");
-            let mut confirmations = HashSet::new();
-            let mut round_timed_out = false;
-            while confirmations.len() < self.redundancy_quorum {
-                let confirmation = match timeout(BOARD_ROUND_TIMEOUT, confirmation_receiver.recv())
-                    .await
-                {
-                    Ok(Some(confirmation)) => confirmation,
-                    Ok(None) => return Err("board publication confirmation stream closed".into()),
-                    Err(_) => {
-                        eprintln!(
-                            "endpoint board round {round} quorum timed out after {}s confirmations={}",
-                            BOARD_ROUND_TIMEOUT.as_secs(),
-                            confirmations.len()
-                        );
-                        round_timed_out = true;
-                        break;
-                    }
-                };
-                if confirmation.round == round {
-                    record_endpoint_confirmation(
-                        &mut confirmations,
-                        confirmation.endpoint,
-                        self.redundancy_quorum,
-                    );
-                }
+            drop(confirmation_sender);
+            while let Some(result) = posts.join_next().await {
+                result.map_err(|error| format!("board publish task failed: {error}"))?;
             }
-            if round_timed_out {
-                round = round.saturating_add(1);
-                tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
-                continue;
+            let mut confirmations = HashMap::<u64, HashSet<usize>>::new();
+            while let Ok((round, endpoint)) = confirmation_receiver.try_recv() {
+                confirmations
+                    .entry(round)
+                    .or_default()
+                    .insert(endpoint.index());
             }
-            println!(
-                "endpoint board round {round} quorum_confirmed={}",
-                confirmations.len()
-            );
-            round = round.saturating_add(1);
+            for round in first_round..first_round.saturating_add(window) {
+                println!(
+                    "endpoint board round {round} confirmations={}",
+                    confirmations.get(&round).map_or(0, HashSet::len)
+                );
+            }
+            first_round = first_round.saturating_add(window);
             tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
         }
     }
@@ -161,14 +102,30 @@ impl BoardRendezvousProvider {
         let mut decryption = ContinuousDecryption::new(self.channel.required_rounds())
             .map_err(|error| format!("invalid board channel: {error}"))?;
         loop {
-            if let Some((generation, round, payload)) = self.read_round().await? {
-                match RendezvousContext::decode_board_payload(payload.as_bytes()) {
+            if let Some(block) = self.read_round(&decryption).await? {
+                println!(
+                    "BOARD_READ_BLOCK generation={} round={}..{} assignments={}",
+                    block.generation(),
+                    block.start_round(),
+                    block
+                        .start_round()
+                        .saturating_add(block.assignments().len() as u64 - 1),
+                    block.assignments().len()
+                );
+                match RendezvousContext::decode_board_payload(block.payload().as_bytes()) {
                     Ok(rendezvous) => {
-                        let accepted = decryption.accept_generation_round(generation, round, true);
+                        let accepted = block.assignments().iter().fold(false, |_, assignment| {
+                            decryption.accept_generation_round(
+                                block.generation(),
+                                assignment.round,
+                                true,
+                            )
+                        });
                         println!(
-                            "BOARD_RESOLVE_GENERATION={} ROUND={} authenticated=1 streak={} accepted={}",
-                            generation,
-                            round,
+                            "BOARD_RESOLVE_GENERATION={} ROUND={}..{} authenticated=1 streak={} accepted={}",
+                            block.generation(),
+                            block.start_round(),
+                            block.start_round().saturating_add(block.assignments().len() as u64 - 1),
                             decryption.streak(),
                             accepted
                         );
@@ -179,139 +136,135 @@ impl BoardRendezvousProvider {
                     Err(_) => {
                         eprintln!(
                             "BOARD_RESOLVE_ROUND={} authenticated=0 reason=payload-decode",
-                            round
+                            block.start_round()
                         );
                         decryption.accept(false);
+                        self.reset_read_progress();
                     }
                 }
-            } else {
-                decryption.accept(false);
             }
             tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
         }
     }
 
-    async fn read_round(&mut self) -> Result<Option<(u64, u64, ProtocolPayload)>, BoardError> {
+    async fn read_round(
+        &mut self,
+        decryption: &ContinuousDecryption,
+    ) -> Result<Option<ContiguousBlock>, BoardError> {
+        if let Some(block) = self.take_continuity_block(decryption) {
+            return Ok(Some(block));
+        }
         let channel = self.channel.clone();
         let codec = channel.codec(0);
         let mut read_tasks = JoinSet::new();
-        let mut candidates = Vec::<(u64, u64, ProtocolPayload)>::new();
         let endpoints = *self.profile.endpoints();
+        let mut scheduled_reads = 0usize;
 
         for endpoint in endpoints {
+            if !self.endpoint_needs_read(endpoint, decryption) {
+                continue;
+            }
+            scheduled_reads += 1;
             let transport = self.transport.clone();
             read_tasks.spawn(async move {
                 let result = transport
-                    .request(endpoint, None)
+                    .request_detailed(endpoint, None)
                     .await
-                    .map(|packet| packet.map(BoardPacket::new));
+                    .map(|response| response.snapshot);
                 (endpoint, result)
             });
         }
 
         while let Some(result) = read_tasks.join_next().await {
             let (endpoint, result) = result?;
-            let packet = match result {
-                Ok(packet) => packet,
+            let snapshot = match result {
+                Ok(snapshot) => snapshot,
                 Err(error) => {
                     eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
                     continue;
                 }
             };
-            let Some(packet) = packet else {
+            let Some(snapshot) = snapshot else {
                 continue;
             };
-            let decoded = match codec.decode_with_generation(endpoint, &packet) {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    eprintln!("board decode endpoint {} failed: {error}", endpoint.index());
+            for slot in snapshot.slots() {
+                let packet = BoardPacket::new(slot.packet().as_bytes().to_vec());
+                let decoded = match codec.decode_with_generation(endpoint, &packet) {
+                    Ok(decoded) => decoded,
+                    Err(error) => {
+                        eprintln!(
+                            "board decode endpoint={} slot={} failed: {error}",
+                            endpoint.index(),
+                            slot.slot()
+                        );
+                        continue;
+                    }
+                };
+                let Some((generation, packet_round, payload)) = decoded else {
                     continue;
-                }
-            };
-            let Some((generation, packet_round, decoded)) = decoded else {
-                continue;
-            };
-            candidates.push((generation, packet_round, decoded));
+                };
+                self.seen_rounds[endpoint.index()].insert((generation, packet_round));
+                self.candidates.push(RoundCandidate {
+                    endpoint,
+                    generation,
+                    round: packet_round,
+                    payload,
+                });
+            }
         }
 
-        if let Some((generation, packet_round, payload)) =
-            select_highest_quorum_candidate(&candidates, self.redundancy_quorum)
-        {
-            let confirmations = candidates
-                .iter()
-                .filter(|(candidate_generation, candidate_round, candidate)| {
-                    *candidate_generation == generation
-                        && *candidate_round == packet_round
-                        && candidate == &payload
-                })
-                .count();
-            println!(
-                "BOARD_READ_QUORUM generation={} round={} confirmations={}",
-                generation, packet_round, confirmations
-            );
-            return Ok(Some((generation, packet_round, payload)));
+        if scheduled_reads == 0 {
+            self.reset_poll_frontiers();
         }
+        Ok(self.take_continuity_block(decryption))
+    }
 
-        Ok(None)
+    fn endpoint_needs_read(
+        &self,
+        endpoint: BoardEndpoint,
+        decryption: &ContinuousDecryption,
+    ) -> bool {
+        let Some((generation, round)) = decryption.next_generation_round() else {
+            return self.seen_rounds[endpoint.index()].is_empty();
+        };
+        !self.seen_rounds[endpoint.index()]
+            .iter()
+            .any(|(seen_generation, seen_round)| {
+                *seen_generation > generation
+                    || (*seen_generation == generation && *seen_round == round)
+            })
     }
-}
 
-pub(super) fn record_endpoint_confirmation(
-    confirmations: &mut HashSet<usize>,
-    endpoint: BoardEndpoint,
-    quorum: usize,
-) -> bool {
-    if quorum == 0 {
-        return false;
+    fn take_continuity_block(
+        &mut self,
+        decryption: &ContinuousDecryption,
+    ) -> Option<ContiguousBlock> {
+        let block = select_contiguous_block(
+            &self.candidates,
+            decryption.required_rounds(),
+            decryption.last_generation_round(),
+        )?;
+        self.candidates.retain(|current| {
+            !block.assignments().iter().any(|assignment| {
+                current.generation == block.generation()
+                    && current.round == assignment.round
+                    && current.payload == *block.payload()
+                    && current.endpoint == assignment.endpoint
+            })
+        });
+        Some(block)
     }
-    confirmations.insert(endpoint.index());
-    confirmations.len() >= quorum
-}
 
-#[cfg(test)]
-pub(super) fn select_quorum_candidate(
-    candidates: &mut Vec<(u64, u64, ProtocolPayload)>,
-    candidate: (u64, u64, ProtocolPayload),
-    quorum: usize,
-) -> Option<(u64, u64, ProtocolPayload)> {
-    if quorum == 0 {
-        return None;
+    fn reset_read_progress(&mut self) {
+        self.candidates.clear();
+        self.reset_poll_frontiers();
     }
-    let confirmations = candidates
-        .iter()
-        .filter(|(generation, round, payload)| {
-            *generation == candidate.0 && *round == candidate.1 && payload == &candidate.2
-        })
-        .count()
-        + 1;
-    if confirmations >= quorum {
-        Some(candidate)
-    } else {
-        candidates.push(candidate);
-        None
-    }
-}
 
-pub(super) fn select_highest_quorum_candidate(
-    candidates: &[(u64, u64, ProtocolPayload)],
-    quorum: usize,
-) -> Option<(u64, u64, ProtocolPayload)> {
-    if quorum == 0 {
-        return None;
+    fn reset_poll_frontiers(&mut self) {
+        for rounds in &mut self.seen_rounds {
+            rounds.clear();
+        }
     }
-    candidates
-        .iter()
-        .filter(|candidate| {
-            candidates
-                .iter()
-                .filter(|other| {
-                    other.0 == candidate.0 && other.1 == candidate.1 && other.2 == candidate.2
-                })
-                .count()
-                >= quorum
-        })
-        .max_by_key(|candidate| (candidate.0, candidate.1))
-        .cloned()
 }
 
 #[cfg(test)]
@@ -351,6 +304,7 @@ pub(super) struct HttpBoardTransport {
 #[derive(Debug)]
 pub(super) struct BoardRequestResponse {
     pub(super) body: Option<Vec<u8>>,
+    pub(super) snapshot: Option<BoardEndpointSnapshot>,
     pub(super) attempts: Vec<BoardAddressAttempt>,
 }
 
@@ -428,17 +382,6 @@ impl HttpBoardTransport {
         })
     }
 
-    async fn request(
-        &self,
-        endpoint: BoardEndpoint,
-        body: Option<Vec<u8>>,
-    ) -> Result<Option<Vec<u8>>, BoardError> {
-        self.request_detailed(endpoint, body)
-            .await
-            .map(|response| response.body)
-            .map_err(|error| Box::new(error) as BoardError)
-    }
-
     async fn post_from_source(
         &self,
         endpoint: BoardEndpoint,
@@ -487,6 +430,7 @@ impl HttpBoardTransport {
                     if first_response.is_none() {
                         first_response = Some(BoardRequestResponse {
                             body: response.body.clone(),
+                            snapshot: response.snapshot.clone(),
                             attempts: response.attempts.clone(),
                         });
                     }
@@ -840,8 +784,28 @@ impl HttpBoardTransport {
         connection.close(quinn::VarInt::from_u32(0), b"board request complete");
         drive_handle.abort();
         let _ = timeout(BOARD_REQUEST_TIMEOUT, endpoint_handle.wait_idle()).await;
+        let board_endpoint =
+            portal_board::BoardEndpoint::from_index(endpoint.index()).ok_or_else(|| {
+                BoardRequestError {
+                    node: Box::new(node.clone()),
+                    restriction: BoardNetworkRestriction::BoardResponse,
+                    attempts: attempts.clone(),
+                    detail: "board endpoint has no board-surface identity".to_owned(),
+                }
+            })?;
+        let snapshot = response_body
+            .as_deref()
+            .map(|body| BoardEndpointSnapshot::decode(board_endpoint, body))
+            .transpose()
+            .map_err(|error| BoardRequestError {
+                node: Box::new(node.clone()),
+                restriction: BoardNetworkRestriction::BoardResponse,
+                attempts: attempts.clone(),
+                detail: error.to_string(),
+            })?;
         Ok(BoardRequestResponse {
             body: response_body,
+            snapshot,
             attempts,
         })
     }
