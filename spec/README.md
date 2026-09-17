@@ -47,6 +47,7 @@ The library is the architectural unit. The desktop and boot images may package d
 - [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
 - [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
+- [Formal protocol models](formal/README.md) check finite abstractions of the library lifecycle, channel continuity, board quorum, and time agreement.
 
 ## Unresolved decisions
 
