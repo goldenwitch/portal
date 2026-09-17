@@ -125,4 +125,3 @@ if [ "$status" -ne 0 ]; then
 	echo "QEMU boot did not exit successfully; serial log: $serial_log" >&2
 	exit "$status"
 fi
-echo "QEMU_BOOT_PROOF=ok"

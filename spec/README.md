@@ -11,7 +11,7 @@ The system has two deployment contexts for the same Portal object:
 - **Desktop bootstrap**: a desktop environment that starts a live Portal instance and presents diagnostics and controlled actions.
 - **Rescue bootstrap**: a minimal environment on the machine being repaired. It boots through GRUB, starts a live Portal instance in a musl-based userspace, and participates in the same board and tunnel conversation.
 
-The initial implementation is desktop to desktop in Rust. The staircase points toward one direct experience: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side, and let the two sides find one another through the board and tunnel.
+The initial implementation is desktop to desktop in Rust. The roadmap points toward one direct experience: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side, and let the two sides find one another through the board and tunnel.
 
 ## Design commitments
 

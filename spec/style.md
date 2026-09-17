@@ -29,7 +29,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 ## Proof and change size
 
-- Each staircase rung adds one primary behavior and one focused proof.
+- Each roadmap step adds one primary behavior and one focused check.
 - Tests name the behavior they prove and include the loss or failure path that gives the rung its meaning.
 - Customer-preserving claims follow [testing.md](testing.md); same-implementation round trips and loopback fixtures are not independent production evidence.
 - A design decision belongs beside the task or specification section that consumes it.

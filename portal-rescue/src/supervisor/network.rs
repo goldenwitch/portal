@@ -8,11 +8,7 @@ use std::{
 
 use tokio::{task::JoinHandle, time::sleep};
 
-use super::{
-    boot::{BootJournal, BootSupervisor},
-    config::Config,
-    process, stage,
-};
+use super::{boot::BootSupervisor, config::Config, process, stage};
 
 const SOURCE_FILE: &str = "/tmp/portal-board-sources";
 
@@ -27,9 +23,9 @@ pub fn start() {
     std::mem::drop(tokio::spawn(route_supervisor()));
 }
 
-pub async fn wait_for_network<J: BootJournal>(
+pub async fn wait_for_network(
     config: &Config,
-    supervisor: &BootSupervisor<J>,
+    supervisor: &BootSupervisor,
 ) -> Result<Vec<Lease>, super::boot::SupervisorError> {
     let mut attempt = 0_u64;
     loop {

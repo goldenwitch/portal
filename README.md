@@ -134,7 +134,7 @@ The board service is the current local network proof. It stores one opaque curre
 - [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
-- [Implementation staircase](spec/roadmap.md) describes the shared progress measure.
+- [Roadmap](spec/roadmap.md) describes the active implementation order.
 - [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
@@ -144,7 +144,7 @@ The board service is the current local network proof. It stores one opaque curre
 
 ## Development baseline
 
-Rust formatting, compiler checks, Clippy, and tests are the acceptance gate for each staircase rung:
+Rust formatting, compiler checks, Clippy, and tests are the acceptance gate for each change:
 
 ```powershell
 cargo fmt --all -- --check
@@ -177,24 +177,12 @@ cargo build -p portal-rescue --bins --target x86_64-unknown-linux-musl
 
 The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
 
-The rescue boot tree can be staged without touching a disk:
-
-```powershell
-.\portal-rescue\package-rescue.ps1 `
-	-KernelPath .\vmlinuz `
-	-InitramfsPath .\initramfs `
-	-GrubEfiPath .\BOOTX64.EFI `
-	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
-	-SupervisorBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-supervisor `
-	-OutputDirectory .\target\portal-rescue-tree
-```
-
 The real QEMU/OVMF boot proof runs in WSL and leaves serial evidence beside the image:
 
 ```sh
 ./portal-rescue/run-network-qemu-proof.sh
 ```
 
-The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, Rust supervisor, and `portal-rescue-endpoint` have completed their handoff.
+The runner waits for the rescue supervisor and endpoint readiness markers.
 
-The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.
+The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the three-step rescue roadmap.

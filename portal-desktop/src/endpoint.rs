@@ -23,32 +23,12 @@ pub async fn run_rescue_endpoint_with_address(
     board_certificate: Option<&Path>,
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_rescue_endpoint_with_address_and_completion_marker(
-        listen,
-        rendezvous_address,
-        cert_path,
-        board_certificate,
-        composition_path,
-        None,
-    )
-    .await
-}
-
-pub async fn run_rescue_endpoint_with_address_and_completion_marker(
-    listen: SocketAddr,
-    rendezvous_address: SocketAddr,
-    cert_path: &Path,
-    board_certificate: Option<&Path>,
-    composition_path: &Path,
-    completion_marker: Option<&Path>,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
     run(
         listen,
         rendezvous_address,
         cert_path,
         board_certificate,
         composition_path,
-        completion_marker,
     )
     .await
 }
@@ -59,7 +39,6 @@ pub(super) async fn run(
     cert_path: &Path,
     board_certificate: Option<&Path>,
     composition_path: &Path,
-    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
     let channel = composition.channel.channel(
@@ -114,9 +93,7 @@ pub(super) async fn run(
         println!("endpoint accepted {}", connection.remote_address());
         println!("PORTAL_ENDPOINT_ACCEPTED=1");
         std::io::stdout().flush()?;
-        match handle_endpoint_connection(connection, &channel, &session_nonce, completion_marker)
-            .await
-        {
+        match handle_endpoint_connection(connection, &channel, &session_nonce).await {
             Ok(()) => break Ok(()),
             Err(error) => {
                 eprintln!("endpoint connection failed: {error}");
@@ -136,7 +113,6 @@ async fn handle_endpoint_connection(
     connection: quinn::Connection,
     channel: &PortalChannel,
     session_nonce: &[u8],
-    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut h3_connection =
         h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
@@ -157,9 +133,7 @@ async fn handle_endpoint_connection(
     )
     .await?;
     println!("PORTAL_TIME_AGREEMENT=established");
-    let mut prepared_boot_image = None;
     let mut reboot_requested = false;
-    let mut completion_requested = false;
     loop {
         let action_resolver = match h3_connection.accept().await {
             Ok(Some(resolver)) => resolver,
@@ -167,22 +141,10 @@ async fn handle_endpoint_connection(
             Err(error) if error.is_h3_no_error() => return Ok(()),
             Err(error) => return Err(error.into()),
         };
-        handle_request(
-            action_resolver,
-            channel,
-            &agreement,
-            &mut prepared_boot_image,
-            &mut reboot_requested,
-            &mut completion_requested,
-            completion_marker,
-        )
-        .await?;
+        handle_request(action_resolver, channel, &agreement, &mut reboot_requested).await?;
         println!("PORTAL_RESPONSE_FLUSH=begin");
         println!("PORTAL_RESPONSE_FLUSH=complete");
         if reboot_requested {
-            return Ok(());
-        }
-        if completion_requested {
             return Ok(());
         }
     }
@@ -192,10 +154,7 @@ async fn handle_request<C>(
     resolver: h3::server::RequestResolver<C, Bytes>,
     channel: &PortalChannel,
     agreement: &WakeTimeAgreement,
-    prepared_boot_image: &mut Option<BootImageInstruction>,
     reboot_requested: &mut bool,
-    completion_requested: &mut bool,
-    completion_marker: Option<&Path>,
 ) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     C: h3::quic::Connection<Bytes>,
@@ -265,107 +224,36 @@ where
                 inventory.complete()
             );
         }
-        PREPARE_BOOT_IMAGE_PATH => {
-            if action.action_id() != PREPARE_BOOT_IMAGE_ACTION_ID {
-                return Err("boot-image prepare request used the wrong action id".into());
+        BOOT_IMAGE_PATH => {
+            if action.action_id() != BOOT_IMAGE_ACTION_ID {
+                return Err("boot-image request used the wrong action id".into());
             }
             let instruction = admin::boot_image_instruction(request.headers())?;
             let identity = admin::target_identity(request.headers())?;
             admin::validate_boot_target(&instruction)?;
             admin::validate_target_identity(instruction.target(), &identity)?;
-            let plan = BootImagePlanResponse::new(
-                "prepared",
-                instruction.target(),
-                instruction.image_bytes(),
-                instruction.image_sha256(),
-            );
-            *prepared_boot_image = Some(instruction.clone());
-            let request_body = collect_server_body(&mut stream).await?;
-            if !request_body.is_empty() {
-                return Err("boot-image prepare request must not contain a body".into());
-            }
+            admin::write_boot_image(&mut stream, &instruction).await?;
+
             let response = Response::builder()
                 .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "application/grpc")
+                .header(CONTENT_TYPE, "application/octet-stream")
                 .header(
                     SESSION_PROOF_HEADER,
                     channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
                 )
+                .header(BOOT_IMAGE_RESULT_HEADER, "written")
+                .header(BOOT_IMAGE_TARGET_HEADER, instruction.target())
+                .header(
+                    BOOT_IMAGE_BYTES_HEADER,
+                    instruction.image_bytes().to_string(),
+                )
+                .header(BOOT_IMAGE_SHA256_HEADER, instruction.image_sha256())
                 .body(())?;
             stream.send_response(response).await?;
-            stream
-                .send_data(Bytes::from(plan.encode_grpc_frame()))
-                .await?;
-            let mut trailers = HeaderMap::new();
-            trailers.insert("grpc-status", HeaderValue::from_static("0"));
-            stream.send_trailers(trailers).await?;
             finish_server_stream(&mut stream).await?;
             println!(
-                "PORTAL_BOOT_IMAGE=prepared target={} bytes={} sha256={}",
+                "PORTAL_BOOT_IMAGE_WRITTEN target={} bytes={} sha256={}",
                 instruction.target(),
-                instruction.image_bytes(),
-                instruction.image_sha256()
-            );
-        }
-        PARTITION_TARGET_PATH => {
-            if action.action_id() != PARTITION_TARGET_ACTION_ID {
-                return Err("target partition request used the wrong action id".into());
-            }
-            let target_path = header_text(request.headers(), TARGET_PATH_HEADER)?;
-            let identity = admin::target_identity(request.headers())?;
-            let request_body = collect_server_body(&mut stream).await?;
-            if !request_body.is_empty() {
-                return Err("target partition request must not contain a body".into());
-            }
-            admin::partition_target(&target_path, &identity).await?;
-            let response = Response::builder()
-                .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "application/grpc")
-                .header(
-                    SESSION_PROOF_HEADER,
-                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
-                )
-                .body(())?;
-            stream.send_response(response).await?;
-            stream
-                .send_data(Bytes::from(
-                    TargetPartitionResponse::partitioned().encode_grpc_frame(),
-                ))
-                .await?;
-            let mut trailers = HeaderMap::new();
-            trailers.insert("grpc-status", HeaderValue::from_static("0"));
-            stream.send_trailers(trailers).await?;
-            finish_server_stream(&mut stream).await?;
-            println!("PORTAL_TARGET_PARTITIONED target={target_path}");
-        }
-        INSTALL_PARTITION_PATH => {
-            if action.action_id() != INSTALL_PARTITION_ACTION_ID {
-                return Err("partition install request used the wrong action id".into());
-            }
-            let instruction = admin::partition_image_instruction(request.headers())?;
-            let identity = admin::target_identity(request.headers())?;
-            admin::write_partition_image(&mut stream, &instruction, &identity).await?;
-            let response = Response::builder()
-                .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "application/grpc")
-                .header(
-                    SESSION_PROOF_HEADER,
-                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
-                )
-                .body(())?;
-            stream.send_response(response).await?;
-            stream
-                .send_data(Bytes::from(
-                    TargetPartitionResponse::partitioned().encode_grpc_frame(),
-                ))
-                .await?;
-            let mut trailers = HeaderMap::new();
-            trailers.insert("grpc-status", HeaderValue::from_static("0"));
-            stream.send_trailers(trailers).await?;
-            finish_server_stream(&mut stream).await?;
-            println!(
-                "PORTAL_PARTITION_WRITTEN partition={} bytes={} sha256={}",
-                instruction.partition(),
                 instruction.image_bytes(),
                 instruction.image_sha256()
             );
@@ -403,50 +291,6 @@ where
                 request.uri().path()
             );
         }
-        BOOT_IMAGE_PATH => {
-            if action.action_id() != BOOT_IMAGE_ACTION_ID {
-                return Err("boot-image request used the wrong action id".into());
-            }
-            let instruction = admin::boot_image_instruction(request.headers())?;
-            let identity = admin::target_identity(request.headers())?;
-            admin::validate_boot_target(&instruction)?;
-            admin::validate_target_identity(instruction.target(), &identity)?;
-            if header_text(request.headers(), BOOT_IMAGE_PLAN_HEADER)? != "prepared" {
-                return Err("boot-image write did not present the current prepare plan".into());
-            }
-            let Some(prepared) = prepared_boot_image.as_ref() else {
-                return Err("boot-image write requires a prepare action first".into());
-            };
-            if !admin::prepared_instruction_matches(Some(prepared), &instruction) {
-                return Err("boot-image write does not match the prepared plan".into());
-            }
-            admin::write_boot_image(&mut stream, &instruction).await?;
-            *prepared_boot_image = None;
-
-            let response = Response::builder()
-                .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "application/octet-stream")
-                .header(
-                    SESSION_PROOF_HEADER,
-                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
-                )
-                .header(BOOT_IMAGE_RESULT_HEADER, "written")
-                .header(BOOT_IMAGE_TARGET_HEADER, instruction.target())
-                .header(
-                    BOOT_IMAGE_BYTES_HEADER,
-                    instruction.image_bytes().to_string(),
-                )
-                .header(BOOT_IMAGE_SHA256_HEADER, instruction.image_sha256())
-                .body(())?;
-            stream.send_response(response).await?;
-            finish_server_stream(&mut stream).await?;
-            println!(
-                "endpoint wrote boot image target={} bytes={} sha256={}",
-                instruction.target(),
-                instruction.image_bytes(),
-                instruction.image_sha256()
-            );
-        }
         REBOOT_PATH => {
             if action.action_id() != REBOOT_ACTION_ID {
                 return Err("reboot request used the wrong action id".into());
@@ -474,38 +318,6 @@ where
             admin::schedule_reboot();
             println!("PORTAL_REBOOT=scheduled");
             *reboot_requested = true;
-        }
-        COMPLETE_PATH => {
-            if action.action_id() != COMPLETE_ACTION_ID {
-                return Err("Void first-boot completion used the wrong action id".into());
-            }
-            let completion_marker = completion_marker
-                .ok_or("Void first-boot completion is not enabled for this endpoint")?;
-            let request_body = collect_server_body(&mut stream).await?;
-            if !request_body.is_empty() {
-                return Err("Void first-boot completion request must not contain a body".into());
-            }
-            let response = Response::builder()
-                .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "application/grpc")
-                .header(
-                    SESSION_PROOF_HEADER,
-                    channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
-                )
-                .body(())?;
-            stream.send_response(response).await?;
-            stream
-                .send_data(Bytes::from(
-                    CompletionResponse::completed().encode_grpc_frame(),
-                ))
-                .await?;
-            let mut trailers = HeaderMap::new();
-            trailers.insert("grpc-status", HeaderValue::from_static("0"));
-            stream.send_trailers(trailers).await?;
-            finish_server_stream(&mut stream).await?;
-            fs::write(completion_marker, b"complete\n")?;
-            *completion_requested = true;
-            println!("PORTAL_VOID_FIRST_BOOT=completion-accepted");
         }
         EVIDENCE_PATH => {
             if action.action_id() != EVIDENCE_ACTION_ID {

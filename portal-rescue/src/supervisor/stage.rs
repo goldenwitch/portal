@@ -5,8 +5,6 @@ use std::{
     thread,
 };
 
-use super::boot::{BootJournal, BootJournalEvent, BootStatus, JournalError};
-
 pub fn emit(message: impl AsRef<str>) {
     let message = message.as_ref().to_owned();
     println!("{message}");
@@ -30,36 +28,4 @@ fn console_writer() -> &'static SyncSender<String> {
         });
         sender
     })
-}
-
-#[derive(Debug, Default)]
-pub struct StageJournal;
-
-impl BootJournal for StageJournal {
-    fn append(&self, event: BootJournalEvent) -> Result<u64, JournalError> {
-        match event {
-            BootJournalEvent::StatusChanged(status) => emit(format!(
-                "PORTAL_SUPERVISOR_STATUS={}",
-                status_marker(status)
-            )),
-            BootJournalEvent::FailureOccurred(error) => {
-                emit(format!("PORTAL_SUPERVISOR_FAILURE={error}"))
-            }
-            BootJournalEvent::Phase(phase) => {
-                if let Some(marker) = phase.marker() {
-                    emit(marker);
-                }
-            }
-        }
-        Ok(0)
-    }
-}
-
-const fn status_marker(status: BootStatus) -> &'static str {
-    match status {
-        BootStatus::Stopped => "stopped",
-        BootStatus::Running => "running",
-        BootStatus::Completed => "completed",
-        BootStatus::Failed => "failed",
-    }
 }

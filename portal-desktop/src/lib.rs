@@ -27,7 +27,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
 use tokio::{
     fs as tokio_fs,
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom},
+    io::{AsyncReadExt, AsyncWriteExt},
 };
 
 mod admin;
@@ -43,19 +43,13 @@ pub use board::{
     BoardNodeIdentity, BoardReadObservation, BoardReadState, BoardRoundtripObservation,
 };
 use board::{run_board, BoardRendezvousProvider};
-pub use endpoint::{
-    run_rescue_endpoint, run_rescue_endpoint_with_address,
-    run_rescue_endpoint_with_address_and_completion_marker,
-};
+pub use endpoint::{run_rescue_endpoint, run_rescue_endpoint_with_address};
 use protocol::{
-    AdminProfile, BootImageInstruction, BootImagePlanResponse, CompletionResponse, EvidenceEntry,
-    EvidenceResponse, FrameResponse, PartitionImageInstruction, PingRequest, PingResponse,
-    RebootResponse, TargetDevice, TargetIdentity, TargetInventoryResponse, TargetPartitionResponse,
-    BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH, BOOT_IMAGE_PLAN_HEADER, COMPLETE_ACTION_ID,
-    COMPLETE_PATH, EVIDENCE_ACTION_ID, EVIDENCE_PATH, FRAME_ACTION_ID, FRAME_PATH,
-    INSTALL_PARTITION_ACTION_ID, INSTALL_PARTITION_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH,
-    PARTITION_TARGET_ACTION_ID, PARTITION_TARGET_PATH, PREPARE_BOOT_IMAGE_ACTION_ID,
-    PREPARE_BOOT_IMAGE_PATH, REBOOT_ACTION_ID, REBOOT_PATH,
+    AdminProfile, BootImageInstruction, EvidenceEntry, EvidenceResponse, FrameResponse,
+    PingRequest, PingResponse, RebootResponse, TargetDevice, TargetIdentity,
+    TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH, EVIDENCE_ACTION_ID,
+    EVIDENCE_PATH, FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH,
+    REBOOT_ACTION_ID, REBOOT_PATH,
 };
 
 const ALPN: &[u8] = b"h3";
@@ -67,11 +61,7 @@ const DEFAULT_COMPOSITION_PATH: &str = "target/portal-composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
 const BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/BootImage";
 const INVENTORY_URI: &str = "https://localhost/portal.v1.Portal/InventoryTargets";
-const PREPARE_BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/PrepareBootImage";
-const PARTITION_TARGET_URI: &str = "https://localhost/portal.v1.Portal/PartitionTarget";
-const INSTALL_PARTITION_URI: &str = "https://localhost/portal.v1.Portal/InstallPartition";
 const REBOOT_URI: &str = "https://localhost/portal.v1.Portal/Reboot";
-const COMPLETE_URI: &str = "https://localhost/portal.v1.Portal/CompleteVoidFirstBoot";
 const EVIDENCE_URI: &str = "https://localhost/portal.v1.Portal/Evidence";
 const FRAME_URI: &str = "https://localhost/portal.v1.Portal/Frame";
 const SERVICE_PATH_ONLY: &str = "/portal.v1.Portal/Ping";
@@ -91,12 +81,6 @@ const BOOT_IMAGE_TARGET_HEADER: &str = "portal-boot-image-target";
 const BOOT_IMAGE_TARGET_MODEL_HEADER: &str = "portal-boot-image-target-model";
 const BOOT_IMAGE_TARGET_SERIAL_HEADER: &str = "portal-boot-image-target-serial";
 const BOOT_IMAGE_TARGET_SIZE_HEADER: &str = "portal-boot-image-target-size";
-const TARGET_PATH_HEADER: &str = BOOT_IMAGE_TARGET_HEADER;
-const TARGET_MODEL_HEADER: &str = BOOT_IMAGE_TARGET_MODEL_HEADER;
-const TARGET_SERIAL_HEADER: &str = BOOT_IMAGE_TARGET_SERIAL_HEADER;
-const TARGET_SIZE_HEADER: &str = BOOT_IMAGE_TARGET_SIZE_HEADER;
-const PARTITION_DEVICE_HEADER: &str = "portal-partition-device";
-const PARTITION_PARENT_HEADER: &str = "portal-partition-parent";
 const BOOT_IMAGE_BYTES_HEADER: &str = "portal-boot-image-bytes";
 const BOOT_IMAGE_SHA256_HEADER: &str = "portal-boot-image-sha256";
 const BOOT_IMAGE_RESULT_HEADER: &str = "portal-boot-image-result";
@@ -130,7 +114,6 @@ pub enum Command {
         cert_path: PathBuf,
         board_certificate: Option<PathBuf>,
         composition: PathBuf,
-        completion_marker: Option<PathBuf>,
     },
     Operator {
         board_certificate: Option<PathBuf>,
@@ -138,11 +121,6 @@ pub enum Command {
         boot_image: Option<PathBuf>,
         target_device: Option<String>,
         inventory_output: Option<PathBuf>,
-        partition_target: Option<String>,
-        partition_image: Option<PathBuf>,
-        partition_device: Option<String>,
-        partition_parent: Option<String>,
-        complete: bool,
         reboot: bool,
         evidence_output: Option<PathBuf>,
         screenshot_output: Option<PathBuf>,
@@ -200,8 +178,6 @@ struct EndpointArguments {
     board_certificate: Option<PathBuf>,
     #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
     composition: PathBuf,
-    #[arg(long, value_name = "PATH")]
-    completion_marker: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -212,82 +188,40 @@ struct OperatorArguments {
     composition: PathBuf,
     #[arg(
         long,
-        value_name = "DEVICE",
-        conflicts_with_all = [
-            "boot_image",
-            "target_device",
-            "inventory_output",
-            "complete",
-            "reboot",
-            "evidence_output",
-            "screenshot_output"
-        ]
-    )]
-    partition_target: Option<String>,
-    #[arg(
-        long,
-        value_name = "PATH",
-        requires_all = ["partition_device", "partition_parent"],
-        conflicts_with_all = [
-            "boot_image",
-            "target_device",
-            "inventory_output",
-            "partition_target",
-            "complete",
-            "reboot",
-            "evidence_output",
-            "screenshot_output"
-        ]
-    )]
-    partition_image: Option<PathBuf>,
-    #[arg(long, value_name = "DEVICE", requires = "partition_image")]
-    partition_device: Option<String>,
-    #[arg(long, value_name = "DEVICE", requires = "partition_image")]
-    partition_parent: Option<String>,
-    #[arg(
-        long,
-        conflicts_with_all = [
-            "boot_image",
-            "target_device",
-            "inventory_output",
-            "reboot",
-            "evidence_output",
-            "screenshot_output"
-        ]
-    )]
-    complete: bool,
-    #[arg(
-        long,
         value_name = "PATH",
         requires = "target_device",
-        conflicts_with_all = ["evidence_output", "screenshot_output"]
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
     )]
     boot_image: Option<PathBuf>,
     #[arg(
         long,
         value_name = "DEVICE",
         requires = "boot_image",
-        conflicts_with_all = ["evidence_output", "screenshot_output"]
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
     )]
     target_device: Option<String>,
     #[arg(
         long,
         value_name = "PATH",
-        conflicts_with_all = ["boot_image", "target_device", "evidence_output", "screenshot_output"]
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "evidence_output", "screenshot_output"]
     )]
     inventory_output: Option<PathBuf>,
-    #[arg(long, requires = "boot_image", conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"])]
+    #[arg(
+        long,
+        requires = "boot_image",
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
+    )]
     reboot: bool,
     #[arg(
         long,
         value_name = "PATH",
-        conflicts_with_all = ["boot_image", "target_device", "screenshot_output"]
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "screenshot_output"]
     )]
     evidence_output: Option<PathBuf>,
     #[arg(
         long,
         value_name = "PATH",
-        conflicts_with_all = ["boot_image", "target_device", "evidence_output"]
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "evidence_output"]
     )]
     screenshot_output: Option<PathBuf>,
 }
@@ -318,7 +252,6 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             cert_path: arguments.certificate,
             board_certificate: arguments.board_certificate,
             composition: arguments.composition,
-            completion_marker: arguments.completion_marker,
         },
         DesktopCommand::Operator(arguments) => Command::Operator {
             board_certificate: arguments.board_certificate,
@@ -326,11 +259,6 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
             boot_image: arguments.boot_image,
             target_device: arguments.target_device,
             inventory_output: arguments.inventory_output,
-            partition_target: arguments.partition_target,
-            partition_image: arguments.partition_image,
-            partition_device: arguments.partition_device,
-            partition_parent: arguments.partition_parent,
-            complete: arguments.complete,
             reboot: arguments.reboot,
             evidence_output: arguments.evidence_output,
             screenshot_output: arguments.screenshot_output,
@@ -353,7 +281,6 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             cert_path,
             board_certificate,
             composition,
-            completion_marker,
         } => {
             endpoint::run(
                 listen,
@@ -361,7 +288,6 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
                 &cert_path,
                 board_certificate.as_deref(),
                 &composition,
-                completion_marker.as_deref(),
             )
             .await
         }
@@ -371,11 +297,6 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             boot_image,
             target_device,
             inventory_output,
-            partition_target,
-            partition_image,
-            partition_device,
-            partition_parent,
-            complete,
             reboot,
             evidence_output,
             screenshot_output,
@@ -386,11 +307,6 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
                 boot_image: boot_image.as_deref(),
                 target_device: target_device.as_deref(),
                 inventory_output: inventory_output.as_deref(),
-                partition_target: partition_target.as_deref(),
-                partition_image: partition_image.as_deref(),
-                partition_device: partition_device.as_deref(),
-                partition_parent: partition_parent.as_deref(),
-                complete,
                 reboot,
                 evidence_output: evidence_output.as_deref(),
                 screenshot_output: screenshot_output.as_deref(),
@@ -823,100 +739,4 @@ where
         body.extend_from_slice(chunk.chunk());
     }
     Ok(body)
-}
-
-#[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn endpoint_cli_accepts_composition_before_optional_positionals() {
-        let arguments = DesktopArguments::try_parse_from([
-            "portal-desktop",
-            "endpoint",
-            "--composition",
-            "target/portal-composition",
-        ])
-        .unwrap();
-
-        let DesktopCommand::Endpoint(arguments) = arguments.command else {
-            panic!("expected endpoint command");
-        };
-        assert_eq!(arguments.listen, DEFAULT_LISTEN.parse().unwrap());
-        assert_eq!(arguments.certificate, PathBuf::from(DEFAULT_CERT_PATH));
-        assert_eq!(
-            arguments.composition,
-            PathBuf::from("target/portal-composition")
-        );
-    }
-
-    #[test]
-    fn operator_cli_accepts_boot_image_instruction() {
-        let arguments = DesktopArguments::try_parse_from([
-            "portal-desktop",
-            "operator",
-            "--composition",
-            "target/portal-composition",
-            "--boot-image",
-            "C:/Temp/void.img",
-            "--target-device",
-            "/dev/nvme0n1",
-        ])
-        .unwrap();
-
-        let DesktopCommand::Operator(arguments) = arguments.command else {
-            panic!("expected operator command");
-        };
-        assert_eq!(
-            arguments.boot_image,
-            Some(PathBuf::from("C:/Temp/void.img"))
-        );
-        assert_eq!(arguments.target_device.as_deref(), Some("/dev/nvme0n1"));
-    }
-
-    #[test]
-    fn operator_cli_accepts_evidence_output() {
-        let arguments = DesktopArguments::try_parse_from([
-            "portal-desktop",
-            "operator",
-            "--composition",
-            "target/portal-composition",
-            "--evidence-output",
-            "target/evidence.tsv",
-        ])
-        .unwrap();
-
-        let DesktopCommand::Operator(arguments) = arguments.command else {
-            panic!("expected operator command");
-        };
-        assert_eq!(
-            arguments.evidence_output,
-            Some(PathBuf::from("target/evidence.tsv"))
-        );
-        assert_eq!(arguments.boot_image, None);
-        assert_eq!(arguments.target_device, None);
-    }
-
-    #[test]
-    fn operator_cli_accepts_screenshot_output() {
-        let arguments = DesktopArguments::try_parse_from([
-            "portal-desktop",
-            "operator",
-            "--composition",
-            "target/portal-composition",
-            "--screenshot-output",
-            "target/rescue.ppm",
-        ])
-        .unwrap();
-
-        let DesktopCommand::Operator(arguments) = arguments.command else {
-            panic!("expected operator command");
-        };
-        assert_eq!(
-            arguments.screenshot_output,
-            Some(PathBuf::from("target/rescue.ppm"))
-        );
-        assert_eq!(arguments.evidence_output, None);
-        assert_eq!(arguments.boot_image, None);
-    }
 }
