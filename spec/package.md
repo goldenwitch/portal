@@ -23,7 +23,7 @@ The descriptor names one composition, the protocol profile, the known board prof
 - `portal_entropy_hex`: the unique 256-bit root entropy minted for this Portal;
 - `protocol`: compiled protocol identifier, version, and encoding;
 - `policy`: the confirmation count and redundancy policy for the Portal wake;
-- `board`: the known board profile, frozen list of server identities/addresses/names, and a mirrored copy of `policy`;
+- `board`: the known board profile, frozen list of 16 endpoint identities/addresses/names, 16 slots per endpoint, and a mirrored copy of `policy`;
 - `channel`: the frozen channel identity and authenticated domain; confirmation policy is owned by `policy`;
 - `entrypoints`: named execution contexts, each with a kind and target.
 
@@ -56,7 +56,7 @@ cargo run -p portal-compose -- select --composition .\target\portal-composition 
 
 Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
 
-For a Cloudflare Worker deployment, use the Worker hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 entries. The board client accepts a local pinned board certificate or the public WebPKI roots. The Worker path remains `/board/v1/endpoint/{index}/{post|read}`.
+For a hosted board deployment, use the board hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 endpoint identities. The board client accepts a local pinned board certificate or the public WebPKI roots. The surface path is `/board/v1/endpoint/{index}/{post|read}`; each read returns the occupied slot snapshot for that endpoint.
 
 The mint command writes the descriptor and its detached hash. The current minimal mint emits the `portal.remote-shell` contract manifest. Runtime entry points receive their executable, image, kernel, and initramfs artifacts from their local environment. The channel key is derived from the frozen Portal entropy, contract digest, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
 

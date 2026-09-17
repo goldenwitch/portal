@@ -36,8 +36,8 @@ The board and tunnel are adapters around one library boundary. The private
 - **`Portal`**: the flat public application object and live protocol participant.
 - **`BoardProfile`**: the fixed set of 16 known board endpoint identities; the USB composition freezes the corresponding server list and trust names.
 - **`BoardEndpoint`**: one identity in the board profile.
-- **`BoardEndpointService`**: the canonical per-endpoint service with one current opaque public value. `post` attempts to replace it; `read` returns a snapshot.
-- **`BoardPacket`**: opaque material stored at one board endpoint.
+- **`BoardEndpointService`**: the canonical per-endpoint service with 16 server-selected opaque packet slots. `post` replaces one slot; `read` returns the occupied-slot snapshot.
+- **`BoardPacket`**: opaque material stored in one slot at one board endpoint.
 - **`ProtocolPayload`**: protocol material before or after board encoding.
 - **`BoardMovement`**: a completed board movement that can advance the conversation.
 - **`WakeNegotiation`**: reconstructed board meaning that provides tunnel negotiation context.
@@ -64,9 +64,9 @@ After the tunnel handshake, the hint binds a consumer-owned typed session. Both 
 
 The objects carry meaning. Providers and adapters carry them through a chosen environment:
 
-- **Board provider** publishes and reads full authenticated packet replicas through endpoint services.
+- **Board provider** publishes authenticated round packets to all 16 endpoint identities and reads every slot from each endpoint snapshot.
 - **Packet codec** converts protocol payloads into authenticated board packets and back.
-- **Replica quorum** accepts matching `(generation, round, payload)` values and cancels unfinished reads once the manifest quorum is met.
+- **Replica quorum** matches unordered contiguous authenticated round blocks to distinct endpoint identities and retains per-endpoint read frontiers.
 - **Tunnel adapter** carries the negotiated context through QUIC.
 - **HTTP/3 adapter** carries request and response streams over QUIC.
 - **Protocol adapter** maps a profile onto application messages.
@@ -85,12 +85,13 @@ Board movement
 	-> Rescue session
 ```
 
-The board is the wake plane. It uses a 16-endpoint full-packet replication profile:
+The board is the wake plane. It uses 16 endpoint identities with 16 randomized slots per endpoint:
 
-1. Post the same rendezvous payload as an independently authenticated replica to every known endpoint.
-2. Read endpoints concurrently and accept the configured replica quorum as soon as it is reached.
-3. Attempt decryption across every returned packet while the board stores opaque values.
-4. Require the frozen continuous-confirmation policy before advancing.
+1. Dispatch each encrypted round to all 16 endpoint identities in parallel; each endpoint chooses one of its 16 slots.
+2. Read every endpoint that still lacks the next required round, in parallel, and inspect the complete 16-slot snapshot from each response.
+3. Attempt decryption across every returned slot and buffer authenticated candidates regardless of arrival order.
+4. Accept an unordered contiguous three-round block only when its rounds can be assigned to distinct endpoint identities.
+5. Advance the committed block and re-read endpoints that have not yet contributed a useful authenticated candidate to the current block.
 
 The tunnel is the active plane:
 
@@ -98,16 +99,16 @@ The tunnel is the active plane:
 QUIC -> HTTP/3 -> gRPC/application profile
 ```
 
-The board endpoint service is transport-independent. The hosted QUIC/HTTP/3 service stores one opaque value per endpoint; the Portal client owns authentication, replica quorum, and wake meaning above it.
+The board endpoint service is transport-independent. It stores up to 16 opaque slots per endpoint; the Portal client owns authentication, block matching, endpoint quorum, and wake meaning above it.
 
 ## Current proof
 
 The repository has two desktop integration levels: a loopback process proof and a host-local routed IPv4 proof. Neither is physical acceptance, but the non-loopback path catches customer-relevant socket-binding and route assumptions that loopback can hide:
 
 - both processes instantiate the shared `portal` library;
-- a third process hosts the canonical 16-slot board endpoint service over HTTP/3;
-- one Portal publishes the same rendezvous payload as an independently authenticated full packet at every board endpoint;
-- the other Portal attempts every endpoint, accepts the configured replica quorum, and gates access on continuous decryption;
+- a third process hosts the canonical 16-endpoint by 16-slot board service over HTTP/3;
+- one Portal publishes a bounded window of authenticated rounds to every endpoint identity;
+- the other Portal reads every occupied slot, assigns unordered contiguous rounds to distinct endpoints, and advances through the authenticated block;
 - Quinn establishes QUIC;
 - `h3` and `h3-quinn` carry HTTP/3;
 - the initial Ping profile uses gRPC framing and trailers;
@@ -127,7 +128,7 @@ Run the automated version with:
 cargo test -p portal-desktop --test two_process -- --nocapture
 ```
 
-The board service is the current local network proof. It stores one opaque current value per endpoint; the verified composition and consumer-owned channel codec carry channel identity, authentication, and protocol meaning.
+The board service is the current local network proof. It stores up to 16 opaque slots per endpoint; the verified composition, consumer-owned channel codec, and quorum matcher carry channel identity, authentication, and protocol meaning.
 
 ## Repository map
 

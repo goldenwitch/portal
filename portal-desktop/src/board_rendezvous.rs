@@ -8,7 +8,7 @@ pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     channel: PortalChannel,
-    seen_rounds: [HashSet<(u64, u64)>; BOARD_ENDPOINT_COUNT],
+    retired_endpoints: HashSet<BoardEndpoint>,
     candidates: Vec<RoundCandidate>,
 }
 
@@ -18,7 +18,7 @@ impl BoardRendezvousProvider {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             channel,
-            seen_rounds: std::array::from_fn(|_| HashSet::new()),
+            retired_endpoints: HashSet::new(),
             candidates: Vec::new(),
         })
     }
@@ -161,7 +161,7 @@ impl BoardRendezvousProvider {
         let mut scheduled_reads = 0usize;
 
         for endpoint in endpoints {
-            if !self.endpoint_needs_read(endpoint, decryption) {
+            if !self.endpoint_needs_read(endpoint) {
                 continue;
             }
             scheduled_reads += 1;
@@ -187,6 +187,7 @@ impl BoardRendezvousProvider {
             let Some(snapshot) = snapshot else {
                 continue;
             };
+            let mut found_candidate = false;
             for slot in snapshot.slots() {
                 let packet = BoardPacket::new(slot.packet().as_bytes().to_vec());
                 let decoded = match codec.decode_with_generation(endpoint, &packet) {
@@ -203,7 +204,7 @@ impl BoardRendezvousProvider {
                 let Some((generation, packet_round, payload)) = decoded else {
                     continue;
                 };
-                self.seen_rounds[endpoint.index()].insert((generation, packet_round));
+                found_candidate = true;
                 self.candidates.push(RoundCandidate {
                     endpoint,
                     generation,
@@ -211,28 +212,19 @@ impl BoardRendezvousProvider {
                     payload,
                 });
             }
+            if found_candidate {
+                self.retired_endpoints.insert(endpoint);
+            }
         }
 
         if scheduled_reads == 0 {
-            self.reset_poll_frontiers();
+            self.retired_endpoints.clear();
         }
         Ok(self.take_continuity_block(decryption))
     }
 
-    fn endpoint_needs_read(
-        &self,
-        endpoint: BoardEndpoint,
-        decryption: &ContinuousDecryption,
-    ) -> bool {
-        let Some((generation, round)) = decryption.next_generation_round() else {
-            return self.seen_rounds[endpoint.index()].is_empty();
-        };
-        !self.seen_rounds[endpoint.index()]
-            .iter()
-            .any(|(seen_generation, seen_round)| {
-                *seen_generation > generation
-                    || (*seen_generation == generation && *seen_round == round)
-            })
+    fn endpoint_needs_read(&self, endpoint: BoardEndpoint) -> bool {
+        endpoint_needs_read(&self.retired_endpoints, endpoint)
     }
 
     fn take_continuity_block(
@@ -252,6 +244,7 @@ impl BoardRendezvousProvider {
                     && current.endpoint == assignment.endpoint
             })
         });
+        self.retired_endpoints.clear();
         Some(block)
     }
 
@@ -261,9 +254,7 @@ impl BoardRendezvousProvider {
     }
 
     fn reset_poll_frontiers(&mut self) {
-        for rounds in &mut self.seen_rounds {
-            rounds.clear();
-        }
+        self.retired_endpoints.clear();
     }
 }
 
@@ -292,6 +283,27 @@ fn server_port(address: &str) -> Result<u16, BoardError> {
         .1
         .parse()
         .map_err(|error| format!("invalid board server port: {error}").into())
+}
+
+#[cfg(test)]
+mod frontier_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_with_any_authenticated_round_retires_for_the_current_wave() {
+        let endpoint = BoardEndpoint::from_index(4).unwrap();
+        let mut retired = HashSet::new();
+        assert!(endpoint_needs_read(&retired, endpoint));
+        retired.insert(endpoint);
+        assert!(!endpoint_needs_read(&retired, endpoint));
+    }
+}
+
+fn endpoint_needs_read(
+    retired_endpoints: &HashSet<BoardEndpoint>,
+    endpoint: BoardEndpoint,
+) -> bool {
+    !retired_endpoints.contains(&endpoint)
 }
 
 #[derive(Clone)]
