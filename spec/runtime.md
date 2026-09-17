@@ -1,6 +1,6 @@
 # Portal runtime
 
-`portal` is the shared Rust library. `portal-desktop` is the operator and board service. `portal-rescue-endpoint` is the agent in the booted machine. `portal-rescue-supervisor` is PID 1 in the rescue initramfs.
+`portal` is the shared Rust library. `portal-desktop` is the operator and board service. The private rescue-image repository owns `portal-rescue-endpoint` and `portal-rescue-supervisor`, which consume this shared runtime contract.
 
 ## Rescue lifecycle
 
@@ -24,4 +24,4 @@ The current acceptance boundary is USB boot, automatic board/tunnel negotiation,
 
 ## Build and test boundaries
 
-The image builder is host tooling. The PowerShell USB writer is the only physical-media adapter. They do not own rescue lifecycle policy.
+The private rescue-image repository owns the image builder and PowerShell USB writer. This repository owns the shared runtime contract and host-side transport proof; it does not package or write boot media.

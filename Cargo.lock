@@ -965,21 +965,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "portal-image"
-version = "0.1.0"
-
-[[package]]
-name = "portal-rescue"
-version = "0.1.0"
-dependencies = [
- "clap",
- "portal",
- "portal-desktop",
- "rustls",
- "tokio",
-]
-
-[[package]]
 name = "powerfmt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

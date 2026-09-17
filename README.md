@@ -130,10 +130,8 @@ The board service is the current local network proof. It stores one opaque curre
 
 ## Repository map
 
-- [Archived Void UEFI USB workflow](experiments/void-uefi-usb/README.md) contains the existing Windows, WSL, GRUB, and Void live-environment experiment.
 - [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
-- [Portal image](portal-image/README.md) owns the canonical rescue image and boot packaging.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [Roadmap](spec/roadmap.md) describes the active implementation order.
 - [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
@@ -141,7 +139,7 @@ The board service is the current local network proof. It stores one opaque curre
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
 - [Cloudflare board Worker](cloudflare/portal-board-worker/README.md) provides the anonymous Durable Object board service.
-- [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
+- [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
 
 ## Development baseline
 
@@ -156,28 +154,14 @@ cargo test --workspace --all-targets
 
 New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests must protect customer-observable behavior without validating an implementation only against itself; see [Testing and evidence](spec/testing.md).
 
-CI runs four validation boundaries on every push and pull request:
+CI runs three validation boundaries on every push and pull request:
 
 - the full Rust format, check, Clippy, and test gate;
 - the Linux IPv4/IPv6 and Windows HTTP/3 support matrix;
 - the Cloudflare board Worker type and deployment dry-run;
-- the musl rescue binary build.
 
 The executable technology and network support table lives in [spec/support-matrix.md](spec/support-matrix.md).
 
 CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `cloudflare/portal-board-worker`.
 
-The first rescue-target checks are:
-
-```powershell
-rustup target add x86_64-unknown-linux-musl
-cargo build -p portal --target x86_64-unknown-linux-musl
-cargo check -p portal-rescue --bins --target x86_64-unknown-linux-musl
-cargo build -p portal-rescue --bins --target x86_64-unknown-linux-musl
-```
-
-The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
-
-The canonical rescue image is assembled on Linux or WSL by [portal-image/build.sh](portal-image/build.sh). It is a packaging adapter only; `/init` immediately executes the Rust supervisor.
-
-The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the three-step rescue roadmap.
+The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service; image assembly and physical USB handling are outside this workspace.

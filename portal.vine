@@ -10,10 +10,10 @@ title: Portal rescue
 @guidance text/markdown spec/runtime.md
 ---
 [boot-tunnel] USB boot and tunnel (started)
-Files: portal-rescue/src/supervisor/**, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-image/Cargo.toml, portal-image/src/lib.rs, portal-image/tests/package_contract.rs, portal-image/build.sh, portal-image/boot/grub.cfg, portal-desktop/src/board.rs, portal-desktop/src/endpoint.rs
+Files: private goldenwitch/portal-rescue repository (portal-rescue/** and portal-image/**), plus portal-desktop/src/board.rs and portal-desktop/src/endpoint.rs in this repository
 Do: boot the rescue image automatically; let one Rust supervisor own network acquisition, DHCP, board publication, endpoint launch, retries, and the session; keep generated init as a mount-and-exec handoff.
 Accept: the packaging-contract test assembles the canonical image from the actual musl rescue binaries and verifies the Rust supervisor handoff, composition, EFI boot files, initramfs contents, and checksums.
-@artifact application/octet-stream target/portal/portal.img
+@artifact application/octet-stream https://github.com/goldenwitch/portal-rescue
 ---
 [target-image] Portal image write (started)
 -> boot-tunnel
@@ -23,6 +23,6 @@ Accept: the target disk contains the verified Portal rescue image and no Void or
 ---
 [nvme-reboot] Reboot and NVMe Portal (started)
 -> target-image
-Files: portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-rescue/write-portal-usb.ps1
+Files: portal-desktop/src/admin.rs, portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, and private goldenwitch/portal-rescue/write-portal-usb.ps1
 Do: request reboot only after the image write completes; boot the target disk without the USB; reconnect through the board and complete Ping.
 Accept: the USB boot session reports a completed write and scheduled reboot, and a second run with only the target disk reaches Portal Ping.

@@ -1,5 +1,7 @@
 # Portal roadmap
 
+The boot-image implementation for this deployment roadmap lives in the private [portal-rescue repository](https://github.com/goldenwitch/portal-rescue). This document keeps the product sequence visible beside the shared Portal contract.
+
 The current roadmap has three sequential operations:
 
 1. **USB boot and tunnel**

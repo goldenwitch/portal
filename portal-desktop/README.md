@@ -21,13 +21,13 @@ cargo run -p portal-desktop -- operator `
     --evidence-output .\target\rescue-evidence.tsv
 ```
 
-Write the verified Portal rescue image to the target disk and reboot:
+Write a verified Portal rescue image from the private rescue-image repository to the target disk and reboot:
 
 ```powershell
 cargo run -p portal-desktop -- operator `
     --board-certificate .\target\portal-desktop\board.der `
     --composition .\target\portal-composition `
-    --boot-image .\target\portal\portal.img `
+    --boot-image .\path\to\portal-rescue\target\portal\portal.img `
     --target-device /dev/nvme0n1 `
     --reboot
 ```
