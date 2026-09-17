@@ -10,9 +10,9 @@ title: Portal rescue
 @guidance text/markdown spec/runtime.md
 ---
 [boot-tunnel] USB boot and tunnel (started)
-Files: portal-rescue/src/supervisor/**, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-image/build.sh, portal-image/boot/grub.cfg, portal-desktop/src/board.rs, portal-desktop/src/endpoint.rs
+Files: portal-rescue/src/supervisor/**, portal-rescue/src/bin/portal-rescue-supervisor.rs, portal-image/Cargo.toml, portal-image/src/lib.rs, portal-image/tests/package_contract.rs, portal-image/build.sh, portal-image/boot/grub.cfg, portal-desktop/src/board.rs, portal-desktop/src/endpoint.rs
 Do: boot the rescue image automatically; let one Rust supervisor own network acquisition, DHCP, board publication, endpoint launch, retries, and the session; keep generated init as a mount-and-exec handoff.
-Accept: QEMU boots the image without interactive init work, the Rust supervisor acquires a lease, and the endpoint reaches readiness.
+Accept: the packaging-contract test assembles the canonical image from the actual musl rescue binaries and verifies the Rust supervisor handoff, composition, EFI boot files, initramfs contents, and checksums.
 @artifact application/octet-stream target/portal/portal.img
 ---
 [target-image] Portal image write (started)

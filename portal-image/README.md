@@ -22,3 +22,11 @@ sh ./portal-image/build.sh
 ```
 
 The generated `/init` only mounts `/dev`, `/proc`, and `/sys`, then executes `portal-rescue-supervisor`. Runtime lifecycle policy belongs to the Rust supervisor in `portal-rescue`; this object only assembles the boot artifact.
+
+The Linux packaging-contract test builds the actual musl rescue binaries, assembles a temporary image, extracts the initramfs and EFI partition, and verifies the supervisor handoff, composition, boot files, and checksums:
+
+```sh
+cargo test -p portal-image --test package_contract -- --nocapture
+```
+
+The test requires the image-packaging tools listed above and loop-device access.

@@ -126,3 +126,46 @@ jobs:
         run: |
           cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
           cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
+
+  portal-image-contract:
+    name: portal image packaging contract
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install image packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            busybox-static \
+            cpio \
+            dosfstools \
+            gdisk \
+            grub-efi-amd64 \
+            grub-efi-amd64-bin \
+            mtools \
+            musl-tools \
+            util-linux
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: x86_64-unknown-linux-musl
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build rescue package for musl
+        run: cargo build --release -p portal-rescue --bins --target x86_64-unknown-linux-musl
+
+      - name: Run portal image packaging contract
+        env:
+          PORTAL_IMAGE_ENDPOINT: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/portal-rescue-endpoint
+          PORTAL_IMAGE_SUPERVISOR: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/portal-rescue-supervisor
+        run: |
+          sudo -E env \
+            "PATH=$PATH" \
+            "PORTAL_IMAGE_ENDPOINT=$PORTAL_IMAGE_ENDPOINT" \
+            "PORTAL_IMAGE_SUPERVISOR=$PORTAL_IMAGE_SUPERVISOR" \
+            cargo test -p portal-image --test package_contract -- --nocapture
