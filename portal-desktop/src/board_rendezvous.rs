@@ -231,27 +231,25 @@ impl BoardRendezvousProvider {
             let Some((generation, packet_round, decoded)) = decoded else {
                 continue;
             };
-            if let Some((generation, packet_round, payload)) = select_quorum_candidate(
-                &mut candidates,
-                (generation, packet_round, decoded),
-                self.redundancy_quorum,
-            ) {
-                let confirmations = candidates
-                    .iter()
-                    .filter(|(candidate_generation, candidate_round, candidate)| {
-                        *candidate_generation == generation
-                            && *candidate_round == packet_round
-                            && candidate == &payload
-                    })
-                    .count()
-                    + 1;
-                cancel_pending_reads(&mut read_tasks).await;
-                println!(
-                    "BOARD_READ_QUORUM generation={} round={} confirmations={}",
-                    generation, packet_round, confirmations
-                );
-                return Ok(Some((generation, packet_round, payload)));
-            }
+            candidates.push((generation, packet_round, decoded));
+        }
+
+        if let Some((generation, packet_round, payload)) =
+            select_highest_quorum_candidate(&candidates, self.redundancy_quorum)
+        {
+            let confirmations = candidates
+                .iter()
+                .filter(|(candidate_generation, candidate_round, candidate)| {
+                    *candidate_generation == generation
+                        && *candidate_round == packet_round
+                        && candidate == &payload
+                })
+                .count();
+            println!(
+                "BOARD_READ_QUORUM generation={} round={} confirmations={}",
+                generation, packet_round, confirmations
+            );
+            return Ok(Some((generation, packet_round, payload)));
         }
 
         Ok(None)
@@ -270,6 +268,7 @@ pub(super) fn record_endpoint_confirmation(
     confirmations.len() >= quorum
 }
 
+#[cfg(test)]
 pub(super) fn select_quorum_candidate(
     candidates: &mut Vec<(u64, u64, ProtocolPayload)>,
     candidate: (u64, u64, ProtocolPayload),
@@ -293,6 +292,29 @@ pub(super) fn select_quorum_candidate(
     }
 }
 
+pub(super) fn select_highest_quorum_candidate(
+    candidates: &[(u64, u64, ProtocolPayload)],
+    quorum: usize,
+) -> Option<(u64, u64, ProtocolPayload)> {
+    if quorum == 0 {
+        return None;
+    }
+    candidates
+        .iter()
+        .filter(|candidate| {
+            candidates
+                .iter()
+                .filter(|other| {
+                    other.0 == candidate.0 && other.1 == candidate.1 && other.2 == candidate.2
+                })
+                .count()
+                >= quorum
+        })
+        .max_by_key(|candidate| (candidate.0, candidate.1))
+        .cloned()
+}
+
+#[cfg(test)]
 pub(super) async fn cancel_pending_reads<T: 'static>(tasks: &mut JoinSet<T>) {
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}

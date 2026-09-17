@@ -420,6 +420,25 @@ mod quorum_tests {
     }
 
     #[test]
+    fn read_selection_prefers_highest_quorum_round_over_stale_quorum() {
+        let stale = ProtocolPayload::new(b"stale".to_vec());
+        let fresh = ProtocolPayload::new(b"fresh".to_vec());
+        let candidates = vec![
+            (9, 33, stale.clone()),
+            (9, 33, stale.clone()),
+            (9, 33, stale),
+            (9, 34, fresh.clone()),
+            (9, 34, fresh.clone()),
+            (9, 34, fresh.clone()),
+        ];
+
+        assert_eq!(
+            board_rendezvous::select_highest_quorum_candidate(&candidates, 3),
+            Some((9, 34, fresh))
+        );
+    }
+
+    #[test]
     fn publication_quorum_counts_distinct_endpoints_not_source_heads() {
         let mut confirmations = HashSet::new();
         let profile = BoardProfile::standard();
