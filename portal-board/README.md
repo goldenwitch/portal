@@ -36,4 +36,4 @@ The production board must only receive the read-only HTTP/3 availability probe b
 npx wrangler deploy --config wrangler.synthetic.toml
 ```
 
-Configure the resulting host as the `PORTAL_BOARD_SYNTHETIC_HOST` repository variable. Configure the production host as `PORTAL_BOARD_HOST`. The scheduled [Cloudflare board synthetic workflow](../../.github/workflows/cloudflare-board-synthetic.yml) then probes every endpoint over HTTP/3 every 15 minutes. The workflow never deploys Workers and does not use HTTP/1.1 as a fallback.
+Configure the resulting host as the `PORTAL_BOARD_SYNTHETIC_HOST` repository variable. Configure the production host as `PORTAL_BOARD_HOST`. The scheduled [Cloudflare board synthetic workflow](../.github/workflows/cloudflare-board-synthetic.yml) then probes every endpoint over HTTP/3 every 15 minutes. The workflow never deploys Workers and does not use HTTP/1.1 as a fallback.

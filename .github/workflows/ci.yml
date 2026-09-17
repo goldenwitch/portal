@@ -25,7 +25,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          target: x86_64-unknown-linux-musl
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -81,7 +80,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: cloudflare/portal-board-worker
+        working-directory: portal-board
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -91,7 +90,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: cloudflare/portal-board-worker/package-lock.json
+          cache-dependency-path: portal-board/package-lock.json
 
       - name: Install Worker dependencies
         run: npm ci
@@ -101,65 +100,3 @@ jobs:
 
       - name: Synthetic deployment dry-run
         run: npm run check:synthetic
-
-  musl-network-boot:
-    name: musl network boot proof
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install boot and musl tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            busybox-static \
-            cpio \
-            dosfstools \
-            gdisk \
-            grub-efi-amd64 \
-            grub-efi-amd64-bin \
-            linux-image-virtual \
-            mtools \
-            musl-tools \
-            ovmf \
-            qemu-system-x86
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          target: x86_64-unknown-linux-musl
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Build musl desktop and rescue entrypoints
-        run: |
-          cargo build --release -p portal-desktop --target x86_64-unknown-linux-musl
-          cargo build --release -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
-
-      - name: Expose readable kernel for image builder
-        run: |
-          kernel=$(sudo find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)
-          sudo cp "$kernel" "$RUNNER_TEMP/vmlinuz"
-          sudo chmod a+r "$RUNNER_TEMP/vmlinuz"
-
-      - name: Boot networked rescue image under QEMU/OVMF
-        env:
-          PORTAL_KERNEL: ${{ runner.temp }}/vmlinuz
-        run: |
-          sudo env \
-            "PATH=$PATH" \
-            "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
-            "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
-            "PORTAL_KERNEL=$PORTAL_KERNEL" \
-            sh portal-rescue/run-network-qemu-proof.sh
-
-      - name: Check pending QEMU promise diagnostics
-        run: |
-          sudo env \
-            "PATH=$PATH" \
-            sh portal-rescue/test-qemu-promises.sh \
-            target/portal-rescue-network-qemu/portal-rescue.img

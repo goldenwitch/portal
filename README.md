@@ -1,25 +1,25 @@
 # linuximage
 
-This repository develops Portal: a small, symmetric rescue system that lets a live Portal instance find a peer through a moving encrypted board and establish a point-to-point rescue tunnel.
+This repository develops Portal: a Rust library for moving authenticated
+rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
+session between Portal instances.
 
-The north-star experience is:
-
-1. Flash a USB with the rescue side.
-2. Boot it on the machine under repair.
-3. Start the desktop Portal.
-4. Let the two live instances find one another through the board, negotiate a tunnel, and begin a rescue session.
+The repository owns the shared library, composition tooling, host-side
+transport proof, and board service. The private `portal-rescue` repository owns
+the boot runtime and image packaging that consume these interfaces.
 
 ## Architecture
 
 Portal is one live object with one business surface. A Portal instance watches the board, recognizes a negotiation addressed to it, establishes a tunnel, communicates through the active protocol, and posts board movement when it wants to wake a peer.
 
-Desktop and musl are runtime bootstraps for the same Portal object:
+Host-side adapters provide the current executable proof for the same Portal
+object:
 
 ```mermaid
 flowchart LR
-	D[Desktop runtime] --> P1[Portal instance]
-	M[musl runtime] --> P2[Portal instance]
-	P1 <--> B[Moving encrypted board]
+	D[Host runtime] --> P1[Portal instance]
+	M[Peer runtime] --> P2[Portal instance]
+	P1 <--> B[Opaque board]
 	P2 <--> B
 	P1 <-->|negotiated tunnel| P2
 	P1 --> Q[QUIC]
@@ -28,7 +28,7 @@ flowchart LR
 	H --> G[gRPC and protocol profile]
 ```
 
-The operator and rescue target are deployment contexts, not different business objects. Their local capabilities and boot environments differ; the Portal conversation remains symmetric.
+The board and tunnel are adapters around one library boundary. Deployment-specific boot behavior is maintained outside this repository.
 
 ### Core objects
 
@@ -69,13 +69,13 @@ The objects carry meaning. Providers and adapters carry them through a chosen en
 - **Tunnel adapter** carries the negotiated context through QUIC.
 - **HTTP/3 adapter** carries request and response streams over QUIC.
 - **Protocol adapter** maps a profile onto application messages.
-- **Runtime adapter** supplies desktop or musl sockets, clock, entropy, filesystem, and local capabilities.
+- **Runtime adapter** supplies host sockets, clock, entropy, filesystem, and local capabilities.
 
-The verified composition is the only endpoint/operator/rescue runtime authority. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
+The verified composition is the runtime authority consumed by host adapters. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
 
 ## Protocol conversation
 
-The first rescue profile is one conversation carried by successive planes:
+The current library shape is one conversation carried by successive planes:
 
 ```text
 Board movement
@@ -130,21 +130,18 @@ The board service is the current local network proof. It stores one opaque curre
 
 ## Repository map
 
-- [Archived Void UEFI USB workflow](experiments/void-uefi-usb/README.md) contains the existing Windows, WSL, GRUB, and Void live-environment experiment.
-- [Specification](spec/README.md) owns the design language for the board, protocol, runtime, security, and boot system.
+- [Specification](spec/README.md) owns the shared protocol, composition, and implementation design.
 - [Composition contract](spec/package.md) owns the shared Portal descriptor, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
-- [Implementation staircase](spec/roadmap.md) describes the shared progress measure.
-- [VINE execution graph](portal.vine) is the Bacchus-validated task graph.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-desktop`](portal-desktop/README.md) is the current desktop transport proof.
 - [`portal-compose`](portal-package/Cargo.toml) composes and verifies shared Portal descriptors.
-- [Cloudflare board Worker](cloudflare/portal-board-worker/README.md) provides the anonymous Durable Object board service.
-- [`portal-rescue`](portal-rescue/README.md) is the first musl-target rescue bootstrap.
+- [Portal board Worker](portal-board/README.md) provides the anonymous Durable Object board service.
+- [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
 
 ## Development baseline
 
-Rust formatting, compiler checks, Clippy, and tests are the acceptance gate for each staircase rung:
+Rust formatting, compiler checks, Clippy, and tests are the acceptance gate for each change:
 
 ```powershell
 cargo fmt --all -- --check
@@ -153,47 +150,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests must protect customer-observable behavior without validating an implementation only against itself; see [Testing and evidence](spec/testing.md).
+New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests should name the customer behavior and boundary they validate.
 
-CI runs four validation boundaries on every push and pull request:
+CI runs three validation boundaries on every push and pull request:
 
 - the full Rust format, check, Clippy, and test gate;
-- the Linux IPv4/IPv6 and Windows HTTP/3 support matrix;
+- the configured Linux and Windows HTTP/3 integration jobs;
 - the Cloudflare board Worker type and deployment dry-run;
-- the static musl network boot proof under QEMU/OVMF.
 
-The executable technology and network support table lives in [spec/support-matrix.md](spec/support-matrix.md).
+CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `portal-board`.
 
-CI never deploys Cloudflare resources or writes physical USB media. Cloudflare deployment remains an authenticated manual operation from `cloudflare/portal-board-worker`.
-
-The first rescue-target checks are:
-
-```powershell
-rustup target add x86_64-unknown-linux-musl
-cargo build -p portal --target x86_64-unknown-linux-musl
-cargo check -p portal-rescue --target x86_64-unknown-linux-musl
-cargo build -p portal-rescue --bin portal-rescue-endpoint --target x86_64-unknown-linux-musl
-```
-
-The library build and target harness check do not require desktop transport dependencies. Producing a runnable musl executable additionally requires an ELF musl linker in the build environment.
-
-The rescue boot tree can be staged without touching a disk:
-
-```powershell
-.\portal-rescue\package-rescue.ps1 `
-	-KernelPath .\vmlinuz `
-	-InitramfsPath .\initramfs `
-	-GrubEfiPath .\BOOTX64.EFI `
-	-PortalBinaryPath .\target\x86_64-unknown-linux-musl\release\portal-rescue-endpoint `
-	-OutputDirectory .\target\portal-rescue-tree
-```
-
-The real QEMU/OVMF boot proof runs in WSL and leaves serial evidence beside the image:
-
-```sh
-./portal-rescue/run-network-qemu-proof.sh
-```
-
-The runner requires `QEMU_BOOT_PROOF=ok` after GRUB, the kernel, initramfs, and `portal-rescue-endpoint` have completed their handoff.
-
-The USB workflow is kept as a runnable reference. New rescue-tunnel implementation work follows the Portal architecture and the staircase rather than extending the archived scripts.
+The private rescue image repository consumes the shared Portal and desktop crates at a pinned revision. This repository owns the library contract, host-side transport proof, composition tooling, and board service; image assembly and physical USB handling are outside this workspace.

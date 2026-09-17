@@ -2,7 +2,7 @@
 
 Status: sparse draft specification. Date: 2026-09-11.
 
-This directory is the design authority for the next effort. It describes a general rescue tunnel that boots on a remote machine through a GRUB-managed rescue environment and lets an operator troubleshoot that machine point to point. The composition contract also defines how one Portal definition is selected consistently by desktop, rescue, and minimal execution entry points.
+This directory is the design authority for the shared Portal library, protocol, composition, and host-side proof. Deployment-specific rescue runtime and image contracts live in the private [portal-rescue repository](https://github.com/goldenwitch/portal-rescue).
 
 ## Goal
 
@@ -11,7 +11,7 @@ The system has two deployment contexts for the same Portal object:
 - **Desktop bootstrap**: a desktop environment that starts a live Portal instance and presents diagnostics and controlled actions.
 - **Rescue bootstrap**: a minimal environment on the machine being repaired. It boots through GRUB, starts a live Portal instance in a musl-based userspace, and participates in the same board and tunnel conversation.
 
-The initial implementation is desktop to desktop in Rust. The staircase points toward one direct experience: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side, and let the two sides find one another through the board and tunnel.
+The initial implementation is desktop to desktop in Rust. The roadmap points toward one direct experience: flash a USB with the rescue side, boot it on the machine under repair, start the desktop side, and let the two sides find one another through the board and tunnel.
 
 ## Design commitments
 
@@ -43,14 +43,10 @@ The library is the architectural unit. The desktop and boot images may package d
 
 ## Normative documents
 
-- [`protocol.md`](protocol.md) owns the wake state machine, cryptographic envelope, QUIC session boundary, and gRPC transport requirements.
-- [`runtime.md`](runtime.md) owns process boundaries, musl and boot constraints, and the first desktop executable shape.
+- [Private rescue protocol](https://github.com/goldenwitch/portal-rescue/blob/main/spec/protocol.md) owns the deployment conversation, actions, and acceptance sequence.
 - [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
-- [`security.md`](security.md) owns the threat model, abuse limits, and security acceptance evidence.
-- [`roadmap.md`](roadmap.md) owns staged implementation order and proof criteria.
+- [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
-- [`testing.md`](testing.md) owns test independence, customer-preservation claims, and evidence levels.
-- [`support-matrix.md`](support-matrix.md) records the executable technology and network-environment validation rows.
 
 ## Unresolved decisions
 

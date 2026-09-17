@@ -24,8 +24,17 @@ use portal::{
 };
 use portal_compose::verify_composition;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use sha2::{Digest, Sha256};
+use tokio::{
+    fs as tokio_fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
 
+mod admin;
 mod board;
+mod endpoint;
+mod evidence;
+mod operator;
 mod protocol;
 
 pub use board::{
@@ -34,7 +43,14 @@ pub use board::{
     BoardNodeIdentity, BoardReadObservation, BoardReadState, BoardRoundtripObservation,
 };
 use board::{run_board, BoardRendezvousProvider};
-use protocol::{PingProfile, PingRequest, PingResponse};
+pub use endpoint::{run_rescue_endpoint, run_rescue_endpoint_with_address};
+use protocol::{
+    AdminProfile, BootImageInstruction, EvidenceEntry, EvidenceResponse, FrameResponse,
+    PingRequest, PingResponse, RebootResponse, TargetDevice, TargetIdentity,
+    TargetInventoryResponse, BOOT_IMAGE_ACTION_ID, BOOT_IMAGE_PATH, EVIDENCE_ACTION_ID,
+    EVIDENCE_PATH, FRAME_ACTION_ID, FRAME_PATH, INVENTORY_ACTION_ID, INVENTORY_PATH,
+    REBOOT_ACTION_ID, REBOOT_PATH,
+};
 
 const ALPN: &[u8] = b"h3";
 const DEFAULT_LISTEN: &str = "127.0.0.1:4545";
@@ -43,6 +59,12 @@ const DEFAULT_BOARD_LISTEN: &str = "127.0.0.1:4646";
 const DEFAULT_BOARD_CERT_PATH: &str = "target/portal-desktop/board.der";
 const DEFAULT_COMPOSITION_PATH: &str = "target/portal-composition";
 const SERVICE_PATH: &str = "https://localhost/portal.v1.Portal/Ping";
+const BOOT_IMAGE_URI: &str = "https://localhost/portal.v1.Portal/BootImage";
+const INVENTORY_URI: &str = "https://localhost/portal.v1.Portal/InventoryTargets";
+const REBOOT_URI: &str = "https://localhost/portal.v1.Portal/Reboot";
+const EVIDENCE_URI: &str = "https://localhost/portal.v1.Portal/Evidence";
+const FRAME_URI: &str = "https://localhost/portal.v1.Portal/Frame";
+const SERVICE_PATH_ONLY: &str = "/portal.v1.Portal/Ping";
 const SESSION_PROOF_HEADER: &str = "portal-session-proof";
 const TIME_PATH: &str = "https://localhost/portal.v1.Portal/Time";
 const TIME_CONFIRM_URI: &str = "https://localhost/portal.v1.Portal/Time/Confirm";
@@ -55,8 +77,21 @@ const ACTION_ID_HEADER: &str = "portal-action-id";
 const ACTION_SEQUENCE_HEADER: &str = "portal-action-sequence";
 const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
 const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
+const BOOT_IMAGE_TARGET_HEADER: &str = "portal-boot-image-target";
+const BOOT_IMAGE_TARGET_MODEL_HEADER: &str = "portal-boot-image-target-model";
+const BOOT_IMAGE_TARGET_SERIAL_HEADER: &str = "portal-boot-image-target-serial";
+const BOOT_IMAGE_TARGET_SIZE_HEADER: &str = "portal-boot-image-target-size";
+const BOOT_IMAGE_BYTES_HEADER: &str = "portal-boot-image-bytes";
+const BOOT_IMAGE_SHA256_HEADER: &str = "portal-boot-image-sha256";
+const BOOT_IMAGE_RESULT_HEADER: &str = "portal-boot-image-result";
 const TIME_CLOCK_UNCERTAINTY_MILLIS: u64 = 250;
 const TIME_AGREEMENT_LIFETIME_MILLIS: u64 = 30_000;
+
+struct PreparedBootImage {
+    path: PathBuf,
+    bytes: u64,
+    sha256: String,
+}
 
 pub enum Command {
     Board {
@@ -83,6 +118,12 @@ pub enum Command {
     Operator {
         board_certificate: Option<PathBuf>,
         composition: PathBuf,
+        boot_image: Option<PathBuf>,
+        target_device: Option<String>,
+        inventory_output: Option<PathBuf>,
+        reboot: bool,
+        evidence_output: Option<PathBuf>,
+        screenshot_output: Option<PathBuf>,
     },
 }
 
@@ -145,6 +186,44 @@ struct OperatorArguments {
     board_certificate: Option<PathBuf>,
     #[arg(long, default_value = DEFAULT_COMPOSITION_PATH)]
     composition: PathBuf,
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "target_device",
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
+    )]
+    boot_image: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DEVICE",
+        requires = "boot_image",
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
+    )]
+    target_device: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "evidence_output", "screenshot_output"]
+    )]
+    inventory_output: Option<PathBuf>,
+    #[arg(
+        long,
+        requires = "boot_image",
+        conflicts_with_all = ["inventory_output", "evidence_output", "screenshot_output"]
+    )]
+    reboot: bool,
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "screenshot_output"]
+    )]
+    evidence_output: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with_all = ["boot_image", "target_device", "reboot", "evidence_output"]
+    )]
+    screenshot_output: Option<PathBuf>,
 }
 
 pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
@@ -177,6 +256,12 @@ pub fn parse_command() -> Result<Command, Box<dyn Error + Send + Sync>> {
         DesktopCommand::Operator(arguments) => Command::Operator {
             board_certificate: arguments.board_certificate,
             composition: arguments.composition,
+            boot_image: arguments.boot_image,
+            target_device: arguments.target_device,
+            inventory_output: arguments.inventory_output,
+            reboot: arguments.reboot,
+            evidence_output: arguments.evidence_output,
+            screenshot_output: arguments.screenshot_output,
         },
     })
 }
@@ -197,7 +282,7 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
             board_certificate,
             composition,
         } => {
-            run_endpoint(
+            endpoint::run(
                 listen,
                 listen,
                 &cert_path,
@@ -209,7 +294,25 @@ pub async fn run(command: Command) -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::Operator {
             board_certificate,
             composition,
-        } => run_operator(board_certificate.as_deref(), &composition).await,
+            boot_image,
+            target_device,
+            inventory_output,
+            reboot,
+            evidence_output,
+            screenshot_output,
+        } => {
+            operator::run(operator::OperatorOptions {
+                board_certificate: board_certificate.as_deref(),
+                composition_path: &composition,
+                boot_image: boot_image.as_deref(),
+                target_device: target_device.as_deref(),
+                inventory_output: inventory_output.as_deref(),
+                reboot,
+                evidence_output: evidence_output.as_deref(),
+                screenshot_output: screenshot_output.as_deref(),
+            })
+            .await
+        }
     }
 }
 
@@ -442,523 +545,102 @@ fn format_restrictions(attempts: &[BoardAddressAttempt]) -> String {
     }
 }
 
-pub async fn run_rescue_endpoint(
-    listen: SocketAddr,
-    cert_path: &Path,
-    board_certificate: Option<&Path>,
-    composition_path: &Path,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_rescue_endpoint_with_address(
-        listen,
-        listen,
-        cert_path,
-        board_certificate,
-        composition_path,
-    )
-    .await
-}
-
-pub async fn run_rescue_endpoint_with_address(
-    listen: SocketAddr,
-    rendezvous_address: SocketAddr,
-    cert_path: &Path,
-    board_certificate: Option<&Path>,
-    composition_path: &Path,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    run_endpoint(
-        listen,
-        rendezvous_address,
-        cert_path,
-        board_certificate,
-        composition_path,
-    )
-    .await
-}
-
-async fn run_endpoint(
-    listen: SocketAddr,
-    rendezvous_address: SocketAddr,
-    cert_path: &Path,
-    board_certificate: Option<&Path>,
-    composition_path: &Path,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let composition = verify_composition(composition_path)?;
-    let channel = composition.channel.channel(
-        &composition.portal_entropy_hex,
-        composition.policy.confirmations,
-    )?;
-    let board = BoardConfig::from_manifest(&composition.board, board_certificate)?;
-    let portal = Portal::new();
-    let (server_config, certificate) = server_config()?;
-    write_certificate(cert_path, &certificate)?;
-    let rendezvous = RendezvousContext::new(
-        rendezvous_address.to_string(),
-        "localhost",
-        certificate.as_ref().to_vec(),
-    )?;
-    let session_nonce = rendezvous.session_nonce().to_vec();
-    let endpoint = quinn::Endpoint::server(server_config, listen)?;
-    let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
-    let announcement = rendezvous.clone();
-    let mut publish_handle = Some(tokio::spawn(async move {
-        provider.publish_forever(&announcement).await
-    }));
-    let session = BoardMovement::new()
-        .negotiate(rendezvous)
-        .begin_tunnel()
-        .bind(PingProfile::new()?);
-    println!("portal endpoint phase: {:?}", portal.phase());
-    println!("PORTAL_BOARD_POLICY_SOURCE=verified-manifest");
-    println!(
-        "PORTAL_BOARD_REPLICATION=full-packet-replication-v1 quorum={}",
-        composition.policy.redundancy.quorum
-    );
-    println!("endpoint protocol: {}", session.hint().identifier());
-    println!("endpoint rendezvous: {}", session.rendezvous().address());
-    println!("endpoint listening on {listen}");
-    println!("PORTAL_ENDPOINT_READY=1");
-    println!("endpoint certificate: {}", cert_path.display());
-    std::io::stdout().flush()?;
-
-    let session_result = loop {
-        let Some(incoming) = endpoint.accept().await else {
-            break Err("endpoint closed".into());
-        };
-        let connection = match incoming.await {
-            Ok(connection) => connection,
-            Err(error) => {
-                eprintln!("endpoint handshake failed: {error}");
-                println!("PORTAL_ENDPOINT_RETRY=1");
-                continue;
-            }
-        };
-        println!("endpoint accepted {}", connection.remote_address());
-        match handle_endpoint_connection(connection, &channel, &session_nonce).await {
-            Ok(()) => break Ok(()),
-            Err(error) => {
-                eprintln!("endpoint connection failed: {error}");
-                println!("PORTAL_ENDPOINT_RETRY=1");
-            }
-        }
-    };
-    if let Some(handle) = publish_handle.take() {
-        handle.abort();
-        println!("PORTAL_BOARD_PUBLISH=stopped after tunnel establishment");
-    }
-    endpoint.wait_idle().await;
-    session_result
-}
-
-async fn handle_endpoint_connection(
-    connection: quinn::Connection,
-    channel: &PortalChannel,
-    session_nonce: &[u8],
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let mut h3_connection =
-        h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
-    let Some(time_resolver) = h3_connection.accept().await? else {
-        return Err("HTTP/3 connection closed before the request".into());
-    };
-    let (endpoint_received, endpoint_sent) =
-        handle_time_request(time_resolver, channel, session_nonce).await?;
-    let Some(time_confirmation_resolver) = h3_connection.accept().await? else {
-        return Err("HTTP/3 connection closed before time confirmation".into());
-    };
-    let agreement = handle_time_confirmation(
-        time_confirmation_resolver,
-        channel,
-        session_nonce,
-        endpoint_received,
-        endpoint_sent,
-    )
-    .await?;
-    println!("PORTAL_TIME_AGREEMENT=established");
-    let Some(action_resolver) = h3_connection.accept().await? else {
-        return Err("HTTP/3 connection closed before the action request".into());
-    };
-
-    handle_request(action_resolver, channel, &agreement).await?;
-    println!("PORTAL_RESPONSE_FLUSH=begin");
-    println!("PORTAL_RESPONSE_FLUSH=complete");
-    match h3_connection.accept().await {
-        Ok(Some(_)) => Err("received an unexpected HTTP/3 request after the action".into()),
-        Ok(None) => Ok(()),
-        Err(error) if error.is_h3_no_error() => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-async fn handle_request<C>(
-    resolver: h3::server::RequestResolver<C, Bytes>,
-    channel: &PortalChannel,
-    agreement: &WakeTimeAgreement,
-) -> Result<(), Box<dyn Error + Send + Sync>>
-where
-    C: h3::quic::Connection<Bytes>,
-    C::BidiStream: h3::quic::BidiStream<Bytes>,
-{
-    let (request, mut stream) = resolver.resolve_request().await?;
-    let provided_proof = request
-        .headers()
-        .get(SESSION_PROOF_HEADER)
-        .ok_or("missing operator session proof")?
-        .to_str()?;
-    let expected_proof = channel.session_proof_hex(agreement.session_nonce(), "operator");
-    if provided_proof != expected_proof {
-        return Err("operator session proof was invalid".into());
-    }
-    let action = ActionValidity::new(
-        header_text(request.headers(), ACTION_ID_HEADER)?,
-        header_u64(request.headers(), ACTION_SEQUENCE_HEADER)?,
-        agreement.session_nonce(),
-        header_i64(request.headers(), ACTION_NOT_BEFORE_HEADER)?,
-        header_i64(request.headers(), ACTION_EXPIRES_HEADER)?,
-    )?;
-    let endpoint_now = unix_millis()?;
-    if let Err(error) = agreement.accepts_action(&action, ClockRole::Endpoint, endpoint_now) {
-        let shared_window = agreement.shared_window(ClockRole::Endpoint, endpoint_now)?;
-        eprintln!(
-            "PORTAL_ACTION_REJECT reason={error} now={endpoint_now} shared={}..{} action={}..{} offset={} uncertainty={} valid_until={}",
-            shared_window.earliest_millis(),
-            shared_window.latest_millis(),
-            action.not_before_millis(),
-            action.expires_at_millis(),
-            agreement.endpoint_offset_millis(),
-            agreement.uncertainty_millis(),
-            agreement.valid_until_shared_millis()
-        );
-        return Err(error.into());
-    }
-    let request_body = collect_server_body(&mut stream).await?;
-    let request_message = PingRequest::decode_grpc_frame(&request_body)
-        .map_err(|error| format!("invalid Ping request: {error:?}"))?;
-    let response_message =
-        PingResponse::new(format!("endpoint received: {}", request_message.message()));
-
-    let response = Response::builder()
-        .status(StatusCode::OK)
-        .header(CONTENT_TYPE, "application/grpc")
-        .header(
-            "portal-session-proof",
-            channel.session_proof_hex(agreement.session_nonce(), "endpoint"),
-        )
-        .body(())?;
-    stream.send_response(response).await?;
-    stream
-        .send_data(Bytes::from(response_message.encode_grpc_frame()))
-        .await?;
-
-    let mut trailers = HeaderMap::new();
-    trailers.insert("grpc-status", HeaderValue::from_static("0"));
-    stream.send_trailers(trailers).await?;
-    finish_server_stream(&mut stream).await?;
-    println!(
-        "endpoint served {} {}",
-        request.method(),
-        request.uri().path()
-    );
-    Ok(())
-}
-
-async fn handle_time_request<C>(
-    resolver: h3::server::RequestResolver<C, Bytes>,
-    channel: &PortalChannel,
-    session_nonce: &[u8],
-) -> Result<(i64, i64), Box<dyn Error + Send + Sync>>
-where
-    C: h3::quic::Connection<Bytes>,
-    C::BidiStream: h3::quic::BidiStream<Bytes>,
-{
-    let (request, mut stream) = resolver.resolve_request().await?;
-    if request.uri().path() != "/portal.v1.Portal/Time" {
-        return Err("first tunnel request must negotiate time".into());
-    }
-    let provided_proof = request
-        .headers()
-        .get(SESSION_PROOF_HEADER)
-        .ok_or("missing operator session proof")?
-        .to_str()?;
-    if provided_proof != channel.session_proof_hex(session_nonce, "operator") {
-        return Err("operator time proof was invalid".into());
-    }
-    let endpoint_received = unix_millis()?;
-    let endpoint_sent = unix_millis()?;
-    let response = Response::builder()
-        .status(StatusCode::OK)
-        .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
-        .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
-        .header(
-            SESSION_PROOF_HEADER,
-            channel.session_proof_hex(session_nonce, "endpoint"),
-        )
-        .body(())?;
-    stream.send_response(response).await?;
-    finish_server_stream(&mut stream).await?;
-    Ok((endpoint_received, endpoint_sent))
-}
-
-async fn handle_time_confirmation<C>(
-    resolver: h3::server::RequestResolver<C, Bytes>,
-    channel: &PortalChannel,
-    session_nonce: &[u8],
-    endpoint_received: i64,
-    endpoint_sent: i64,
-) -> Result<WakeTimeAgreement, Box<dyn Error + Send + Sync>>
-where
-    C: h3::quic::Connection<Bytes>,
-    C::BidiStream: h3::quic::BidiStream<Bytes>,
-{
-    let (request, mut stream) = resolver.resolve_request().await?;
-    if request.uri().path() != TIME_CONFIRM_PATH {
-        return Err("second tunnel request must confirm time".into());
-    }
-    let provided_proof = request
-        .headers()
-        .get(SESSION_PROOF_HEADER)
-        .ok_or("missing operator time confirmation proof")?
-        .to_str()?;
-    if provided_proof != channel.session_proof_hex(session_nonce, "operator") {
-        return Err("operator time confirmation proof was invalid".into());
-    }
-    let operator_sent = header_i64(request.headers(), TIME_OPERATOR_SENT_HEADER)?;
-    let provided_endpoint_received = header_i64(request.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
-    let provided_endpoint_sent = header_i64(request.headers(), TIME_ENDPOINT_SENT_HEADER)?;
-    let operator_received = header_i64(request.headers(), TIME_OPERATOR_RECEIVED_HEADER)?;
-    if provided_endpoint_received != endpoint_received || provided_endpoint_sent != endpoint_sent {
-        return Err("operator time confirmation did not match the time response".into());
-    }
-    let agreement = WakeTimeAgreement::negotiate(
-        session_nonce,
-        operator_sent,
-        endpoint_received,
-        endpoint_sent,
-        operator_received,
-        TIME_CLOCK_UNCERTAINTY_MILLIS,
-        TIME_AGREEMENT_LIFETIME_MILLIS,
-    )?;
-    let response = Response::builder().status(StatusCode::OK).body(())?;
-    stream.send_response(response).await?;
-    finish_server_stream(&mut stream).await?;
-    Ok(agreement)
-}
-
-async fn finish_server_stream<S>(
-    stream: &mut h3::server::RequestStream<S, Bytes>,
-) -> Result<(), StreamError>
-where
-    S: h3::quic::BidiStream<Bytes>,
-{
-    match stream.finish().await {
-        Ok(()) => Ok(()),
-        Err(StreamError::RemoteTerminate { code, .. })
-            if code == h3::error::Code::H3_NO_ERROR || code.value() == 0 =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
-}
-
-async fn run_operator(
-    board_certificate: Option<&Path>,
-    composition_path: &Path,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let composition = verify_composition(composition_path)?;
-    let channel = composition.channel.channel(
-        &composition.portal_entropy_hex,
-        composition.policy.confirmations,
-    )?;
-    let board = BoardConfig::from_manifest(&composition.board, board_certificate)?;
-    let portal = Portal::new();
-    let mut provider = BoardRendezvousProvider::from_config(&board, channel.clone())?;
-    println!("operator waiting for board rendezvous; press Ctrl-C to cancel");
-    let rendezvous = tokio::select! {
-        rendezvous = provider.resolve() => rendezvous?,
-        signal = tokio::signal::ctrl_c() => {
-            signal?;
-            return Err("operator cancelled while waiting for board rendezvous".into());
-        }
-    };
-    println!("PORTAL_BOARD_POLICY_SOURCE=verified-manifest");
-    println!(
-        "PORTAL_BOARD_REPLICATION=full-packet-replication-v1 quorum={}",
-        composition.policy.redundancy.quorum
-    );
-    let connect: SocketAddr = rendezvous.address().parse()?;
-    println!(
-        "operator rendezvous candidate: {} server_name={} connect={}",
-        rendezvous.address(),
-        rendezvous.server_name(),
-        connect
-    );
-    let session = BoardMovement::new()
-        .negotiate(rendezvous.clone())
-        .begin_tunnel()
-        .bind(PingProfile::new()?);
-    let client_config = client_config(&rendezvous)?;
-    let local_bind = if connect.is_ipv4() {
-        SocketAddr::from(([0, 0, 0, 0], 0))
-    } else {
-        SocketAddr::from(([0; 8], 0))
-    };
-    println!("operator local bind: {local_bind}");
-    let mut endpoint = quinn::Endpoint::client(local_bind)?;
-    endpoint.set_default_client_config(client_config);
-
-    let connecting = endpoint.connect(connect, rendezvous.server_name())?;
-    let connection = connecting.await.map_err(|error| {
-        format!(
-            "operator direct tunnel connect to {} (server_name={}) failed: {error:?}",
-            connect,
-            rendezvous.server_name()
-        )
-    })?;
-    println!("portal operator phase: {:?}", portal.phase());
-    println!("operator protocol: {}", session.hint().identifier());
-    println!("operator rendezvous: {}", session.rendezvous().address());
-    println!("operator connected to {}", connection.remote_address());
-    let h3_connection = h3_quinn::Connection::new(connection);
-    let (mut driver, mut send_request) = h3::client::new(h3_connection).await?;
-
-    let drive = async move {
-        Err::<(), ConnectionError>(std::future::poll_fn(|context| driver.poll_close(context)).await)
-    };
-    let request = async move {
-        let operator_sent = unix_millis()?;
-        let time_request = Request::builder()
-            .method("POST")
-            .uri(TIME_PATH)
-            .header(
-                SESSION_PROOF_HEADER,
-                channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
-            )
-            .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
-            .body(())?;
-        let mut time_stream = send_request.send_request(time_request).await?;
-        time_stream.finish().await?;
-        let time_response = time_stream.recv_response().await?;
-        if time_response.status() != StatusCode::OK {
-            return Err(format!(
-                "unexpected time response status: {}",
-                time_response.status()
-            )
-            .into());
-        }
-        let endpoint_received = header_i64(time_response.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
-        let endpoint_sent = header_i64(time_response.headers(), TIME_ENDPOINT_SENT_HEADER)?;
-        let endpoint_proof = header_text(time_response.headers(), SESSION_PROOF_HEADER)?;
-        if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
-            return Err("endpoint time proof was invalid".into());
-        }
-        let operator_received = unix_millis()?;
-        let agreement = WakeTimeAgreement::negotiate(
-            rendezvous.session_nonce(),
-            operator_sent,
-            endpoint_received,
-            endpoint_sent,
-            operator_received,
-            TIME_CLOCK_UNCERTAINTY_MILLIS,
-            TIME_AGREEMENT_LIFETIME_MILLIS,
-        )?;
-        let confirmation_request = Request::builder()
-            .method("POST")
-            .uri(TIME_CONFIRM_URI)
-            .header(
-                SESSION_PROOF_HEADER,
-                channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
-            )
-            .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
-            .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
-            .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
-            .header(TIME_OPERATOR_RECEIVED_HEADER, operator_received.to_string())
-            .body(())?;
-        let mut confirmation_stream = send_request.send_request(confirmation_request).await?;
-        confirmation_stream.finish().await?;
-        let confirmation_response = confirmation_stream.recv_response().await?;
-        if confirmation_response.status() != StatusCode::OK {
-            return Err(format!(
-                "unexpected time confirmation status: {}",
-                confirmation_response.status()
-            )
-            .into());
-        }
-        println!("PORTAL_TIME_AGREEMENT=established");
-        let action_window = agreement.action_window()?;
-        let action = ActionValidity::new(
-            "portal.ping",
-            1,
-            rendezvous.session_nonce(),
-            action_window.earliest_millis(),
-            agreement.valid_until_shared_millis(),
-        )?;
-        agreement.accepts_action(&action, ClockRole::Operator, unix_millis()?)?;
-
-        let request = Request::builder()
-            .method("POST")
-            .uri(SERVICE_PATH)
-            .header(CONTENT_TYPE, "application/grpc")
-            .header(
-                SESSION_PROOF_HEADER,
-                channel.session_proof_hex(rendezvous.session_nonce(), "operator"),
-            )
-            .header(ACTION_ID_HEADER, action.action_id())
-            .header(ACTION_SEQUENCE_HEADER, action.sequence().to_string())
-            .header(
-                ACTION_NOT_BEFORE_HEADER,
-                action.not_before_millis().to_string(),
-            )
-            .header(
-                ACTION_EXPIRES_HEADER,
-                action.expires_at_millis().to_string(),
-            )
-            .body(())?;
-        let mut stream = send_request.send_request(request).await?;
-        let request_message = PingRequest::new("hello from operator");
-        stream
-            .send_data(Bytes::from(request_message.encode_grpc_frame()))
-            .await?;
-        stream.finish().await?;
-
-        let response = stream.recv_response().await?;
-        if response.status() != StatusCode::OK {
-            return Err(format!("unexpected HTTP/3 status: {}", response.status()).into());
-        }
-        let endpoint_proof = response
-            .headers()
-            .get(SESSION_PROOF_HEADER)
-            .ok_or("missing endpoint session proof")?
-            .to_str()?;
-        if endpoint_proof != channel.session_proof_hex(rendezvous.session_nonce(), "endpoint") {
-            return Err("endpoint session proof was invalid".into());
-        }
-        let response_body = collect_client_body(&mut stream).await?;
-        let response_message = PingResponse::decode_grpc_frame(&response_body)
-            .map_err(|error| format!("invalid Ping response: {error:?}"))?;
-        let trailers = stream
-            .recv_trailers()
-            .await?
-            .ok_or("missing gRPC trailers")?;
-        if trailers.get("grpc-status") != Some(&HeaderValue::from_static("0")) {
-            return Err("gRPC status was not successful".into());
-        }
-        println!("operator received: {}", response_message.message());
-        Ok::<(), Box<dyn Error + Send + Sync>>(())
-    };
-
-    let (request_result, drive_result) = tokio::join!(request, drive);
-    request_result?;
-    match drive_result {
-        Ok(()) => {}
-        Err(error) if error.is_h3_no_error() => {}
-        Err(error) => return Err(error.into()),
-    }
-    endpoint.wait_idle().await;
-    Ok(())
-}
-
 fn unix_millis() -> Result<i64, Box<dyn Error + Send + Sync>> {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH)?;
     Ok(i64::try_from(duration.as_millis())?)
+}
+
+async fn write_evidence_report(
+    output_path: &Path,
+    evidence: &EvidenceResponse,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if let Some(parent) = output_path.parent() {
+        tokio_fs::create_dir_all(parent).await?;
+    }
+    let mut report = format!(
+        "schema={}\nplatform={}\n",
+        evidence.schema(),
+        evidence.platform()
+    );
+    for entry in evidence.entries() {
+        let value = entry.value().replace('\n', "\\n").replace('\r', "\\r");
+        report.push_str(&format!("{}\t{}\t{}\n", entry.status(), entry.key(), value));
+    }
+    tokio_fs::write(output_path, report).await?;
+    Ok(())
+}
+
+async fn write_inventory_report(
+    output_path: &Path,
+    inventory: &TargetInventoryResponse,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if let Some(parent) = output_path.parent() {
+        tokio_fs::create_dir_all(parent).await?;
+    }
+    let mut report = format!(
+        "schema=portal.target-inventory.v1\nsource={}\ncomplete={}\n",
+        inventory.source(),
+        inventory.complete()
+    );
+    report.push_str(
+        "path\tmodel\tserial\tsize_bytes\tremovable\tmounted\tholders\twhole_disk\teligible\treason\n",
+    );
+    for device in inventory.devices() {
+        report.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            device.path(),
+            device.model().replace('\t', " "),
+            device.serial().replace('\t', " "),
+            device.size_bytes(),
+            device.removable(),
+            device.mounted(),
+            device.holders(),
+            device.whole_disk(),
+            device.eligible(),
+            device.reason().replace('\t', " ")
+        ));
+    }
+    tokio_fs::write(output_path, report).await?;
+    Ok(())
+}
+
+async fn write_frame_report(
+    output_path: &Path,
+    frame: &FrameResponse,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if let Some(parent) = output_path.parent() {
+        tokio_fs::create_dir_all(parent).await?;
+    }
+    tokio_fs::write(output_path, frame.image()).await?;
+    Ok(())
+}
+
+async fn prepare_boot_image(
+    path: &Path,
+) -> Result<PreparedBootImage, Box<dyn Error + Send + Sync>> {
+    let metadata = tokio_fs::metadata(path).await?;
+    if !metadata.is_file() {
+        return Err(format!("boot-image path is not a file: {}", path.display()).into());
+    }
+    let mut image_file = tokio_fs::File::open(path).await?;
+    let mut image_digest = Sha256::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = image_file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        image_digest.update(&buffer[..read]);
+    }
+    Ok(PreparedBootImage {
+        path: path.to_path_buf(),
+        bytes: metadata.len(),
+        sha256: hex_digest(&image_digest.finalize()),
+    })
+}
+
+fn hex_digest(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn header_text(headers: &HeaderMap, name: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
@@ -1057,30 +739,4 @@ where
         body.extend_from_slice(chunk.chunk());
     }
     Ok(body)
-}
-
-#[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn endpoint_cli_accepts_composition_before_optional_positionals() {
-        let arguments = DesktopArguments::try_parse_from([
-            "portal-desktop",
-            "endpoint",
-            "--composition",
-            "target/portal-composition",
-        ])
-        .unwrap();
-
-        let DesktopCommand::Endpoint(arguments) = arguments.command else {
-            panic!("expected endpoint command");
-        };
-        assert_eq!(arguments.listen, DEFAULT_LISTEN.parse().unwrap());
-        assert_eq!(arguments.certificate, PathBuf::from(DEFAULT_CERT_PATH));
-        assert_eq!(
-            arguments.composition,
-            PathBuf::from("target/portal-composition")
-        );
-    }
 }
