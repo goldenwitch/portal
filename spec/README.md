@@ -43,9 +43,8 @@ The library is the architectural unit. The desktop and boot images may package d
 
 ## Normative documents
 
-- [`protocol.md`](protocol.md) owns the wake state machine, cryptographic envelope, QUIC session boundary, and gRPC transport requirements.
+- [Private rescue protocol](https://github.com/goldenwitch/portal-rescue/blob/main/spec/protocol.md) owns the deployment conversation, actions, and acceptance sequence.
 - [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
-- [`security.md`](security.md) owns the threat model, abuse limits, and security acceptance evidence.
 - [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
 

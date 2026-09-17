@@ -6,7 +6,6 @@ title: Portal rescue
 -> nvme-reboot
 > The product path is USB boot, automatic board and tunnel negotiation, Portal image write to the target disk, reboot, and Portal reconnect from the target disk.
 @guidance text/markdown spec/README.md
-@guidance text/markdown spec/protocol.md
 ---
 [boot-tunnel] USB boot and tunnel (started)
 Files: private goldenwitch/portal-rescue repository (portal-rescue/** and portal-image/**), plus portal-desktop/src/board.rs and portal-desktop/src/endpoint.rs in this repository
