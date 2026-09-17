@@ -1,0 +1,92 @@
+vine 1.2.0
+prefix: portal
+title: Portal contract architecture
+---
+[portal] Portal contract architecture (planning)
+Do: Establish the canonical ownership boundaries before implementation. Keep this graph as the context record for non-routine architecture decisions; update decisions here when the design changes.
+Accept: Each owned layer has a customer, a canonical artifact, an implementation owner, explicit invariants, and a path to executable evidence.
+-> formalization
+-> remote-shell
+> Preserve the existing Portal flow: opaque public board surface -> contract-scoped continuous decryption and peer discovery -> negotiated QUIC/HTTP/3 tunnel -> cryptographically enforced contract execution.
+> Treat each layer as a product for a distinct customer. The board host needs a small storage contract; the Portal implementer needs a stable substrate; the mint operator needs compatible artifacts; the quorum operator needs parallel redundant wake behavior; the transport implementer needs a fixed tunnel profile; the contract author needs a verifiable authoring language and runtime.
+> Contract authoring is a core product boundary, not an application-specific protocol detail. The first authoring example is a minimal remote-shell contract.
+> A contract commitment is minted into each compatible Portal and binds rendezvous admission, tunnel establishment, message authentication, state transitions, and declared effects.
+---
+[board-surface] Public board surface and Rust reference (started)
+Files: portal-board/**, portal-desktop/src/board.rs, portal-board/README.md
+Customer: A public board host needs a tiny, durable, inspectable storage surface that can host opaque Portal packets without understanding their meaning.
+Do: Replace the TypeScript Worker with a Rust portal-board crate and reference server. Specify endpoint identity, post/read operations, current-value replacement, empty reads, packet limits, persistence expectations, and the HTTP/3 binding. Extract the Rust board server from portal-desktop while leaving Portal-specific rendezvous and quorum behavior to their owners.
+Accept: portal-board has a light surface specification, a Rust reference server, conformance tests for post/read semantics, and no Node Worker remains in the canonical repository.
+> The board surface stores opaque bytes. It does not interpret contracts, decrypt packets, select peers, or implement quorum.
+> The Rust reference implementation is the canonical executable board behavior. A Cloudflare or other hosted deployment is an adapter to the surface specification.
+---
+[substrate] Portal protocol substrate and contract-aware rendezvous (planning)
+Files: portal/src/**, portal-desktop/src/lib.rs
+Customer: A Portal implementer needs the stable protocol substrate on which any minted contract can run.
+Do: Decompose portal/src/lib.rs into rendezvous, cryptography, quorum coordination, tunnel binding, message envelope, and contract-session modules while preserving a small crate-root facade. Replace transport-heavy RendezvousContext with a contract-aware peer match carrying contract digest, role, session nonce, and an opaque transport offer.
+Accept: The portal crate exposes transport-neutral contract-aware rendezvous and session binding, retains current channel/time/action behavior, and passes existing Rust tests after module decomposition.
+-> contract
+-> quorum
+-> tunnel
+> Rendezvous is specialized contract-scoped peer discovery. It recognizes anonymous board material only when the local minted Portal can prove participation in the same contract and compatible role relationship.
+> The existing architecture remains the substrate: board publication and reads, continuous authenticated decryption, peer match, then negotiated tunnel.
+> Generic Portal vocabulary describes peer matches and contract sessions. Rescue-specific session names belong to a contract adapter.
+---
+[quorum] Parallel redundant quorum protocol (planning)
+Files: portal/src/quorum.rs, portal-desktop/src/board_rendezvous.rs, portal-desktop/src/board.rs tests
+Customer: A Portal operator and substrate implementer need wake publication and discovery to remain available across endpoint loss, delay, and reordering.
+Do: Isolate the pure quorum algorithm from board transport. Define publication confirmations, parallel reads, candidate identity, freshest candidate selection, continuous-round admission, cancellation, and measurement hooks. Build a deterministic fake board for exhaustive and load measurements.
+Accept: Pure quorum tests cover loss, duplicates, stale rounds, mismatched payloads, malformed packets, and delayed endpoints; reports include latency, fanout, quorum, timeout, and cancellation measurements.
+-> board-surface
+> Count distinct endpoint identities, never source attempts or duplicate confirmations.
+> Accept a candidate only after the configured quorum of matching replicas agrees on generation, round, contract commitment, and payload digest.
+> Treat endpoint count, quorum, timeout, concurrency, and confirmation streak as measured parameters. Treat candidate identity, distinct counting, freshness ordering, and authenticated continuity as critical invariants.
+---
+[tunnel] QUIC and HTTP/3 tunnel protocol (planning)
+Files: portal-desktop/src/endpoint.rs, portal-desktop/src/operator.rs, portal-desktop/src/protocol.rs
+Customer: A transport implementer needs one reliable, authenticated tunnel profile with explicit peer and contract binding.
+Do: Specify the QUIC/HTTP/3 profile, TLS and certificate binding, ALPN, stream lifecycle, message framing, time agreement, session proof, contract-digest transcript binding, close behavior, and retry boundary. Extract transport code from application dispatch.
+Accept: A tunnel specification and Rust adapter define the wire/profile boundary, reject contract-mismatched sessions, preserve ordered delivery, and retain the current two-process proof.
+-> contract
+> The initial tunnel profile is QUIC carrying HTTP/3 with contract-bound authenticated messages. The tunnel hands typed envelopes to the contract runtime.
+> A transport offer comes from contract-aware rendezvous as opaque data; the tunnel adapter interprets it and returns a bound transport session.
+---
+[contract] Contract authoring and cryptographically enforced execution (started)
+Files: portal-contract/**, portal-desktop/src/protocol.rs, spec/contract.md
+Customer: A contract author needs to describe a behavior, mint compatible portals, inspect the contract commitment, and know which effects the runtime can execute.
+Do: Design a canonical declarative contract manifest with identity/version, roles, messages, states, transitions, predicates, capabilities, and effects. Define canonical encoding and digest, role compatibility, authenticated message envelopes, transition validation, and capability dispatch. Keep the runtime generic and make host effects explicit adapters.
+Accept: A contract manifest can be canonicalized, validated, hashed, role-checked, and executed by a generic runtime with capability adapters. The contract layer has a concrete authoring workflow and test vectors.
+> A contract digest identifies canonical behavior and is included in rendezvous keys, tunnel binding, and every authenticated contract envelope.
+> A valid cryptographic tag authorizes a message for a contract role; the contract runtime separately validates state transition and declared effect before dispatch.
+> A contract describes executable behavior through a closed declarative state/effect model. Arbitrary code identity alone does not establish behavioral contract adherence.
+> The authoring API is the customer-facing core. The runtime should make a contract easy to author, validate, mint, and execute without reimplementing the Portal substrate.
+---
+[minting] Mint compatible Portals (planning)
+Files: portal-package/**, portal-mint/**, spec/minting.md
+Customer: A Portal maker needs to create compatible role-specific artifacts from one contract and distribute the right private material to each participant.
+Do: Evolve portal-package into the minting boundary. Mint a canonical contract-bearing composition, contract digest, board profile, quorum policy, tunnel profile, role assignment, private rendezvous secret, and runtime entrypoint artifact. Verify compatibility before artifacts are emitted.
+Accept: Minting produces deterministic canonical manifests and role-specific artifacts, rejects incompatible role pairs, derives contract-bound key material, and verifies round-trip compatibility.
+-> contract
+> Compatible Portals share a contract digest and a role relation permitted by the contract manifest. Roles may carry different capabilities while participating in the same contract.
+> Public composition data and private rendezvous/key material have separate custody and serialization rules.
+> The minted artifact is the authority consumed by Portal runtime; ad hoc protocol strings and rescue-specific defaults are not the contract model.
+---
+[remote-shell] Minimal remote-shell contract authoring example (planning)
+Files: contracts/remote-shell/**, portal-contract/** tests, portal-desktop/tests/remote_shell.rs
+Customer: A contract author needs one small, understandable example that proves authoring, minting, rendezvous admission, tunnel binding, and controlled remote execution.
+Do: Author a minimal SSH-like contract with controller and executor roles, session states, typed command/output messages, sequence rules, and a declared process-execution capability. Exercise it with two minted Portals and a constrained host effect adapter.
+Accept: Two independently launched minted Portals discover through the contract-scoped board wake, establish the bound QUIC/HTTP/3 tunnel, exchange typed remote-shell messages, and execute only the declared capability. Negative vectors cover wrong contract, wrong role, stale sequence, invalid transition, and denied effect.
+-> minting
+-> substrate
+> Remote execution is a declared contract effect with explicit local capability policy. A peer request becomes executable only after contract, role, sequence, state, and capability checks succeed.
+> The first example demonstrates the authoring model and cryptographic work-admission boundary; it is not a general shell language or unrestricted host authority.
+---
+[formalization] Formal views derived from canonical contracts (planning)
+Files: spec/formal/**, spec/formal/README.md
+Customer: A verifier needs formal evidence that is traceable to the minted contract and the critical quorum invariants, without maintaining a second vocabulary for the whole product.
+Do: Remove or archive the current hand-authored PortalLifecycle, PortalChannel, BoardQuorum, and TimeAgreement models as provisional. After the contract and quorum representations stabilize, generate or parameterize formal views from those canonical artifacts and compare traces through explicit Rust projections.
+Accept: Every retained formal invariant names its canonical source, has a Rust correspondence test or generated witness, and reports the finite model parameters used for checking.
+-> contract
+-> quorum
+> Formal models are verification views of canonical contract/quorum artifacts. They are not an independent protocol authority.
+> Start proof effort with quorum invariants and a small contract state machine; expand the model only when an executable correspondence boundary exists.
