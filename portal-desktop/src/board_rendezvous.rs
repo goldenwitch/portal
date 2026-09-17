@@ -1,6 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 use super::*;
+use futures::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use portal::quorum::{select_contiguous_block, ContiguousBlock, RoundCandidate};
 use portal_board::BoardEndpointSnapshot;
 
@@ -8,8 +12,91 @@ pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     channel: PortalChannel,
-    retired_endpoints: HashSet<BoardEndpoint>,
     candidates: Vec<RoundCandidate>,
+}
+
+struct MultiFrontQueue<T> {
+    fronts: FuturesUnordered<BoxFuture<'static, T>>,
+}
+
+impl<T> MultiFrontQueue<T> {
+    fn new() -> Self {
+        Self {
+            fronts: FuturesUnordered::new(),
+        }
+    }
+
+    fn push<F>(&mut self, front: F)
+    where
+        F: Future<Output = T> + Send + 'static,
+    {
+        self.fronts.push(Box::pin(front));
+    }
+
+    async fn next(&mut self) -> Option<T> {
+        self.fronts.next().await
+    }
+
+    fn is_empty(&self) -> bool {
+        self.fronts.is_empty()
+    }
+}
+
+struct EndpointReadQueue {
+    transport: HttpBoardTransport,
+    endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+    fronts: MultiFrontQueue<(
+        BoardEndpoint,
+        Result<Option<BoardEndpointSnapshot>, BoardRequestError>,
+    )>,
+}
+
+impl EndpointReadQueue {
+    fn new(
+        transport: HttpBoardTransport,
+        endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+    ) -> Self {
+        let mut queue = Self {
+            transport,
+            endpoints,
+            fronts: MultiFrontQueue::new(),
+        };
+        queue.enqueue_all(false);
+        queue
+    }
+
+    fn enqueue_all(&mut self, delayed: bool) {
+        for endpoint in self.endpoints {
+            self.enqueue(endpoint, delayed);
+        }
+    }
+
+    fn enqueue(&mut self, endpoint: BoardEndpoint, delayed: bool) {
+        let transport = self.transport.clone();
+        self.fronts.push(async move {
+            if delayed {
+                tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
+            }
+            let result = transport
+                .request_detailed(endpoint, None)
+                .await
+                .map(|response| response.snapshot);
+            (endpoint, result)
+        });
+    }
+
+    async fn next(
+        &mut self,
+    ) -> Option<(
+        BoardEndpoint,
+        Result<Option<BoardEndpointSnapshot>, BoardRequestError>,
+    )> {
+        self.fronts.next().await
+    }
+
+    fn is_empty(&self) -> bool {
+        self.fronts.is_empty()
+    }
 }
 
 impl BoardRendezvousProvider {
@@ -18,7 +105,6 @@ impl BoardRendezvousProvider {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             channel,
-            retired_endpoints: HashSet::new(),
             candidates: Vec::new(),
         })
     }
@@ -37,8 +123,7 @@ impl BoardRendezvousProvider {
         let window = self.channel.required_rounds() as u64;
         let mut first_round = 0u64;
         loop {
-            let mut posts = JoinSet::new();
-            let (confirmation_sender, mut confirmation_receiver) = mpsc::unbounded_channel();
+            let mut posts = MultiFrontQueue::new();
             for round in first_round..first_round.saturating_add(window) {
                 let codec = channel.codec(round);
                 for endpoint in endpoints {
@@ -46,8 +131,8 @@ impl BoardRendezvousProvider {
                         .encode(endpoint, &redundant_payload)
                         .map_err(|error| format!("board publish encode failed: {error}"))?;
                     let transport = self.transport.clone();
-                    let confirmation_sender = confirmation_sender.clone();
-                    posts.spawn(async move {
+                    posts.push(async move {
+                        let mut posted = false;
                         for source_address in transport.source_bindings() {
                             match timeout(
                                 BOARD_REQUEST_TIMEOUT,
@@ -56,7 +141,7 @@ impl BoardRendezvousProvider {
                             .await
                             {
                                 Ok(Ok(())) => {
-                                    let _ = confirmation_sender.send((round, endpoint));
+                                    posted = true;
                                 }
                                 Ok(Err(error)) => eprintln!(
                                     "endpoint board publish failed round={} endpoint={} source={:?}: {error}",
@@ -73,19 +158,18 @@ impl BoardRendezvousProvider {
                                 ),
                             }
                         }
+                        (round, endpoint, posted)
                     });
                 }
             }
-            drop(confirmation_sender);
-            while let Some(result) = posts.join_next().await {
-                result.map_err(|error| format!("board publish task failed: {error}"))?;
-            }
             let mut confirmations = HashMap::<u64, HashSet<usize>>::new();
-            while let Ok((round, endpoint)) = confirmation_receiver.try_recv() {
-                confirmations
-                    .entry(round)
-                    .or_default()
-                    .insert(endpoint.index());
+            while let Some((round, endpoint, posted)) = posts.next().await {
+                if posted {
+                    confirmations
+                        .entry(round)
+                        .or_default()
+                        .insert(endpoint.index());
+                }
             }
             for round in first_round..first_round.saturating_add(window) {
                 println!(
@@ -156,35 +240,19 @@ impl BoardRendezvousProvider {
         }
         let channel = self.channel.clone();
         let codec = channel.codec(0);
-        let mut read_tasks = JoinSet::new();
-        let endpoints = *self.profile.endpoints();
-        let mut scheduled_reads = 0usize;
+        let mut reads = EndpointReadQueue::new(self.transport.clone(), *self.profile.endpoints());
 
-        for endpoint in endpoints {
-            if !self.endpoint_needs_read(endpoint) {
-                continue;
-            }
-            scheduled_reads += 1;
-            let transport = self.transport.clone();
-            read_tasks.spawn(async move {
-                let result = transport
-                    .request_detailed(endpoint, None)
-                    .await
-                    .map(|response| response.snapshot);
-                (endpoint, result)
-            });
-        }
-
-        while let Some(result) = read_tasks.join_next().await {
-            let (endpoint, result) = result?;
+        while let Some((endpoint, result)) = reads.next().await {
             let snapshot = match result {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
                     eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
+                    reads.enqueue(endpoint, true);
                     continue;
                 }
             };
             let Some(snapshot) = snapshot else {
+                reads.enqueue(endpoint, true);
                 continue;
             };
             let mut found_candidate = false;
@@ -212,19 +280,19 @@ impl BoardRendezvousProvider {
                     payload,
                 });
             }
-            if found_candidate {
-                self.retired_endpoints.insert(endpoint);
+            if !found_candidate {
+                reads.enqueue(endpoint, true);
+            }
+
+            if let Some(block) = self.take_continuity_block(decryption) {
+                return Ok(Some(block));
+            }
+
+            if reads.is_empty() {
+                reads.enqueue_all(false);
             }
         }
-
-        if scheduled_reads == 0 {
-            self.retired_endpoints.clear();
-        }
-        Ok(self.take_continuity_block(decryption))
-    }
-
-    fn endpoint_needs_read(&self, endpoint: BoardEndpoint) -> bool {
-        endpoint_needs_read(&self.retired_endpoints, endpoint)
+        Ok(None)
     }
 
     fn take_continuity_block(
@@ -244,17 +312,11 @@ impl BoardRendezvousProvider {
                     && current.endpoint == assignment.endpoint
             })
         });
-        self.retired_endpoints.clear();
         Some(block)
     }
 
     fn reset_read_progress(&mut self) {
         self.candidates.clear();
-        self.reset_poll_frontiers();
-    }
-
-    fn reset_poll_frontiers(&mut self) {
-        self.retired_endpoints.clear();
     }
 }
 
@@ -286,24 +348,22 @@ fn server_port(address: &str) -> Result<u16, BoardError> {
 }
 
 #[cfg(test)]
-mod frontier_tests {
-    use super::*;
+mod queue_tests {
+    use std::time::Duration;
 
-    #[test]
-    fn endpoint_with_any_authenticated_round_retires_for_the_current_wave() {
-        let endpoint = BoardEndpoint::from_index(4).unwrap();
-        let mut retired = HashSet::new();
-        assert!(endpoint_needs_read(&retired, endpoint));
-        retired.insert(endpoint);
-        assert!(!endpoint_needs_read(&retired, endpoint));
+    use super::MultiFrontQueue;
+
+    #[tokio::test]
+    async fn ready_front_completes_while_another_front_is_pending() {
+        let mut queue = MultiFrontQueue::new();
+        queue.push(async { std::future::pending::<u8>().await });
+        queue.push(async { 7u8 });
+
+        let result = tokio::time::timeout(Duration::from_secs(1), queue.next())
+            .await
+            .expect("ready front should complete before pending front");
+        assert_eq!(result, Some(7));
     }
-}
-
-fn endpoint_needs_read(
-    retired_endpoints: &HashSet<BoardEndpoint>,
-    endpoint: BoardEndpoint,
-) -> bool {
-    !retired_endpoints.contains(&endpoint)
 }
 
 #[derive(Clone)]

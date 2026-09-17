@@ -17,7 +17,7 @@ use portal::{
 use portal_board::{BoardEndpoint as SurfaceEndpoint, BoardPacket as SurfacePacket, InMemoryBoard};
 use portal_compose::BoardManifest;
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
