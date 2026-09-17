@@ -45,9 +45,9 @@ The library is the architectural unit. The desktop and boot images may package d
 
 - [Private rescue protocol](https://github.com/goldenwitch/portal-rescue/blob/main/spec/protocol.md) owns the deployment conversation, actions, and acceptance sequence.
 - [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
+- [`contract.md`](contract.md) owns the current canonical contract manifest and digest boundary.
 - [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
-- [Formal protocol models](formal/README.md) check finite abstractions of the library lifecycle, channel continuity, board quorum, and time agreement.
 
 ## Open decisions
 

@@ -604,6 +604,7 @@ pub enum ChannelError {
     InvalidKeyLength { actual: usize },
     InvalidKeyHex,
     InvalidEntropyLength { actual: usize },
+    InvalidContractDigest { actual: usize },
     InvalidRequiredRounds,
     EntropyUnavailable,
     EncryptionFailed,
@@ -623,6 +624,9 @@ impl std::fmt::Display for ChannelError {
                 formatter,
                 "portal entropy has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
+            Self::InvalidContractDigest { actual } => {
+                write!(formatter, "contract digest has {actual} bytes, expected 32")
+            }
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
@@ -700,18 +704,59 @@ impl PortalChannel {
         entropy: impl AsRef<[u8]>,
         required_rounds: usize,
     ) -> Result<Self, ChannelError> {
-        let entropy = entropy.as_ref();
+        Self::from_entropy_with_context(
+            id.into(),
+            domain.into(),
+            entropy.as_ref(),
+            None,
+            required_rounds,
+        )
+    }
+
+    pub fn from_contract(
+        id: impl Into<String>,
+        domain: impl Into<String>,
+        entropy: impl AsRef<[u8]>,
+        contract_digest: impl AsRef<[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
+        let contract_digest = contract_digest.as_ref();
+        if contract_digest.len() != 32 {
+            return Err(ChannelError::InvalidContractDigest {
+                actual: contract_digest.len(),
+            });
+        }
+        Self::from_entropy_with_context(
+            id.into(),
+            domain.into(),
+            entropy.as_ref(),
+            Some(contract_digest),
+            required_rounds,
+        )
+    }
+
+    fn from_entropy_with_context(
+        id: String,
+        domain: String,
+        entropy: &[u8],
+        contract_digest: Option<&[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
         if entropy.len() != PORTAL_CHANNEL_KEY_LENGTH {
             return Err(ChannelError::InvalidEntropyLength {
                 actual: entropy.len(),
             });
         }
-        let id = id.into();
-        let domain = domain.into();
-        let mut info = Vec::with_capacity(domain.len() + id.len() + 1);
+        let mut info = Vec::with_capacity(domain.len() + id.len() + 34);
         info.extend_from_slice(domain.as_bytes());
         info.push(0);
         info.extend_from_slice(id.as_bytes());
+        if let Some(contract_digest) = contract_digest {
+            info.push(0);
+            info.extend_from_slice(b"contract");
+            info.push(0);
+            info.extend_from_slice(contract_digest);
+        }
         let derivation = Hkdf::<Sha256>::new(Some(b"portal.channel.v1"), entropy);
         let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
         derivation
@@ -1115,6 +1160,28 @@ mod tests {
             .unwrap()
             .key_hex()
         );
+    }
+
+    #[test]
+    fn contract_digest_binds_channel_key_derivation() {
+        let first = PortalChannel::from_contract(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            [0x44; 32],
+            3,
+        )
+        .unwrap();
+        let second = PortalChannel::from_contract(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            [0x55; 32],
+            3,
+        )
+        .unwrap();
+
+        assert_ne!(first.key_hex(), second.key_hex());
     }
 
     #[test]

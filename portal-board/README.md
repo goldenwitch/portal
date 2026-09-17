@@ -1,39 +1,26 @@
-# Portal Cloudflare board
+# Portal board
 
-This Worker provides the anonymous board transport for the 16 known Portal board servers. Each server is a Durable Object with one opaque current value.
+`portal-board` defines the public opaque board surface and provides the Rust
+reference server. The board owns one current byte value per endpoint; Portal
+rendezvous, cryptography, quorum, and contract meaning live above this surface.
 
-The Worker exposes these routes:
+## Surface
 
 ```text
-POST /board/v1/endpoint/{0..15}/post
-POST /board/v1/endpoint/{0..15}/read
+POST /board/v1/endpoint/{0..15}/post  -> 204
+POST /board/v1/endpoint/{0..15}/read  -> 200 bytes or 204 empty
 ```
 
-`post` attempts to replace the current bytes. `read` returns a snapshot. The minted Portal channel and its runtime own packet decryption, parsing, authentication, ordering, and reconstruction.
+A post replaces the current value for one endpoint. Reads return a snapshot.
+Packets are opaque to the board and are limited to 256 KiB.
 
-## Deploy
+## Reference server
 
-Install dependencies and run the dry checks from this directory:
+Run the HTTP/3 reference server with a self-signed certificate:
 
-```sh
-npm install
-npm run check
+```powershell
+cargo run -p portal-board -- 0.0.0.0:4646 .\target\portal-board\server.der
 ```
 
-Deploy after authenticating Wrangler to the intended Cloudflare account:
-
-```sh
-npx wrangler deploy
-```
-
-The resulting Worker URL can be placed in the 16-server Portal composition. A single Worker deployment provides 16 independent Durable Object locations; the endpoint index remains the public server identity, while the content stays opaque.
-
-## Synthetic validation
-
-The production board receives the HTTP/3 availability probe because a post replaces the current Portal value. The optional synthetic deployment uses the same Worker source and a separate Durable Object namespace, so it can safely exercise opaque post/read round-trips:
-
-```sh
-npx wrangler deploy --config wrangler.synthetic.toml
-```
-
-Configure the resulting host as the `PORTAL_BOARD_SYNTHETIC_HOST` repository variable. Configure the production host as `PORTAL_BOARD_HOST`. The scheduled [Cloudflare board synthetic workflow](../.github/workflows/cloudflare-board-synthetic.yml) probes every endpoint over HTTP/3 every 15 minutes.
+The Rust reference is the executable surface contract. Hosted deployments can
+adapt the same operations to their storage and edge runtime.

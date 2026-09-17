@@ -41,8 +41,10 @@ pub(super) async fn run(
     composition_path: &Path,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let composition = verify_composition(composition_path)?;
+    let contract_digest = composition.contract_digest()?;
     let channel = composition.channel.channel(
         &composition.portal_entropy_hex,
+        &contract_digest,
         composition.policy.confirmations,
     )?;
     let board = BoardConfig::from_manifest(&composition.board, board_certificate)?;

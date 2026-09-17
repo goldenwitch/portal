@@ -6,8 +6,8 @@ use clap::{ArgAction, Args, Parser, Subcommand};
 
 use portal_compose::{
     mint, verify_composition, BoardManifest, BoardPolicyManifest, BoardServerManifest,
-    ChannelManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest, RedundancyManifest,
-    RedundancyStrategy,
+    ChannelManifest, ContractManifest, ExecutionEntryPoint, MintOptions, ProtocolManifest,
+    RedundancyManifest, RedundancyStrategy,
 };
 
 #[derive(Debug, Parser)]
@@ -96,6 +96,7 @@ struct MintArguments {
     output: PathBuf,
     composition_id: Option<String>,
     portal_entropy_hex: Option<String>,
+    contract: ContractManifest,
     protocol: ProtocolManifest,
     board_servers: Vec<BoardServerManifest>,
     policy: Option<BoardPolicyManifest>,
@@ -136,6 +137,7 @@ fn mint_arguments(arguments: MintCommand) -> Result<MintArguments, Box<dyn Error
         output: arguments.output,
         composition_id: arguments.composition_id,
         portal_entropy_hex: arguments.portal_entropy,
+        contract: ContractManifest::remote_shell(),
         protocol: ProtocolManifest {
             identifier: arguments.protocol_id,
             version: arguments.protocol_version,
@@ -175,6 +177,7 @@ fn mint_command(arguments: MintArguments) -> Result<(), Box<dyn Error>> {
         output_directory: arguments.output.clone(),
         composition_id: arguments.composition_id,
         portal_entropy_hex: arguments.portal_entropy_hex,
+        contract: arguments.contract,
         protocol: arguments.protocol,
         board: (!arguments.board_servers.is_empty()).then_some(BoardManifest {
             profile: "standard-v1".to_owned(),

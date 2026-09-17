@@ -8,6 +8,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod contract;
+
+pub use contract::{ContractManifest, ContractRole, ContractTransition};
+
 pub const COMPOSITION_FORMAT: &str = "portal-composition-v1";
 const COMPOSITION_NAME: &str = "composition.json";
 const COMPOSITION_HASH_NAME: &str = "composition.sha256";
@@ -133,13 +137,15 @@ impl ChannelManifest {
     pub fn channel(
         &self,
         entropy_hex: &str,
+        contract_digest: &[u8],
         confirmations: usize,
     ) -> Result<portal::PortalChannel, CompositionError> {
         let entropy = decode_hex(entropy_hex)?;
-        portal::PortalChannel::from_entropy(
+        portal::PortalChannel::from_contract(
             self.id.clone(),
             self.domain.clone(),
             entropy,
+            contract_digest,
             confirmations,
         )
         .map_err(|error| CompositionError::Invalid(error.to_string()))
@@ -174,6 +180,7 @@ pub struct PortalComposition {
     pub format: String,
     pub composition_id: String,
     pub portal_entropy_hex: String,
+    pub contract: ContractManifest,
     pub protocol: ProtocolManifest,
     pub board: BoardManifest,
     pub policy: BoardPolicyManifest,
@@ -185,6 +192,10 @@ pub struct PortalComposition {
 pub type PortalManifest = PortalComposition;
 
 impl PortalComposition {
+    pub fn contract_digest(&self) -> Result<[u8; 32], CompositionError> {
+        self.contract.digest()
+    }
+
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CompositionError> {
         let mut bytes = serde_json::to_vec_pretty(self)?;
         bytes.push(b'\n');
@@ -199,6 +210,7 @@ impl PortalComposition {
             )));
         }
         validate_token("composition_id", &self.composition_id)?;
+        self.contract.validate()?;
         let entropy = decode_hex(&self.portal_entropy_hex)?;
         if entropy.len() != portal::PORTAL_CHANNEL_KEY_LENGTH {
             return Err(CompositionError::Invalid(
@@ -250,8 +262,11 @@ impl PortalComposition {
                 )));
             }
         }
-        self.channel
-            .channel(&self.portal_entropy_hex, self.policy.confirmations)?;
+        self.channel.channel(
+            &self.portal_entropy_hex,
+            &self.contract_digest()?,
+            self.policy.confirmations,
+        )?;
         if self.entrypoints.is_empty() {
             return Err(CompositionError::Invalid(
                 "a Portal composition needs at least one execution entry point".to_owned(),
@@ -289,6 +304,7 @@ pub struct MintOptions {
     pub output_directory: PathBuf,
     pub composition_id: Option<String>,
     pub portal_entropy_hex: Option<String>,
+    pub contract: ContractManifest,
     pub protocol: ProtocolManifest,
     pub board: Option<BoardManifest>,
     pub policy: Option<BoardPolicyManifest>,
@@ -318,6 +334,7 @@ pub fn mint(options: &MintOptions) -> Result<PortalComposition, CompositionError
         format: COMPOSITION_FORMAT.to_owned(),
         composition_id,
         portal_entropy_hex,
+        contract: options.contract.clone(),
         protocol: options.protocol.clone(),
         board,
         policy,
@@ -504,6 +521,7 @@ mod tests {
             output_directory: root.clone(),
             composition_id: Some("field-kit".to_owned()),
             portal_entropy_hex: Some("11".repeat(32)),
+            contract: ContractManifest::remote_shell(),
             protocol: ProtocolManifest::default(),
             board: None,
             policy: None,
@@ -517,7 +535,11 @@ mod tests {
         assert_eq!(
             verified
                 .channel
-                .channel(&verified.portal_entropy_hex, verified.policy.confirmations)
+                .channel(
+                    &verified.portal_entropy_hex,
+                    &verified.contract_digest().unwrap(),
+                    verified.policy.confirmations,
+                )
                 .unwrap()
                 .id(),
             "portal-target"
@@ -546,6 +568,7 @@ mod tests {
             output_directory: root.clone(),
             composition_id: Some("field-kit".to_owned()),
             portal_entropy_hex: Some("22".repeat(32)),
+            contract: ContractManifest::remote_shell(),
             protocol: ProtocolManifest::default(),
             board: None,
             policy: None,

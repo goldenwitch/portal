@@ -75,28 +75,17 @@ jobs:
           PORTAL_TEST_BOARD_FAMILY: ${{ matrix.board_family }}
         run: cargo test -p portal-desktop --test two_process -- --nocapture
 
-  cloudflare-board:
-    name: Cloudflare board dry-run
+  portal-board:
+    name: Portal board reference
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: portal-board
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install Node
-        uses: actions/setup-node@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: portal-board/package-lock.json
+          components: rustfmt, clippy
 
-      - name: Install Worker dependencies
-        run: npm ci
-
-      - name: Type and deployment dry-run
-        run: npm run check
-
-      - name: Synthetic deployment dry-run
-        run: npm run check:synthetic
+      - name: Test board reference
+        run: cargo test -p portal-board

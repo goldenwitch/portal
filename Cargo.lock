@@ -933,6 +933,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal-board"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "h3",
+ "h3-quinn",
+ "http",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "tokio",
+]
+
+[[package]]
 name = "portal-compose"
 version = "0.1.0"
 dependencies = [

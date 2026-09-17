@@ -1,4 +1,4 @@
-# Portal composition
+# Portal minting and composition
 
 This document owns the first user-facing composition contract for Portal. The composition is a small descriptor that can be carried into any minimal execution entry point.
 
@@ -19,6 +19,7 @@ The descriptor names one composition, the protocol profile, the known board prof
 `composition.json` uses the `portal-composition-v1` format. Its authoritative fields are:
 
 - `composition_id`: the user-facing identity of the composed Portal;
+- `contract`: the canonical contract manifest and its role/effect model;
 - `portal_entropy_hex`: the unique 256-bit root entropy minted for this Portal;
 - `protocol`: compiled protocol identifier, version, and encoding;
 - `policy`: the confirmation count and redundancy policy for the Portal wake;
@@ -26,7 +27,7 @@ The descriptor names one composition, the protocol profile, the known board prof
 - `channel`: the frozen channel identity and authenticated domain; confirmation policy is owned by `policy`;
 - `entrypoints`: named execution contexts, each with a kind and target.
 
-The descriptor is canonical pretty-printed JSON with a final newline. `composition.sha256` records the SHA-256 digest of those exact bytes. A runtime entry point verifies the descriptor before selecting its named execution context.
+The descriptor is canonical pretty-printed JSON with a final newline. `composition.sha256` records the SHA-256 digest of those exact bytes. The contract manifest has its own canonical SHA-256 commitment, and the channel key derivation includes that commitment. A runtime entry point verifies the descriptor before selecting its named execution context.
 
 Hashes provide integrity and reproducibility checks. They do not establish publisher authenticity; a signed composition or signed composition index is a later trust layer.
 
@@ -57,7 +58,7 @@ Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB serve
 
 For a Cloudflare Worker deployment, use the Worker hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 entries. The board client accepts a local pinned board certificate or the public WebPKI roots. The Worker path remains `/board/v1/endpoint/{index}/{post|read}`.
 
-The mint command writes the descriptor and its detached hash. Runtime entry points receive their executable, image, kernel, and initramfs artifacts from their local environment. The channel key is derived from the frozen Portal entropy, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
+The mint command writes the descriptor and its detached hash. The current minimal mint emits the `portal.remote-shell` contract manifest. Runtime entry points receive their executable, image, kernel, and initramfs artifacts from their local environment. The channel key is derived from the frozen Portal entropy, contract digest, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary
 

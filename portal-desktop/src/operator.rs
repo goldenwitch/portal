@@ -23,8 +23,10 @@ pub(super) async fn run(options: OperatorOptions<'_>) -> Result<(), Box<dyn Erro
         screenshot_output,
     } = options;
     let composition = verify_composition(composition_path)?;
+    let contract_digest = composition.contract_digest()?;
     let channel = composition.channel.channel(
         &composition.portal_entropy_hex,
+        &contract_digest,
         composition.policy.confirmations,
     )?;
     let prepared_boot_image = match boot_image {

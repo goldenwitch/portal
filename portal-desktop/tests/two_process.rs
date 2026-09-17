@@ -12,8 +12,8 @@ use std::{
 };
 
 use portal_compose::{
-    mint, BoardManifest, BoardPolicyManifest, BoardServerManifest, ExecutionEntryPoint,
-    MintOptions, ProtocolManifest,
+    mint, BoardManifest, BoardPolicyManifest, BoardServerManifest, ContractManifest,
+    ExecutionEntryPoint, MintOptions, ProtocolManifest,
 };
 
 enum WorkerEvent {
@@ -178,6 +178,7 @@ fn run_portal_instances(non_loopback: bool) {
         output_directory: composition_path.clone(),
         composition_id: Some("desktop-board-proof".to_owned()),
         portal_entropy_hex: None,
+        contract: ContractManifest::remote_shell(),
         protocol: ProtocolManifest::default(),
         board: Some(BoardManifest {
             profile: "standard-v1".to_owned(),
