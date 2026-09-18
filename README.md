@@ -103,20 +103,11 @@ QUIC -> HTTP/3 -> gRPC/application profile
 
 The board endpoint service is transport-independent. It stores up to 16 opaque slots per endpoint; the Portal client owns authentication, block matching, endpoint quorum, and wake meaning above it.
 
-## Current proof
-
-The shared library owns the product transport and protocol path. The rescue
-repository owns the deployment-level process proof and target-disk workflow.
-The board service remains independently runnable from this repository:
-
-```powershell
-cargo run -p portal-board
-```
-
-The board service is the current local network proof. It stores up to 16 opaque slots per endpoint; the verified composition, consumer-owned channel codec, and quorum matcher carry channel identity, authentication, and protocol meaning.
-
 ## Repository map
 
+- [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
+- [Board contract](spec/board.md) defines opaque storage, HTTP/3 board operations, and quorum behavior.
+- [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
 - [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns the shared composition descriptor, contract manifest, entry-point selection, and hash verification boundary.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns the rescue endpoint, operator, supervisor, and deployment proof.
