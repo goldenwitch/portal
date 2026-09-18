@@ -26,8 +26,9 @@ npx wrangler whoami
 Run from this directory:
 
 ```sh
-npx wrangler deploy --dry-run
-npx wrangler deploy
+npm install
+npm run check
+npm run deploy
 ```
 
 The Wrangler build command installs `worker-build`, compiles the Rust Worker to

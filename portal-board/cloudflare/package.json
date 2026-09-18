@@ -1,0 +1,14 @@
+{
+  "name": "portal-board-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "wrangler types && wrangler deploy --dry-run",
+    "deploy": "wrangler deploy",
+    "deploy:synthetic": "wrangler deploy --config wrangler.synthetic.toml",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
