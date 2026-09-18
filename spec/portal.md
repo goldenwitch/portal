@@ -16,10 +16,15 @@ authorization.
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
 session channel, announces an opaque rendezvous, and discovers a peer
-rendezvous; the board is one provider, not the tunnel. `PortalSession::announce`
-performs one provider announcement, `discover` waits for a peer rendezvous,
-`connect` establishes the direct client tunnel, and `accept` establishes the
-direct server tunnel from an accepted QUIC connection. `send_request` and
+rendezvous; the board is one provider, and the tunnel is a separate transport.
+For the board-backed
+provider, `PortalSession::announce` is a fire-and-forget dispatch operation: it
+starts all independent board writes in parallel and completes at the dispatch
+boundary. Provider-owned execution keeps dispatched writes alive through
+completion; write outcomes remain provider telemetry, while `Announced`
+records the dispatch handoff. `discover` waits for a peer rendezvous, `connect`
+establishes the direct client tunnel, and `accept` establishes the direct
+server tunnel from an accepted QUIC connection. `send_request` and
 `next_request` forward to the active tunnel role. `close` releases the active
 tunnel and makes the session closed.
 
@@ -27,18 +32,33 @@ Once connected, `agreement` exposes the negotiated `WakeTimeAgreement` and
 `session_nonce` exposes the active tunnel nonce for constructing authenticated
 action headers.
 
-The stable session states are:
+The public `PortalSessionState` enum is a compatibility summary. Its variants
+remain `Ready`, `Announced`, `Discovered`, `Connected(Client | Server)`, and
+`Closed`; phase-owned handoffs carry operational authority.
+
+The lifecycle uses three independent handoffs:
 
 ```text
-Ready
-  -> Announced
-  -> Discovered
-  -> Connected(Client | Server)
-  -> Closed
+local rendezvous --announce--> local publication handoff
+local publication handoff + accepted QUIC --accept--> active tunnel (server)
+peer rendezvous --discover--> peer handoff
+peer handoff --connect--> active tunnel (client)
+active tunnel --request--> request stream
+any open phase --close--> Closed
 ```
 
-Announcement and discovery may be repeated before connection. A connected or
-closed session rejects further lifecycle operations.
+Each operation crosses one boundary. Announcement owns and emits the local
+publication handoff; discovery owns and emits the peer handoff; connection
+uses the peer handoff to establish the client tunnel; acceptance uses the local
+handoff to establish the server tunnel; and request operations use the active
+tunnel handoff. Handoff ownership remains explicit across every boundary.
+
+The local and peer handoffs may coexist. Therefore announcing after discovery
+may retain the public `Discovered` summary while adding or replacing the local
+publication handoff. The handoffs govern operation preconditions. Announcement
+and discovery may be repeated independently before connection. The connected
+phase offers request operations and `close`; the closed phase offers
+idempotent `close`.
 
 `ProtocolPayload` is owned opaque bytes. `BoardMovement`, `WakeNegotiation`,
 `TunnelHandshake`, and `RescueSession` are the consuming states that carry the
@@ -47,8 +67,8 @@ Portal conversation. `ProtocolProfile` supplies the typed profile bound by
 
 `BoardProfile`, `BoardEndpoint`, and `BoardPacket` are the board identity and
 packet types used by the channel codec. Their storage and HTTP behavior is
-defined in `spec/board.md`. `PortalClientSession` and `PortalServerSession`
-are defined by the tunnel contract in `spec/tunnel.md`.
+defined by the board contract. `PortalClientSession` and `PortalServerSession`
+are defined by the tunnel contract.
 
 ## Rendezvous state
 
@@ -62,6 +82,9 @@ are defined by the tunnel contract in `spec/tunnel.md`.
 `RendezvousContext::new` generates the nonce. `new_with_nonce` accepts a
 caller-provided nonce for deterministic proof. The accessors return the exact
 stored values.
+
+The retained local and peer `RendezvousContext` values are the corresponding
+handoffs; each handoff supplies the rendezvous data for its owning operation.
 
 `encode_board_payload` serializes address, server name, certificate bytes, and
 session nonce. `decode_board_payload` accepts only a decodable message that

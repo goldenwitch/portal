@@ -18,5 +18,5 @@ POST /board/v1/endpoint/{0..15}/read
 ```
 
 The reference composition is `portal-board-reference`, which supplies the
-in-memory board and process entry point. The storage contract is documented in
-[`spec/board.md`](../spec/board.md).
+in-memory board and process entry point. The storage contract is listed in the
+[Portal specification index](../spec/index.md).

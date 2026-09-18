@@ -64,10 +64,8 @@ The board and tunnel are product behavior in the `portal` library.
 
 ## Repository map
 
-- [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
-- [Board contract](spec/board.md) defines anonymous opaque storage, the
-  well-known plain HTTP board set, and quorum behavior.
-- [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
+- [Specification index](spec/index.md) is the entry point for the Portal
+	contracts, canonical vocabulary, and remediation plan.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal`](portal/Cargo.toml) owns the anonymous opaque board model and
   discovery behavior; [`portal-board-server`](portal-board-server/README.md)

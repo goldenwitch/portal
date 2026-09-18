@@ -1,0 +1,284 @@
+vine 1.2.0
+title: Portal audit remediation
+prefix: portal-remediation
+audit-date: 2026-09-18
+audit-revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4
+---
+[remediation] Reconcile Portal behavior and published contracts (planning)
+Purpose: Resolve the observations from the 2026-09-18 repository audit without treating the audit's interpretations as new product requirements.
+Scope: Current repository-owned Rust sources, specs, READMEs, manifests, lockfile, tests, and CI. External product repositories and dependency implementations were not audited exhaustively.
+Evidence convention: Reproduced means a temporary test asserted the observed behavior at the audit revision. Source-only means inspected code or documentation, not a runtime experiment. Neither classification establishes intended behavior.
+Execution: Read the audit-baseline dependency and the owning task before acting. Recheck observations against the current checkout. A changed observation should be recorded as changed evidence, not forced back into the original diagnosis.
+Ownership: Leaf tasks own the listed symbols or document sections, not entire shared files. Coordinate edits to shared files; dependency independence is not permission for simultaneous conflicting writes.
+Decisions: Questions and candidate shapes below are unresolved, not approved solutions. Blocked tasks require the repository owner's decision before implementation. Record that decision here and in the relevant contract; retain evidence separately from decisions.
+Acceptance: Each observation has an evidence-backed disposition, implementation and documentation agree on approved behavior, and the repository acceptance gates pass. An explicitly approved limitation is a possible disposition; silently dropping a finding is not.
+Test discipline: Async tests coordinate through explicit readiness, completion, or failure signals and assert verifiable state-machine transitions. Deadline behavior uses deterministic control of time or transport state; wall-clock timing remains a product concern rather than test synchronization.
+-> integration
+---
+[integration] Verify the reconciled public behavior (notstarted)
+Scope: Cross-module acceptance and the existing portal-board-server end-to-end scenario; no independent product policy ownership.
+Do: Review completed dispositions and run the documented workspace gates. Extend the existing end-to-end coverage for the approved multi-round, failure, and request-response behavior where local tests do not establish composition. Record commands, outcomes, test counts, and any remaining unverified limitations.
+Observed baseline: The existing board-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
+Accept: All adopted contracts have focused tests and necessary composition coverage; no finding is marked resolved solely because the pre-existing suite passes. Root completion requires owner review of any accepted limitations.
+-> discovery-refresh
+-> publication-outcome
+-> quorum-width
+-> continuity
+-> time-handshake
+-> clock-rounding
+-> product-facade
+-> probe-round
+-> board-deadline
+-> host-validation
+-> stream-termination
+-> session-graph
+-> nonce-ownership
+-> channel-framing
+-> selection-history
+-> action-auth-boundary
+-> candidate-retention
+-> anonymity-language
+@guidance text/markdown ./README.md
+@guidance text/markdown ./spec/index.md
+@file text/plain ./portal-board-server/src/lib.rs
+@file text/plain ./.github/workflows/ci.yml
+---
+[discovery-refresh] Keep useful board endpoints eligible for refresh (notstarted)
+Scope: portal/src/transport/rendezvous.rs, BoardRendezvousProvider::read_round and EndpointReadQueue scheduling. Existing transport tests are the preferred test home.
+Evidence: Reproduced. read_round re-enqueues an endpoint after an error, an empty snapshot, or zero authenticated candidates. A nonempty authenticated response is not re-enqueued unless the entire queue empties. A continuously empty endpoint keeps that queue nonempty.
+Reproduce: Serve all 16 logical endpoints on an ephemeral loopback HTTP listener. Use a channel with width 2 and generation 1. Endpoints 0..14 return a valid encrypted rendezvous at round 0 on their first read and round 1 on subsequent reads. Endpoint 15 always returns 204. Drive the fixture through explicit read completions and inspect the queue/candidate state after each completion. At the audit revision, the resolve state machine stalled after exactly one read each for endpoints 0..14 and three reads of endpoint 15, before a valid quorum formed. A second read of a useful endpoint could supply the missing round with a distinct endpoint assignment.
+Limit: One controlled run with an empty endpoint was measured. Indefinite starvation under this fixture follows the inspected queue control flow; a separate failed-endpoint fixture was not run.
+Do: Recreate the regression and repair refresh scheduling so an unfinished quorum can observe later data from authenticated endpoints while other endpoints remain empty or unavailable.
+Accept: The fixture reaches a valid width-2 quorum; add a failed-endpoint variant, verify cancellation after completion, and avoid busy retries. The 2300ms outer deadline is historical test scaffolding, not a product latency requirement.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/rendezvous.rs
+---
+[publication-outcome] Define what a successful announcement establishes (notstarted)
+Scope: portal/src/transport/rendezvous.rs, publish_window/publish_once and PeerDiscovery::announce; portal/src/session.rs, announce result-to-state transition; corresponding announcement contract text.
+Evidence: Reproduced. A loopback board returned HTTP 503 for every post. A width-1 session made 16 posts, logged confirmations=0, returned Ok from announce, and entered Announced. publish_window logs transport failures and unconditionally returns Ok after collecting them.
+Limit: At audit revision, the spec named one provider announcement and left successful post count unspecified. Calling the state misleading was an interpretation, not an existing quorum-success rule. The approved decision below resolves that contract gap.
+> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; provider-owned execution carries writes through completion, and per-write outcomes remain provider telemetry.
+Gap size: Local dispatch lifecycle and contract tests; optional outcome telemetry remains separate from the announcement result. Binds when an application treats Announced as discoverability. Current cost: the existing result combines dispatch completion with post outcomes; the approved contract separates those stages.
+Do: Implement the dispatch contract and preserve per-endpoint outcomes only as provider-owned telemetry where the API promises it.
+Accept: A controllable board/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/board.md
+---
+[quorum-width] Reconcile accepted round widths with endpoint capacity (blocked) @hitl(owner)
+Scope: Board quorum configuration boundary, QuorumAccumulator::new and select_contiguous_block width validation; channel required_rounds validation only if the approved boundary belongs there.
+Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the board has 16 endpoint identities and matching assigns a distinct endpoint to every round. A 17-round block therefore cannot be assigned. No runtime benchmark of a dense impossible matching search was performed.
+Contract comparison: spec/portal.md requires at least one round with no upper bound; spec/board.md requires distinct endpoints per round. These requirements admit configurations that cannot complete on this board.
+Question: Should the board-specific boundary reject widths above 16, should channel construction impose this board limit, or is a different quorum model intended?
+Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. Neither is selected.
+Gap size: Small if validation is board-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
+Accept: Tests cover zero, one, 16, and 17 at the approved boundary without an unbounded search; all documented valid widths have a feasible assignment model.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/quorum.rs
+---
+[continuity] Reconcile continuity prediction and mutation (blocked) @hitl(owner)
+Scope: portal/src/lib.rs, ContinuousDecryption API and tests; continuous-decryption contract section.
+Evidence: Reproduced with required_rounds=2. Accept generation/round (10,20) and (10,21), then ask accepts_generation_round(9,0): false. Calling accept_generation_round(9,0,true) followed by (9,1,true) nevertheless completes, with last_generation_round=(9,1).
+Contract comparison: spec/portal.md says positions advance contiguously within a generation or begin a newer generation. The mutator resets its streak to one for other authenticated positions rather than rejecting them. The existing skipped-round test also intentionally starts a new streak at the skipped position.
+Limit: This reproduces the public continuity object, not a demonstrated rollback through ordinary board discovery. select_contiguous_block applies a separate allowed_start filter.
+Question: Should disallowed positions leave state unchanged, break/reset continuity, or start a new run? What should the predicate predict? Is accept(bool) an intentionally weaker independent API?
+Candidate shapes: Enforce the current prose in mutation; document and name restart semantics explicitly. Neither is selected.
+Gap size: Local API behavior and tests, with public compatibility implications. Binds when callers use the predicate or retain continuity across observations. Current cost: prediction and mutation disagree. Entry trigger: owner selects position/restart semantics.
+Accept: A transition table covers duplicate, skipped, backward, newer-generation, unauthenticated, and u64 boundary positions; predicate, mutation, return values, and prose agree.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/lib.rs
+---
+[time-handshake] Enforce the documented initial time exchange (notstarted)
+Scope: portal/src/tunnel.rs, PortalServerSession::accept negotiation request validation and focused QUIC tests.
+Evidence: Reproduced over a real loopback QUIC/HTTP3 connection. Send GET to TIME_PATH with a valid operator proof but no TIME_OPERATOR_SENT_HEADER. Read the response, then send GET to TIME_CONFIRM_PATH with the valid proof and four correctly ordered timestamps matching the server's response. Both responses were 200 and accept returned a server session.
+Contract comparison: spec/tunnel.md specifies POST for both requests, includes the initial operator timestamp, and says accept rejects a different opening sequence. Source inspection found path checks but no method checks and no parsing of the first operator timestamp.
+Limit: Proof verification was not bypassed; the probe possessed the channel key and supplied valid proofs. This is a negotiation-validation mismatch, not evidence of unauthenticated tunnel access.
+Do: Validate the documented methods and required initial timestamp. Preserve the endpoint timestamp checks and normal client sequence. Surface any additional transcript-binding policy question before extending the protocol beyond its written requirements.
+Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
+-> audit-baseline
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/tunnel.rs
+---
+[clock-rounding] Account for integer rounding in the shared clock model (blocked) @hitl(owner)
+Scope: portal/src/lib.rs, WakeTimeAgreement::negotiate/shared_window arithmetic and time agreement tests; time-basis contract.
+Evidence: Reproduced negotiate([1;32], 1000,1001,1001,1000, 0,1000). Reported uncertainty was 0. shared_window(Operator,1000) was [1000,1000], while shared_window(Endpoint,1001) was [1001,1001]. Integer offset halving produced symmetric zero offsets for a one-millisecond clock difference.
+Limit: The public arithmetic API accepted zero uncertainty; the transport defaults to 250ms. The probe does not show a production-default action rejection or quantify real clock error.
+Question: How should sub-millisecond midpoint/offset rounding be represented or bounded, and must symmetric integer offsets be preserved? What overlap or containment guarantee does shared time promise?
+Candidate shapes: Include rounding in uncertainty; use a finer internal representation with defined conversion. Neither is selected.
+Gap size: Local arithmetic and property tests, potentially a public precision contract change. Binds when a caller relies on the declared uncertainty bound. Current cost: the zero-uncertainty example has disjoint windows. Entry trigger: owner approves the precision/uncertainty guarantee.
+Accept: Approved guarantees hold for positive/negative odd offsets, odd network delays, zero uncertainty, and arithmetic boundaries; retain symmetric/even cases and explicit overflow errors.
+-> audit-baseline
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/lib.rs
+---
+[product-facade] Reconcile the claimed product facade with implemented types (blocked) @hitl(owner)
+Scope: README.md Architecture section; spec/portal.md root and protocol-binding descriptions; Portal, Phase, and ProtocolSession surfaces only if an implementation change is approved.
+Evidence: Source-only. README describes one live Portal object watching the board, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources.
+Limit: Absence here does not establish absence in external host applications or other product repositories. The consuming wrapper methods do consume self; their Clone derives alone were not treated as a contract violation.
+Question: Is the README aspirational, is PortalSession the intended product facade, or is runtime/profile integration missing work? Is gRPC a host responsibility?
+Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. Neither is selected, and this task does not authorize a rename or runtime rewrite.
+Gap size: Small for wording; potentially cross-module for integration. Binds at public API selection and product documentation. Current cost: the documented central object does not perform the described operations. Entry trigger: owner selects the intended facade and protocol ownership.
+Accept: Public examples and architecture distinguish implemented runtime behavior from passive wrappers and external responsibilities; any approved API change has public-surface coverage.
+-> audit-baseline
+@guidance text/markdown ./README.md
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/lib.rs
+@file text/plain ./portal/src/session.rs
+---
+[probe-round] Stop reporting snapshot framing as a packet round (notstarted)
+Scope: portal/src/transport/mod.rs, probe_board_reads, BoardReadObservation.round, and opaque_round; read-observation documentation/tests.
+Evidence: Reproduced. A valid one-slot snapshot began with slot count 1, slot index 0, revision 1 and contained an encrypted packet at round 42. probe_board_reads reported round=Some(65537) for all 16 endpoints. It applies opaque_round to the first eight bytes of the entire snapshot body, not to a packet.
+Wire context: Snapshot framing is count:u8 then slot:u8, revision:u64 little-endian, length:u32 little-endian, packet bytes. A Portal packet's round is its first eight bytes, but board packets are opaque and a snapshot may contain multiple packets.
+Do: Remove the false framing-derived round attribution. Before assigning a replacement meaning to this optional scalar, clarify whether the API should omit it or expose per-packet, explicitly unauthenticated metadata. Do not assume the first slot is authoritative or every opaque packet is a Portal packet.
+Accept: Framing bytes are never presented as a packet round; empty, arbitrary opaque, single-packet, and multi-slot snapshots have documented observations. Preserve useful raw-body digest/size behavior unless its contract is separately changed.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/mod.rs
+@file text/plain ./portal/src/transport/board_wire.rs
+---
+[board-deadline] Define the scope of the board request timeout (blocked) @hitl(owner)
+Scope: HttpBoardTransport::request_detailed/request_detailed_once timeout budgeting and spec/board.md request-timeout text.
+Evidence: Source-only. The spec says a five-second request timeout. Reads have independent BOARD_REQUEST_TIMEOUT budgets for DNS lookup, each sequential TCP connect attempt, HTTP setup, and response/body collection. Source binding attempts are also sequential. publish_window additionally wraps each post_from_source call in a five-second timeout; this outer deadline was not found around reads.
+Limit: No experiment measured a total read duration above five seconds. The discrepancy is in deadline scope, not evidence that any particular deployed request timed out incorrectly.
+Question: Does five seconds bound an entire logical request, each source attempt, each network phase, or only response collection? How should multiple addresses and source bindings consume that budget?
+Candidate shapes: Shared deadline propagation; explicit per-phase/per-attempt documentation. Neither is selected.
+Gap size: Local transport timing policy and controlled-network tests. Binds when a caller budgets discovery/probe latency. Current cost: the prose does not specify the actual additive budgets. Entry trigger: owner selects deadline scope.
+Accept: Deterministic tests cover delayed phases and multiple attempts under the approved scope without requiring public network access; error observations identify the applicable timeout.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/rendezvous.rs
+---
+[host-validation] Define the accepted well-known host syntax (blocked) @hitl(owner)
+Scope: BoardConfig::well_known_host/well_known_host_at validation and its contract/tests.
+Evidence: Reproduced successful construction with hosts " ", "bad host", "host?query", and "host#fragment". Source only rejects empty hosts and hosts containing '/' or ':'. The spec says a nonempty DNS host without scheme or port. The existing end-to-end test intentionally supplies the IPv4 literal "127.0.0.1".
+Limit: Successful construction does not mean those inputs resolve or produce valid requests. No request-injection exploit was demonstrated.
+Question: Are DNS names and IP literals both supported, and which normalization/validation rules are intended? Should local deployment syntax differ?
+Candidate shapes: Explicit hostname-or-IP validation; narrower DNS-only contract with a separate local constructor. Neither is selected.
+Gap size: Local validation and documentation, with compatibility effects for current local tests. Binds when configuration is accepted. Current cost: unusable or misinterpreted host strings pass the boundary. Entry trigger: owner defines supported syntax.
+Accept: Tests distinguish supported DNS and local address forms from whitespace, scheme, port, path, query, and fragment inputs; preserve or deliberately migrate the tested local deployment path.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/mod.rs
+---
+[stream-termination] Reconcile accepted remote stream finish codes (blocked) @hitl(owner)
+Scope: portal/src/tunnel.rs, finish_server_stream and its documented error normalization.
+Evidence: Source-only. The helper treats RemoteTerminate as success when code==H3_NO_ERROR OR code.value()==0. spec/tunnel.md mentions only H3_NO_ERROR and says other stream errors are returned. HTTP/3 H3_NO_ERROR is 0x100, distinct from zero.
+Limit: No runtime probe induced either remote termination code. The audit did not determine whether code zero is a deliberate adaptation for an underlying QUIC shutdown path.
+Question: Is zero intentionally normalized as success, and under what transport conditions? Preserve that question until the h3/quinn mapping is checked.
+Candidate shapes: Document and test both successful cases; restrict success to the documented H3 code after verifying compatibility. Neither is selected.
+Gap size: Small helper and tests, plus a dependency-behavior check. Binds on stream termination handling. Current cost: docs and implementation enumerate different success codes. Entry trigger: owner confirms intended normalization with transport evidence.
+Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another error under the approved contract, with real mapping evidence where a synthetic error is insufficient.
+-> audit-baseline
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/tunnel.rs
+---
+[session-graph] Describe the implemented lifecycle branches accurately (notstarted)
+Scope: spec/portal.md stable session state diagram and lifecycle wording; portal/src/session.rs transition tests.
+Evidence: Source-only. The diagram is Ready -> Announced -> Discovered -> Connected(Client|Server) -> Closed. Actual discover is allowed from Ready, Announced, or Discovered; connect requires a stored peer rendezvous, not an announcement. accept requires a stored local rendezvous, not discovery. Announce after Discovered retains Discovered. Close is permitted before connection and is idempotent when already Closed. The broad prose about rejecting further lifecycle operations therefore needs its close exception. README's connecting-peer quickstart uses discovery without announcement.
+> Use three independent handoffs: local publication (`announce` -> `accept`), peer discovery (`discover` -> `connect`), and active tunnel (request operations -> `close`). PortalSessionState summarizes lifecycle; handoff ownership governs each operation.
+Do: Document these handoffs and the observed independent branches, with focused lifecycle tests. Preserve phase independence and the observed branch structure.
+Accept: Client and server paths, repeated preconnection operations, missing-rendezvous errors, close from available states, and connected/closed operation restrictions match the diagram and tests. Bring any desired runtime policy change to the owner separately.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/session.rs
+---
+[nonce-ownership] Establish ownership of packet nonce uniqueness (blocked) @hitl(owner)
+Scope: PortalChannel::codec, PortalChannelCodec::encode, generation defaults/setters, and packet-codec usage contract.
+Evidence: Reproduced two encryptions through channel.codec(0) at endpoint 0 with one newly constructed channel, fixed key [1;32], and distinct equal-length payloads "first message" and "other message". Both packets had the same first 24 bytes. XOR of the ciphertext payload portions equaled XOR of the plaintexts.
+Source context: The nonce is deterministic round/generation/endpoint, generation defaults to zero, channels are cloneable, and encoding is repeatable through an immutable codec. The built-in publication methods use random generations; no collision in that publisher was observed.
+Limit: This demonstrates nonce/keystream reuse through valid public API calls, not an observed production attack. Current specs describe the nonce layout but do not assign uniqueness ownership. Repeating an identical plaintext is not the distinct-plaintext experiment performed here.
+Question: Must the codec enforce nonce uniqueness, must a publication/session object own issuance, or is uniqueness an explicit caller obligation? How are restarts and cloned channels handled?
+Candidate shapes: Stateful issuance boundary; documented constrained low-level codec plus a guarded public publication API; a reviewed wire change. None is selected.
+Gap size: Documentation-only through public API/wire redesign, depending on ownership. Binds when a key/nonce tuple encrypts different content. Current cost: the measured confidentiality relation is exposed by ordinary calls. Entry trigger: owner selects the uniqueness boundary and compatibility requirements.
+Accept: Tests cover distinct payloads, clones, restarts, and round exhaustion under the approved ownership model; retain known wire vectors where compatibility is promised.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/lib.rs
+---
+[channel-framing] Disambiguate channel identity encoding (blocked) @hitl(owner)
+Scope: PortalChannel::from_entropy_with_context and PortalChannelCodec::aad identity framing; allowed id/domain syntax and derivation/packet compatibility text.
+Evidence: Reproduced from_entropy with entropy [1;32], width 1, (domain="a", id="b\0c") versus (domain="a\0b", id="c"), where \0 denotes an embedded zero byte. Both channels constructed successfully, had distinct stored fields, derived identical keys, and decoded each other's endpoint-0 packet. Both derivation info and AAD use zero separators without rejecting zero bytes in fields.
+Limit: This is an input-encoding collision, not a break of HKDF or AEAD. No ordinary zero-free identity pair was shown to collide. Existing specs require nonempty fields and describe the separator encoding; changing accepted inputs or wire framing is a contract decision.
+Question: Should identity fields exclude the delimiter, or should derivation/AAD use an unambiguous versioned encoding? What is the compatibility policy for existing channels and contract-derived keys?
+Candidate shapes: Validate the current delimiter-based format; version a length-prefixed/structured format. Neither is selected.
+Gap size: Small validation change or wire/key migration. Binds at identity construction and cross-peer interoperability. Current cost: the measured distinct identities are cryptographically indistinguishable. Entry trigger: owner selects syntax/framing and migration behavior.
+Accept: Regression vectors cover the reproduced pair, zero-free identities, and contract context framing; peers agree on any version boundary and legacy behavior is explicit.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/lib.rs
+---
+[selection-history] Define discovery selection and retained history (blocked) @hitl(owner)
+Scope: BoardRendezvousProvider::resolve/read_round completion decision, QuorumAccumulator lifetime, select_contiguous_block/allowed_start ordering semantics, and board selection contract.
+Evidence: Reproduced with width 1. Endpoint 0 served a valid generation-1 rendezvous immediately; other endpoints served generation 99 after a 100ms response delay. resolve returned generation 1. Calling resolve again on the same provider returned the same generation-1 rendezvous again. Each resolve constructs a new accumulator, and read_round returns its first qualifying block.
+Source context: select_contiguous_block ranks blocks within the candidates it has received by numeric generation and then start round, and applies prior-commit filtering within that accumulator. Publishers choose random u64 generations. A larger random number does not establish chronological recency.
+Limit: The experiment does not contradict highest-among-buffered selection. The phrase "highest available" does not specify whether it means buffered candidates or the full board, and the contract does not clearly specify history across separate resolve calls. No real restart/replay incident was measured.
+Question: What is the observation horizon for selection, what does generation ordering mean, and how long should committed history survive? Is re-resolving the same published rendezvous allowed?
+Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collection horizon; retained per-channel history with an approved epoch/freshness model. None is selected.
+Gap size: Wording/local state through protocol epoch redesign. Binds at discovery completion, repeated calls, and publisher restarts. Current cost: global newest/freshness interpretations are not supported by the measured behavior. Entry trigger: owner chooses the selection and history contract.
+Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/rendezvous.rs
+@file text/plain ./portal/src/quorum.rs
+---
+[action-auth-boundary] Specify action replay and tunnel identity ownership (blocked) @hitl(owner)
+Scope: PortalChannel::session_proof, PortalServerSession::next_request, ActionValidity acceptance identity/sequence policy, and authenticated-action contract.
+Evidence A: Reproduced two PortalChannel::new channels with (id,domain)=("first","first") and ("second","second"), equal raw key [1;32], and equal nonce [2;32]. Their operator session proofs were equal. The HMAC input is literal context, nonce, separator, and role, not channel id/domain. Entropy-derived identities were not used in this probe.
+Evidence B: Source-only. next_request parses action id/sequence but keeps no seen-id or sequence history. It constructs the action nonce from the session and checks the agreement/time window. Duplicate action delivery and cross-connection replay were not exercised over QUIC in the audit.
+Contract comparison: These observations follow the currently specified proof formula and action checks. The audit did not find an explicit at-most-once, sequence-monotonicity, or raw-key identity-isolation promise.
+Question: Is raw key possession the full tunnel identity? Must callers provision distinct keys for distinct channels? Is replay/idempotency enforcement owned by the tunnel, the protocol profile, or the application, and what is its lifetime?
+Candidate shapes: Explicit application responsibility and key provisioning rules; protocol-owned replay policy and/or versioned identity binding. None is selected. Do not infer that sequence must increase strictly merely because the field exists.
+Gap size: Documentation through authentication/state compatibility change. Binds when applications depend on isolation or execute non-idempotent actions. Current cost: those guarantees are not supplied by the inspected tunnel checks. Entry trigger: owner selects identity and replay ownership.
+Accept: Add tests that distinguish the approved guarantee from deliberate non-guarantees, including raw-key reuse, duplicate actions, sequence ordering, and connection lifetime where relevant.
+-> audit-baseline
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/lib.rs
+@file text/plain ./portal/src/tunnel.rs
+---
+[candidate-retention] Bound incomplete-quorum work according to an approved policy (blocked) @hitl(owner)
+Scope: QuorumAccumulator::inspect_snapshot/take_continuity_block candidate storage and the all-authenticated/no-block retry cadence in read_round; retention contract and load tests.
+Evidence: Source-only. Every successfully decoded packet is appended to candidates, including repeats. Selected assignments are removed, reject clears all candidates, but no deduplication, age limit, or capacity limit is applied to an unresolved set. If all reads finish with authenticated data and no block, reads.is_empty triggers enqueue_all(false), with no round-interval delay on that path.
+Limit: The audit did not measure memory growth, CPU load, request rate, or production denial of service. Retaining authenticated candidates across reads is explicitly part of the board contract, so arbitrary eviction could change correctness.
+Question: What retained evidence and retry cadence are required, and what resource budget can be enforced without invalidating the intended quorum semantics?
+Candidate shapes: Deduplicate identical authenticated tuples, prune positions known unusable under the approved model, and select explicit capacity/backoff behavior. These are candidates, not approved limits.
+Gap size: Local buffering/cadence work plus correctness and resource measurements. Binds during repeated incomplete authenticated snapshots. Current cost: no finite storage bound or pause is visible in that path. Entry trigger: owner approves retained-evidence and overload semantics after a bounded measurement.
+Accept: Record n, snapshot shape, iterations, request count, retained entries, and timing for a bounded fixture. Tests establish the approved resource bounds without losing permitted cross-read matches; no arbitrary capacity is presented as a protocol constant.
+-> audit-baseline
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/quorum.rs
+@file text/plain ./portal/src/transport/rendezvous.rs
+---
+[anonymity-language] Specify the anonymity claim and its observers (blocked) @hitl(owner)
+Scope: README opening product claim and board/server documentation terminology; no network architecture redesign is authorized here.
+Evidence: Source-only. README says tunnels are established anonymously. Board requests carry no caller credential/authorization header and use plain TCP/HTTP. The server obtains the TCP peer address and can log it on connection errors. Tunnels connect directly to the socket address carried in the rendezvous. Board packet encryption does not conceal source IPs from the board or direct network peers.
+Limit: These observations distinguish credential-free access from network-identity hiding; they do not establish which meaning of anonymous the product owner intended or assess an external deployment's anonymity layer.
+Question: Anonymous to which observer, with which identifiers and metadata excluded? Is credential-free board use the intended guarantee, or is another layer expected to hide network identities?
+Candidate shapes: Narrow terminology to the implemented guarantee; document an external threat-model/deployment requirement. Neither is selected.
+Gap size: Small documentation/threat-model clarification unless a new product requirement is chosen. Binds at public security claims. Current cost: the opening wording admits a stronger interpretation than the inspected transport provides. Entry trigger: owner names observers and guarantees.
+Accept: Product wording states the approved observer-specific guarantee and relevant non-guarantees without implying an unimplemented network anonymity mechanism.
+-> audit-baseline
+@guidance text/markdown ./README.md
+@guidance text/markdown ./portal-board-server/README.md
+@file text/plain ./portal-board-server/src/lib.rs
+---
+[audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
+Revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4. Working tree was clean before and after the audit. Environment: Windows, PowerShell, workspace D:\git\portal. No production code or spec changes were made by that audit.
+Read scope: All repository-owned Rust source and tests, three specs, all READMEs, Cargo manifests and lockfile, ignore/attribute files, and .github/workflows/ci.yml. Generated target artifacts and git history were not an exhaustive review target.
+Baseline command: cargo fmt --all -- --check. Observed exit success, no output.
+Baseline command: cargo check --workspace --all-targets. Observed exit success.
+Baseline command: cargo clippy --workspace --all-targets -- -D warnings. Observed exit success.
+Baseline command: cargo test --workspace --all-targets. Observed 34 passing tests: 31 portal unit tests, one public_surface integration test, two portal-board-server tests; portal-board-reference had zero tests. The board-to-tunnel scenario passed within this run. Passing tests did not invalidate the separately observed edge cases.
+CI context: README and CI additionally list cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture. That standalone command was not separately rerun during the audit; its test ran in the workspace suite.
+Probe method: A temporary portal/tests/contradiction_audit.rs was added, run via cargo test -p portal --test contradiction_audit -- --nocapture, extended, run again, and deleted. Seven initial pure-API probes passed. The final run contained 12 distinct passing probes, including five async loopback HTTP/QUIC probes, and reported 2.31 seconds test runtime. These assertions confirmed current surprising behavior, not desired post-remediation behavior.
+Evidence location: Individual owning tasks carry each reproduction or source observation and its limits. Temporary test source and console logs were not committed as durable artifacts. Recreate focused fixtures before claiming a regression has been fixed; a task description is not an executable proof.
+Measurement scope: The final 12-probe suite was run once as a full suite; there was no statistical reliability, public-network, performance, or adversarial load study. Fixed keys/nonces and dummy certificate bytes were used for pure board fixtures; the actual QUIC probe used server_config's generated certificate and a valid channel proof.
+Completion meaning: This complete node records performed audit work only. It does not mark any remediation, candidate design, or security claim approved.
+@guidance text/markdown ./README.md
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/tunnel.md
