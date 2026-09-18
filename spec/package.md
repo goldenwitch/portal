@@ -14,7 +14,7 @@ portal-composition/
   composition.sha256
 ```
 
-The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. An operator process, a rescue initramfs, or a minimal launcher can consume the same descriptor.
+The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. Any compatible Portal runtime or launcher can consume the same descriptor.
 
 ## Descriptor
 
@@ -41,11 +41,14 @@ hash; this specification defines what those files mean and what a runtime must
 verify before selecting an entry point.
 
 The current minimal mint emits the `portal.remote-shell` contract manifest.
-Runtime entry points receive their executable, image, kernel, and initramfs
-artifacts from their local environment. The channel key is derived from the
+Runtime adapters provide their own executable and environment effects. The
+channel key is derived from the
 frozen Portal entropy, contract digest, channel identity, and domain; the
 entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary
 
-The composition describes behavior shared by all entry points: protocol hint, board profile, and composition identity. Runtime adapters remain responsible for execution: an operator runtime selects `operator`, while UEFI and initramfs select `rescue`. The descriptor is a verified composition contract; runtime adapters execute the selected entry point.
+The composition describes behavior shared by all entry points: protocol hint,
+board profile, and composition identity. Runtime adapters select a named entry
+point and provide its environment effects. The descriptor is a verified
+composition contract; adapters execute the selected entry point.

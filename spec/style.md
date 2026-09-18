@@ -6,7 +6,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 - `portal` is the application boundary. Consumers import from the crate root.
 - Internal modules carry Portal transport, board, and codec detail behind that boundary; deployment crates carry runtime and platform detail.
-- Public types describe Portal lifecycle, phases, profiles, capabilities, reports, and errors in the language of the rescue system.
+- Public types describe Portal lifecycle, phases, profiles, capabilities, reports, and errors in the language of the Portal product.
 - Backend types stay behind adapter traits and protocol-owned types.
 
 ## State shape
@@ -23,9 +23,8 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 - Product transport belongs to `portal`: board reads and writes, quorum polling,
   QUIC/TLS, HTTP/3, and tunnel lifecycle are not deployment adapters.
-- Deployment crates own environment effects and lifecycle policy: target disks,
-  evidence, reboot, image assembly, and process supervision stay outside
-  `portal`.
+- Consumer crates own environment effects and lifecycle policy: filesystem,
+  process, network, and platform integration stay outside `portal`.
 - Protocol profiles express interaction meaning.
 - Protocol hints select compiled consumer profiles; they do not carry schemas or code.
 - Board and transport adapters move protocol material.
@@ -48,4 +47,3 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 - Rustfmt is canonical for Rust formatting.
 - Workspace lints forbid unsafe code and keep Clippy warnings visible.
-- Shell files retain LF endings for the musl and rescue environments.
