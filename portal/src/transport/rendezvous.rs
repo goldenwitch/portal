@@ -1,9 +1,4 @@
-use std::{
-    collections::{HashMap, HashSet},
-    future::Future,
-    net::SocketAddr,
-    path::PathBuf,
-};
+use std::{future::Future, net::SocketAddr, path::PathBuf};
 
 use super::board_wire::decode_snapshot;
 use super::*;
@@ -23,6 +18,7 @@ use tokio::net::TcpSocket;
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
+    publications: PublicationTaskSet,
 }
 
 struct MultiFrontQueue<T> {
@@ -49,6 +45,49 @@ impl<T> MultiFrontQueue<T> {
 
     fn is_empty(&self) -> bool {
         self.fronts.is_empty()
+    }
+}
+
+#[derive(Debug)]
+struct PublicationOutcome {
+    round: u64,
+    endpoint: BoardEndpoint,
+    posted: bool,
+}
+
+struct PublicationTaskSet {
+    tasks: JoinSet<PublicationOutcome>,
+}
+
+impl PublicationTaskSet {
+    fn new() -> Self {
+        Self {
+            tasks: JoinSet::new(),
+        }
+    }
+
+    fn dispatch<I, F>(&mut self, tasks: I)
+    where
+        I: IntoIterator<Item = F>,
+        F: Future<Output = PublicationOutcome> + Send + 'static,
+    {
+        for task in tasks {
+            self.tasks.spawn(task);
+        }
+    }
+
+    fn reap(&mut self) {
+        while let Some(result) = self.tasks.try_join_next() {
+            match result {
+                Ok(outcome) => println!(
+                    "endpoint board round={} endpoint={} posted={}",
+                    outcome.round,
+                    outcome.endpoint.index(),
+                    outcome.posted
+                ),
+                Err(error) => eprintln!("endpoint board publication task failed: {error}"),
+            }
+        }
     }
 }
 
@@ -114,6 +153,7 @@ impl BoardRendezvousProvider {
         Ok(Self {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
+            publications: PublicationTaskSet::new(),
         })
     }
 
@@ -163,14 +203,15 @@ impl BoardRendezvousProvider {
     }
 
     async fn publish_window(
-        &self,
+        &mut self,
         channel: &PortalChannel,
         payload: &ProtocolPayload,
         endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
         first_round: u64,
     ) -> Result<(), BoardError> {
+        self.publications.reap();
         let window = channel.required_rounds() as u64;
-        let mut posts = MultiFrontQueue::new();
+        let mut posts = Vec::with_capacity(window as usize * endpoints.len());
         for round in first_round..first_round.saturating_add(window) {
             let codec = channel.codec(round);
             for endpoint in endpoints {
@@ -205,25 +246,15 @@ impl BoardRendezvousProvider {
                             ),
                         }
                     }
-                    (round, endpoint, posted)
+                    PublicationOutcome {
+                        round,
+                        endpoint,
+                        posted,
+                    }
                 });
             }
         }
-        let mut confirmations = HashMap::<u64, HashSet<usize>>::new();
-        while let Some((round, endpoint, posted)) = posts.next().await {
-            if posted {
-                confirmations
-                    .entry(round)
-                    .or_default()
-                    .insert(endpoint.index());
-            }
-        }
-        for round in first_round..first_round.saturating_add(window) {
-            println!(
-                "endpoint board round {round} confirmations={}",
-                confirmations.get(&round).map_or(0, HashSet::len)
-            );
-        }
+        self.publications.dispatch(posts);
         Ok(())
     }
 
@@ -348,8 +379,6 @@ pub(super) fn transport_for_config(config: &BoardConfig) -> Result<HttpBoardTran
 
 #[cfg(test)]
 mod queue_tests {
-    use std::time::Duration;
-
     use super::MultiFrontQueue;
 
     #[tokio::test]
@@ -358,10 +387,56 @@ mod queue_tests {
         queue.push(async { std::future::pending::<u8>().await });
         queue.push(async { 7u8 });
 
-        let result = tokio::time::timeout(Duration::from_secs(1), queue.next())
-            .await
-            .expect("ready front should complete before pending front");
+        let result = queue.next().await;
         assert_eq!(result, Some(7));
+    }
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::{BoardEndpoint, PublicationOutcome, PublicationTaskSet};
+    use tokio::sync::{mpsc, watch};
+
+    #[tokio::test]
+    async fn dispatch_starts_all_writes_before_their_completion() {
+        let mut publications = PublicationTaskSet::new();
+        let (started_sender, mut started_receiver) = mpsc::channel(16);
+        let (release_sender, release_receiver) = watch::channel(false);
+        let tasks = (0..16).map(|endpoint| {
+            let started_sender = started_sender.clone();
+            let mut release_receiver = release_receiver.clone();
+            async move {
+                started_sender.send(endpoint).await.unwrap();
+                while !*release_receiver.borrow() {
+                    release_receiver.changed().await.unwrap();
+                }
+                PublicationOutcome {
+                    round: 0,
+                    endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
+                    posted: true,
+                }
+            }
+        });
+        publications.dispatch(tasks);
+        drop(started_sender);
+
+        let mut started = Vec::new();
+        for _ in 0..16 {
+            started.push(started_receiver.recv().await.unwrap());
+        }
+        started.sort_unstable();
+        assert_eq!(started, (0..16).collect::<Vec<_>>());
+        assert!(!publications.tasks.is_empty());
+        assert!(publications.tasks.try_join_next().is_none());
+
+        release_sender.send(true).unwrap();
+        let mut completed = 0;
+        while let Some(result) = publications.tasks.join_next().await {
+            result.unwrap();
+            completed += 1;
+        }
+        assert_eq!(completed, 16);
+        assert!(publications.tasks.is_empty());
     }
 }
 

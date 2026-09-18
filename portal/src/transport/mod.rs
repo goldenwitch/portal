@@ -393,7 +393,6 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
 #[cfg(test)]
 mod quorum_tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
@@ -447,7 +446,7 @@ mod quorum_tests {
             tokio::task::yield_now().await;
         });
         tasks.spawn(async {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            std::future::pending::<()>().await;
         });
 
         let _ = tasks.join_next().await;

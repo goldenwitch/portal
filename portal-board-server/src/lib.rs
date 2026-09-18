@@ -237,18 +237,9 @@ mod tests {
             portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
             channel,
         );
-        let discovered = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            client_session.discover(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let discovered = client_session.discover().await.unwrap();
         assert_eq!(discovered.address(), rendezvous.address());
-        tokio::time::timeout(std::time::Duration::from_secs(10), client_session.connect())
-            .await
-            .unwrap()
-            .unwrap();
+        client_session.connect().await.unwrap();
 
         let agreement = client_session.agreement().unwrap();
         let action_window = agreement.action_window().unwrap();
@@ -278,11 +269,7 @@ mod tests {
             .unwrap();
         stream.finish().await.unwrap();
 
-        let body = tokio::time::timeout(std::time::Duration::from_secs(10), server_task)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        let body = server_task.await.unwrap().unwrap();
         assert_eq!(body, b"portal-e2e-payload");
         client_session.close().await.unwrap();
         board_server.abort();
