@@ -43,12 +43,12 @@ session.close().await?;
 
 - [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
 - [Board contract](spec/board.md) defines anonymous opaque storage, the
-	well-known plain HTTP board set, and quorum behavior.
+  well-known plain HTTP board set, and quorum behavior.
 - [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal`](portal/Cargo.toml) owns the anonymous opaque board model and
-	discovery behavior; [`portal-board-server`](portal-board-server/README.md)
-	serves the well-known board set.
+  discovery behavior; [`portal-board-server`](portal-board-server/README.md)
+  serves the well-known board set.
 
 ## Development
 
@@ -59,6 +59,7 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
+cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
 ```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.

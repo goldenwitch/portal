@@ -93,4 +93,6 @@ failure rejects the block and resets the decryption streak. Failed or empty
 endpoint reads are retried; authenticated candidates remain buffered.
 
 The executable proof is in `portal/src/board.rs`, `portal/src/quorum.rs`,
-`portal/src/transport/rendezvous.rs`, and `portal/tests/public_surface.rs`.
+`portal/src/transport/rendezvous.rs`, `portal/tests/public_surface.rs`, and the
+`portal-board-server` end-to-end scenario. CI starts the board and tunnel on
+ephemeral local listeners for that scenario.

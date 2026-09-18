@@ -39,7 +39,12 @@ pub type TunnelError = Box<dyn Error + Send + Sync>;
 pub type ServerRequestStream = h3::server::RequestStream<BidiStream<Bytes>, Bytes>;
 pub type ClientRequestStream = h3::client::RequestStream<BidiStream<Bytes>, Bytes>;
 
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub fn server_config() -> Result<(quinn::ServerConfig, CertificateDer<'static>), TunnelError> {
+    install_crypto_provider();
     let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let certificate = certified.cert.der().clone();
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
@@ -55,6 +60,7 @@ pub fn server_config() -> Result<(quinn::ServerConfig, CertificateDer<'static>),
 }
 
 pub fn client_config(rendezvous: &RendezvousContext) -> Result<quinn::ClientConfig, TunnelError> {
+    install_crypto_provider();
     let certificate = CertificateDer::from(rendezvous.certificate_der().to_owned());
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate)?;

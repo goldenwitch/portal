@@ -11,7 +11,10 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http = "1"
 portal = { path = "../portal" }
-tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
+tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+quinn = "0.11.11"
 
 [lints]
 workspace = true

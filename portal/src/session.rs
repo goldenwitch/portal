@@ -6,7 +6,7 @@ use quinn::Connection;
 
 use crate::{
     ClientRequestStream, PortalChannel, PortalClientSession, PortalServerRequest,
-    PortalServerSession, RendezvousContext,
+    PortalServerSession, RendezvousContext, WakeTimeAgreement,
 };
 
 pub trait PeerDiscovery: Send {
@@ -124,6 +124,20 @@ impl<D: PeerDiscovery> PortalSession<D> {
 
     pub fn peer_rendezvous(&self) -> Option<&RendezvousContext> {
         self.peer_rendezvous.as_ref()
+    }
+
+    pub fn agreement(&self) -> Option<&WakeTimeAgreement> {
+        match self.tunnel.as_ref()? {
+            ActiveTunnel::Client(tunnel) => Some(tunnel.agreement()),
+            ActiveTunnel::Server(tunnel) => Some(tunnel.agreement()),
+        }
+    }
+
+    pub fn session_nonce(&self) -> Option<&[u8]> {
+        match self.tunnel.as_ref()? {
+            ActiveTunnel::Client(tunnel) => Some(tunnel.session_nonce()),
+            ActiveTunnel::Server(tunnel) => Some(tunnel.session_nonce()),
+        }
     }
 
     pub async fn announce(

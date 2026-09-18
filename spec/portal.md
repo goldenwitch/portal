@@ -23,6 +23,10 @@ direct server tunnel from an accepted QUIC connection. `send_request` and
 `next_request` forward to the active tunnel role. `close` releases the active
 tunnel and makes the session closed.
 
+Once connected, `agreement` exposes the negotiated `WakeTimeAgreement` and
+`session_nonce` exposes the active tunnel nonce for constructing authenticated
+action headers.
+
 The stable session states are:
 
 ```text

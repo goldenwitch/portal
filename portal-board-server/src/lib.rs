@@ -171,4 +171,120 @@ mod tests {
         driver.abort();
         server.abort();
     }
+
+    #[tokio::test]
+    async fn portal_discovers_and_tunnels_through_the_well_known_board() {
+        let board_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let board_address = board_listener.local_addr().unwrap();
+        let board_server = tokio::spawn(serve(board_listener, InMemoryBoard::new()));
+        let board_config =
+            portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
+        let channel = portal::PortalChannel::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+        )
+        .unwrap();
+
+        let (server_config, certificate) = portal::server_config().unwrap();
+        let endpoint =
+            quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let tunnel_address = endpoint.local_addr().unwrap();
+        let rendezvous = portal::RendezvousContext::new_with_nonce(
+            tunnel_address.to_string(),
+            "localhost",
+            certificate.as_ref().to_vec(),
+            [0x44; 32],
+        )
+        .unwrap();
+        let mut server_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            channel.clone(),
+        );
+        server_session.announce(rendezvous.clone()).await.unwrap();
+
+        let server_task = tokio::spawn(async move {
+            let incoming = endpoint
+                .accept()
+                .await
+                .ok_or_else(|| "tunnel endpoint closed".to_owned())?;
+            let connection = incoming
+                .await
+                .map_err(|error| format!("tunnel connection failed: {error}"))?;
+            server_session
+                .accept(connection)
+                .await
+                .map_err(|error| error.to_string())?;
+            let Some(mut request) = server_session
+                .next_request()
+                .await
+                .map_err(|error| error.to_string())?
+            else {
+                return Err("tunnel closed before the action request".to_owned());
+            };
+            let body = portal::collect_server_body(&mut request.stream)
+                .await
+                .map_err(|error| format!("action body failed: {error:?}"))?;
+            server_session
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(body)
+        });
+
+        let mut client_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            channel,
+        );
+        let discovered = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client_session.discover(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(discovered.address(), rendezvous.address());
+        tokio::time::timeout(std::time::Duration::from_secs(10), client_session.connect())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let agreement = client_session.agreement().unwrap();
+        let action_window = agreement.action_window().unwrap();
+        let session_proof = client_session
+            .channel()
+            .session_proof_hex(client_session.session_nonce().unwrap(), "operator");
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("https://localhost/portal.e2e/action")
+            .header(portal::SESSION_PROOF_HEADER, session_proof)
+            .header(portal::ACTION_ID_HEADER, "e2e-action")
+            .header(portal::ACTION_SEQUENCE_HEADER, "1")
+            .header(
+                portal::ACTION_NOT_BEFORE_HEADER,
+                action_window.earliest_millis().to_string(),
+            )
+            .header(
+                portal::ACTION_EXPIRES_HEADER,
+                action_window.latest_millis().to_string(),
+            )
+            .body(())
+            .unwrap();
+        let mut stream = client_session.send_request(request).await.unwrap();
+        stream
+            .send_data(Bytes::from_static(b"portal-e2e-payload"))
+            .await
+            .unwrap();
+        stream.finish().await.unwrap();
+
+        let body = tokio::time::timeout(std::time::Duration::from_secs(10), server_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(body, b"portal-e2e-payload");
+        client_session.close().await.unwrap();
+        board_server.abort();
+    }
 }
