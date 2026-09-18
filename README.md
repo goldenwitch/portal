@@ -1,4 +1,4 @@
-# linuximage
+# Portal
 
 This repository develops Portal: a Rust library for moving authenticated
 rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
