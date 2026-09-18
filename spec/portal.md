@@ -4,6 +4,21 @@ This document specifies the public contract implemented by `portal/src/lib.rs`.
 It covers rendezvous state, protocol binding, channel authentication, and
 continuous decryption.
 
+## Public types
+
+`Portal` is the root application object. `Portal::new` and `Default` produce
+`Phase::Ready`.
+
+`ProtocolPayload` is owned opaque bytes. `BoardMovement`, `WakeNegotiation`,
+`TunnelHandshake`, and `RescueSession` are the consuming states that carry the
+Portal conversation. `ProtocolProfile` supplies the typed profile bound by
+`ProtocolSession<P>`.
+
+`BoardProfile`, `BoardEndpoint`, and `BoardPacket` are the board identity and
+packet types used by the channel codec. Their storage and HTTP/3 behavior is
+defined in `spec/board.md`. `PortalClientSession` and `PortalServerSession`
+are defined by the tunnel contract in `spec/tunnel.md`.
+
 ## Rendezvous state
 
 `RendezvousContext` is valid only when all of these conditions hold:

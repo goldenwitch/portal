@@ -17,9 +17,13 @@ The board has these fixed limits:
 higher. `BoardProfile::standard` contains every endpoint exactly once.
 `BoardPacket` is opaque bytes at this layer.
 
+`BoardEndpointService` owns one endpoint's 16 slots. `InMemoryBoard` owns the
+standard set of 16 endpoint services and delegates slot choice to a
+`SlotSelector`; `SystemSlotSelector` chooses a slot from system entropy.
+
 A post writes one packet to one endpoint. The server-side slot selector chooses
 one slot; writing that slot replaces its previous record and advances its
-revision. A read returns an `BoardEndpointSnapshot` containing only occupied
+revision. A read returns a `BoardEndpointSnapshot` containing only occupied
 slots. Empty slots are not represented.
 
 The HTTP/3 reference server accepts only `POST` requests:
