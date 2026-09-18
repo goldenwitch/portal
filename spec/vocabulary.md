@@ -34,3 +34,6 @@ Phase-owned handoffs carry operational authority.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
+- **Test watchdog**: an external failure supervisor around an explicit async
+  state; explicit signals establish success, while the watchdog reports a
+  stalled state.

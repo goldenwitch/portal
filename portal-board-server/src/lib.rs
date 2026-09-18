@@ -130,7 +130,7 @@ fn response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::{collections::HashSet, time::Duration};
 
     use super::*;
     use http_body_util::BodyExt;
@@ -180,6 +180,26 @@ mod tests {
         }
     }
 
+    async fn collect_publication_outcomes(
+        outcome_receiver: &mut mpsc::UnboundedReceiver<(usize, bool)>,
+    ) -> Vec<(usize, bool)> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut outcomes = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
+            for _ in 0..portal::BOARD_ENDPOINT_COUNT {
+                outcomes.push(
+                    outcome_receiver
+                        .recv()
+                        .await
+                        .ok_or("publication outcome channel closed")?,
+                );
+            }
+            Ok::<_, &'static str>(outcomes)
+        })
+        .await
+        .expect("publication watchdog detected a stalled board outcome")
+        .expect("publication outcome channel closed before all board posts ran")
+    }
+
     async fn announce_with_outcomes(
         successful_endpoints: impl IntoIterator<Item = usize>,
     ) -> (PortalSessionState, Vec<(usize, bool)>) {
@@ -213,10 +233,7 @@ mod tests {
 
         session.announce(rendezvous).await.unwrap();
         let state = session.state();
-        let mut outcomes = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
-        for _ in 0..portal::BOARD_ENDPOINT_COUNT {
-            outcomes.push(outcome_receiver.recv().await.unwrap());
-        }
+        let outcomes = collect_publication_outcomes(&mut outcome_receiver).await;
         board_server.abort();
         (state, outcomes)
     }
@@ -318,8 +335,7 @@ mod tests {
         );
         server_session.announce(rendezvous.clone()).await.unwrap();
         assert_eq!(server_session.state(), PortalSessionState::Announced);
-        for _ in 0..portal::BOARD_ENDPOINT_COUNT {
-            let (_, successful) = outcome_receiver.recv().await.unwrap();
+        for (_, successful) in collect_publication_outcomes(&mut outcome_receiver).await {
             assert!(successful);
         }
 

@@ -12,7 +12,7 @@ Execution: Read the audit-baseline dependency and the owning task before acting.
 Ownership: Leaf tasks own the listed symbols or document sections, not entire shared files. Coordinate edits to shared files; dependency independence is not permission for simultaneous conflicting writes.
 Decisions: Questions and candidate shapes below are unresolved, not approved solutions. Blocked tasks require the repository owner's decision before implementation. Record that decision here and in the relevant contract; retain evidence separately from decisions.
 Acceptance: Each observation has an evidence-backed disposition, implementation and documentation agree on approved behavior, and the repository acceptance gates pass. An explicitly approved limitation is a possible disposition; silently dropping a finding is not.
-Test discipline: Async tests coordinate through explicit readiness, completion, or failure signals and assert verifiable state-machine transitions. Deadline behavior uses deterministic control of time or transport state; wall-clock timing remains a product concern rather than test synchronization.
+Test discipline: Async tests coordinate through explicit readiness, completion, or failure signals and assert verifiable state-machine transitions. Deadline behavior uses deterministic control of time or transport state; a separate test watchdog may supervise a stalled explicit state while signals establish success.
 -> integration
 ---
 [integration] Verify the reconciled public behavior (notstarted)
