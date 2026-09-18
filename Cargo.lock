@@ -937,12 +937,19 @@ dependencies = [
 name = "portal-board"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
+]
+
+[[package]]
+name = "portal-board-server"
+version = "0.1.0"
+dependencies = [
  "bytes",
  "clap",
- "getrandom 0.4.3",
  "h3",
  "h3-quinn",
  "http",
+ "portal-board",
  "prost",
  "quinn",
  "rcgen",

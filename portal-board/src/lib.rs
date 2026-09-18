@@ -2,12 +2,9 @@
 
 use std::array;
 
-use prost::Message;
-
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub const BOARD_SLOT_COUNT: usize = 16;
 pub const MAX_PACKET_BYTES: usize = 256 * 1024;
-pub const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BoardEndpoint(u8);
@@ -77,6 +74,23 @@ pub struct BoardSlotRecord {
 }
 
 impl BoardSlotRecord {
+    pub fn new(slot: usize, revision: u64, packet: BoardPacket) -> Result<Self, BoardError> {
+        if slot >= BOARD_SLOT_COUNT {
+            return Err(BoardError::InvalidSlot { slot });
+        }
+        if packet.as_bytes().len() > MAX_PACKET_BYTES {
+            return Err(BoardError::PacketTooLarge {
+                actual: packet.as_bytes().len(),
+                maximum: MAX_PACKET_BYTES,
+            });
+        }
+        Ok(Self {
+            slot,
+            revision,
+            packet,
+        })
+    }
+
     pub const fn slot(&self) -> usize {
         self.slot
     }
@@ -97,6 +111,25 @@ pub struct BoardEndpointSnapshot {
 }
 
 impl BoardEndpointSnapshot {
+    pub fn new(
+        endpoint: BoardEndpoint,
+        mut slots: Vec<BoardSlotRecord>,
+    ) -> Result<Self, BoardError> {
+        let mut seen = [false; BOARD_SLOT_COUNT];
+        for slot in &slots {
+            if slot.slot >= BOARD_SLOT_COUNT {
+                return Err(BoardError::InvalidSlot { slot: slot.slot });
+            }
+            if !seen[slot.slot] {
+                seen[slot.slot] = true;
+            } else {
+                return Err(BoardError::DuplicateSlot { slot: slot.slot });
+            }
+        }
+        slots.sort_by_key(|slot| slot.slot);
+        Ok(Self { endpoint, slots })
+    }
+
     pub const fn endpoint(&self) -> BoardEndpoint {
         self.endpoint
     }
@@ -108,59 +141,6 @@ impl BoardEndpointSnapshot {
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
-
-    pub fn encode(&self) -> Vec<u8> {
-        SnapshotMessage {
-            slots: self
-                .slots
-                .iter()
-                .map(|slot| SlotMessage {
-                    slot: slot.slot as u32,
-                    revision: slot.revision,
-                    packet: slot.packet.as_bytes().to_vec(),
-                })
-                .collect(),
-        }
-        .encode_to_vec()
-    }
-
-    pub fn decode(endpoint: BoardEndpoint, bytes: &[u8]) -> Result<Self, BoardError> {
-        let message = SnapshotMessage::decode(bytes).map_err(|_| BoardError::InvalidSnapshot)?;
-        let mut slots = Vec::with_capacity(message.slots.len());
-        for slot in message.slots {
-            let slot_index = usize::try_from(slot.slot).map_err(|_| BoardError::InvalidSnapshot)?;
-            if slot_index >= BOARD_SLOT_COUNT
-                || slot.packet.len() > MAX_PACKET_BYTES
-                || slots
-                    .iter()
-                    .any(|existing: &BoardSlotRecord| existing.slot == slot_index)
-            {
-                return Err(BoardError::InvalidSnapshot);
-            }
-            slots.push(BoardSlotRecord {
-                slot: slot_index,
-                revision: slot.revision,
-                packet: BoardPacket::new(slot.packet),
-            });
-        }
-        Ok(Self { endpoint, slots })
-    }
-}
-
-#[derive(Clone, PartialEq, Message)]
-struct SnapshotMessage {
-    #[prost(message, repeated, tag = "1")]
-    slots: Vec<SlotMessage>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-struct SlotMessage {
-    #[prost(uint32, tag = "1")]
-    slot: u32,
-    #[prost(uint64, tag = "2")]
-    revision: u64,
-    #[prost(bytes, tag = "3")]
-    packet: Vec<u8>,
 }
 
 pub trait SlotSelector: Send {
@@ -269,7 +249,7 @@ impl Default for InMemoryBoard<SystemSlotSelector> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
     InvalidSlot { slot: usize },
-    InvalidSnapshot,
+    DuplicateSlot { slot: usize },
     PacketTooLarge { actual: usize, maximum: usize },
     RandomnessUnavailable,
 }
@@ -278,7 +258,9 @@ impl std::fmt::Display for BoardError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidSlot { slot } => write!(formatter, "invalid board slot: {slot}"),
-            Self::InvalidSnapshot => formatter.write_str("invalid board endpoint snapshot"),
+            Self::DuplicateSlot { slot } => {
+                write!(formatter, "duplicate board snapshot slot: {slot}")
+            }
             Self::PacketTooLarge { actual, maximum } => {
                 write!(
                     formatter,
@@ -323,16 +305,33 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_round_trip_preserves_all_slots() {
+    fn snapshot_construction_preserves_all_slots() {
         let endpoint = BoardEndpoint::from_index(0).unwrap();
-        let mut board = InMemoryBoard::with_selector(FixedSlotSelector(2));
-        board
-            .post(endpoint, BoardPacket::new(vec![1, 2, 3]))
-            .unwrap();
-        let snapshot = board.read(endpoint);
-        let decoded = BoardEndpointSnapshot::decode(endpoint, &snapshot.encode()).unwrap();
+        let snapshot = BoardEndpointSnapshot::new(
+            endpoint,
+            vec![BoardSlotRecord::new(2, 1, BoardPacket::new(vec![1, 2, 3])).unwrap()],
+        )
+        .unwrap();
 
-        assert_eq!(decoded, snapshot);
+        assert_eq!(snapshot.slots().len(), 1);
+        assert_eq!(snapshot.slots()[0].slot(), 2);
+        assert_eq!(snapshot.slots()[0].revision(), 1);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[1, 2, 3]);
+    }
+
+    #[test]
+    fn snapshot_construction_rejects_duplicate_slots() {
+        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let error = BoardEndpointSnapshot::new(
+            endpoint,
+            vec![
+                BoardSlotRecord::new(2, 1, BoardPacket::new(vec![1])).unwrap(),
+                BoardSlotRecord::new(2, 2, BoardPacket::new(vec![2])).unwrap(),
+            ],
+        )
+        .unwrap_err();
+
+        assert_eq!(error, BoardError::DuplicateSlot { slot: 2 });
     }
 
     #[test]

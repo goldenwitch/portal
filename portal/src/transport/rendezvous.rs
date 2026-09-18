@@ -3,6 +3,7 @@ use std::{
     future::Future,
 };
 
+use super::board_wire::decode_snapshot;
 use super::*;
 use crate::quorum::{ContiguousBlock, QuorumAccumulator};
 use futures::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
@@ -807,7 +808,7 @@ impl HttpBoardTransport {
             })?;
         let snapshot = response_body
             .as_deref()
-            .map(|body| BoardEndpointSnapshot::decode(board_endpoint, body))
+            .map(|body| decode_snapshot(board_endpoint, body))
             .transpose()
             .map_err(|error| BoardRequestError {
                 node: Box::new(node.clone()),

@@ -1,7 +1,9 @@
 # Portal board contract
 
 This document specifies the board storage and Portal rendezvous behavior
-implemented by `portal-board` and `portal/src/transport`.
+implemented by `portal-board` and Portal's transport adapters. The storage
+crate is transport-neutral; wire formats belong to the adapter that carries
+the board operations.
 
 ## Opaque board surface
 
@@ -10,8 +12,6 @@ The board has these fixed limits:
 - 16 endpoint identities (`BOARD_ENDPOINT_COUNT`);
 - 16 slots per endpoint (`BOARD_SLOT_COUNT`);
 - 256 KiB maximum packet size (`MAX_PACKET_BYTES`);
-- HTTP/3 ALPN `h3`;
-- path prefix `/board/v1/endpoint/`.
 
 `BoardEndpoint::from_index` accepts indexes `0..16` and rejects `16` or
 higher. `BoardProfile::standard` contains every endpoint exactly once.
@@ -26,7 +26,8 @@ one slot; writing that slot replaces its previous record and advances its
 revision. A read returns a `BoardEndpointSnapshot` containing only occupied
 slots. Empty slots are not represented.
 
-The HTTP/3 reference server accepts only `POST` requests:
+The native `portal-board-server` HTTP/3 adapter uses ALPN `h3` and carries
+those operations as:
 
 ```text
 POST /board/v1/endpoint/{0..15}/post
@@ -42,9 +43,12 @@ Responses are:
 - invalid endpoint: `400 Bad Request`;
 - unsupported method or operation: `405 Method Not Allowed`.
 
-Snapshot decoding rejects malformed protobuf, slot indexes outside `0..16`,
-packets larger than 256 KiB, and duplicate slot indexes. The snapshot retains
-slot indexes, revisions, and packet bytes.
+The storage model itself does not encode or decode snapshots. The native HTTP/3
+adapter uses a protobuf snapshot representation; other adapters may use a
+different wire format as long as they preserve endpoint, slot, revision, and
+opaque packet bytes. Every adapter must reject slot indexes outside `0..16`,
+packets larger than 256 KiB, and duplicate slot indexes before constructing a
+`BoardEndpointSnapshot`.
 
 ## Board configuration
 

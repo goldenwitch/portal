@@ -7,16 +7,18 @@ use clap::Parser;
 use h3::error::StreamError;
 use h3_quinn::quinn::{self, crypto::rustls::QuicServerConfig};
 use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
-use portal_board::{BoardEndpoint, BoardPacket, InMemoryBoard, BOARD_PATH_PREFIX};
+use portal_board::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket, InMemoryBoard};
+use prost::Message;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::sync::Mutex;
 
 const ALPN: &[u8] = b"h3";
+const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
 type ServerError = Box<dyn Error + Send + Sync>;
 
 #[derive(Debug, Parser)]
-#[command(name = "portal-board")]
+#[command(name = "portal-board-server")]
 struct Arguments {
     #[arg(value_name = "ADDRESS", default_value = "0.0.0.0:4646")]
     listen: SocketAddr,
@@ -125,7 +127,7 @@ where
                 } else {
                     StatusCode::OK
                 },
-                (!snapshot.is_empty()).then(|| snapshot.encode()),
+                (!snapshot.is_empty()).then(|| encode_snapshot(&snapshot)),
             )
             .await?;
         }
@@ -133,6 +135,37 @@ where
     }
 
     Ok(())
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct SnapshotMessage {
+    #[prost(message, repeated, tag = "1")]
+    slots: Vec<SlotMessage>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct SlotMessage {
+    #[prost(uint32, tag = "1")]
+    slot: u32,
+    #[prost(uint64, tag = "2")]
+    revision: u64,
+    #[prost(bytes, tag = "3")]
+    packet: Vec<u8>,
+}
+
+fn encode_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
+    SnapshotMessage {
+        slots: snapshot
+            .slots()
+            .iter()
+            .map(|slot| SlotMessage {
+                slot: slot.slot() as u32,
+                revision: slot.revision(),
+                packet: slot.packet().as_bytes().to_vec(),
+            })
+            .collect(),
+    }
+    .encode_to_vec()
 }
 
 async fn collect_body<S>(

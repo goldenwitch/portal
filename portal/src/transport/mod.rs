@@ -26,6 +26,8 @@ pub type BoardError = Box<dyn Error + Send + Sync>;
 
 pub const ALPN: &[u8] = b"h3";
 
+#[path = "board_wire.rs"]
+mod board_wire;
 #[path = "rendezvous.rs"]
 mod rendezvous;
 

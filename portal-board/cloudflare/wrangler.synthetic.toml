@@ -1,0 +1,16 @@
+name = "portal-board-synthetic"
+main = "build/index.js"
+compatibility_date = "2026-09-17"
+workers_dev = true
+
+[build]
+command = "cargo install --locked --version \"^0.8\" worker-build && worker-build --release"
+
+[durable_objects]
+bindings = [
+  { name = "BOARD_ENDPOINT", class_name = "BoardEndpoint" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BoardEndpoint"]

@@ -2,6 +2,7 @@
 members = [
     "portal",
     "portal-board",
+    "portal-board-server",
 ]
 resolver = "2"
 
