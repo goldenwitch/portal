@@ -5,7 +5,7 @@ the behavior that compatible Portal roles can execute together.
 
 ## Current shape
 
-The Rust representation is `portal_compose::ContractManifest` and contains:
+The Rust representation is `portal_mint::ContractManifest` and contains:
 
 - `identifier` and `version`;
 - roles and their declared capabilities;
@@ -41,7 +41,7 @@ layer; this manifest is the canonical input they will consume.
 
 ## Minting
 
-`portal-compose` currently emits the contract-bearing composition with the
+`portal-mint` currently emits the contract-bearing composition with the
 remote-shell manifest as its minimal default. The composition hash covers the
 contract manifest, board profile, quorum policy, channel identity, and entry
 points. Later authoring work will expose user-authored manifests directly in

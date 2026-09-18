@@ -120,7 +120,7 @@ The board service is the current local network proof. It stores up to 16 opaque 
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns the rescue endpoint, operator, supervisor, and deployment proof.
-- [`portal-compose`](portal-package/Cargo.toml) mints and verifies contract-bearing Portal descriptors.
+- [`portal-mint`](https://github.com/goldenwitch/portal-mint) mints and verifies contract-bearing Portal descriptors.
 - [Portal board](portal-board/README.md) provides the anonymous opaque board surface and Rust reference server.
 - [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
 

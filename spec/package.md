@@ -33,10 +33,10 @@ Hashes provide integrity and reproducibility checks. They do not establish publi
 
 ## Commands
 
-Mint once, then select the same composition from any minimal entry point:
+From the private `portal-mint` checkout, mint once, then select the same composition from any minimal entry point:
 
 ```powershell
-cargo run -p portal-compose -- mint `
+cargo run -- mint `
     --output .\target\portal-composition `
     --composition-id field-kit `
     --board-server board-00 127.0.0.1:4646 localhost `
@@ -49,9 +49,9 @@ cargo run -p portal-compose -- mint `
     --redundancy-quorum 3 `
     --entrypoint operator operator x86_64-pc-windows-msvc `
     --entrypoint rescue uefi-initramfs x86_64-unknown-linux-musl
-cargo run -p portal-compose -- verify --composition .\target\portal-composition
-  cargo run -p portal-compose -- select --composition .\target\portal-composition --entrypoint operator
-cargo run -p portal-compose -- select --composition .\target\portal-composition --entrypoint rescue
+cargo run -- verify --composition .\target\portal-composition
+cargo run -- select --composition .\target\portal-composition --entrypoint operator
+cargo run -- select --composition .\target\portal-composition --entrypoint rescue
 ```
 
 Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
