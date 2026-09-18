@@ -335,6 +335,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preconnection_handoffs_remain_independent_and_close_is_idempotent() {
+        let local = rendezvous("127.0.0.1:4545", 1);
+        let peer = rendezvous("127.0.0.1:4546", 2);
+        let mut session = PortalSession::new(
+            TestDiscovery {
+                peer: peer.clone(),
+                announcements: Vec::new(),
+            },
+            channel(),
+        );
+
+        assert_eq!(session.discover().await.unwrap(), peer);
+        assert_eq!(session.state(), PortalSessionState::Discovered);
+        assert!(session.local_rendezvous().is_none());
+
+        session.announce(local.clone()).await.unwrap();
+        assert_eq!(session.state(), PortalSessionState::Discovered);
+        assert_eq!(session.local_rendezvous(), Some(&local));
+        assert_eq!(session.peer_rendezvous(), Some(&peer));
+
+        session.close().await.unwrap();
+        assert_eq!(session.state(), PortalSessionState::Closed);
+        session.close().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn connect_requires_discovered_peer() {
         let mut session = PortalSession::new(
             TestDiscovery {

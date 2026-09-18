@@ -1,4 +1,4 @@
-use std::{future::Future, net::SocketAddr, path::PathBuf};
+use std::{future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf};
 
 use super::board_wire::decode_snapshot;
 use super::*;
@@ -7,7 +7,11 @@ use crate::{
     BoardEndpointSnapshot, RendezvousContext,
 };
 use bytes::Bytes;
-use futures::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
+use futures::{
+    future::{BoxFuture, FutureExt},
+    stream::FuturesUnordered,
+    StreamExt,
+};
 use http::{header::CONTENT_TYPE, Method, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1;
@@ -55,15 +59,11 @@ struct PublicationOutcome {
     posted: bool,
 }
 
-struct PublicationTaskSet {
-    tasks: JoinSet<PublicationOutcome>,
-}
+struct PublicationTaskSet {}
 
 impl PublicationTaskSet {
-    fn new() -> Self {
-        Self {
-            tasks: JoinSet::new(),
-        }
+    const fn new() -> Self {
+        Self {}
     }
 
     fn dispatch<I, F>(&mut self, tasks: I)
@@ -72,21 +72,17 @@ impl PublicationTaskSet {
         F: Future<Output = PublicationOutcome> + Send + 'static,
     {
         for task in tasks {
-            self.tasks.spawn(task);
-        }
-    }
-
-    fn reap(&mut self) {
-        while let Some(result) = self.tasks.try_join_next() {
-            match result {
-                Ok(outcome) => println!(
-                    "endpoint board round={} endpoint={} posted={}",
-                    outcome.round,
-                    outcome.endpoint.index(),
-                    outcome.posted
-                ),
-                Err(error) => eprintln!("endpoint board publication task failed: {error}"),
-            }
+            tokio::spawn(async move {
+                match AssertUnwindSafe(task).catch_unwind().await {
+                    Ok(outcome) => println!(
+                        "endpoint board round={} endpoint={} posted={}",
+                        outcome.round,
+                        outcome.endpoint.index(),
+                        outcome.posted
+                    ),
+                    Err(_) => eprintln!("endpoint board publication task panicked"),
+                }
+            });
         }
     }
 }
@@ -209,7 +205,6 @@ impl BoardRendezvousProvider {
         endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
         first_round: u64,
     ) -> Result<(), BoardError> {
-        self.publications.reap();
         let window = channel.required_rounds() as u64;
         let mut posts = Vec::with_capacity(window as usize * endpoints.len());
         for round in first_round..first_round.saturating_add(window) {
@@ -399,17 +394,19 @@ mod publication_tests {
 
     #[tokio::test]
     async fn dispatch_starts_all_writes_before_their_completion() {
-        let mut publications = PublicationTaskSet::new();
         let (started_sender, mut started_receiver) = mpsc::channel(16);
+        let (completed_sender, mut completed_receiver) = mpsc::channel(16);
         let (release_sender, release_receiver) = watch::channel(false);
         let tasks = (0..16).map(|endpoint| {
             let started_sender = started_sender.clone();
+            let completed_sender = completed_sender.clone();
             let mut release_receiver = release_receiver.clone();
             async move {
                 started_sender.send(endpoint).await.unwrap();
                 while !*release_receiver.borrow() {
                     release_receiver.changed().await.unwrap();
                 }
+                completed_sender.send(endpoint).await.unwrap();
                 PublicationOutcome {
                     round: 0,
                     endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
@@ -417,8 +414,12 @@ mod publication_tests {
                 }
             }
         });
-        publications.dispatch(tasks);
+        {
+            let mut publications = PublicationTaskSet::new();
+            publications.dispatch(tasks);
+        }
         drop(started_sender);
+        drop(completed_sender);
 
         let mut started = Vec::new();
         for _ in 0..16 {
@@ -426,17 +427,14 @@ mod publication_tests {
         }
         started.sort_unstable();
         assert_eq!(started, (0..16).collect::<Vec<_>>());
-        assert!(!publications.tasks.is_empty());
-        assert!(publications.tasks.try_join_next().is_none());
 
         release_sender.send(true).unwrap();
-        let mut completed = 0;
-        while let Some(result) = publications.tasks.join_next().await {
-            result.unwrap();
-            completed += 1;
+        let mut completed = Vec::new();
+        for _ in 0..16 {
+            completed.push(completed_receiver.recv().await.unwrap());
         }
-        assert_eq!(completed, 16);
-        assert!(publications.tasks.is_empty());
+        completed.sort_unstable();
+        assert_eq!(completed, (0..16).collect::<Vec<_>>());
     }
 }
 

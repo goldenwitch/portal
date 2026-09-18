@@ -130,10 +130,120 @@ fn response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use http_body_util::BodyExt;
-    use portal::InMemoryBoard;
-    use tokio::net::TcpStream;
+    use portal::{
+        Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket, InMemoryBoard,
+        PortalSessionState,
+    };
+    use tokio::{net::TcpStream, sync::mpsc};
+
+    struct ObservingBoard {
+        board: InMemoryBoard,
+        successful_endpoints: HashSet<usize>,
+        outcomes: mpsc::UnboundedSender<(usize, bool)>,
+    }
+
+    impl ObservingBoard {
+        fn new(
+            successful_endpoints: impl IntoIterator<Item = usize>,
+            outcomes: mpsc::UnboundedSender<(usize, bool)>,
+        ) -> Self {
+            Self {
+                board: InMemoryBoard::new(),
+                successful_endpoints: successful_endpoints.into_iter().collect(),
+                outcomes,
+            }
+        }
+    }
+
+    impl Board for ObservingBoard {
+        fn post(
+            &mut self,
+            endpoint: BoardEndpoint,
+            packet: BoardPacket,
+        ) -> Result<usize, BoardError> {
+            let endpoint_index = endpoint.index();
+            if !self.successful_endpoints.contains(&endpoint_index) {
+                let _ = self.outcomes.send((endpoint_index, false));
+                return Err(BoardError::RandomnessUnavailable);
+            }
+            let result = self.board.post(endpoint, packet);
+            let _ = self.outcomes.send((endpoint_index, result.is_ok()));
+            result
+        }
+
+        fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
+            self.board.read(endpoint)
+        }
+    }
+
+    async fn announce_with_outcomes(
+        successful_endpoints: impl IntoIterator<Item = usize>,
+    ) -> (PortalSessionState, Vec<(usize, bool)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let board_address = listener.local_addr().unwrap();
+        let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let board_server = tokio::spawn(serve(
+            listener,
+            ObservingBoard::new(successful_endpoints, outcome_sender),
+        ));
+        let board_config =
+            portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
+        let channel = portal::PortalChannel::new(
+            "portal-announce-test",
+            "portal.announce.test",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+        )
+        .unwrap();
+        let rendezvous = portal::RendezvousContext::new_with_nonce(
+            "127.0.0.1:4545",
+            "localhost",
+            vec![1, 2, 3],
+            [0x44; 32],
+        )
+        .unwrap();
+        let mut session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            channel,
+        );
+
+        session.announce(rendezvous).await.unwrap();
+        let state = session.state();
+        let mut outcomes = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
+        for _ in 0..portal::BOARD_ENDPOINT_COUNT {
+            outcomes.push(outcome_receiver.recv().await.unwrap());
+        }
+        board_server.abort();
+        (state, outcomes)
+    }
+
+    #[tokio::test]
+    async fn announcement_state_tracks_dispatch_across_write_outcomes() {
+        let cases = [
+            (Vec::new(), 0),
+            (vec![0], 1),
+            (
+                (0..portal::BOARD_ENDPOINT_COUNT).collect(),
+                portal::BOARD_ENDPOINT_COUNT,
+            ),
+        ];
+        for (successful_endpoints, successful_count) in cases {
+            let (state, outcomes) = announce_with_outcomes(successful_endpoints).await;
+            assert_eq!(state, PortalSessionState::Announced);
+            assert_eq!(outcomes.len(), portal::BOARD_ENDPOINT_COUNT);
+            assert_eq!(
+                outcomes
+                    .iter()
+                    .filter(|(_, successful)| *successful)
+                    .count(),
+                successful_count
+            );
+        }
+    }
 
     #[tokio::test]
     async fn plain_http_round_trips_opaque_packet_bytes() {
@@ -176,7 +286,11 @@ mod tests {
     async fn portal_discovers_and_tunnels_through_the_well_known_board() {
         let board_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let board_address = board_listener.local_addr().unwrap();
-        let board_server = tokio::spawn(serve(board_listener, InMemoryBoard::new()));
+        let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let board_server = tokio::spawn(serve(
+            board_listener,
+            ObservingBoard::new(0..portal::BOARD_ENDPOINT_COUNT, outcome_sender),
+        ));
         let board_config =
             portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
         let channel = portal::PortalChannel::new(
@@ -203,6 +317,11 @@ mod tests {
             channel.clone(),
         );
         server_session.announce(rendezvous.clone()).await.unwrap();
+        assert_eq!(server_session.state(), PortalSessionState::Announced);
+        for _ in 0..portal::BOARD_ENDPOINT_COUNT {
+            let (_, successful) = outcome_receiver.recv().await.unwrap();
+            assert!(successful);
+        }
 
         let server_task = tokio::spawn(async move {
             let incoming = endpoint

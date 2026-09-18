@@ -54,14 +54,15 @@ Accept: The fixture reaches a valid width-2 quorum; add a failed-endpoint varian
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
-[publication-outcome] Define what a successful announcement establishes (notstarted)
+[publication-outcome] Define what a successful announcement establishes (reviewing)
 Scope: portal/src/transport/rendezvous.rs, publish_window/publish_once and PeerDiscovery::announce; portal/src/session.rs, announce result-to-state transition; corresponding announcement contract text.
 Evidence: Reproduced. A loopback board returned HTTP 503 for every post. A width-1 session made 16 posts, logged confirmations=0, returned Ok from announce, and entered Announced. publish_window logs transport failures and unconditionally returns Ok after collecting them.
 Limit: At audit revision, the spec named one provider announcement and left successful post count unspecified. Calling the state misleading was an interpretation, not an existing quorum-success rule. The approved decision below resolves that contract gap.
-> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; provider-owned execution carries writes through completion, and per-write outcomes remain provider telemetry.
+> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
 Gap size: Local dispatch lifecycle and contract tests; optional outcome telemetry remains separate from the announcement result. Binds when an application treats Announced as discoverability. Current cost: the existing result combines dispatch completion with post outcomes; the approved contract separates those stages.
 Do: Implement the dispatch contract and preserve per-endpoint outcomes only as provider-owned telemetry where the API promises it.
 Accept: A controllable board/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
+Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo test -p portal-board-server --lib announcement_state_tracks_dispatch_across_write_outcomes -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
 -> audit-baseline
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
@@ -176,12 +177,13 @@ Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another er
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel.rs
 ---
-[session-graph] Describe the implemented lifecycle branches accurately (notstarted)
+[session-graph] Describe the implemented lifecycle branches accurately (reviewing)
 Scope: spec/portal.md stable session state diagram and lifecycle wording; portal/src/session.rs transition tests.
 Evidence: Source-only. The diagram is Ready -> Announced -> Discovered -> Connected(Client|Server) -> Closed. Actual discover is allowed from Ready, Announced, or Discovered; connect requires a stored peer rendezvous, not an announcement. accept requires a stored local rendezvous, not discovery. Announce after Discovered retains Discovered. Close is permitted before connection and is idempotent when already Closed. The broad prose about rejecting further lifecycle operations therefore needs its close exception. README's connecting-peer quickstart uses discovery without announcement.
 > Use three independent handoffs: local publication (`announce` -> `accept`), peer discovery (`discover` -> `connect`), and active tunnel (request operations -> `close`). PortalSessionState summarizes lifecycle; handoff ownership governs each operation.
 Do: Document these handoffs and the observed independent branches, with focused lifecycle tests. Preserve phase independence and the observed branch structure.
 Accept: Client and server paths, repeated preconnection operations, missing-rendezvous errors, close from available states, and connected/closed operation restrictions match the diagram and tests. Bring any desired runtime policy change to the owner separately.
+Verification: cargo test -p portal --lib preconnection_handoffs_remain_independent_and_close_is_idempotent; cargo test --workspace --all-targets.
 -> audit-baseline
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/session.rs

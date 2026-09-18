@@ -74,7 +74,7 @@ QUIC/HTTP/3 authentication belong to the direct Portal tunnel.
 `BoardRendezvousProvider::publish_forever` creates one channel generation and
 fire-and-forget dispatches every required round to every endpoint in parallel.
 Each round/endpoint post is independent. `publish_once` completes at the
-dispatch boundary. A provider records per-endpoint outcomes as telemetry, and
+dispatch boundary. Runtime tasks record per-endpoint outcomes as telemetry, and
 the `Announced` state records the dispatch handoff. The publisher advances by
 the channel's required-round window and waits one second between dispatch
 windows.

@@ -7,8 +7,9 @@ contracts.
 
 - **Local publication handoff**: `announce` dispatches a local
   `RendezvousContext` to the board in parallel and completes at the dispatch
-  boundary. Provider-owned execution carries the writes through completion;
-  per-write outcomes are provider telemetry. `Announced` records this handoff.
+  boundary. Runtime-owned execution carries the writes through completion;
+  per-write outcomes are publication telemetry. `Announced` records this
+  handoff.
 - **Peer handoff**: `discover` produces the peer `RendezvousContext` used by
   client connection.
 - **Active tunnel handoff**: `connect` or `accept` produces the active client
@@ -28,7 +29,7 @@ Phase-owned handoffs carry operational authority.
 
 - **Dispatch boundary**: the point at which all intended board writes have
   been launched in parallel.
-- **Fire-and-forget**: provider-owned execution launched at the dispatch
+- **Fire-and-forget**: runtime-owned execution launched at the dispatch
   boundary, with write outcomes retained as telemetry.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports

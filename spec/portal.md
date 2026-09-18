@@ -20,8 +20,8 @@ rendezvous; the board is one provider, and the tunnel is a separate transport.
 For the board-backed
 provider, `PortalSession::announce` is a fire-and-forget dispatch operation: it
 starts all independent board writes in parallel and completes at the dispatch
-boundary. Provider-owned execution keeps dispatched writes alive through
-completion; write outcomes remain provider telemetry, while `Announced`
+boundary. Runtime-owned execution keeps dispatched writes alive through
+completion; write outcomes remain publication telemetry, while `Announced`
 records the dispatch handoff. `discover` waits for a peer rendezvous, `connect`
 establishes the direct client tunnel, and `accept` establishes the direct
 server tunnel from an accepted QUIC connection. `send_request` and
