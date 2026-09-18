@@ -4,6 +4,42 @@ Portal is a protocol and library for establishing point to point tunnels anonymo
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
+## Quickstart
+
+Create one session with the shared channel and a discovery provider for the
+well-known board host:
+
+```rust
+use portal::{
+	BoardConfig, BoardRendezvousProvider, PortalChannel, PortalSession,
+};
+
+let board = BoardConfig::well_known_host("boards.example.test")?;
+let discovery = BoardRendezvousProvider::from_config(&board)?;
+let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3)?;
+let mut session = PortalSession::new(discovery, channel);
+```
+
+On the announcing peer, publish its direct rendezvous:
+
+```rust
+session.announce(local_rendezvous).await?;
+```
+
+On the connecting peer, discover the peer and open the direct tunnel:
+
+```rust
+let peer = session.discover().await?;
+session.connect().await?;
+
+// Build authenticated requests and send them through the active session.
+session.close().await?;
+```
+
+The board carries only opaque encrypted rendezvous packets. After `connect`,
+the session uses the direct QUIC/HTTP/3 tunnel; the board is no longer in the
+data path.
+
 ## Architecture
 
 Portal is one live object with one business surface. A Portal instance watches
@@ -25,19 +61,6 @@ flowchart LR
 ```
 
 The board and tunnel are product behavior in the `portal` library.
-
-The normal developer path is a `PortalSession`: configure a peer-discovery
-provider and channel, announce or discover a peer, establish the direct
-tunnel, use it, and close the session.
-
-```rust
-let mut session = PortalSession::new(discovery, channel);
-
-session.announce(local_rendezvous).await?;
-let _peer = session.discover().await?;
-session.connect().await?;
-session.close().await?;
-```
 
 ## Repository map
 
