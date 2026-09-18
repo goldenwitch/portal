@@ -23,7 +23,7 @@ the resulting session to a compiled protocol profile.
 6. **Protocol genericity.** The initial interaction protocol is one profile over a reusable protocol boundary. The board and tunnel carry protocol interactions; `portal` hosts the profile behind its flat surface.
 7. **Point to point.** The first tunnel shape is a direct point-to-point path. Relay, discovery, and broader network layers follow the chosen reachability scope.
 
-The wake trust model is an open choice among a PSK, a signature, or a combination. Wake recognition advances rendezvous; tunnel authorization governs session access.
+Wake recognition advances rendezvous; tunnel authorization governs session access.
 
 ## Ownership intent
 
@@ -68,14 +68,3 @@ contract.
 ## Normative documents
 
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
-
-## Open decisions
-
-The following decisions remain explicit:
-
-- How the wake is recognized while the board remains a rendezvous surface.
-- How the wake credential and tunnel identity are provisioned and separated.
-- Which dimensions of the interaction protocol are generic: message vocabulary, state transitions, capabilities, encoding, or transport binding.
-- What first network scope is supported.
-
-Each decision becomes binding when its acceptance evidence is recorded in this directory or in its owning repository.
