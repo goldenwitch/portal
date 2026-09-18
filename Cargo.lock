@@ -419,16 +419,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
 
 [[package]]
-name = "errno"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "fastbloom"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -924,37 +914,16 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 name = "portal"
 version = "0.1.0"
 dependencies = [
- "chacha20poly1305",
- "getrandom 0.4.3",
- "hkdf",
- "hmac",
- "prost",
- "sha2",
-]
-
-[[package]]
-name = "portal-compose"
-version = "0.1.0"
-dependencies = [
- "clap",
- "getrandom 0.4.3",
- "portal",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "portal-desktop"
-version = "0.1.0"
-dependencies = [
  "bytes",
- "clap",
+ "chacha20poly1305",
+ "futures",
+ "getrandom 0.4.3",
  "h3",
  "h3-quinn",
+ "hkdf",
+ "hmac",
  "http",
- "portal",
- "portal-compose",
+ "portal-board",
  "prost",
  "quinn",
  "rcgen",
@@ -962,6 +931,40 @@ dependencies = [
  "sha2",
  "tokio",
  "webpki-roots",
+]
+
+[[package]]
+name = "portal-board"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+]
+
+[[package]]
+name = "portal-board-reference"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "portal-board",
+ "portal-board-server",
+ "tokio",
+]
+
+[[package]]
+name = "portal-board-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "h3",
+ "h3-quinn",
+ "http",
+ "portal-board",
+ "prost",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "tokio",
 ]
 
 [[package]]
@@ -1324,19 +1327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_json"
-version = "1.0.151"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
-dependencies = [
- "itoa",
- "memchr",
- "serde",
- "serde_core",
- "zmij",
-]
-
-[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1352,16 +1342,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "signal-hook-registry"
-version = "1.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
-dependencies = [
- "errno",
- "libc",
-]
 
 [[package]]
 name = "simd_cesu8"
@@ -1521,7 +1501,6 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -1830,9 +1809,3 @@ name = "zeroize"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
-
-[[package]]
-name = "zmij"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

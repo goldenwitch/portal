@@ -1,5 +1,30 @@
 #![forbid(unsafe_code)]
 
+mod quorum;
+mod transport;
+mod tunnel;
+
+pub use quorum::{
+    select_contiguous_block, ContiguousBlock, QuorumAccumulator, QuorumObservation,
+    RoundAssignment, RoundCandidate,
+};
+
+pub use transport::{
+    client_config, collect_client_body, collect_server_body, observed_network_restrictions,
+    probe_board_reads, probe_board_roundtrip, public_client_config, server_config,
+    BoardAddressAttempt, BoardAddressFamily, BoardAddressOutcome, BoardConfig,
+    BoardNetworkRestriction, BoardNodeIdentity, BoardReadObservation, BoardReadState,
+    BoardRendezvousProvider, BoardRoundtripObservation, BoardServerTarget,
+};
+pub use tunnel::{
+    finish_server_stream, ClientRequestStream, PortalClientSession, PortalServerRequest,
+    PortalServerSession, ServerRequestStream, TunnelError, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
+    ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
+    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+};
+
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,
@@ -604,6 +629,7 @@ pub enum ChannelError {
     InvalidKeyLength { actual: usize },
     InvalidKeyHex,
     InvalidEntropyLength { actual: usize },
+    InvalidContractDigest { actual: usize },
     InvalidRequiredRounds,
     EntropyUnavailable,
     EncryptionFailed,
@@ -623,6 +649,9 @@ impl std::fmt::Display for ChannelError {
                 formatter,
                 "portal entropy has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
+            Self::InvalidContractDigest { actual } => {
+                write!(formatter, "contract digest has {actual} bytes, expected 32")
+            }
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
@@ -700,18 +729,59 @@ impl PortalChannel {
         entropy: impl AsRef<[u8]>,
         required_rounds: usize,
     ) -> Result<Self, ChannelError> {
-        let entropy = entropy.as_ref();
+        Self::from_entropy_with_context(
+            id.into(),
+            domain.into(),
+            entropy.as_ref(),
+            None,
+            required_rounds,
+        )
+    }
+
+    pub fn from_contract(
+        id: impl Into<String>,
+        domain: impl Into<String>,
+        entropy: impl AsRef<[u8]>,
+        contract_digest: impl AsRef<[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
+        let contract_digest = contract_digest.as_ref();
+        if contract_digest.len() != 32 {
+            return Err(ChannelError::InvalidContractDigest {
+                actual: contract_digest.len(),
+            });
+        }
+        Self::from_entropy_with_context(
+            id.into(),
+            domain.into(),
+            entropy.as_ref(),
+            Some(contract_digest),
+            required_rounds,
+        )
+    }
+
+    fn from_entropy_with_context(
+        id: String,
+        domain: String,
+        entropy: &[u8],
+        contract_digest: Option<&[u8]>,
+        required_rounds: usize,
+    ) -> Result<Self, ChannelError> {
         if entropy.len() != PORTAL_CHANNEL_KEY_LENGTH {
             return Err(ChannelError::InvalidEntropyLength {
                 actual: entropy.len(),
             });
         }
-        let id = id.into();
-        let domain = domain.into();
-        let mut info = Vec::with_capacity(domain.len() + id.len() + 1);
+        let mut info = Vec::with_capacity(domain.len() + id.len() + 34);
         info.extend_from_slice(domain.as_bytes());
         info.push(0);
         info.extend_from_slice(id.as_bytes());
+        if let Some(contract_digest) = contract_digest {
+            info.push(0);
+            info.extend_from_slice(b"contract");
+            info.push(0);
+            info.extend_from_slice(contract_digest);
+        }
         let derivation = Hkdf::<Sha256>::new(Some(b"portal.channel.v1"), entropy);
         let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
         derivation
@@ -908,6 +978,27 @@ impl ContinuousDecryption {
         self.complete()
     }
 
+    pub fn accepts_generation_round(&self, generation: u64, round: u64) -> bool {
+        match (self.last_generation, self.last_round) {
+            (None, None) => true,
+            (Some(last_generation), _) if generation > last_generation => true,
+            (Some(last_generation), Some(last_round)) if generation == last_generation => {
+                round == last_round.saturating_add(1)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn next_generation_round(&self) -> Option<(u64, u64)> {
+        self.last_generation
+            .zip(self.last_round)
+            .map(|(generation, round)| (generation, round.saturating_add(1)))
+    }
+
+    pub fn last_generation_round(&self) -> Option<(u64, u64)> {
+        self.last_generation.zip(self.last_round)
+    }
+
     pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
         self.accept_generation_round(0, round, authenticated)
     }
@@ -943,6 +1034,10 @@ impl ContinuousDecryption {
 
     pub const fn streak(&self) -> usize {
         self.streak
+    }
+
+    pub const fn required_rounds(&self) -> usize {
+        self.required_rounds
     }
 
     pub const fn complete(&self) -> bool {
@@ -989,22 +1084,6 @@ mod tests {
 
     fn rendezvous() -> RendezvousContext {
         RendezvousContext::new("127.0.0.1:4545", "localhost", vec![1, 2, 3]).unwrap()
-    }
-
-    #[test]
-    fn board_endpoint_service_owns_one_replaceable_packet() {
-        let profile = BoardProfile::standard();
-        let endpoint = profile.endpoint(3).unwrap();
-        let mut service = BoardEndpointService::new(endpoint);
-
-        assert_eq!(service.endpoint(), endpoint);
-        assert_eq!(service.read(), None);
-
-        service.post(BoardPacket::new(vec![1]));
-        assert_eq!(service.read(), Some(BoardPacket::new(vec![1])));
-
-        service.post(BoardPacket::new(vec![2]));
-        assert_eq!(service.read(), Some(BoardPacket::new(vec![2])));
     }
 
     #[test]
@@ -1115,6 +1194,28 @@ mod tests {
             .unwrap()
             .key_hex()
         );
+    }
+
+    #[test]
+    fn contract_digest_binds_channel_key_derivation() {
+        let first = PortalChannel::from_contract(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            [0x44; 32],
+            3,
+        )
+        .unwrap();
+        let second = PortalChannel::from_contract(
+            "target-a",
+            "portal.wake.v1",
+            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
+            [0x55; 32],
+            3,
+        )
+        .unwrap();
+
+        assert_ne!(first.key_hex(), second.key_hex());
     }
 
     #[test]
@@ -1243,6 +1344,10 @@ pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub struct BoardEndpoint(u8);
 
 impl BoardEndpoint {
+    pub fn from_index(index: usize) -> Option<Self> {
+        (index < BOARD_ENDPOINT_COUNT).then_some(Self(index as u8))
+    }
+
     pub const fn index(self) -> usize {
         self.0 as usize
     }
@@ -1296,33 +1401,6 @@ impl BoardPacket {
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardEndpointService {
-    endpoint: BoardEndpoint,
-    current: Option<BoardPacket>,
-}
-
-impl BoardEndpointService {
-    pub const fn new(endpoint: BoardEndpoint) -> Self {
-        Self {
-            endpoint,
-            current: None,
-        }
-    }
-
-    pub const fn endpoint(&self) -> BoardEndpoint {
-        self.endpoint
-    }
-
-    pub fn post(&mut self, packet: BoardPacket) {
-        self.current = Some(packet);
-    }
-
-    pub fn read(&self) -> Option<BoardPacket> {
-        self.current.clone()
     }
 }
 

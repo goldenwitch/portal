@@ -7,87 +7,115 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::Bytes;
+use crate::{
+    BoardEndpoint, BoardPacket, BoardProfile, PacketCodec, PortalChannel, ProtocolPayload,
+    RendezvousContext, BOARD_ENDPOINT_COUNT,
+};
+use bytes::{Buf, Bytes};
 use h3::error::{ConnectionError, StreamError};
 use h3_quinn::quinn;
-use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
-use portal::{
-    BoardEndpoint, BoardEndpointService, BoardPacket, BoardProfile, ContinuousDecryption,
-    PacketCodec, PortalChannel, ProtocolPayload, RendezvousContext, BOARD_ENDPOINT_COUNT,
-};
-use portal_compose::BoardManifest;
+use h3_quinn::quinn::crypto::rustls::QuicServerConfig;
+use http::{header::CONTENT_TYPE, Method, Request, StatusCode};
+use portal_board::BoardEndpointSnapshot;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, watch, Mutex};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-type BoardError = Box<dyn Error + Send + Sync>;
+pub type BoardError = Box<dyn Error + Send + Sync>;
 
-#[path = "board_rendezvous.rs"]
-mod board_rendezvous;
+pub const ALPN: &[u8] = b"h3";
 
-use board_rendezvous::transport_for_config;
-pub use board_rendezvous::BoardRendezvousProvider;
+#[path = "board_wire.rs"]
+mod board_wire;
+#[path = "rendezvous.rs"]
+mod rendezvous;
 
-const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
-const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const BOARD_ROUND_TIMEOUT: Duration = Duration::from_secs(15);
+use rendezvous::transport_for_config;
+pub use rendezvous::BoardRendezvousProvider;
+
+pub(crate) const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const BOARD_ROUND_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct BoardConfig {
     servers: Vec<BoardServerTarget>,
     certificate_path: Option<PathBuf>,
-    redundancy_quorum: usize,
 }
 
 #[derive(Clone)]
-struct BoardServerTarget {
+pub struct BoardServerTarget {
     id: String,
     address: String,
     server_name: String,
 }
 
+impl BoardServerTarget {
+    pub fn new(
+        id: impl Into<String>,
+        address: impl Into<String>,
+        server_name: impl Into<String>,
+    ) -> Result<Self, BoardError> {
+        let id = id.into();
+        let address = address.into();
+        let server_name = server_name.into();
+        if id.is_empty() {
+            return Err("board server id is empty".into());
+        }
+        if address.is_empty() {
+            return Err("board server address is empty".into());
+        }
+        if server_name.is_empty() {
+            return Err("board server name is empty".into());
+        }
+        Ok(Self {
+            id,
+            address,
+            server_name,
+        })
+    }
+}
+
 impl BoardConfig {
-    pub(crate) fn diagnostic_host(host: impl Into<String>) -> Result<Self, BoardError> {
+    pub fn new(
+        servers: Vec<BoardServerTarget>,
+        certificate_path: Option<&Path>,
+    ) -> Result<Self, BoardError> {
+        if servers.len() != BOARD_ENDPOINT_COUNT {
+            return Err(format!(
+                "board configuration does not contain {BOARD_ENDPOINT_COUNT} servers"
+            )
+            .into());
+        }
+        let mut ids = HashSet::with_capacity(servers.len());
+        for server in &servers {
+            if !ids.insert(server.id.as_str()) {
+                return Err(format!("duplicate board server id: {}", server.id).into());
+            }
+        }
+        Ok(Self {
+            servers,
+            certificate_path: certificate_path.map(Path::to_path_buf),
+        })
+    }
+
+    pub fn diagnostic_host(host: impl Into<String>) -> Result<Self, BoardError> {
         let host = host.into();
         if host.is_empty() || host.contains(['/', ':']) {
             return Err("public board host must be a DNS name without a scheme or port".into());
         }
-        Ok(Self {
-            servers: (0..BOARD_ENDPOINT_COUNT)
-                .map(|index| BoardServerTarget {
-                    id: format!("board-{index:02}"),
-                    address: format!("{host}:443"),
-                    server_name: host.clone(),
+        Self::new(
+            (0..BOARD_ENDPOINT_COUNT)
+                .map(|index| {
+                    BoardServerTarget::new(
+                        format!("board-{index:02}"),
+                        format!("{host}:443"),
+                        host.clone(),
+                    )
                 })
-                .collect(),
-            certificate_path: None,
-            redundancy_quorum: BOARD_ENDPOINT_COUNT,
-        })
-    }
-
-    pub fn from_manifest(
-        manifest: &BoardManifest,
-        certificate_path: Option<&Path>,
-    ) -> Result<Self, BoardError> {
-        if manifest.servers.len() != BOARD_ENDPOINT_COUNT {
-            return Err("board manifest does not contain 16 servers".into());
-        }
-        let servers = manifest
-            .servers
-            .iter()
-            .map(|server| BoardServerTarget {
-                id: server.id.clone(),
-                address: server.address.clone(),
-                server_name: server.server_name.clone(),
-            })
-            .collect();
-        Ok(Self {
-            servers,
-            certificate_path: certificate_path.map(Path::to_path_buf),
-            redundancy_quorum: manifest.policy.redundancy.quorum,
-        })
+                .collect::<Result<Vec<_>, _>>()?,
+            None,
+        )
     }
 }
 
@@ -324,20 +352,26 @@ pub async fn probe_board_roundtrip(
         let (node, endpoint, elapsed_millis, result) =
             result.map_err(|error| format!("board read probe task failed: {error}"))?;
         match result {
-            Ok(response) => match response.body {
-                Some(bytes) if bytes == payload => {
+            Ok(response) => match response.snapshot {
+                Some(snapshot)
+                    if snapshot
+                        .slots()
+                        .iter()
+                        .any(|slot| slot.packet().as_bytes() == payload) =>
+                {
                     observations.push(BoardRoundtripObservation {
                         node,
                         post_elapsed_millis: post_elapsed_millis[endpoint],
                         read_elapsed_millis: elapsed_millis,
                         post_attempts: post_attempts[endpoint].clone(),
                         read_attempts: response.attempts,
-                        bytes: bytes.len(),
+                        bytes: payload.len(),
                     })
                 }
-                Some(_) => read_failures.push(format!(
-                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned a different payload",
-                    node.id
+                Some(snapshot) => read_failures.push(format!(
+                    "node {} endpoint {endpoint} after {elapsed_millis}ms returned {} slots without the posted payload",
+                    node.id,
+                    snapshot.slots().len()
                 )),
                 None => read_failures.push(format!(
                     "node {} endpoint {endpoint} after {elapsed_millis}ms returned empty",
@@ -371,100 +405,76 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
     bindings
 }
 
+pub fn server_config() -> Result<(quinn::ServerConfig, CertificateDer<'static>), BoardError> {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let certificate = certified.cert.der().clone();
+    let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        certified.signing_key.serialize_der(),
+    ));
+    let mut tls_config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], private_key)?;
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    let server_config =
+        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_config)?));
+    Ok((server_config, certificate))
+}
+
+pub fn client_config(rendezvous: &RendezvousContext) -> Result<quinn::ClientConfig, BoardError> {
+    let certificate = CertificateDer::from(rendezvous.certificate_der().to_owned());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(certificate)?;
+    let mut tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    Ok(quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
+    )))
+}
+
+pub fn public_client_config(_server_name: &str) -> Result<quinn::ClientConfig, BoardError> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    Ok(quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
+    )))
+}
+
+pub async fn collect_server_body<S>(
+    stream: &mut h3::server::RequestStream<S, Bytes>,
+) -> Result<Vec<u8>, StreamError>
+where
+    S: h3::quic::RecvStream,
+{
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.recv_data().await? {
+        body.extend_from_slice(chunk.chunk());
+    }
+    Ok(body)
+}
+
+pub async fn collect_client_body<S>(
+    stream: &mut h3::client::RequestStream<S, Bytes>,
+) -> Result<Vec<u8>, StreamError>
+where
+    S: h3::quic::RecvStream,
+{
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.recv_data().await? {
+        body.extend_from_slice(chunk.chunk());
+    }
+    Ok(body)
+}
+
 #[cfg(test)]
 mod quorum_tests {
     use super::*;
     use std::time::Duration;
-
-    #[test]
-    fn quorum_accepts_matching_full_packet_replicas() {
-        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
-        let mut candidates = Vec::new();
-
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(
-                &mut candidates,
-                (7, 4, ProtocolPayload::new(b"conflict".to_vec())),
-                3,
-            ),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            Some((7, 4, payload))
-        );
-    }
-
-    #[test]
-    fn quorum_does_not_accept_loss_or_a_mismatched_round() {
-        let mut candidates = Vec::new();
-        let payload = ProtocolPayload::new(b"rendezvous".to_vec());
-
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 4, payload.clone()), 3),
-            None
-        );
-        assert_eq!(
-            board_rendezvous::select_quorum_candidate(&mut candidates, (7, 5, payload), 3),
-            None
-        );
-        assert_eq!(candidates.len(), 2);
-    }
-
-    #[test]
-    fn read_selection_prefers_highest_quorum_round_over_stale_quorum() {
-        let stale = ProtocolPayload::new(b"stale".to_vec());
-        let fresh = ProtocolPayload::new(b"fresh".to_vec());
-        let candidates = vec![
-            (9, 33, stale.clone()),
-            (9, 33, stale.clone()),
-            (9, 33, stale),
-            (9, 34, fresh.clone()),
-            (9, 34, fresh.clone()),
-            (9, 34, fresh.clone()),
-        ];
-
-        assert_eq!(
-            board_rendezvous::select_highest_quorum_candidate(&candidates, 3),
-            Some((9, 34, fresh))
-        );
-    }
-
-    #[test]
-    fn publication_quorum_counts_distinct_endpoints_not_source_heads() {
-        let mut confirmations = HashSet::new();
-        let profile = BoardProfile::standard();
-        let endpoint = profile.endpoint(0).unwrap();
-
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            endpoint,
-            3
-        ));
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            endpoint,
-            3
-        ));
-        assert!(!board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            profile.endpoint(1).unwrap(),
-            3
-        ));
-        assert!(board_rendezvous::record_endpoint_confirmation(
-            &mut confirmations,
-            profile.endpoint(2).unwrap(),
-            3
-        ));
-    }
 
     #[test]
     fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
@@ -481,6 +491,28 @@ mod quorum_tests {
         );
     }
 
+    #[test]
+    fn board_server_target_rejects_empty_identity_fields() {
+        assert!(BoardServerTarget::new("", "127.0.0.1:443", "localhost").is_err());
+        assert!(BoardServerTarget::new("board-00", "", "localhost").is_err());
+        assert!(BoardServerTarget::new("board-00", "127.0.0.1:443", "").is_err());
+    }
+
+    #[test]
+    fn board_config_requires_the_standard_endpoint_count() {
+        let server = BoardServerTarget::new("board-00", "127.0.0.1:443", "localhost").unwrap();
+        assert!(BoardConfig::new(vec![server], None).is_err());
+    }
+
+    #[test]
+    fn board_config_rejects_duplicate_endpoint_identities() {
+        let servers = (0..BOARD_ENDPOINT_COUNT)
+            .map(|_| BoardServerTarget::new("board-00", "127.0.0.1:443", "localhost"))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(BoardConfig::new(servers, None).is_err());
+    }
+
     #[tokio::test]
     async fn reaching_quorum_cancels_unfinished_reads() {
         let mut tasks = JoinSet::new();
@@ -492,149 +524,7 @@ mod quorum_tests {
         });
 
         let _ = tasks.join_next().await;
-        board_rendezvous::cancel_pending_reads(&mut tasks).await;
+        rendezvous::cancel_pending_reads(&mut tasks).await;
         assert!(tasks.is_empty());
-    }
-}
-
-struct BoardState {
-    services: [BoardEndpointService; BOARD_ENDPOINT_COUNT],
-}
-
-impl BoardState {
-    fn new() -> Self {
-        let profile = BoardProfile::standard();
-        Self {
-            services: std::array::from_fn(|index| {
-                BoardEndpointService::new(profile.endpoints()[index])
-            }),
-        }
-    }
-}
-
-pub async fn run_board(listen: SocketAddr, certificate_path: &Path) -> Result<(), BoardError> {
-    let (server_config, certificate) = super::server_config()?;
-    super::write_certificate(certificate_path, &certificate)?;
-    let endpoint = quinn::Endpoint::server(server_config, listen)?;
-    let state = Arc::new(Mutex::new(BoardState::new()));
-    println!("board service listening on {listen}");
-    println!("board certificate: {}", certificate_path.display());
-
-    while let Some(incoming) = endpoint.accept().await {
-        let state = state.clone();
-        tokio::spawn(async move {
-            if let Err(error) = serve_board_connection(incoming, state).await {
-                eprintln!("board connection failed: {error}");
-            }
-        });
-    }
-
-    endpoint.wait_idle().await;
-    Ok(())
-}
-
-async fn serve_board_connection(
-    incoming: quinn::Incoming,
-    state: Arc<Mutex<BoardState>>,
-) -> Result<(), BoardError> {
-    let connection = incoming.await?;
-    let mut h3_connection =
-        h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
-    loop {
-        match h3_connection.accept().await {
-            Ok(Some(resolver)) => handle_board_request(resolver, state.clone()).await?,
-            Ok(None) => break,
-            Err(error) if error.is_h3_no_error() => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
-}
-
-async fn handle_board_request<C>(
-    resolver: h3::server::RequestResolver<C, Bytes>,
-    state: Arc<Mutex<BoardState>>,
-) -> Result<(), BoardError>
-where
-    C: h3::quic::Connection<Bytes>,
-    C::BidiStream: h3::quic::BidiStream<Bytes>,
-{
-    let (request, mut stream) = resolver.resolve_request().await?;
-    let suffix = request
-        .uri()
-        .path()
-        .strip_prefix(BOARD_PATH_PREFIX)
-        .ok_or("invalid board endpoint path")?;
-    let (index_text, operation) = suffix
-        .split_once('/')
-        .ok_or("invalid board endpoint operation")?;
-    let index = index_text.parse::<usize>()?;
-    if index >= BOARD_ENDPOINT_COUNT {
-        send_board_response(&mut stream, StatusCode::BAD_REQUEST, None).await?;
-        return Ok(());
-    }
-
-    match operation {
-        "post" => {
-            let body = super::collect_server_body(&mut stream).await?;
-            state.lock().await.services[index].post(BoardPacket::new(body));
-            send_board_response(&mut stream, StatusCode::NO_CONTENT, None).await?;
-        }
-        "read" => {
-            let packet = state.lock().await.services[index].read();
-            send_board_response(
-                &mut stream,
-                if packet.is_some() {
-                    StatusCode::OK
-                } else {
-                    StatusCode::NO_CONTENT
-                },
-                packet.map(|packet| packet.as_bytes().to_vec()),
-            )
-            .await?;
-        }
-        _ => send_board_response(&mut stream, StatusCode::METHOD_NOT_ALLOWED, None).await?,
-    }
-
-    Ok(())
-}
-
-async fn send_board_response<S>(
-    stream: &mut h3::server::RequestStream<S, Bytes>,
-    status: StatusCode,
-    body: Option<Vec<u8>>,
-) -> Result<(), StreamError>
-where
-    S: h3::quic::BidiStream<Bytes>,
-{
-    let mut response = Response::new(());
-    *response.status_mut() = status;
-    stream.send_response(response).await?;
-    if let Some(body) = body {
-        stream.send_data(Bytes::from(body)).await?;
-    }
-    match stream.finish().await {
-        Ok(()) => {}
-        Err(StreamError::RemoteTerminate { code, .. }) if code == h3::error::Code::H3_NO_ERROR => {}
-        Err(error) => return Err(error),
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_source_bindings;
-    use std::net::SocketAddr;
-
-    #[test]
-    fn source_bindings_are_strict_and_deduplicated() {
-        assert_eq!(
-            parse_source_bindings("192.0.2.10\n192.0.2.10\nnot-an-address\n2001:db8::10\n"),
-            vec![
-                Some("192.0.2.10:0".parse::<SocketAddr>().unwrap()),
-                Some("[2001:db8::10]:0".parse::<SocketAddr>().unwrap()),
-            ]
-        );
-        assert!(parse_source_bindings("").is_empty());
     }
 }

@@ -1,0 +1,21 @@
+[package]
+name = "portal-board-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bytes = "1"
+clap.workspace = true
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1"
+portal-board = { path = "../portal-board" }
+prost = "0.14.4"
+quinn = "0.11.11"
+rcgen = "0.14.10"
+rustls = { version = "0.23.40", features = ["ring"] }
+tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true

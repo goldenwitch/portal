@@ -41,62 +41,17 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
-  support-matrix:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux H3 board IPv4
-            os: ubuntu-24.04
-            board_family: ipv4
-          - name: Linux H3 board IPv6
-            os: ubuntu-24.04
-            board_family: ipv6
-          - name: Windows H3 board IPv4
-            os: windows-2025
-            board_family: ipv4
-          - name: Windows H3 board IPv6
-            os: windows-2025
-            board_family: ipv6
+  portal-board:
+    name: Portal board reference
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run Linux H3 board and tunnel proof
-        env:
-          PORTAL_TEST_BOARD_FAMILY: ${{ matrix.board_family }}
-        run: cargo test -p portal-desktop --test two_process -- --nocapture
-
-  cloudflare-board:
-    name: Cloudflare board dry-run
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: portal-board
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install Node
-        uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: portal-board/package-lock.json
+          components: rustfmt, clippy
 
-      - name: Install Worker dependencies
-        run: npm ci
-
-      - name: Type and deployment dry-run
-        run: npm run check
-
-      - name: Synthetic deployment dry-run
-        run: npm run check:synthetic
+      - name: Test board reference
+        run: cargo test -p portal-board
