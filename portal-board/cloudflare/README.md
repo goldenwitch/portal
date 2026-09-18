@@ -35,6 +35,19 @@ Wasm, bundles it, and applies the Durable Object migration. `workers_dev = true`
 produces a `workers.dev` hostname. Wrangler prints the hostname after deploy;
 a custom domain is optional.
 
+The repository CI job runs this same deployment boundary. Pull requests run a
+Wrangler dry-run; every push to `main` and every manual workflow run on `main`
+deploys the production Worker and applies its Durable Object migration. Add
+these repository secrets before enabling the production path:
+
+- `CLOUDFLARE_ACCOUNT_ID`: the target Cloudflare account id;
+- `CLOUDFLARE_API_TOKEN`: an API token scoped to that account with permission
+  to edit Workers Scripts and apply the Durable Object migration.
+
+One successful Worker deployment updates all 16 logical default board
+identities because they are Durable Objects in the same bound namespace. CI
+does not maintain 16 public servers or 16 separate deployments.
+
 The public surface is:
 
 ```text
