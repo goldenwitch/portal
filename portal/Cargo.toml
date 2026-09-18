@@ -13,17 +13,18 @@ futures = "0.3"
 getrandom = "0.4.3"
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 http = "1"
 hkdf = "0.12.4"
 hmac = "0.12.1"
 prost = "0.14.4"
-portal-board = { path = "../portal-board" }
 quinn = "0.11.11"
 rcgen = "0.14.10"
 rustls = { version = "0.23.40", features = ["ring"] }
 sha2 = "0.10.9"
-tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-webpki-roots = "1"
+tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

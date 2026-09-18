@@ -1,8 +1,6 @@
 # Portal
 
-This repository develops Portal: a Rust library for moving authenticated
-rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
-session between Portal instances.
+Portal is a protocol and library for establishing point to point tunnels anonymously.
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
@@ -28,13 +26,29 @@ flowchart LR
 
 The board and tunnel are product behavior in the `portal` library.
 
+The normal developer path is a `PortalSession`: configure a peer-discovery
+provider and channel, announce or discover a peer, establish the direct
+tunnel, use it, and close the session.
+
+```rust
+let mut session = PortalSession::new(discovery, channel);
+
+session.announce(local_rendezvous).await?;
+let _peer = session.discover().await?;
+session.connect().await?;
+session.close().await?;
+```
+
 ## Repository map
 
 - [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
-- [Board contract](spec/board.md) defines opaque storage, HTTP/3 board operations, and quorum behavior.
+- [Board contract](spec/board.md) defines anonymous opaque storage, the
+	well-known plain HTTP board set, and quorum behavior.
 - [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [Portal board](portal-board/README.md) provides the anonymous transport-neutral board storage contract and its adapters.
+- [`portal`](portal/Cargo.toml) owns the anonymous opaque board model and
+	discovery behavior; [`portal-board-server`](portal-board-server/README.md)
+	serves the well-known board set.
 
 ## Development
 

@@ -1,10 +1,11 @@
 # Portal board reference
 
-`portal-board-reference` composes the transport-neutral `portal-board` storage
-with the native HTTP/3 transport from `portal-board-server`.
+`portal-board-reference` composes `portal::InMemoryBoard` with the plain
+HTTP/1.1 transport from `portal-board-server`. One process owns the well-known
+set of 16 logical board endpoints.
 
-Run it locally with a self-signed certificate:
+Run it locally on a non-privileged port:
 
 ```powershell
-cargo run -p portal-board-reference -- 0.0.0.0:4646 .\target\portal-board\server.der
+cargo run -p portal-board-reference -- 0.0.0.0:4646
 ```

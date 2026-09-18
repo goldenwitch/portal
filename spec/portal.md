@@ -9,13 +9,40 @@ continuous decryption.
 `Portal` is the root application object. `Portal::new` and `Default` produce
 `Phase::Ready`.
 
+`PortalSession::new(discovery, channel)` creates a `PortalSession`, which is
+the convenience lifecycle for a Portal peer conversation. The session owns
+the channel used for both board packet authentication and direct tunnel
+authorization.
+
+`PeerDiscovery` is the injected discovery boundary. A provider receives the
+session channel, announces an opaque rendezvous, and discovers a peer
+rendezvous; the board is one provider, not the tunnel. `PortalSession::announce`
+performs one provider announcement, `discover` waits for a peer rendezvous,
+`connect` establishes the direct client tunnel, and `accept` establishes the
+direct server tunnel from an accepted QUIC connection. `send_request` and
+`next_request` forward to the active tunnel role. `close` releases the active
+tunnel and makes the session closed.
+
+The stable session states are:
+
+```text
+Ready
+  -> Announced
+  -> Discovered
+  -> Connected(Client | Server)
+  -> Closed
+```
+
+Announcement and discovery may be repeated before connection. A connected or
+closed session rejects further lifecycle operations.
+
 `ProtocolPayload` is owned opaque bytes. `BoardMovement`, `WakeNegotiation`,
 `TunnelHandshake`, and `RescueSession` are the consuming states that carry the
 Portal conversation. `ProtocolProfile` supplies the typed profile bound by
 `ProtocolSession<P>`.
 
 `BoardProfile`, `BoardEndpoint`, and `BoardPacket` are the board identity and
-packet types used by the channel codec. Their storage and HTTP/3 behavior is
+packet types used by the channel codec. Their storage and HTTP behavior is
 defined in `spec/board.md`. `PortalClientSession` and `PortalServerSession`
 are defined by the tunnel contract in `spec/tunnel.md`.
 
@@ -45,16 +72,16 @@ previous state.
 ```text
 BoardMovement
   -> WakeNegotiation
-  -> TunnelHandshake
-  -> RescueSession
-                 \-> ProtocolSession<P>
+  -> TunnelHandshake -> RescueSession
+                    \-> ProtocolSession<P>
 ```
 
 - `BoardMovement::new` creates the initial state.
 - `negotiate` attaches a validated `RendezvousContext`.
 - `begin_tunnel` advances to `TunnelHandshake`.
 - `establish` produces `RescueSession`.
-- `bind` attaches a `ProtocolProfile` and produces `ProtocolSession<P>`.
+- `bind` attaches a `ProtocolProfile` directly from `TunnelHandshake` and
+  produces `ProtocolSession<P>`.
 
 `ProtocolSession` exposes the bound profile hint and rendezvous context. The
 current public type is named `RescueSession`; it is the post-handshake Portal

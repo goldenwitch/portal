@@ -40,18 +40,3 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --all-targets
-
-  portal-board:
-    name: Portal board reference
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Test board reference
-        run: cargo test -p portal-board

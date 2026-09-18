@@ -1,9 +1,9 @@
 # Portal board contract
 
 This document specifies the board storage and Portal rendezvous behavior
-implemented by `portal-board` and Portal's transport adapters. The storage
-crate is transport-neutral; wire formats belong to the adapter that carries
-the board operations.
+implemented by the `portal` board module and its transport adapters. The board
+model is transport-neutral; wire formats belong to the adapter that carries the
+board operations.
 
 ## Opaque board surface
 
@@ -15,7 +15,9 @@ The board has these fixed limits:
 
 `BoardEndpoint::from_index` accepts indexes `0..16` and rejects `16` or
 higher. `BoardProfile::standard` contains every endpoint exactly once.
-`BoardPacket` is opaque bytes at this layer.
+`BoardPacket` is opaque bytes at this layer. Board requests are intentionally
+unauthenticated: they carry no caller identity, credential, or authorization
+header, and the board never decrypts or validates packet contents.
 
 `BoardEndpointService` owns one endpoint's 16 slots. `InMemoryBoard` owns the
 standard set of 16 endpoint services and delegates slot choice to a
@@ -26,8 +28,8 @@ one slot; writing that slot replaces its previous record and advances its
 revision. A read returns a `BoardEndpointSnapshot` containing only occupied
 slots. Empty slots are not represented.
 
-The native `portal-board-server` HTTP/3 adapter uses ALPN `h3` and carries
-those operations as:
+The native `portal-board-server` plain HTTP/1.1 adapter carries those
+operations as:
 
 ```text
 POST /board/v1/endpoint/{0..15}/post
@@ -39,27 +41,33 @@ Responses are:
 - post success: `204 No Content`;
 - post over the packet limit: `413 Payload Too Large`;
 - read with no occupied slots: `204 No Content`;
-- read with a snapshot: `200 OK` and a protobuf snapshot body;
+- read with a snapshot: `200 OK` and a compact binary snapshot body;
 - invalid endpoint: `400 Bad Request`;
 - unsupported method or operation: `405 Method Not Allowed`.
 
-The storage model itself does not encode or decode snapshots. The native HTTP/3
-adapter uses a protobuf snapshot representation; other adapters may use a
-different wire format as long as they preserve endpoint, slot, revision, and
-opaque packet bytes. Every adapter must reject slot indexes outside `0..16`,
-packets larger than 256 KiB, and duplicate slot indexes before constructing a
-`BoardEndpointSnapshot`.
+The storage model itself does not encode or decode snapshots. The native
+adapter uses a compact binary snapshot framing: one slot count byte followed by
+records containing a slot byte, a little-endian revision, a little-endian byte
+length, and the raw packet bytes. Other adapters may use a different wire
+format as long as they preserve endpoint, slot, revision, and opaque packet
+bytes. Every adapter must reject slot indexes outside `0..16`, packets larger
+than 256 KiB, and duplicate slot indexes before constructing a
+`BoardEndpointSnapshot`. The board transport is intentionally plain: callers
+encrypt packets before posting, so the board server does not use TLS, QUIC, or
+HTTP/3.
 
 ## Board configuration
 
-`BoardServerTarget::new` rejects an empty id, address, or server name.
-`BoardConfig::new` requires exactly 16 servers and rejects duplicate server ids.
-`diagnostic_host` accepts only a non-empty DNS host without a scheme or port
-and expands it to the 16 `board-00` through `board-15` targets on port 443.
+`BoardServerTarget::new` rejects an empty id or address. `BoardConfig::new`
+requires exactly 16 servers and rejects duplicate server ids.
+`well_known_host` accepts only a non-empty DNS host without a scheme or port
+and expands one public origin to the 16 `board-00` through `board-15` logical
+targets on port 80. `well_known_host_at` provides an explicit port for local
+or private deployments.
 
-Board requests use a five-second request timeout. The Portal transport supports
-certificate-pinned TLS from `RendezvousContext` and a separate public-WebPKI
-client configuration. Both use HTTP/3 over QUIC.
+Board requests use a five-second request timeout over TCP and HTTP/1.1. The
+board only provides peer discovery storage; tunnel certificate validation and
+QUIC/HTTP/3 authentication belong to the direct Portal tunnel.
 
 ## Authenticated rendezvous
 
@@ -84,6 +92,5 @@ A block is committed only after its payload decodes as a valid
 failure rejects the block and resets the decryption streak. Failed or empty
 endpoint reads are retried; authenticated candidates remain buffered.
 
-The executable proof is in `portal/src/quorum.rs`,
-`portal/src/transport/rendezvous.rs`, `portal/tests/public_surface.rs`, and the
-`portal-board` unit tests.
+The executable proof is in `portal/src/board.rs`, `portal/src/quorum.rs`,
+`portal/src/transport/rendezvous.rs`, and `portal/tests/public_surface.rs`.

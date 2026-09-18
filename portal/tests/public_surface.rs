@@ -18,12 +18,10 @@ impl ProtocolProfile for TestProfile {
 #[test]
 fn stable_surface_constructs_the_shared_portal_path() {
     let servers = (0..BOARD_ENDPOINT_COUNT)
-        .map(|index| {
-            BoardServerTarget::new(format!("board-{index:02}"), "127.0.0.1:4646", "localhost")
-        })
+        .map(|index| BoardServerTarget::new(format!("board-{index:02}"), "127.0.0.1:4646"))
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let board = BoardConfig::new(servers, None).unwrap();
+    let board = BoardConfig::new(servers).unwrap();
     let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
     let endpoint = BoardProfile::standard().endpoint(0).unwrap();
     let payload = ProtocolPayload::new(b"wake".to_vec());
@@ -69,7 +67,9 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .accepts_action(&action, ClockRole::Operator, 1_005)
         .unwrap();
 
-    let _provider = BoardRendezvousProvider::from_config(&board, channel).unwrap();
+    let provider = BoardRendezvousProvider::from_config(&board).unwrap();
+    let session = portal::PortalSession::new(provider, channel);
+    assert_eq!(session.state(), portal::PortalSessionState::Ready);
     let _: Option<PortalClientSession> = None;
     let _: Option<PortalServerRequest> = None;
     let _: Option<PortalServerSession> = None;
