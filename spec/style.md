@@ -4,15 +4,15 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 
 ## Public shape
 
-- `portal` is the application boundary. Consumers import from the crate root.
-- Internal modules carry Portal transport, board, and codec detail behind that boundary; deployment crates carry runtime and platform detail.
+- `portal` is the application boundary. Public callers import from the crate root.
+- Internal modules carry Portal transport, board, and codec detail behind that boundary.
 - Public types describe Portal lifecycle, phases, profiles, capabilities, reports, and errors in the language of the Portal product.
 - Backend types stay behind adapter traits and protocol-owned types.
 
 ## State shape
 
 - Private fields represent states created by the owning constructor or transition.
-- Constructors validate external input at the boundary and return `Result` or `Option` when construction can fail.
+- Constructors validate input at the boundary and return `Result` or `Option` when construction can fail.
 - Enums and typestate express lifecycle phases; transitions return the next valid state.
 - Providers return validated contexts; phase objects consume the previous phase to advance the conversation.
 - `Option` represents an expected absence; `Result` represents an operation that can fail.
@@ -22,26 +22,19 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 ## Genericity
 
 - Product transport belongs to `portal`: board reads and writes, quorum polling,
-  QUIC/TLS, HTTP/3, and tunnel lifecycle are not deployment adapters.
-- Consumer crates own environment effects and lifecycle policy: filesystem,
-  process, network, and platform integration stay outside `portal`.
+    QUIC/TLS, HTTP/3, and tunnel lifecycle are part of the product boundary.
+- Filesystem, process, network, and platform integration stay outside `portal`.
 - Protocol profiles express interaction meaning.
-- Protocol hints select compiled consumer profiles; they do not carry schemas or code.
+- Protocol hints select compiled profiles; they do not carry schemas or code.
 - Board and transport adapters move protocol material.
 - Fixtures supply deterministic implementations for proof.
 - Generic boundaries remain represented by protocol profiles and hints as concrete profiles evolve.
 
 ## Proof and change size
 
-- Each roadmap step adds one primary behavior and one focused check.
+- Each change adds one primary behavior and one focused check.
 - Tests name the behavior they prove and include the loss or failure path that gives the rung its meaning.
-- A design decision belongs beside the task or specification section that consumes it.
 - Formatting, compiler lints, and tests run before a rung moves to review.
-
-## Quorum path guardrails
-
-- Customer runtime entrypoints verify one `PortalManifest`; board addresses, confirmation streak, replica count, and read quorum come from that manifest.
-- Endpoint replication is the runtime redundancy strategy. The accepted block is emitted as a `BOARD_READ_BLOCK=` proof record, and slot records never count as independent quorum identities.
 
 ## Tooling baseline
 
