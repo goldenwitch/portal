@@ -118,7 +118,6 @@ The board service is the current local network proof. It stores up to 16 opaque 
 ## Repository map
 
 - [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns the shared composition descriptor, contract manifest, entry-point selection, and hash verification boundary.
-- [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
 - [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns the rescue endpoint, operator, supervisor, and deployment proof.
 - [`portal-mint`](https://github.com/goldenwitch/portal-mint) mints and verifies contract-bearing Portal descriptors.
