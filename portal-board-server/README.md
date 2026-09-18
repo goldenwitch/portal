@@ -7,6 +7,4 @@ implementation that it serves.
 
 The reference composition is `portal-board-reference`, which supplies the
 in-memory board and process entry point. The storage contract is documented in
-[`portal-board/README.md`](../portal-board/README.md); the free Cloudflare
-Durable Objects composition is documented in
-[`portal-board/cloudflare/README.md`](../portal-board/cloudflare/README.md).
+[`portal-board/README.md`](../portal-board/README.md).

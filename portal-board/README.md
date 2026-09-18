@@ -30,12 +30,5 @@ is `portal-board-reference`:
 cargo run -p portal-board-reference -- 0.0.0.0:4646 .\target\portal-board\server.der
 ```
 
-The Cloudflare Durable Objects adapter is documented in
-[`cloudflare/README.md`](cloudflare/README.md). Hosted deployments adapt the
-same storage operations to their own transport and wire format.
-
-## Free Cloudflare deployment
-
-For the self-hosted edge deployment used by Portal, see
-[`cloudflare/README.md`](cloudflare/README.md). It deploys one Worker with
-Durable Objects; users do not provision or manage a board server fleet.
+Hosted deployments adapt the same storage operations to their own transport
+and wire format.
