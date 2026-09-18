@@ -1,13 +1,12 @@
 #![forbid(unsafe_code)]
 
-use std::{error::Error, fs, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{error::Error, fs, net::SocketAddr, path::Path, sync::Arc};
 
 use bytes::{Buf, Bytes};
-use clap::Parser;
 use h3::error::StreamError;
 use h3_quinn::quinn::{self, crypto::rustls::QuicServerConfig};
 use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
-use portal_board::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket, InMemoryBoard};
+use portal_board::{Board, BoardEndpoint, BoardEndpointSnapshot, BoardPacket};
 use prost::Message;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::sync::Mutex;
@@ -15,30 +14,19 @@ use tokio::sync::Mutex;
 const ALPN: &[u8] = b"h3";
 const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
-type ServerError = Box<dyn Error + Send + Sync>;
+pub type ServerError = Box<dyn Error + Send + Sync>;
 
-#[derive(Debug, Parser)]
-#[command(name = "portal-board-server")]
-struct Arguments {
-    #[arg(value_name = "ADDRESS", default_value = "0.0.0.0:4646")]
+pub async fn run<B>(
     listen: SocketAddr,
-    #[arg(
-        value_name = "CERTIFICATE",
-        default_value = "target/portal-board/server.der"
-    )]
-    certificate: PathBuf,
-}
-
-#[tokio::main]
-async fn main() -> Result<(), ServerError> {
+    certificate_path: &Path,
+    board: B,
+) -> Result<(), ServerError>
+where
+    B: Board,
+{
     rustls::crypto::ring::default_provider()
         .install_default()
         .map_err(|_| "Rustls crypto provider was already installed")?;
-    let arguments = Arguments::parse();
-    run(arguments.listen, &arguments.certificate).await
-}
-
-async fn run(listen: SocketAddr, certificate_path: &PathBuf) -> Result<(), ServerError> {
     let (server_config, certificate) = server_config()?;
     if let Some(parent) = certificate_path.parent() {
         fs::create_dir_all(parent)?;
@@ -46,7 +34,7 @@ async fn run(listen: SocketAddr, certificate_path: &PathBuf) -> Result<(), Serve
     fs::write(certificate_path, certificate.as_ref())?;
 
     let endpoint = quinn::Endpoint::server(server_config, listen)?;
-    let state = Arc::new(Mutex::new(InMemoryBoard::new()));
+    let state = Arc::new(Mutex::new(board));
     println!("portal board listening on {listen}");
     println!("board certificate: {}", certificate_path.display());
 
@@ -63,10 +51,13 @@ async fn run(listen: SocketAddr, certificate_path: &PathBuf) -> Result<(), Serve
     Ok(())
 }
 
-async fn serve_connection(
+async fn serve_connection<B>(
     incoming: quinn::Incoming,
-    state: Arc<Mutex<InMemoryBoard>>,
-) -> Result<(), ServerError> {
+    state: Arc<Mutex<B>>,
+) -> Result<(), ServerError>
+where
+    B: Board,
+{
     let connection = incoming.await?;
     let mut h3_connection =
         h3::server::Connection::new(h3_quinn::Connection::new(connection)).await?;
@@ -81,11 +72,12 @@ async fn serve_connection(
     Ok(())
 }
 
-async fn handle_request<C>(
+async fn handle_request<C, B>(
     resolver: h3::server::RequestResolver<C, Bytes>,
-    state: Arc<Mutex<InMemoryBoard>>,
+    state: Arc<Mutex<B>>,
 ) -> Result<(), ServerError>
 where
+    B: Board,
     C: h3::quic::Connection<Bytes>,
     C::BidiStream: h3::quic::BidiStream<Bytes>,
 {

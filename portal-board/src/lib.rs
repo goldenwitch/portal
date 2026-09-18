@@ -246,6 +246,22 @@ impl Default for InMemoryBoard<SystemSlotSelector> {
     }
 }
 
+pub trait Board: Send + 'static {
+    fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<usize, BoardError>;
+
+    fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot;
+}
+
+impl<S: SlotSelector + 'static> Board for InMemoryBoard<S> {
+    fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<usize, BoardError> {
+        Self::post(self, endpoint, packet)
+    }
+
+    fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
+        Self::read(self, endpoint)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
     InvalidSlot { slot: usize },

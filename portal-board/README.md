@@ -23,10 +23,11 @@ their own wire format and map them to these storage operations.
 
 ## Adapters
 
-The native HTTP/3 reference adapter is `portal-board-server`:
+The native HTTP/3 transport is `portal-board-server`; the reference composition
+is `portal-board-reference`:
 
 ```powershell
-cargo run -p portal-board-server -- 0.0.0.0:4646 .\target\portal-board\server.der
+cargo run -p portal-board-reference -- 0.0.0.0:4646 .\target\portal-board\server.der
 ```
 
 The Cloudflare Durable Objects adapter is documented in

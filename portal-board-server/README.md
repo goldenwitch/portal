@@ -1,15 +1,12 @@
-# Portal board server
+# Portal board server transport
 
-`portal-board-server` is the native HTTP/3 adapter for the transport-neutral
-`portal-board` storage crate. It owns QUIC, TLS, HTTP/3, request routing, and
-the protobuf snapshot representation used by the current Portal client.
+`portal-board-server` defines the native HTTP/3 transport for a board. It owns
+QUIC, TLS, HTTP/3, request routing, and the protobuf snapshot representation
+used by the current Portal client. It is generic over the `portal_board::Board`
+implementation that it serves.
 
-Run it locally with a self-signed certificate:
-
-```powershell
-cargo run -p portal-board-server -- 0.0.0.0:4646 .\target\portal-board\server.der
-```
-
-The storage contract is documented in [`portal-board/README.md`](../portal-board/README.md).
-The free Cloudflare Durable Objects adapter is documented in
+The reference composition is `portal-board-reference`, which supplies the
+in-memory board and process entry point. The storage contract is documented in
+[`portal-board/README.md`](../portal-board/README.md); the free Cloudflare
+Durable Objects composition is documented in
 [`portal-board/cloudflare/README.md`](../portal-board/cloudflare/README.md).
