@@ -42,7 +42,7 @@ Portal lowers state-space entropy by making the valid path easy to construct and
 ## Quorum path guardrails
 
 - Customer runtime entrypoints verify one `PortalManifest`; board addresses, confirmation streak, replica count, and read quorum come from that manifest.
-- Endpoint replication is the runtime redundancy strategy. The quorum path preserves `PORTAL_BOARD_POLICY_SOURCE=verified-manifest`, `PORTAL_BOARD_REPLICATION=full-packet-replication-v1`, and `BOARD_READ_BLOCK=` as visible proof indicators. Slot records never count as independent quorum identities.
+- Endpoint replication is the runtime redundancy strategy. The accepted block is emitted as a `BOARD_READ_BLOCK=` proof record, and slot records never count as independent quorum identities.
 
 ## Tooling baseline
 

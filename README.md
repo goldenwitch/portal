@@ -4,9 +4,11 @@ This repository develops Portal: a Rust library for moving authenticated
 rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
 session between Portal instances.
 
-The repository owns the Portal product runtime, composition tooling, and board
-service. The private `portal-rescue` repository owns the rescue deployment,
-target effects, boot runtime, and image packaging that consume these interfaces.
+The repository owns the Portal product runtime and board service. The private
+[`portal-mint`](https://github.com/goldenwitch/portal-mint) repository owns
+composition tooling; [`portal-rescue`](https://github.com/goldenwitch/portal-rescue)
+owns the rescue deployment, target effects, boot runtime, and image packaging
+that consume these interfaces.
 
 ## Architecture
 
@@ -137,15 +139,14 @@ cargo test --workspace --all-targets
 
 New work should preserve the flat `Portal` boundary, keep transport and board choices behind providers, and add one focused proof with each new behavior. Tests should name the customer behavior and boundary they validate.
 
-CI runs three validation boundaries on every push and pull request:
+CI runs two validation boundaries on every push and pull request:
 
 - the full Rust format, check, Clippy, and test gate;
-- the configured Linux and Windows HTTP/3 integration jobs;
 - the Portal board reference test;
 
 Hosted board deployment is an authenticated manual operation against the `portal-board` surface.
 
 The private rescue image repository consumes the shared Portal and composition
-crates at a pinned revision. This repository owns the library contract,
-product transport, composition tooling, and board service. The rescue
+crates at pinned revisions. This repository owns the library contract, product
+transport, and board service; `portal-mint` owns composition tooling; the rescue
 repository owns rescue actions, image assembly, and physical USB handling.

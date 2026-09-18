@@ -1,10 +1,12 @@
 # Point-to-point rescue tunnel
 
-Status: sparse draft specification. Date: 2026-09-11.
+Status: active design index.
 
-This directory is the design authority for the shared Portal library, product
-transport, protocol, and composition. Deployment-specific rescue runtime and
-image contracts live in the private [portal-rescue repository](https://github.com/goldenwitch/portal-rescue).
+This document answers three questions: what behavior is shared by every Portal
+instance, which repository owns each boundary, and which decisions remain
+open. The detailed composition and contract shapes live in the linked
+specifications; deployment-specific rescue runtime and image contracts live in
+the private [portal-rescue repository](https://github.com/goldenwitch/portal-rescue).
 
 ## Goal
 
@@ -43,20 +45,24 @@ crate.
 `portal-board` owns only the anonymous opaque storage surface. It does not own
 Portal authentication, quorum, rendezvous meaning, or tunnel behavior.
 
+`portal-mint` owns composition: it mints the manifest, canonical contract
+digest, detached hash, and named execution entry points consumed by runtimes.
+
 `portal-rescue` owns deployment effects and lifecycle: the rescue endpoint and
 operator binaries, target inventory and image writes, evidence collection,
 reboot, networking supervision, and image assembly. There is no intermediate
-`portal-desktop` product crate; removing it must not remove the Portal product
-transport.
+deployment product crate; deployment code stays in `portal-rescue` while
+Portal product transport remains in `portal`.
 
 The boundary is proven by the crate graph and the live path: `portal` contains
 the board and tunnel implementation, rescue consumes those APIs, and rescue
 actions remain outside the shared product library.
 
 The cross-repository dependency is deliberately release-coupled. Portal must
-be published first with the transport and tunnel APIs; portal-rescue then
-advances its git pin and lockfile to that published revision. A local Cargo
-patch is development tooling, not a runtime dependency.
+be published first with the transport and tunnel APIs; `portal-mint` pins that
+Portal revision, and `portal-rescue` pins both Portal and `portal-mint`. Each
+consumer advances its git pins and lockfile to published revisions. A local
+Cargo patch is development tooling, not a runtime dependency.
 
 ## Public facade
 
@@ -93,6 +99,7 @@ state machine and public contract.
 ## Normative documents
 
 - [Private rescue protocol](https://github.com/goldenwitch/portal-rescue/blob/main/spec/protocol.md) owns the deployment conversation, actions, and acceptance sequence.
+- [Private portal-mint repository](https://github.com/goldenwitch/portal-mint) owns the composition CLI and its standalone package boundary.
 - [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
 - [`contract.md`](contract.md) owns the current canonical contract manifest and digest boundary.
 - [Private rescue-image contracts](https://github.com/goldenwitch/portal-rescue/tree/main/spec) own staged boot implementation and image validation.
@@ -104,7 +111,6 @@ The following decisions remain explicit:
 
 - How the endpoint set is hosted, versioned, and updated alongside rescue artifacts.
 - How the wake is recognized while the board remains a rendezvous surface.
-- Which Rust QUIC, HTTP/3, and gRPC libraries actually satisfy the priority order on the supported runtime targets.
 - How the wake credential and tunnel identity are provisioned and separated.
 - Which dimensions of the interaction protocol are generic: message vocabulary, state transitions, capabilities, encoding, or transport binding.
 - What first network and boot scope is supported.

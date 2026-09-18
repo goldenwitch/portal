@@ -1,6 +1,8 @@
 # Portal minting and composition
 
-This document owns the first user-facing composition contract for Portal. The composition is a small descriptor that can be carried into any minimal execution entry point.
+This document owns the composition data contract for Portal. The composition is
+a small descriptor that can be carried into any minimal execution entry point;
+the private `portal-mint` repository owns the CLI that creates and verifies it.
 
 ## Portal manifest and board manifest
 
@@ -12,7 +14,7 @@ portal-composition/
   composition.sha256
 ```
 
-The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. An operator process, a rescue initramfs, a test harness, or a minimal launcher can all consume the same descriptor.
+The descriptor names one composition, the protocol profile, the known board profile, and one or more execution entry points. An operator process, a rescue initramfs, or a minimal launcher can consume the same descriptor.
 
 ## Descriptor
 
@@ -31,34 +33,18 @@ The descriptor is canonical pretty-printed JSON with a final newline. `compositi
 
 Hashes provide integrity and reproducibility checks. They do not establish publisher authenticity; a signed composition or signed composition index is a later trust layer.
 
-## Commands
+## Tool boundary
 
-From the private `portal-mint` checkout, mint once, then select the same composition from any minimal entry point:
+`portal-mint` owns the `mint`, `verify`, and `select` commands. Its README
+contains the invocation recipe. The tool writes the descriptor and detached
+hash; this specification defines what those files mean and what a runtime must
+verify before selecting an entry point.
 
-```powershell
-cargo run -- mint `
-    --output .\target\portal-composition `
-    --composition-id field-kit `
-    --board-server board-00 127.0.0.1:4646 localhost `
-    --board-server board-01 127.0.0.1:4646 localhost `
-    --channel-id portal-target `
-    --channel-domain portal.wake.v1 `
-    --confirmations 3 `
-    --redundancy-strategy full-packet-replication-v1 `
-    --redundancy-replicas 16 `
-    --redundancy-quorum 3 `
-    --entrypoint operator operator x86_64-pc-windows-msvc `
-    --entrypoint rescue uefi-initramfs x86_64-unknown-linux-musl
-cargo run -- verify --composition .\target\portal-composition
-cargo run -- select --composition .\target\portal-composition --entrypoint operator
-cargo run -- select --composition .\target\portal-composition --entrypoint rescue
-```
-
-Repeat `--board-server ID ADDRESS SERVER_NAME` until all 16 well-known USB servers are present.
-
-For a hosted board deployment, use the board hostname with port `443` as `ADDRESS` and the same hostname as `SERVER_NAME` for each of the 16 endpoint identities. The board client accepts a local pinned board certificate or the public WebPKI roots. The surface path is `/board/v1/endpoint/{index}/{post|read}`; each read returns the occupied slot snapshot for that endpoint.
-
-The mint command writes the descriptor and its detached hash. The current minimal mint emits the `portal.remote-shell` contract manifest. Runtime entry points receive their executable, image, kernel, and initramfs artifacts from their local environment. The channel key is derived from the frozen Portal entropy, contract digest, channel identity, and domain; the entropy is the root secret both Portal instances must carry.
+The current minimal mint emits the `portal.remote-shell` contract manifest.
+Runtime entry points receive their executable, image, kernel, and initramfs
+artifacts from their local environment. The channel key is derived from the
+frozen Portal entropy, contract digest, channel identity, and domain; the
+entropy is the root secret both Portal instances must carry.
 
 ## Execution boundary
 

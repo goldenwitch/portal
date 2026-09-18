@@ -41,40 +41,6 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
-  support-matrix:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux H3 board IPv4
-            os: ubuntu-24.04
-            board_family: ipv4
-          - name: Linux H3 board IPv6
-            os: ubuntu-24.04
-            board_family: ipv6
-          - name: Windows H3 board IPv4
-            os: windows-2025
-            board_family: ipv4
-          - name: Windows H3 board IPv6
-            os: windows-2025
-            board_family: ipv6
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run Linux H3 board and tunnel proof
-        env:
-          PORTAL_TEST_BOARD_FAMILY: ${{ matrix.board_family }}
-        run: cargo test -p portal-desktop --test two_process -- --nocapture
-
   portal-board:
     name: Portal board reference
     runs-on: ubuntu-24.04
