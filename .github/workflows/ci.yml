@@ -41,6 +41,19 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
+  e2e:
+    name: Portal end-to-end
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run board and tunnel scenario
+        run: cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
+
   portal-board:
     name: Portal board reference
     runs-on: ubuntu-24.04
@@ -50,8 +63,6 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
-      - name: Test board reference
-        run: cargo test -p portal-board
+      - name: Test Rust board server
+        run: cargo test -p portal-board-server --all-targets

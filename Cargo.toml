@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "portal",
-    "portal-board",
     "portal-board-reference",
     "portal-board-server",
 ]

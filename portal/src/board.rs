@@ -51,6 +51,10 @@ impl BoardProfile {
     pub const fn endpoints(&self) -> &[BoardEndpoint; BOARD_ENDPOINT_COUNT] {
         &self.endpoints
     }
+
+    pub fn endpoint(&self, index: usize) -> Option<BoardEndpoint> {
+        self.endpoints.get(index).copied()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

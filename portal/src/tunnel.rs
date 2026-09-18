@@ -1,17 +1,22 @@
 use std::{
     error::Error,
     net::SocketAddr,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use h3::error::{ConnectionError, StreamError};
-use h3_quinn::{quinn, BidiStream, Connection as H3Connection, OpenStreams};
+use h3_quinn::{
+    quinn::{self, crypto::rustls::QuicServerConfig},
+    BidiStream, Connection as H3Connection, OpenStreams,
+};
 use http::{header::HeaderMap, Request, Response, StatusCode};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::task::JoinHandle;
 
 use crate::{
-    client_config, ActionValidity, ClockRole, PortalChannel, RendezvousContext, TimeAgreementError,
+    ActionValidity, ClockRole, PortalChannel, RendezvousContext, TimeAgreementError,
     WakeTimeAgreement,
 };
 
@@ -28,10 +33,71 @@ pub const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
 pub const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
 pub const DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS: u64 = 250;
 pub const DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS: u64 = 30_000;
+const ALPN: &[u8] = b"h3";
 
 pub type TunnelError = Box<dyn Error + Send + Sync>;
 pub type ServerRequestStream = h3::server::RequestStream<BidiStream<Bytes>, Bytes>;
 pub type ClientRequestStream = h3::client::RequestStream<BidiStream<Bytes>, Bytes>;
+
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+pub fn server_config() -> Result<(quinn::ServerConfig, CertificateDer<'static>), TunnelError> {
+    install_crypto_provider();
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let certificate = certified.cert.der().clone();
+    let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        certified.signing_key.serialize_der(),
+    ));
+    let mut tls_config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], private_key)?;
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    let server_config =
+        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_config)?));
+    Ok((server_config, certificate))
+}
+
+pub fn client_config(rendezvous: &RendezvousContext) -> Result<quinn::ClientConfig, TunnelError> {
+    install_crypto_provider();
+    let certificate = CertificateDer::from(rendezvous.certificate_der().to_owned());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(certificate)?;
+    let mut tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls_config.alpn_protocols = vec![ALPN.to_vec()];
+    Ok(quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
+    )))
+}
+
+pub async fn collect_server_body<S>(
+    stream: &mut h3::server::RequestStream<S, Bytes>,
+) -> Result<Vec<u8>, StreamError>
+where
+    S: h3::quic::RecvStream,
+{
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.recv_data().await? {
+        body.extend_from_slice(chunk.chunk());
+    }
+    Ok(body)
+}
+
+pub async fn collect_client_body<S>(
+    stream: &mut h3::client::RequestStream<S, Bytes>,
+) -> Result<Vec<u8>, StreamError>
+where
+    S: h3::quic::RecvStream,
+{
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.recv_data().await? {
+        body.extend_from_slice(chunk.chunk());
+    }
+    Ok(body)
+}
 
 pub struct PortalServerSession {
     connection: h3::server::Connection<H3Connection, Bytes>,

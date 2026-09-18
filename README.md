@@ -1,10 +1,44 @@
 # Portal
 
-This repository develops Portal: a Rust library for moving authenticated
-rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
-session between Portal instances.
+Portal is a protocol and library for establishing point to point tunnels anonymously.
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
+
+## Quickstart
+
+Create one session with the shared channel and a discovery provider for the
+well-known board host:
+
+```rust
+use portal::{
+	BoardConfig, BoardRendezvousProvider, PortalChannel, PortalSession,
+};
+
+let board = BoardConfig::well_known_host("boards.example.test")?;
+let discovery = BoardRendezvousProvider::from_config(&board)?;
+let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3)?;
+let mut session = PortalSession::new(discovery, channel);
+```
+
+On the announcing peer, publish its direct rendezvous:
+
+```rust
+session.announce(local_rendezvous).await?;
+```
+
+On the connecting peer, discover the peer and open the direct tunnel:
+
+```rust
+let peer = session.discover().await?;
+session.connect().await?;
+
+// Build authenticated requests and send them through the active session.
+session.close().await?;
+```
+
+The board carries only opaque encrypted rendezvous packets. After `connect`,
+the session uses the direct QUIC/HTTP/3 tunnel; the board is no longer in the
+data path.
 
 ## Architecture
 
@@ -31,10 +65,13 @@ The board and tunnel are product behavior in the `portal` library.
 ## Repository map
 
 - [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
-- [Board contract](spec/board.md) defines opaque storage, HTTP/3 board operations, and quorum behavior.
+- [Board contract](spec/board.md) defines anonymous opaque storage, the
+  well-known plain HTTP board set, and quorum behavior.
 - [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [Portal board](portal-board/README.md) provides the anonymous transport-neutral board storage contract and its adapters.
+- [`portal`](portal/Cargo.toml) owns the anonymous opaque board model and
+  discovery behavior; [`portal-board-server`](portal-board-server/README.md)
+  serves the well-known board set.
 
 ## Development
 
@@ -45,6 +82,7 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
+cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
 ```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.

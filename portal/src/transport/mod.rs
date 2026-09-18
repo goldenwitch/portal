@@ -2,29 +2,33 @@ use std::{
     collections::HashSet,
     error::Error,
     net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
-    sync::Arc,
     time::{Duration, Instant},
 };
 
 use crate::{
     BoardEndpoint, BoardPacket, BoardProfile, PacketCodec, PortalChannel, ProtocolPayload,
-    RendezvousContext, BOARD_ENDPOINT_COUNT,
+    BOARD_ENDPOINT_COUNT,
 };
-use bytes::{Buf, Bytes};
-use h3::error::{ConnectionError, StreamError};
-use h3_quinn::quinn;
-use h3_quinn::quinn::crypto::rustls::QuicServerConfig;
-use http::{header::CONTENT_TYPE, Method, Request, StatusCode};
-use portal_board::BoardEndpointSnapshot;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 pub type BoardError = Box<dyn Error + Send + Sync>;
 
-pub const ALPN: &[u8] = b"h3";
+#[derive(Debug)]
+pub struct BoardDiscoveryError(pub(crate) BoardError);
+
+impl std::fmt::Display for BoardDiscoveryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl Error for BoardDiscoveryError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
 
 #[path = "board_wire.rs"]
 mod board_wire;
@@ -40,47 +44,30 @@ pub(super) const BOARD_ROUND_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub struct BoardConfig {
     servers: Vec<BoardServerTarget>,
-    certificate_path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
 pub struct BoardServerTarget {
     id: String,
     address: String,
-    server_name: String,
 }
 
 impl BoardServerTarget {
-    pub fn new(
-        id: impl Into<String>,
-        address: impl Into<String>,
-        server_name: impl Into<String>,
-    ) -> Result<Self, BoardError> {
+    pub fn new(id: impl Into<String>, address: impl Into<String>) -> Result<Self, BoardError> {
         let id = id.into();
         let address = address.into();
-        let server_name = server_name.into();
         if id.is_empty() {
             return Err("board server id is empty".into());
         }
         if address.is_empty() {
             return Err("board server address is empty".into());
         }
-        if server_name.is_empty() {
-            return Err("board server name is empty".into());
-        }
-        Ok(Self {
-            id,
-            address,
-            server_name,
-        })
+        Ok(Self { id, address })
     }
 }
 
 impl BoardConfig {
-    pub fn new(
-        servers: Vec<BoardServerTarget>,
-        certificate_path: Option<&Path>,
-    ) -> Result<Self, BoardError> {
+    pub fn new(servers: Vec<BoardServerTarget>) -> Result<Self, BoardError> {
         if servers.len() != BOARD_ENDPOINT_COUNT {
             return Err(format!(
                 "board configuration does not contain {BOARD_ENDPOINT_COUNT} servers"
@@ -93,28 +80,27 @@ impl BoardConfig {
                 return Err(format!("duplicate board server id: {}", server.id).into());
             }
         }
-        Ok(Self {
-            servers,
-            certificate_path: certificate_path.map(Path::to_path_buf),
-        })
+        Ok(Self { servers })
     }
 
-    pub fn diagnostic_host(host: impl Into<String>) -> Result<Self, BoardError> {
+    pub fn well_known_host(host: impl Into<String>) -> Result<Self, BoardError> {
+        Self::well_known_host_at(host, 80)
+    }
+
+    pub fn well_known_host_at(host: impl Into<String>, port: u16) -> Result<Self, BoardError> {
         let host = host.into();
         if host.is_empty() || host.contains(['/', ':']) {
-            return Err("public board host must be a DNS name without a scheme or port".into());
+            return Err("well-known board host must be a DNS name without a scheme or port".into());
+        }
+        if port == 0 {
+            return Err("well-known board port must not be zero".into());
         }
         Self::new(
             (0..BOARD_ENDPOINT_COUNT)
                 .map(|index| {
-                    BoardServerTarget::new(
-                        format!("board-{index:02}"),
-                        format!("{host}:443"),
-                        host.clone(),
-                    )
+                    BoardServerTarget::new(format!("board-{index:02}"), format!("{host}:{port}"))
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            None,
         )
     }
 }
@@ -124,7 +110,6 @@ pub struct BoardNodeIdentity {
     pub endpoint: usize,
     pub id: String,
     pub address: String,
-    pub server_name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,9 +139,9 @@ pub struct BoardAddressAttempt {
 pub enum BoardNetworkRestriction {
     DnsResolution,
     Ipv6Unavailable,
-    UdpTimeout,
-    QuicHandshake,
-    Http3,
+    TcpTimeout,
+    TcpHandshake,
+    Http,
     BoardResponse,
 }
 
@@ -178,7 +163,7 @@ pub fn observed_network_restrictions(
         .iter()
         .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
     {
-        restrictions.push(BoardNetworkRestriction::UdpTimeout);
+        restrictions.push(BoardNetworkRestriction::TcpTimeout);
     }
     if attempts.iter().any(|attempt| {
         matches!(
@@ -186,7 +171,7 @@ pub fn observed_network_restrictions(
             BoardAddressOutcome::Failed { .. } | BoardAddressOutcome::LocalBindFailed { .. }
         )
     }) {
-        restrictions.push(BoardNetworkRestriction::QuicHandshake);
+        restrictions.push(BoardNetworkRestriction::TcpHandshake);
     }
     restrictions
 }
@@ -196,9 +181,9 @@ impl std::fmt::Display for BoardNetworkRestriction {
         formatter.write_str(match self {
             Self::DnsResolution => "dns-resolution",
             Self::Ipv6Unavailable => "ipv6-unavailable",
-            Self::UdpTimeout => "udp-timeout",
-            Self::QuicHandshake => "quic-handshake",
-            Self::Http3 => "http3",
+            Self::TcpTimeout => "tcp-timeout",
+            Self::TcpHandshake => "tcp-handshake",
+            Self::Http => "http",
             Self::BoardResponse => "board-response",
         })
     }
@@ -405,72 +390,6 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
     bindings
 }
 
-pub fn server_config() -> Result<(quinn::ServerConfig, CertificateDer<'static>), BoardError> {
-    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-    let certificate = certified.cert.der().clone();
-    let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-        certified.signing_key.serialize_der(),
-    ));
-    let mut tls_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.clone()], private_key)?;
-    tls_config.alpn_protocols = vec![ALPN.to_vec()];
-    let server_config =
-        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_config)?));
-    Ok((server_config, certificate))
-}
-
-pub fn client_config(rendezvous: &RendezvousContext) -> Result<quinn::ClientConfig, BoardError> {
-    let certificate = CertificateDer::from(rendezvous.certificate_der().to_owned());
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add(certificate)?;
-    let mut tls_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    tls_config.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(quinn::ClientConfig::new(Arc::new(
-        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
-    )))
-}
-
-pub fn public_client_config(_server_name: &str) -> Result<quinn::ClientConfig, BoardError> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut tls_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    tls_config.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(quinn::ClientConfig::new(Arc::new(
-        quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)?,
-    )))
-}
-
-pub async fn collect_server_body<S>(
-    stream: &mut h3::server::RequestStream<S, Bytes>,
-) -> Result<Vec<u8>, StreamError>
-where
-    S: h3::quic::RecvStream,
-{
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.recv_data().await? {
-        body.extend_from_slice(chunk.chunk());
-    }
-    Ok(body)
-}
-
-pub async fn collect_client_body<S>(
-    stream: &mut h3::client::RequestStream<S, Bytes>,
-) -> Result<Vec<u8>, StreamError>
-where
-    S: h3::quic::RecvStream,
-{
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.recv_data().await? {
-        body.extend_from_slice(chunk.chunk());
-    }
-    Ok(body)
-}
-
 #[cfg(test)]
 mod quorum_tests {
     use super::*;
@@ -493,24 +412,32 @@ mod quorum_tests {
 
     #[test]
     fn board_server_target_rejects_empty_identity_fields() {
-        assert!(BoardServerTarget::new("", "127.0.0.1:443", "localhost").is_err());
-        assert!(BoardServerTarget::new("board-00", "", "localhost").is_err());
-        assert!(BoardServerTarget::new("board-00", "127.0.0.1:443", "").is_err());
+        assert!(BoardServerTarget::new("", "127.0.0.1:80").is_err());
+        assert!(BoardServerTarget::new("board-00", "").is_err());
     }
 
     #[test]
     fn board_config_requires_the_standard_endpoint_count() {
-        let server = BoardServerTarget::new("board-00", "127.0.0.1:443", "localhost").unwrap();
-        assert!(BoardConfig::new(vec![server], None).is_err());
+        let server = BoardServerTarget::new("board-00", "127.0.0.1:80").unwrap();
+        assert!(BoardConfig::new(vec![server]).is_err());
     }
 
     #[test]
     fn board_config_rejects_duplicate_endpoint_identities() {
         let servers = (0..BOARD_ENDPOINT_COUNT)
-            .map(|_| BoardServerTarget::new("board-00", "127.0.0.1:443", "localhost"))
+            .map(|_| BoardServerTarget::new("board-00", "127.0.0.1:80"))
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert!(BoardConfig::new(servers, None).is_err());
+        assert!(BoardConfig::new(servers).is_err());
+    }
+
+    #[test]
+    fn well_known_host_expands_one_origin_to_all_logical_endpoints() {
+        let config = BoardConfig::well_known_host_at("boards.example.test", 8080).unwrap();
+        assert_eq!(config.servers.len(), BOARD_ENDPOINT_COUNT);
+        assert_eq!(config.servers[0].id, "board-00");
+        assert_eq!(config.servers[0].address, "boards.example.test:8080");
+        assert_eq!(config.servers[15].id, "board-15");
     }
 
     #[tokio::test]

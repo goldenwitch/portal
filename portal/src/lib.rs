@@ -1,24 +1,34 @@
 #![forbid(unsafe_code)]
 
+mod board;
 mod quorum;
+mod session;
 mod transport;
 mod tunnel;
 
+pub use board::{
+    Board, BoardEndpoint, BoardEndpointService, BoardEndpointSnapshot, BoardError, BoardPacket,
+    BoardProfile, BoardSlotRecord, InMemoryBoard, SlotSelector, SystemSlotSelector,
+    BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_PACKET_BYTES,
+};
 pub use quorum::{
     select_contiguous_block, ContiguousBlock, QuorumAccumulator, QuorumObservation,
     RoundAssignment, RoundCandidate,
 };
+pub use session::{
+    PeerDiscovery, PortalSession, PortalSessionError, PortalSessionRole, PortalSessionState,
+};
 
 pub use transport::{
-    client_config, collect_client_body, collect_server_body, observed_network_restrictions,
-    probe_board_reads, probe_board_roundtrip, public_client_config, server_config,
-    BoardAddressAttempt, BoardAddressFamily, BoardAddressOutcome, BoardConfig,
+    observed_network_restrictions, probe_board_reads, probe_board_roundtrip, BoardAddressAttempt,
+    BoardAddressFamily, BoardAddressOutcome, BoardConfig, BoardDiscoveryError,
     BoardNetworkRestriction, BoardNodeIdentity, BoardReadObservation, BoardReadState,
     BoardRendezvousProvider, BoardRoundtripObservation, BoardServerTarget,
 };
 pub use tunnel::{
-    finish_server_stream, ClientRequestStream, PortalClientSession, PortalServerRequest,
-    PortalServerSession, ServerRequestStream, TunnelError, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
+    client_config, collect_client_body, collect_server_body, finish_server_stream, server_config,
+    ClientRequestStream, PortalClientSession, PortalServerRequest, PortalServerSession,
+    ServerRequestStream, TunnelError, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
     ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
     DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
     TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
@@ -1335,72 +1345,6 @@ mod tests {
             ProtocolHint::new("portal.ping", "1", ""),
             Err(ProtocolHintError::EmptyEncoding)
         );
-    }
-}
-
-pub const BOARD_ENDPOINT_COUNT: usize = 16;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BoardEndpoint(u8);
-
-impl BoardEndpoint {
-    pub fn from_index(index: usize) -> Option<Self> {
-        (index < BOARD_ENDPOINT_COUNT).then_some(Self(index as u8))
-    }
-
-    pub const fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BoardProfile {
-    endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
-}
-
-impl BoardProfile {
-    pub const fn standard() -> Self {
-        Self {
-            endpoints: [
-                BoardEndpoint(0),
-                BoardEndpoint(1),
-                BoardEndpoint(2),
-                BoardEndpoint(3),
-                BoardEndpoint(4),
-                BoardEndpoint(5),
-                BoardEndpoint(6),
-                BoardEndpoint(7),
-                BoardEndpoint(8),
-                BoardEndpoint(9),
-                BoardEndpoint(10),
-                BoardEndpoint(11),
-                BoardEndpoint(12),
-                BoardEndpoint(13),
-                BoardEndpoint(14),
-                BoardEndpoint(15),
-            ],
-        }
-    }
-
-    pub const fn endpoints(&self) -> &[BoardEndpoint; BOARD_ENDPOINT_COUNT] {
-        &self.endpoints
-    }
-
-    pub fn endpoint(&self, index: usize) -> Option<BoardEndpoint> {
-        self.endpoints.get(index).copied()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardPacket(Vec<u8>);
-
-impl BoardPacket {
-    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
-        Self(bytes.into())
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
     }
 }
 
