@@ -117,7 +117,6 @@ The board service is the current local network proof. It stores up to 16 opaque 
 
 ## Repository map
 
-- [Specification](spec/README.md) owns the shared protocol and implementation design.
 - [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns the shared composition descriptor, contract manifest, entry-point selection, and hash verification boundary.
 - [Implementation style](spec/style.md) owns the conventions for valid-state construction and generic boundaries.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
