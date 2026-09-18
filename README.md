@@ -4,11 +4,7 @@ This repository develops Portal: a Rust library for moving authenticated
 rendezvous through an opaque board and establishing a direct QUIC/HTTP/3
 session between Portal instances.
 
-The repository owns the Portal product runtime and board service. The private
-[`portal-mint`](https://github.com/goldenwitch/portal-mint) repository owns
-composition tooling; [`portal-rescue`](https://github.com/goldenwitch/portal-rescue)
-owns the rescue deployment, target effects, boot runtime, and image packaging
-that consume these interfaces.
+The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
 ## Architecture
 
@@ -30,13 +26,12 @@ flowchart LR
 	H --> G[gRPC and protocol profile]
 ```
 
-The board and tunnel are product behavior in the `portal` library. The private
-`portal-rescue` repository supplies rescue deployment and target-device effects.
+The board and tunnel are product behavior in the `portal` library.
 
 ### Core objects
 
 - **`Portal`**: the flat public application object and live protocol participant.
-- **`BoardProfile`**: the fixed set of 16 known board endpoint identities; the USB composition freezes the corresponding server list and trust names.
+- **`BoardProfile`**: the fixed set of 16 known board endpoint identities.
 - **`BoardEndpoint`**: one identity in the board profile.
 - **`BoardEndpointService`**: the canonical per-endpoint service with 16 server-selected opaque packet slots. `post` replaces one slot; `read` returns the occupied-slot snapshot.
 - **`BoardPacket`**: opaque material stored in one slot at one board endpoint.
@@ -45,8 +40,8 @@ The board and tunnel are product behavior in the `portal` library. The private
 - **`WakeNegotiation`**: reconstructed board meaning that provides tunnel negotiation context.
 - **`RendezvousContext`**: validated address, server name, and trust material for a tunnel attempt.
 - **`TunnelHandshake`**: the phase that consumes rendezvous context and advances into the direct transport.
-- **`RescueSession`**: the established interaction context carried by the tunnel.
-- **`ProtocolProfile`**: the generic conversation definition spanning board movement, wake negotiation, tunnel handshake, and rescue session.
+- **`RescueSession`**: the established session context carried by the tunnel.
+- **`ProtocolProfile`**: the generic conversation definition spanning board movement, wake negotiation, tunnel handshake, and the active session.
 - **`ProtocolHint`**: the small handshake identity/version offer that binds both instances to a compiled consumer profile.
 
 The phases consume one another:
@@ -60,7 +55,7 @@ BoardMovement
 
 Private state, validated constructors, and consuming transitions keep invalid phase combinations out of the public surface.
 
-After the tunnel handshake, the hint binds a consumer-owned typed session. Both Portal instances contain the message types and protocol implementation; the handshake selects the shared profile.
+After the tunnel handshake, the hint binds a typed protocol session. Both Portal instances contain the message types and protocol implementation; the handshake selects the shared profile.
 
 ### Replaceable providers
 
@@ -74,7 +69,7 @@ The objects carry meaning. Runtime integrations carry them through a chosen envi
 - **Protocol adapter** maps a profile onto application messages.
 - **Runtime adapter** supplies host sockets, clock, entropy, filesystem, and local capabilities.
 
-The verified composition is the runtime authority consumed by host adapters. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
+Board configuration supplies endpoint targets and trust material. Diagnostics may inspect an anonymous board, but they do not construct a tunnel configuration or choose a quorum.
 
 ## Protocol conversation
 
@@ -108,12 +103,8 @@ The board endpoint service is transport-independent. It stores up to 16 opaque s
 - [Portal contracts](spec/portal.md) defines the public facade, channel, and session invariants.
 - [Board contract](spec/board.md) defines opaque storage, HTTP/3 board operations, and quorum behavior.
 - [Tunnel contract](spec/tunnel.md) defines QUIC/HTTP/3 negotiation, time agreement, and action validation.
-- [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns the shared composition descriptor, contract manifest, entry-point selection, and hash verification boundary.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns the rescue endpoint, operator, supervisor, and deployment proof.
-- [`portal-mint`](https://github.com/goldenwitch/portal-mint) mints and verifies contract-bearing Portal descriptors.
 - [Portal board](portal-board/README.md) provides the anonymous opaque board surface and Rust reference server.
-- [Private rescue image repository](https://github.com/goldenwitch/portal-rescue) owns the musl bootstrap, boot packaging, and physical USB adapter.
 
 ## Development baseline
 
@@ -135,7 +126,5 @@ CI runs two validation boundaries on every push and pull request:
 
 Hosted board deployment is an authenticated manual operation against the `portal-board` surface.
 
-The private rescue image repository consumes the shared Portal and composition
-crates at pinned revisions. This repository owns the library contract, product
-transport, and board service; `portal-mint` owns composition tooling; the rescue
-repository owns rescue actions, image assembly, and physical USB handling.
+[^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
+[^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.
