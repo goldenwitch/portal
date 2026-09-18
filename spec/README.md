@@ -3,9 +3,9 @@
 Status: active design index.
 
 This directory documents the shared Portal product: its library boundary,
-board rendezvous, tunnel transport, protocol profile, composition contract,
-and implementation rules. Consumer runtimes and platform effects belong in
-their owning repositories.
+board rendezvous, tunnel transport, protocol profile, and implementation
+rules. Composition contracts belong to the private `portal-mint` repository;
+consumer runtimes and platform effects belong in their owning repositories.
 
 ## Goal
 
@@ -87,8 +87,6 @@ machine and public contract.
 ## Normative documents
 
 - [Private portal-mint repository](https://github.com/goldenwitch/portal-mint) owns the composition CLI and its standalone package boundary.
-- [`package.md`](package.md) owns the composition descriptor, entry-point selection, and hash verification contract.
-- [`contract.md`](contract.md) owns the current canonical contract manifest and digest boundary.
 - [`style.md`](style.md) owns the implementation conventions that reduce invalid states and keep genericity visible.
 
 ## Open decisions
