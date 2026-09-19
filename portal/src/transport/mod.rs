@@ -6,8 +6,7 @@ use std::{
 };
 
 use crate::{
-    BoardEndpoint, BoardPacket, BoardProfile, PacketCodec, PortalChannel, ProtocolPayload,
-    BOARD_ENDPOINT_COUNT,
+    BoardEndpoint, BoardPacket, BoardProfile, PortalChannel, ProtocolPayload, BOARD_ENDPOINT_COUNT,
 };
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
@@ -506,17 +505,10 @@ mod quorum_tests {
     }
 
     #[test]
-    fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
-        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
-        let endpoint = BoardProfile::standard().endpoint(0).unwrap();
-        let malformed = BoardPacket::new(vec![0; 24]);
-
+    fn malformed_bootstrap_cannot_enter_the_v2_path() {
         assert_eq!(
-            channel
-                .codec(0)
-                .decode_with_generation(endpoint, &malformed)
-                .unwrap(),
-            None
+            crate::RendezvousContext::decode_board_payload(&[0; 24]),
+            Err(crate::ProtocolError::UnsupportedVersion)
         );
     }
 

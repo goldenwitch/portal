@@ -160,6 +160,10 @@ pub struct DiscoveryDecryptionCapability<'a> {
 }
 
 impl DiscoveryDecryptionCapability<'_> {
+    pub(crate) fn private_key_bytes(&self) -> [u8; 32] {
+        self.key.to_bytes()
+    }
+
     pub fn public_key(&self) -> [u8; 32] {
         X25519PublicKey::from(self.key).to_bytes()
     }
@@ -1209,6 +1213,18 @@ impl PortalTrustProfile {
             .get(server_name)
             .ok_or_else(|| TrustLookupError::PeerNotFound {
                 server_name: server_name.as_str().to_owned(),
+            })
+    }
+
+    pub fn peer_policy_by_identity_digest(
+        &self,
+        identity_digest: &[u8; 32],
+    ) -> Result<&PeerPolicy, TrustLookupError> {
+        self.peer_policies
+            .values()
+            .find(|policy| policy.endpoint_identity_digest() == identity_digest)
+            .ok_or_else(|| TrustLookupError::PeerNotFound {
+                server_name: "<identity>".to_owned(),
             })
     }
 

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use portal::{
-    ActionValidity, BoardConfig, BoardMovement, BoardProfile, BoardRendezvousProvider,
-    BoardServerTarget, ChannelError, ClockRole, PacketCodec, Portal, PortalChannel,
-    PortalClientSession, PortalServerRequest, PortalServerSession, ProtocolHint, ProtocolPayload,
-    ProtocolProfile, QuorumAccumulator, RendezvousContext, WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
+    ActionValidity, BoardConfig, BoardMovement, BoardRendezvousProvider, BoardServerTarget,
+    ChannelError, ChannelGrant, ClockRole, PeerPolicy, Portal, PortalChannel, PortalChannelCodec,
+    PortalClientSession, PortalServerRequest, PortalServerSession, ProtocolHint, ProtocolProfile,
+    QuorumAccumulator, RendezvousContext, WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
 };
 
 fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) {
@@ -53,6 +53,69 @@ fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) 
     (profile, selector)
 }
 
+fn discovery_fixture() -> (
+    PortalChannel,
+    Arc<portal::PortalTrustProfile>,
+    Arc<portal::PortalTrustProfile>,
+    ChannelGrant,
+    PeerPolicy,
+) {
+    let root = portal::mint::mint_root().unwrap();
+    let endpoint = portal::mint::mint_portal(&root).unwrap();
+    let operator = portal::mint::mint_portal(&root).unwrap();
+    let grant = ChannelGrant::new(
+        "target-a",
+        "portal.wake.v2",
+        [0x11; 32],
+        1,
+        operator.identity_digest(),
+        endpoint.identity_digest(),
+    )
+    .unwrap();
+    let selector = grant.selector_for_policy();
+    let peer = PeerPolicy::new(
+        "endpoint.test",
+        endpoint.identity_digest(),
+        endpoint.discovery_encryption_public_key(),
+        endpoint.discovery_verification_public_key(),
+        vec![selector.clone()],
+    )
+    .unwrap();
+    let operator_policy = portal::OperatorPolicy::new(
+        operator.identity_digest(),
+        "operator.test",
+        operator.discovery_encryption_public_key(),
+        operator.discovery_verification_public_key(),
+        vec![selector.clone()],
+    )
+    .unwrap();
+    let endpoint_profile = endpoint
+        .profile_builder("endpoint.test")
+        .unwrap()
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(peer.clone())
+        .operator_policy(operator_policy.clone())
+        .channel_grant(grant.clone())
+        .build()
+        .unwrap();
+    let operator_profile = operator
+        .profile_builder("operator.test")
+        .unwrap()
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(peer.clone())
+        .operator_policy(operator_policy)
+        .channel_grant(grant.clone())
+        .build()
+        .unwrap();
+    (
+        PortalChannel::from_grant(&grant),
+        endpoint_profile,
+        operator_profile,
+        grant,
+        peer,
+    )
+}
+
 struct TestProfile {
     hint: ProtocolHint,
 }
@@ -70,17 +133,24 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let board = BoardConfig::new(servers).unwrap();
-    let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
-    let endpoint = BoardProfile::standard().endpoint(0).unwrap();
-    let payload = ProtocolPayload::new(b"wake".to_vec());
-    let packet = channel.codec(0).encode(endpoint, &payload).unwrap();
-    let mut quorum = QuorumAccumulator::new(channel.clone()).unwrap();
-    let observation = quorum.inspect_snapshot(endpoint, [packet]);
+    let (channel, endpoint_profile, operator_profile, grant, peer) = discovery_fixture();
+    let endpoint = portal::BoardProfile::standard().endpoint(0).unwrap();
+    let rendezvous =
+        RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32]).unwrap();
+    let packet = PortalChannelCodec::for_endpoint(endpoint_profile, grant.clone())
+        .unwrap()
+        .seal(endpoint, 0, 0, &rendezvous)
+        .unwrap();
+    let codec = PortalChannelCodec::for_operator(operator_profile, grant, peer).unwrap();
+    let decoded = codec.decode_with_generation(endpoint, &packet).unwrap();
+    assert!(decoded.is_some());
+    let mut quorum = QuorumAccumulator::new(channel.clone(), codec).unwrap();
+    let observation = quorum.inspect_snapshot(endpoint, [packet]).unwrap();
 
     assert_eq!(observation.authenticated_candidates(), 1);
-    assert!(observation.block().is_none());
+    assert!(observation.block().is_some());
 
-    let rendezvous = RendezvousContext::new("127.0.0.1:4545", "localhost", vec![1, 2, 3]).unwrap();
+    let rendezvous = RendezvousContext::new("127.0.0.1:4545", "localhost").unwrap();
     let profile = TestProfile {
         hint: ProtocolHint::new("portal.test", "1", "test").unwrap(),
     };
@@ -117,7 +187,8 @@ fn stable_surface_constructs_the_shared_portal_path() {
 
     let provider = BoardRendezvousProvider::from_config(&board).unwrap();
     let (profile, selector) = tunnel_profile();
-    let session = portal::PortalSession::new(provider, channel, profile, selector).unwrap();
+    let session_channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
+    let session = portal::PortalSession::new(provider, session_channel, profile, selector).unwrap();
     assert_eq!(session.state(), portal::PortalSessionState::Ready);
     let _: Option<PortalClientSession> = None;
     let _: Option<PortalServerRequest> = None;

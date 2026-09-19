@@ -144,16 +144,7 @@ impl TunnelBinding {
 pub(crate) fn bootstrap_for(
     rendezvous: &RendezvousContext,
 ) -> Result<RendezvousBootstrap, TunnelError> {
-    let address = rendezvous
-        .address()
-        .parse()
-        .map_err(|_| TunnelFailure::InvalidBootstrap)?;
-    RendezvousBootstrap::new(
-        address,
-        rendezvous.server_name(),
-        rendezvous.session_nonce(),
-    )
-    .map_err(|_| TunnelFailure::InvalidBootstrap.into())
+    Ok(rendezvous.bootstrap().clone())
 }
 
 fn remaining_seconds(upper: i64, now: i64, skew: u64) -> Result<u64, TunnelError> {

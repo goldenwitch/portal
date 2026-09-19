@@ -6,10 +6,10 @@ use http::{Request, Response, StatusCode};
 
 use crate::{
     trust::{
-        stage1_fields, stage2_fields, stage3_fields, stage4_fields, stage5_fields, ChannelGrant,
+        stage1_fields, stage2_fields, stage3_fields, stage4_fields, stage5_fields,
         PortalTrustProfile,
     },
-    ActionValidity, ClockRole, PortalChannel, RendezvousContext, TimeAgreementError,
+    ActionValidity, ClockRole, PortalChannel, PublicationRegistry, TimeAgreementError,
     WakeTimeAgreement,
 };
 
@@ -49,30 +49,42 @@ impl PortalServerSession {
     pub async fn accept(
         incoming: IncomingPortalConnection,
         channel: PortalChannel,
-        local_rendezvous: &RendezvousContext,
-        grant: ChannelGrant,
+        publications: PublicationRegistry,
     ) -> Result<Self, TunnelError> {
         let profile = incoming.profile.clone();
         let budget = Duration::from_secs(profile.parameters().handshake_budget_seconds());
-        tokio::time::timeout(
-            budget,
-            Self::accept_inner(incoming, channel, local_rendezvous, grant),
-        )
-        .await
-        .map_err(|_| TunnelFailure::HandshakeBudgetExceeded)?
+        tokio::time::timeout(budget, Self::accept_inner(incoming, channel, publications))
+            .await
+            .map_err(|_| TunnelFailure::HandshakeBudgetExceeded)?
     }
 
     async fn accept_inner(
         incoming: IncomingPortalConnection,
         channel: PortalChannel,
-        local_rendezvous: &RendezvousContext,
-        grant: ChannelGrant,
+        publications: PublicationRegistry,
     ) -> Result<Self, TunnelError> {
         let profile = incoming.profile.clone();
-        let bootstrap = bootstrap_for(local_rendezvous)?;
-        if incoming.server_name() != bootstrap.server_name().as_str()
+        let incoming_server_name = incoming.server_name().to_owned();
+        let incoming_peer_identity = *incoming.peer_identity_digest();
+        let incoming_peer = incoming.peer.clone();
+        let raw_connection = incoming.connection.clone();
+        let connection = incoming.connection;
+        let mut connection = h3::server::Connection::new(H3Connection::new(connection)).await?;
+        let Some(resolver) = connection.accept().await? else {
+            return Err(TunnelFailure::InvalidNegotiation.into());
+        };
+        let (request, mut stream) = resolver.resolve_request().await?;
+        require_request_shape(&request, TIME_PATH, &incoming_server_name)?;
+        require_exact_headers(request.headers(), STAGE_ONE_HEADERS)?;
+        require_empty_body(&mut stream).await?;
+        let session_nonce = header_hex32(request.headers(), SESSION_NONCE_HEADER)?;
+        let publication = publications
+            .lookup(&session_nonce, &incoming_peer_identity)
+            .map_err(|error| -> TunnelError { Box::new(error) })?;
+        let bootstrap = bootstrap_for(publication.rendezvous())?;
+        let grant = publication.grant().clone();
+        if incoming_server_name != bootstrap.server_name().as_str()
             || profile.identity_certificate_digest() != grant.endpoint_identity_digest()
-            || incoming.peer_identity_digest() != grant.operator_identity_digest()
         {
             return Err(TunnelFailure::PeerNotAuthorized.into());
         }
@@ -85,28 +97,14 @@ impl PortalServerSession {
         {
             return Err(TunnelFailure::PeerNotAuthorized.into());
         }
-        let connection = incoming.connection;
         let binding = TunnelBinding::new(
             profile.clone(),
             &channel,
-            grant,
+            grant.clone(),
             &bootstrap,
-            &connection,
-            incoming.peer,
+            &raw_connection,
+            incoming_peer,
         )?;
-        let mut connection = h3::server::Connection::new(H3Connection::new(connection)).await?;
-        let Some(resolver) = connection.accept().await? else {
-            return Err(TunnelFailure::InvalidNegotiation.into());
-        };
-        // This node admits one retained local publication; discovery owns any multi-publication registry.
-        let (request, mut stream) = resolver.resolve_request().await?;
-        require_request_shape(&request, TIME_PATH, bootstrap.server_name().as_str())?;
-        require_exact_headers(request.headers(), STAGE_ONE_HEADERS)?;
-        require_empty_body(&mut stream).await?;
-        let session_nonce = header_hex32(request.headers(), SESSION_NONCE_HEADER)?;
-        if session_nonce != *bootstrap.session_nonce() {
-            return Err(TunnelFailure::InvalidNegotiation.into());
-        }
         let bootstrap_digest = header_hex32(request.headers(), BOOTSTRAP_DIGEST_HEADER)?;
         if bootstrap_digest != bootstrap.sha256()? {
             return Err(TunnelFailure::InvalidNegotiation.into());
@@ -142,6 +140,14 @@ impl PortalServerSession {
         )?;
         require_exact_headers(request.headers(), STAGE_THREE_HEADERS)?;
         require_empty_body(&mut stream).await?;
+        let refreshed_publication = publications
+            .lookup(&session_nonce, &incoming_peer_identity)
+            .map_err(|error| -> TunnelError { Box::new(error) })?;
+        if refreshed_publication.rendezvous() != publication.rendezvous()
+            || refreshed_publication.grant() != publication.grant()
+        {
+            return Err(TunnelFailure::InvalidNegotiation.into());
+        }
         let provided_operator_sent = header_i64(request.headers(), TIME_OPERATOR_SENT_HEADER)?;
         let provided_endpoint_received =
             header_i64(request.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;

@@ -6,9 +6,9 @@ use http::Request;
 use portal::{
     build_tunnel_context, client_config, collect_client_body, stage1_fields, stage3_fields,
     ActionValidity, ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession,
-    PortalListener, PortalServerSession, PortalTrustProfile, RendezvousBootstrap,
-    RendezvousContext, SystemClock, TunnelError, BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER,
-    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    PortalListener, PortalServerSession, PortalTrustProfile, PublicationRegistry,
+    RendezvousBootstrap, RendezvousContext, SystemClock, TunnelError, BOOTSTRAP_DIGEST_HEADER,
+    SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
     TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 use sha2::{Digest, Sha256};
@@ -20,7 +20,6 @@ struct Profiles {
     endpoint: Arc<PortalTrustProfile>,
     operator: Arc<PortalTrustProfile>,
     grant: ChannelGrant,
-    certificate: Vec<u8>,
 }
 
 fn profiles() -> Profiles {
@@ -73,14 +72,12 @@ fn profiles() -> Profiles {
         .channel_grant(grant.clone())
         .build()
         .expect("operator profile");
-    let certificate = endpoint.identity_certificate_der().to_vec();
     Profiles {
         root,
         operator_minted: operator,
         endpoint: endpoint_profile,
         operator: operator_profile,
         grant,
-        certificate,
     }
 }
 
@@ -88,14 +85,8 @@ fn channel() -> PortalChannel {
     PortalChannel::new("tunnel-test", "portal.tunnel.test", [0x5a; 32], 1).expect("channel")
 }
 
-fn rendezvous(profiles: &Profiles, address: String, nonce: u8) -> RendezvousContext {
-    RendezvousContext::new_with_nonce(
-        address,
-        "endpoint.test",
-        profiles.certificate.clone(),
-        [nonce; 32],
-    )
-    .expect("rendezvous")
+fn rendezvous(_profiles: &Profiles, address: String, nonce: u8) -> RendezvousContext {
+    RendezvousContext::new_with_nonce(address, "endpoint.test", [nonce; 32]).expect("rendezvous")
 }
 
 async fn open_pair(
@@ -107,14 +98,16 @@ async fn open_pair(
     let server_rendezvous = rendezvous.clone();
     let server_channel = channel();
     let server_grant = profiles.grant.clone();
+    let publications = PublicationRegistry::new(profiles.endpoint.clone());
+    publications
+        .register(server_rendezvous.clone(), server_grant)
+        .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let _ = ready_sender.send(());
         let incoming = listener.accept().await?;
         let client_leaf = incoming.peer_leaf_public_key().to_vec();
-        let server =
-            PortalServerSession::accept(incoming, server_channel, &server_rendezvous, server_grant)
-                .await?;
+        let server = PortalServerSession::accept(incoming, server_channel, publications).await?;
         Ok::<_, TunnelError>((client_leaf, server))
     });
     ready_receiver.await.expect("listener task ready");
@@ -257,6 +250,45 @@ async fn wrong_channel_key_fails_before_opening_exchange() {
     assert!(server_task.await.expect("server join").is_ok());
 }
 
+#[tokio::test]
+async fn retired_publication_is_rejected_before_opening_exchange() {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let rendezvous = rendezvous(
+        &profiles,
+        listener.local_addr().expect("address").to_string(),
+        17,
+    );
+    let registry = PublicationRegistry::new(profiles.endpoint.clone());
+    registry
+        .register(rendezvous.clone(), profiles.grant.clone())
+        .expect("publication");
+    let nonce: [u8; 32] = rendezvous.session_nonce().try_into().expect("nonce");
+    assert!(registry.retire(&nonce));
+
+    let listener_for_server = listener.clone();
+    let registry_for_server = registry.clone();
+    let (ready_sender, ready_receiver) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let _ = ready_sender.send(());
+        let incoming = listener_for_server.accept().await?;
+        PortalServerSession::accept(incoming, channel(), registry_for_server).await
+    });
+    ready_receiver.await.expect("server ready");
+    let result =
+        PortalClientSession::connect(&rendezvous, channel(), profiles.operator, profiles.grant)
+            .await;
+    assert!(result.is_err());
+    assert!(server_task.await.expect("server join").is_err());
+}
+
 async fn reject_opening_request(
     listener: Arc<PortalListener>,
     profiles: &Profiles,
@@ -267,24 +299,23 @@ async fn reject_opening_request(
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let rendezvous = rendezvous(profiles, listener.local_addr()?.to_string(), nonce);
     let server_listener = listener.clone();
-    let server_profiles = profiles.grant.clone();
     let server_rendezvous = rendezvous.clone();
+    let publications = PublicationRegistry::new(profiles.endpoint.clone());
+    publications
+        .register(server_rendezvous.clone(), profiles.grant.clone())
+        .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let _ = ready_sender.send(());
         let incoming = server_listener.accept().await?;
-        PortalServerSession::accept(incoming, channel(), &server_rendezvous, server_profiles).await
+        PortalServerSession::accept(incoming, channel(), publications).await
     });
     ready_receiver.await.expect("server task ready");
     let config = portal::client_config(&rendezvous, profiles.operator.clone(), &profiles.grant)?;
     let local = "0.0.0.0:0".parse().expect("local address");
     let endpoint = quinn::Endpoint::client(local)?;
     let connection = endpoint
-        .connect_with(
-            config,
-            rendezvous.address().parse()?,
-            rendezvous.server_name(),
-        )?
+        .connect_with(config, rendezvous.address(), rendezvous.server_name())?
         .await?;
     let (mut driver, mut send_request) =
         h3::client::new(H3Connection::new(connection.clone())).await?;
@@ -459,25 +490,25 @@ async fn changed_initial_timestamp_at_confirmation_is_rejected(
     let server_listener = listener.clone();
     let server_rendezvous = rendezvous.clone();
     let server_grant = profiles.grant.clone();
+    let publications = PublicationRegistry::new(profiles.endpoint.clone());
+    publications
+        .register(server_rendezvous.clone(), server_grant)
+        .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let _ = ready_sender.send(());
         let incoming = server_listener.accept().await?;
-        PortalServerSession::accept(incoming, channel(), &server_rendezvous, server_grant).await
+        PortalServerSession::accept(incoming, channel(), publications).await
     });
     ready_receiver.await.expect("server ready");
 
     let config = client_config(&rendezvous, profiles.operator.clone(), &profiles.grant)?;
     let endpoint = quinn::Endpoint::client("0.0.0.0:0".parse()?)?;
     let connection = endpoint
-        .connect_with(
-            config,
-            rendezvous.address().parse()?,
-            rendezvous.server_name(),
-        )?
+        .connect_with(config, rendezvous.address(), rendezvous.server_name())?
         .await?;
     let bootstrap = RendezvousBootstrap::new(
-        rendezvous.address().parse()?,
+        rendezvous.address(),
         rendezvous.server_name(),
         rendezvous.session_nonce(),
     )?;

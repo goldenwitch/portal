@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use super::{BoardEndpoint, BoardPacket, ProtocolPayload};
+use super::{
+    AuthenticatedDiscovery, BoardEndpoint, BoardPacket, DiscoveryError, PortalChannel,
+    PortalChannelCodec, ProtocolPayload,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundCandidate {
@@ -8,6 +11,7 @@ pub struct RoundCandidate {
     pub generation: u64,
     pub round: u64,
     pub payload: ProtocolPayload,
+    pub peer_policy_id: [u8; 32],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +25,7 @@ pub struct ContiguousBlock {
     generation: u64,
     start_round: u64,
     payload: ProtocolPayload,
+    peer_policy_id: [u8; 32],
     assignments: Vec<RoundAssignment>,
 }
 
@@ -35,6 +40,10 @@ impl ContiguousBlock {
 
     pub fn payload(&self) -> &ProtocolPayload {
         &self.payload
+    }
+
+    pub const fn peer_policy_id(&self) -> &[u8; 32] {
+        &self.peer_policy_id
     }
 
     pub fn assignments(&self) -> &[RoundAssignment] {
@@ -64,16 +73,19 @@ impl QuorumObservation {
 
 #[derive(Debug, Clone)]
 pub struct QuorumAccumulator {
-    channel: super::PortalChannel,
+    codec: PortalChannelCodec,
     decryption: super::ContinuousDecryption,
     candidates: Vec<RoundCandidate>,
 }
 
 impl QuorumAccumulator {
-    pub fn new(channel: super::PortalChannel) -> Result<Self, super::ChannelError> {
+    pub fn new(
+        channel: PortalChannel,
+        codec: PortalChannelCodec,
+    ) -> Result<Self, super::ChannelError> {
         let decryption = super::ContinuousDecryption::new(channel.required_rounds())?;
         Ok(Self {
-            channel,
+            codec,
             decryption,
             candidates: Vec::new(),
         })
@@ -83,31 +95,37 @@ impl QuorumAccumulator {
         &self.decryption
     }
 
-    pub fn inspect_snapshot<I>(&mut self, endpoint: BoardEndpoint, packets: I) -> QuorumObservation
+    pub fn inspect_snapshot<I>(
+        &mut self,
+        endpoint: BoardEndpoint,
+        packets: I,
+    ) -> Result<QuorumObservation, DiscoveryError>
     where
         I: IntoIterator<Item = BoardPacket>,
     {
-        let codec = self.channel.codec(0);
         let mut authenticated_candidates = 0;
         for packet in packets {
-            let Ok(decoded) = codec.decode_with_generation(endpoint, &packet) else {
+            let Ok(Some(decoded)) = self.codec.decode_with_generation(endpoint, &packet) else {
                 continue;
             };
-            let Some((generation, round, payload)) = decoded else {
+            if self.candidates.iter().any(|candidate| {
+                candidate.endpoint == endpoint
+                    && candidate.generation == decoded.generation
+                    && candidate.round == decoded.round
+                    && candidate.payload == decoded.payload
+            }) {
                 continue;
-            };
+            }
+            if self.candidates.len() >= self.codec.max_buffered_candidates() as usize {
+                return Err(DiscoveryError::CapacityExceeded);
+            }
             authenticated_candidates += 1;
-            self.candidates.push(RoundCandidate {
-                endpoint,
-                generation,
-                round,
-                payload,
-            });
+            self.candidates.push(round_candidate(decoded, endpoint));
         }
-        QuorumObservation {
+        Ok(QuorumObservation {
             authenticated_candidates,
             block: self.take_continuity_block(),
-        }
+        })
     }
 
     pub fn commit(&mut self, block: &ContiguousBlock) -> bool {
@@ -135,9 +153,20 @@ impl QuorumAccumulator {
                     && current.round == assignment.round
                     && current.payload == block.payload
                     && current.endpoint == assignment.endpoint
+                    && current.peer_policy_id == block.peer_policy_id
             })
         });
         Some(block)
+    }
+}
+
+fn round_candidate(decoded: AuthenticatedDiscovery, endpoint: BoardEndpoint) -> RoundCandidate {
+    RoundCandidate {
+        endpoint,
+        generation: decoded.generation,
+        round: decoded.round,
+        payload: decoded.payload,
+        peer_policy_id: *decoded.peer_policy.endpoint_identity_digest(),
     }
 }
 
@@ -151,14 +180,17 @@ pub fn select_contiguous_block(
     }
     let width_delta = u64::try_from(width - 1).ok()?;
 
-    let mut groups: Vec<(u64, ProtocolPayload, Vec<&RoundCandidate>)> = Vec::new();
+    let mut groups: Vec<(u64, ProtocolPayload, [u8; 32], Vec<&RoundCandidate>)> = Vec::new();
     for candidate in candidates {
-        let Some((_, _, group)) = groups.iter_mut().find(|(generation, payload, _)| {
-            *generation == candidate.generation && *payload == candidate.payload
+        let Some((_, _, _, group)) = groups.iter_mut().find(|(generation, payload, policy, _)| {
+            *generation == candidate.generation
+                && *payload == candidate.payload
+                && *policy == candidate.peer_policy_id
         }) else {
             groups.push((
                 candidate.generation,
                 candidate.payload.clone(),
+                candidate.peer_policy_id,
                 vec![candidate],
             ));
             continue;
@@ -167,7 +199,7 @@ pub fn select_contiguous_block(
     }
 
     let mut blocks = Vec::new();
-    for (generation, payload, group) in groups {
+    for (generation, payload, peer_policy_id, group) in groups {
         let mut starts = group
             .iter()
             .map(|candidate| candidate.round)
@@ -210,6 +242,7 @@ pub fn select_contiguous_block(
                 generation,
                 start_round,
                 payload: payload.clone(),
+                peer_policy_id,
                 assignments,
             });
         }
@@ -227,7 +260,7 @@ pub fn select_contiguous_block(
         .collect::<Vec<_>>();
     let first = best.first()?.clone();
     best.iter()
-        .all(|block| block.payload == first.payload)
+        .all(|block| block.payload == first.payload && block.peer_policy_id == first.peer_policy_id)
         .then_some(first)
 }
 
@@ -295,6 +328,7 @@ mod tests {
             generation: 1,
             round,
             payload: ProtocolPayload::new(payload.to_vec()),
+            peer_policy_id: [0x11; 32],
         }
     }
 
@@ -364,5 +398,12 @@ mod tests {
             candidate(0, 11, b"wake"),
         ];
         assert!(select_contiguous_block(&candidates, 3, None).is_none());
+    }
+
+    #[test]
+    fn different_peer_policies_do_not_group() {
+        let mut candidates = vec![candidate(0, 10, b"wake"), candidate(1, 11, b"wake")];
+        candidates[1].peer_policy_id = [0x22; 32];
+        assert!(select_contiguous_block(&candidates, 2, None).is_none());
     }
 }

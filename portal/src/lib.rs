@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod board;
+mod discovery;
 mod quorum;
 mod session;
 mod transport;
@@ -11,6 +12,12 @@ pub use board::{
     Board, BoardEndpoint, BoardEndpointService, BoardEndpointSnapshot, BoardError, BoardPacket,
     BoardProfile, BoardSlotRecord, InMemoryBoard, SlotSelector, SystemSlotSelector,
     BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_PACKET_BYTES,
+};
+pub use discovery::{
+    AuthenticatedDiscovery, DiscoveryError, PortalChannelCodec, Publication, PublicationRegistry,
+    MAX_BOOTSTRAP_BYTES as MAX_DISCOVERY_BOOTSTRAP_BYTES,
+    MAX_MESSAGE_BYTES as MAX_DISCOVERY_MESSAGE_BYTES,
+    MAX_PACKET_BYTES as MAX_DISCOVERY_PACKET_BYTES, PDP_MAGIC,
 };
 pub use quorum::{
     select_contiguous_block, ContiguousBlock, QuorumAccumulator, QuorumObservation,
@@ -38,15 +45,13 @@ pub use tunnel::{
     TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 
-use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
-    Key, XChaCha20Poly1305, XNonce,
-};
-use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use std::net::SocketAddr;
 
-use prost::Message;
+use trust::{
+    CanonicalName as TrustCanonicalName, RendezvousBootstrap as TrustRendezvousBootstrap,
+    RendezvousBootstrapError as TrustRendezvousBootstrapError,
+    RENDEZVOUS_MAGIC as TRUST_RENDEZVOUS_MAGIC,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -74,28 +79,21 @@ impl Default for Portal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RendezvousContext {
-    address: String,
-    server_name: String,
-    certificate_der: Vec<u8>,
-    session_nonce: Vec<u8>,
+    bootstrap: TrustRendezvousBootstrap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendezvousError {
-    EmptyAddress,
-    EmptyServerName,
-    EmptyCertificate,
-    InvalidSessionNonce,
+    InvalidAddress,
+    InvalidBootstrap,
     EntropyUnavailable,
 }
 
 impl std::fmt::Display for RendezvousError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
-            Self::EmptyAddress => "rendezvous address is empty",
-            Self::EmptyServerName => "rendezvous server name is empty",
-            Self::EmptyCertificate => "rendezvous certificate is empty",
-            Self::InvalidSessionNonce => "rendezvous session nonce must be 32 bytes",
+            Self::InvalidAddress => "rendezvous address is invalid",
+            Self::InvalidBootstrap => "rendezvous bootstrap is invalid",
             Self::EntropyUnavailable => "rendezvous session entropy is unavailable",
         };
         formatter.write_str(message)
@@ -106,94 +104,124 @@ impl std::error::Error for RendezvousError {}
 
 impl RendezvousContext {
     pub fn new(
-        address: impl Into<String>,
+        address: impl ToString,
         server_name: impl Into<String>,
-        certificate_der: impl Into<Vec<u8>>,
     ) -> Result<Self, RendezvousError> {
         let mut session_nonce = [0u8; 32];
         getrandom::fill(&mut session_nonce).map_err(|_| RendezvousError::EntropyUnavailable)?;
-        Self::new_with_nonce(address, server_name, certificate_der, session_nonce)
+        Self::new_with_nonce(address, server_name, session_nonce)
     }
 
     pub fn new_with_nonce(
-        address: impl Into<String>,
+        address: impl ToString,
         server_name: impl Into<String>,
-        certificate_der: impl Into<Vec<u8>>,
         session_nonce: impl AsRef<[u8]>,
     ) -> Result<Self, RendezvousError> {
-        let address = address.into();
-        let server_name = server_name.into();
-        let certificate_der = certificate_der.into();
-        let session_nonce = session_nonce.as_ref();
-        if address.is_empty() {
-            return Err(RendezvousError::EmptyAddress);
-        }
-        if server_name.is_empty() {
-            return Err(RendezvousError::EmptyServerName);
-        }
-        if certificate_der.is_empty() {
-            return Err(RendezvousError::EmptyCertificate);
-        }
-        if session_nonce.len() != 32 {
-            return Err(RendezvousError::InvalidSessionNonce);
-        }
-        Ok(Self {
-            address,
-            server_name,
-            certificate_der,
-            session_nonce: session_nonce.to_vec(),
-        })
+        let address = address
+            .to_string()
+            .parse::<SocketAddr>()
+            .map_err(|_| RendezvousError::InvalidAddress)?;
+        let bootstrap = TrustRendezvousBootstrap::new(address, server_name.into(), session_nonce)
+            .map_err(|_| RendezvousError::InvalidBootstrap)?;
+        Ok(Self { bootstrap })
     }
 
-    pub fn address(&self) -> &str {
-        &self.address
+    pub fn address(&self) -> SocketAddr {
+        self.bootstrap.address()
     }
 
     pub fn server_name(&self) -> &str {
-        &self.server_name
+        self.bootstrap.server_name().as_str()
     }
 
-    pub fn certificate_der(&self) -> &[u8] {
-        &self.certificate_der
+    pub fn socket_address(&self) -> SocketAddr {
+        self.bootstrap.address()
     }
 
     pub fn session_nonce(&self) -> &[u8] {
-        &self.session_nonce
+        self.bootstrap.session_nonce()
+    }
+
+    pub fn canonical_server_name(&self) -> &TrustCanonicalName {
+        self.bootstrap.server_name()
+    }
+
+    pub(crate) fn bootstrap(&self) -> &TrustRendezvousBootstrap {
+        &self.bootstrap
     }
 
     pub fn encode_board_payload(&self) -> Vec<u8> {
-        RendezvousAnnouncement {
-            address: self.address.clone(),
-            server_name: self.server_name.clone(),
-            certificate_der: self.certificate_der.clone(),
-            session_nonce: self.session_nonce.clone(),
-        }
-        .encode_to_vec()
+        self.bootstrap
+            .encode()
+            .expect("validated rendezvous bootstrap encodes")
     }
 
     pub fn decode_board_payload(payload: &[u8]) -> Result<Self, ProtocolError> {
-        let announcement =
-            RendezvousAnnouncement::decode(payload).map_err(|_| ProtocolError::InvalidMessage)?;
-        Self::new_with_nonce(
-            announcement.address,
-            announcement.server_name,
-            announcement.certificate_der,
-            announcement.session_nonce,
-        )
-        .map_err(|_| ProtocolError::InvalidMessage)
+        if payload.len() < TRUST_RENDEZVOUS_MAGIC.len() || &payload[..4] != TRUST_RENDEZVOUS_MAGIC {
+            return Err(ProtocolError::UnsupportedVersion);
+        }
+        let bootstrap = TrustRendezvousBootstrap::decode(payload).map_err(|error| match error {
+            TrustRendezvousBootstrapError::WrongMagic => ProtocolError::UnsupportedVersion,
+            TrustRendezvousBootstrapError::Encoding(_)
+            | TrustRendezvousBootstrapError::Name(_)
+            | TrustRendezvousBootstrapError::InvalidAddressFamily(_)
+            | TrustRendezvousBootstrapError::InvalidPort
+            | TrustRendezvousBootstrapError::Ipv4MappedIpv6
+            | TrustRendezvousBootstrapError::NonZeroIpv6Scope
+            | TrustRendezvousBootstrapError::InvalidSessionNonce { .. } => {
+                ProtocolError::InvalidMessage
+            }
+        })?;
+        Ok(Self { bootstrap })
     }
 }
 
-#[derive(Clone, PartialEq, Message)]
-struct RendezvousAnnouncement {
-    #[prost(string, tag = "1")]
-    address: String,
-    #[prost(string, tag = "2")]
-    server_name: String,
-    #[prost(bytes, tag = "3")]
-    certificate_der: Vec<u8>,
-    #[prost(bytes, tag = "4")]
-    session_nonce: Vec<u8>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredRendezvous {
+    rendezvous: RendezvousContext,
+    generation: u64,
+    round: u64,
+    peer_policy: PeerPolicy,
+}
+
+impl DiscoveredRendezvous {
+    pub(crate) fn new(
+        rendezvous: RendezvousContext,
+        generation: u64,
+        round: u64,
+        peer_policy: PeerPolicy,
+    ) -> Self {
+        Self {
+            rendezvous,
+            generation,
+            round,
+            peer_policy,
+        }
+    }
+
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        &self.rendezvous
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.rendezvous.address()
+    }
+
+    pub fn server_name(&self) -> &str {
+        self.rendezvous.server_name()
+    }
+
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub const fn round(&self) -> u64 {
+        self.round
+    }
+
+    pub fn peer_policy(&self) -> &PeerPolicy {
+        &self.peer_policy
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -551,6 +579,7 @@ impl RescueSession {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
+    UnsupportedVersion,
     InvalidMessage,
 }
 
@@ -633,19 +662,15 @@ pub struct ProtocolSession<P> {
     profile: P,
 }
 
-pub const PORTAL_CHANNEL_KEY_LENGTH: usize = 32;
+pub const PORTAL_CHANNEL_KEY_LENGTH: usize = CHANNEL_SECRET_LENGTH;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelError {
     EmptyId,
     EmptyDomain,
     InvalidKeyLength { actual: usize },
-    InvalidKeyHex,
-    InvalidEntropyLength { actual: usize },
-    InvalidContractDigest { actual: usize },
     InvalidRequiredRounds,
     EntropyUnavailable,
-    EncryptionFailed,
 }
 
 impl std::fmt::Display for ChannelError {
@@ -657,21 +682,12 @@ impl std::fmt::Display for ChannelError {
                 formatter,
                 "portal channel key has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
-            Self::InvalidKeyHex => formatter.write_str("portal channel key is not valid hex"),
-            Self::InvalidEntropyLength { actual } => write!(
-                formatter,
-                "portal entropy has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
-            ),
-            Self::InvalidContractDigest { actual } => {
-                write!(formatter, "contract digest has {actual} bytes, expected 32")
-            }
             Self::InvalidRequiredRounds => {
                 formatter.write_str("portal channel requires at least one decryption round")
             }
             Self::EntropyUnavailable => {
                 formatter.write_str("portal channel entropy is unavailable")
             }
-            Self::EncryptionFailed => formatter.write_str("portal channel encryption failed"),
         }
     }
 }
@@ -720,87 +736,14 @@ impl PortalChannel {
         })
     }
 
-    pub fn from_key_hex(
-        id: impl Into<String>,
-        domain: impl Into<String>,
-        key_hex: &str,
-        required_rounds: usize,
-    ) -> Result<Self, ChannelError> {
-        if key_hex.len() != PORTAL_CHANNEL_KEY_LENGTH * 2 {
-            return Err(ChannelError::InvalidKeyHex);
+    pub fn from_grant(grant: &ChannelGrant) -> Self {
+        Self {
+            id: grant.channel_id().to_owned(),
+            domain: grant.domain().to_owned(),
+            key: *grant.secret_bytes(),
+            required_rounds: grant.quorum_width() as usize,
+            generation: 0,
         }
-        let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
-        for (index, pair) in key_hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-            key[index] = (hex_value(pair[0])? << 4) | hex_value(pair[1])?;
-        }
-        Self::new(id, domain, key, required_rounds)
-    }
-
-    pub fn from_entropy(
-        id: impl Into<String>,
-        domain: impl Into<String>,
-        entropy: impl AsRef<[u8]>,
-        required_rounds: usize,
-    ) -> Result<Self, ChannelError> {
-        Self::from_entropy_with_context(
-            id.into(),
-            domain.into(),
-            entropy.as_ref(),
-            None,
-            required_rounds,
-        )
-    }
-
-    pub fn from_contract(
-        id: impl Into<String>,
-        domain: impl Into<String>,
-        entropy: impl AsRef<[u8]>,
-        contract_digest: impl AsRef<[u8]>,
-        required_rounds: usize,
-    ) -> Result<Self, ChannelError> {
-        let contract_digest = contract_digest.as_ref();
-        if contract_digest.len() != 32 {
-            return Err(ChannelError::InvalidContractDigest {
-                actual: contract_digest.len(),
-            });
-        }
-        Self::from_entropy_with_context(
-            id.into(),
-            domain.into(),
-            entropy.as_ref(),
-            Some(contract_digest),
-            required_rounds,
-        )
-    }
-
-    fn from_entropy_with_context(
-        id: String,
-        domain: String,
-        entropy: &[u8],
-        contract_digest: Option<&[u8]>,
-        required_rounds: usize,
-    ) -> Result<Self, ChannelError> {
-        if entropy.len() != PORTAL_CHANNEL_KEY_LENGTH {
-            return Err(ChannelError::InvalidEntropyLength {
-                actual: entropy.len(),
-            });
-        }
-        let mut info = Vec::with_capacity(domain.len() + id.len() + 34);
-        info.extend_from_slice(domain.as_bytes());
-        info.push(0);
-        info.extend_from_slice(id.as_bytes());
-        if let Some(contract_digest) = contract_digest {
-            info.push(0);
-            info.extend_from_slice(b"contract");
-            info.push(0);
-            info.extend_from_slice(contract_digest);
-        }
-        let derivation = Hkdf::<Sha256>::new(Some(b"portal.channel.v1"), entropy);
-        let mut key = [0u8; PORTAL_CHANNEL_KEY_LENGTH];
-        derivation
-            .expand(&info, &mut key)
-            .expect("32-byte HKDF output is valid");
-        Self::new(id, domain, key, required_rounds)
     }
 
     pub fn id(&self) -> &str {
@@ -815,10 +758,6 @@ impl PortalChannel {
         self.required_rounds
     }
 
-    pub fn key_hex(&self) -> String {
-        hex_encode(&self.key)
-    }
-
     pub(crate) const fn key_bytes(&self) -> &[u8; PORTAL_CHANNEL_KEY_LENGTH] {
         &self.key
     }
@@ -828,138 +767,15 @@ impl PortalChannel {
         self
     }
 
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn with_random_generation(mut self) -> Result<Self, ChannelError> {
         let mut generation = [0u8; 8];
         getrandom::fill(&mut generation).map_err(|_| ChannelError::EntropyUnavailable)?;
         self.generation = u64::from_le_bytes(generation);
         Ok(self)
-    }
-
-    pub fn session_proof(&self, session_nonce: &[u8], role: &str) -> [u8; 32] {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.key)
-            .expect("HMAC accepts a 32-byte Portal channel key");
-        mac.update(b"portal.tunnel.auth.v1");
-        mac.update(session_nonce);
-        mac.update(&[0]);
-        mac.update(role.as_bytes());
-        let bytes = mac.finalize().into_bytes();
-        let mut proof = [0u8; 32];
-        proof.copy_from_slice(&bytes);
-        proof
-    }
-
-    pub fn session_proof_hex(&self, session_nonce: &[u8], role: &str) -> String {
-        hex_encode(&self.session_proof(session_nonce, role))
-    }
-
-    pub fn codec(&self, round: u64) -> PortalChannelCodec<'_> {
-        PortalChannelCodec {
-            channel: self,
-            round,
-            generation: self.generation,
-        }
-    }
-}
-
-pub struct PortalChannelCodec<'a> {
-    channel: &'a PortalChannel,
-    round: u64,
-    generation: u64,
-}
-
-impl<'a> PortalChannelCodec<'a> {
-    fn nonce(&self, endpoint: BoardEndpoint) -> [u8; 24] {
-        let mut nonce = [0u8; 24];
-        nonce[..8].copy_from_slice(&self.round.to_le_bytes());
-        nonce[8..16].copy_from_slice(&self.generation.to_le_bytes());
-        nonce[16..].copy_from_slice(&(endpoint.index() as u64).to_le_bytes());
-        nonce
-    }
-
-    fn aad(&self, endpoint: BoardEndpoint) -> Vec<u8> {
-        let mut aad = Vec::with_capacity(self.channel.domain.len() + self.channel.id.len() + 3);
-        aad.extend_from_slice(self.channel.domain.as_bytes());
-        aad.push(0);
-        aad.extend_from_slice(self.channel.id.as_bytes());
-        aad.push(0);
-        aad.push(endpoint.index() as u8);
-        aad
-    }
-
-    pub fn decode_with_round(
-        &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
-    ) -> Result<Option<(u64, ProtocolPayload)>, ChannelError> {
-        Ok(self
-            .decode_with_generation(endpoint, packet)?
-            .map(|(_, round, payload)| (round, payload)))
-    }
-
-    pub fn decode_with_generation(
-        &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
-    ) -> Result<Option<(u64, u64, ProtocolPayload)>, ChannelError> {
-        if packet.as_bytes().len() < 24 {
-            return Ok(None);
-        }
-        let round = u64::from_le_bytes(
-            packet.as_bytes()[..8]
-                .try_into()
-                .expect("a packet with 24 bytes has an eight-byte round"),
-        );
-        let generation = u64::from_le_bytes(
-            packet.as_bytes()[8..16]
-                .try_into()
-                .expect("a packet with 24 bytes has an eight-byte generation"),
-        );
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
-        let plaintext = cipher
-            .decrypt(
-                XNonce::from_slice(&packet.as_bytes()[..24]),
-                Payload {
-                    msg: &packet.as_bytes()[24..],
-                    aad: &self.aad(endpoint),
-                },
-            )
-            .ok();
-        Ok(plaintext.map(|bytes| (generation, round, ProtocolPayload::new(bytes))))
-    }
-}
-
-impl PacketCodec for PortalChannelCodec<'_> {
-    type Error = ChannelError;
-
-    fn encode(
-        &self,
-        endpoint: BoardEndpoint,
-        payload: &ProtocolPayload,
-    ) -> Result<BoardPacket, Self::Error> {
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.channel.key));
-        let nonce = self.nonce(endpoint);
-        let ciphertext = cipher
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: payload.as_bytes(),
-                    aad: &self.aad(endpoint),
-                },
-            )
-            .map_err(|_| ChannelError::EncryptionFailed)?;
-        let mut packet = nonce.to_vec();
-        packet.extend_from_slice(&ciphertext);
-        Ok(BoardPacket::new(packet))
-    }
-
-    fn decode(
-        &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
-    ) -> Result<Option<ProtocolPayload>, Self::Error> {
-        Ok(self
-            .decode_with_round(endpoint, packet)?
-            .map(|(_, payload)| payload))
     }
 }
 
@@ -1016,10 +832,6 @@ impl ContinuousDecryption {
         self.last_generation.zip(self.last_round)
     }
 
-    pub fn accept_round(&mut self, round: u64, authenticated: bool) -> bool {
-        self.accept_generation_round(0, round, authenticated)
-    }
-
     pub fn accept_generation_round(
         &mut self,
         generation: u64,
@@ -1062,25 +874,6 @@ impl ContinuousDecryption {
     }
 }
 
-fn hex_value(byte: u8) -> Result<u8, ChannelError> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => Err(ChannelError::InvalidKeyHex),
-    }
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    output
-}
-
 impl<P: ProtocolProfile> ProtocolSession<P> {
     pub fn hint(&self) -> &ProtocolHint {
         self.profile.hint()
@@ -1100,22 +893,37 @@ mod tests {
     use super::*;
 
     fn rendezvous() -> RendezvousContext {
-        RendezvousContext::new("127.0.0.1:4545", "localhost", vec![1, 2, 3]).unwrap()
+        RendezvousContext::new_with_nonce("127.0.0.1:4545", "localhost", [0x44; 32]).unwrap()
     }
 
     #[test]
     fn rendezvous_rejects_empty_boundary_values() {
         assert_eq!(
-            RendezvousContext::new("", "localhost", vec![1]),
-            Err(RendezvousError::EmptyAddress)
+            RendezvousContext::new("", "localhost"),
+            Err(RendezvousError::InvalidAddress)
         );
         assert_eq!(
-            RendezvousContext::new("127.0.0.1:4545", "", vec![1]),
-            Err(RendezvousError::EmptyServerName)
+            RendezvousContext::new("127.0.0.1:4545", ""),
+            Err(RendezvousError::InvalidBootstrap)
         );
         assert_eq!(
-            RendezvousContext::new("127.0.0.1:4545", "localhost", Vec::new()),
-            Err(RendezvousError::EmptyCertificate)
+            RendezvousContext::new_with_nonce("127.0.0.1:4545", "localhost", Vec::new()),
+            Err(RendezvousError::InvalidBootstrap)
+        );
+    }
+
+    #[test]
+    fn rendezvous_payload_is_prb2_and_rejects_old_wire() {
+        let rendezvous = rendezvous();
+        let payload = rendezvous.encode_board_payload();
+        assert!(payload.starts_with(b"PRB2"));
+        assert_eq!(
+            RendezvousContext::decode_board_payload(&payload),
+            Ok(rendezvous)
+        );
+        assert_eq!(
+            RendezvousContext::decode_board_payload(b"PDP1-old-wire"),
+            Err(ProtocolError::UnsupportedVersion)
         );
     }
 
@@ -1127,125 +935,6 @@ mod tests {
             .establish();
 
         assert_eq!(session.rendezvous().server_name(), "localhost");
-    }
-
-    #[test]
-    fn portal_channel_accepts_recorded_wire_vector_and_rejects_wrong_identity() {
-        let endpoint = BoardProfile::standard().endpoint(3).unwrap();
-        let payload = ProtocolPayload::new(b"wake-round".to_vec());
-        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
-        let packet = BoardPacket::new(vec![
-            7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 125, 125, 78,
-            102, 114, 247, 203, 171, 170, 243, 91, 15, 65, 82, 124, 62, 236, 190, 146, 223, 164,
-            237, 144, 142, 35, 142,
-        ]);
-
-        assert_eq!(
-            channel.codec(7).decode(endpoint, &packet).unwrap(),
-            Some(payload.clone())
-        );
-        let wrong_key = PortalChannel::new("target-a", "portal.wake.v1", [0x22; 32], 3).unwrap();
-        assert_eq!(wrong_key.codec(7).decode(endpoint, &packet).unwrap(), None);
-        let wrong_identity =
-            PortalChannel::new("target-b", "portal.wake.v1", [0x11; 32], 3).unwrap();
-        assert_eq!(
-            wrong_identity.codec(7).decode(endpoint, &packet).unwrap(),
-            None
-        );
-        assert_eq!(channel.key_hex().len(), PORTAL_CHANNEL_KEY_LENGTH * 2);
-    }
-
-    #[test]
-    fn portal_channel_generation_separates_boots_and_rounds() {
-        let endpoint = BoardProfile::standard().endpoint(3).unwrap();
-        let payload = ProtocolPayload::new(b"wake-round".to_vec());
-        let channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 2).unwrap();
-        let packet = channel
-            .clone()
-            .with_generation(7)
-            .codec(2)
-            .encode(endpoint, &payload)
-            .unwrap();
-
-        assert_eq!(
-            channel
-                .codec(0)
-                .decode_with_generation(endpoint, &packet)
-                .unwrap(),
-            Some((7, 2, payload))
-        );
-
-        let mut decryption = ContinuousDecryption::new(2).unwrap();
-        assert!(!decryption.accept_generation_round(7, 2, true));
-        assert!(decryption.accept_generation_round(7, 3, true));
-        assert!(!decryption.accept_generation_round(8, 4, true));
-        assert!(decryption.accept_generation_round(8, 5, true));
-    }
-
-    #[test]
-    fn portal_entropy_derives_a_stable_channel_key() {
-        let first = PortalChannel::from_entropy(
-            "target-a",
-            "portal.wake.v1",
-            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
-            3,
-        )
-        .unwrap();
-        let second = PortalChannel::from_entropy(
-            "target-a",
-            "portal.wake.v1",
-            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
-            3,
-        )
-        .unwrap();
-
-        assert_eq!(first, second);
-        assert_ne!(
-            first.key_hex(),
-            PortalChannel::from_entropy(
-                "target-b",
-                "portal.wake.v1",
-                [0x33; PORTAL_CHANNEL_KEY_LENGTH],
-                3,
-            )
-            .unwrap()
-            .key_hex()
-        );
-    }
-
-    #[test]
-    fn contract_digest_binds_channel_key_derivation() {
-        let first = PortalChannel::from_contract(
-            "target-a",
-            "portal.wake.v1",
-            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
-            [0x44; 32],
-            3,
-        )
-        .unwrap();
-        let second = PortalChannel::from_contract(
-            "target-a",
-            "portal.wake.v1",
-            [0x33; PORTAL_CHANNEL_KEY_LENGTH],
-            [0x55; 32],
-            3,
-        )
-        .unwrap();
-
-        assert_ne!(first.key_hex(), second.key_hex());
-    }
-
-    #[test]
-    fn session_proof_binds_nonce_and_role() {
-        let channel =
-            PortalChannel::from_entropy("target-a", "portal.wake.v1", [0x44; 32], 3).unwrap();
-        let nonce = [0x55; 32];
-        let operator = channel.session_proof(&nonce, "operator");
-        let endpoint = channel.session_proof(&nonce, "endpoint");
-        let other_nonce = channel.session_proof(&[0x56; 32], "operator");
-
-        assert_ne!(operator, endpoint);
-        assert_ne!(operator, other_nonce);
     }
 
     #[test]
@@ -1308,11 +997,11 @@ mod tests {
     fn continuous_decryption_ignores_duplicate_and_skipped_rounds() {
         let mut decryption = ContinuousDecryption::new(3).unwrap();
 
-        assert!(!decryption.accept_round(4, true));
-        assert!(!decryption.accept_round(4, true));
-        assert!(!decryption.accept_round(6, true));
-        assert!(!decryption.accept_round(7, true));
-        assert!(decryption.accept_round(8, true));
+        assert!(!decryption.accept_generation_round(0, 4, true));
+        assert!(!decryption.accept_generation_round(0, 4, true));
+        assert!(!decryption.accept_generation_round(0, 6, true));
+        assert!(!decryption.accept_generation_round(0, 7, true));
+        assert!(decryption.accept_generation_round(0, 8, true));
     }
 
     #[test]

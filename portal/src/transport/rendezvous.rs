@@ -4,7 +4,8 @@ use super::board_wire::decode_snapshot;
 use super::*;
 use crate::{
     quorum::{ContiguousBlock, QuorumAccumulator},
-    BoardEndpointSnapshot, RendezvousContext,
+    BoardEndpointSnapshot, ChannelGrant, DiscoveredRendezvous, PortalChannelCodec,
+    PortalTrustProfile, RendezvousContext,
 };
 use bytes::Bytes;
 use futures::{
@@ -159,6 +160,8 @@ impl BoardRendezvousProvider {
 
     pub async fn publish_forever(
         &mut self,
+        profile: Arc<PortalTrustProfile>,
+        grant: ChannelGrant,
         channel: &PortalChannel,
         rendezvous: &RendezvousContext,
     ) -> Result<(), BoardError> {
@@ -172,6 +175,8 @@ impl BoardRendezvousProvider {
         let mut first_round = 0u64;
         loop {
             self.publish_window(
+                &profile,
+                &grant,
                 &publication_channel,
                 &redundant_payload,
                 endpoints,
@@ -185,6 +190,8 @@ impl BoardRendezvousProvider {
 
     pub async fn publish_once(
         &mut self,
+        profile: Arc<PortalTrustProfile>,
+        grant: ChannelGrant,
         channel: &PortalChannel,
         rendezvous: &RendezvousContext,
     ) -> Result<(), BoardError> {
@@ -194,6 +201,8 @@ impl BoardRendezvousProvider {
             .with_random_generation()
             .map_err(|error| format!("board publish generation failed: {error}"))?;
         self.publish_window(
+            &profile,
+            &grant,
             &publication_channel,
             &redundant_payload,
             *self.profile.endpoints(),
@@ -204,6 +213,8 @@ impl BoardRendezvousProvider {
 
     async fn publish_window(
         &mut self,
+        profile: &Arc<PortalTrustProfile>,
+        grant: &ChannelGrant,
         channel: &PortalChannel,
         payload: &ProtocolPayload,
         endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
@@ -212,10 +223,13 @@ impl BoardRendezvousProvider {
         let window = channel.required_rounds() as u64;
         let mut posts = Vec::with_capacity(window as usize * endpoints.len());
         for round in first_round..first_round.saturating_add(window) {
-            let codec = channel.codec(round);
             for endpoint in endpoints {
+                let rendezvous = RendezvousContext::decode_board_payload(payload.as_bytes())
+                    .map_err(|_| "board publish bootstrap is invalid")?;
+                let codec = PortalChannelCodec::for_endpoint(profile.clone(), grant.clone())
+                    .map_err(|error| format!("board publish codec failed: {error}"))?;
                 let packet = codec
-                    .encode(endpoint, payload)
+                    .seal(endpoint, channel.generation(), round, &rendezvous)
                     .map_err(|error| format!("board publish encode failed: {error}"))?;
                 let transport = self.transport.clone();
                 posts.push(async move {
@@ -259,9 +273,17 @@ impl BoardRendezvousProvider {
 
     pub async fn resolve(
         &mut self,
+        profile: Arc<PortalTrustProfile>,
+        grant: ChannelGrant,
         channel: &PortalChannel,
-    ) -> Result<RendezvousContext, BoardError> {
-        let mut quorum = QuorumAccumulator::new(channel.clone())?;
+    ) -> Result<DiscoveredRendezvous, BoardError> {
+        let peer_policy = profile
+            .peer_policy_by_identity_digest(grant.endpoint_identity_digest())
+            .map_err(|error| format!("board discovery peer policy failed: {error}"))?
+            .clone();
+        let codec = PortalChannelCodec::for_operator(profile, grant, peer_policy.clone())
+            .map_err(|error| format!("board discovery codec failed: {error}"))?;
+        let mut quorum = QuorumAccumulator::new(channel.clone(), codec)?;
         loop {
             if let Some(block) = self.read_round(&mut quorum).await? {
                 println!(
@@ -285,7 +307,12 @@ impl BoardRendezvousProvider {
                             accepted
                         );
                         if accepted {
-                            return Ok(rendezvous);
+                            return Ok(DiscoveredRendezvous::new(
+                                rendezvous,
+                                block.generation(),
+                                block.start_round(),
+                                peer_policy.clone(),
+                            ));
                         }
                     }
                     Err(_) => {
@@ -331,6 +358,7 @@ impl BoardRendezvousProvider {
                     .iter()
                     .map(|slot| BoardPacket::new(slot.packet().as_bytes().to_vec())),
             );
+            let observation = observation.map_err(|error| -> BoardError { Box::new(error) })?;
             if let Some(block) = observation.into_block() {
                 return Ok(Some(block));
             }
@@ -345,11 +373,13 @@ impl crate::PeerDiscovery for BoardRendezvousProvider {
 
     fn announce<'a>(
         &'a mut self,
+        profile: Arc<PortalTrustProfile>,
+        grant: &'a ChannelGrant,
         channel: &'a PortalChannel,
         rendezvous: &'a RendezvousContext,
     ) -> BoxFuture<'a, Result<(), Self::Error>> {
         Box::pin(async move {
-            self.publish_once(channel, rendezvous)
+            self.publish_once(profile, grant.clone(), channel, rendezvous)
                 .await
                 .map_err(BoardDiscoveryError)
         })
@@ -357,9 +387,15 @@ impl crate::PeerDiscovery for BoardRendezvousProvider {
 
     fn discover<'a>(
         &'a mut self,
+        profile: Arc<PortalTrustProfile>,
+        grant: &'a ChannelGrant,
         channel: &'a PortalChannel,
-    ) -> BoxFuture<'a, Result<RendezvousContext, Self::Error>> {
-        Box::pin(async move { self.resolve(channel).await.map_err(BoardDiscoveryError) })
+    ) -> BoxFuture<'a, Result<DiscoveredRendezvous, Self::Error>> {
+        Box::pin(async move {
+            self.resolve(profile, grant.clone(), channel)
+                .await
+                .map_err(BoardDiscoveryError)
+        })
     }
 }
 
@@ -391,7 +427,11 @@ mod queue_tests {
 #[cfg(test)]
 mod regression_tests {
     use super::*;
-    use crate::{BoardSlotRecord, PORTAL_CHANNEL_KEY_LENGTH};
+    use crate::{
+        mint::{mint_portal, mint_root},
+        BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy, PortalTrustProfile, SystemClock,
+        PORTAL_CHANNEL_KEY_LENGTH,
+    };
     use bytes::Bytes;
     use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
     use http_body_util::Full;
@@ -416,7 +456,9 @@ mod regression_tests {
 
     struct FixtureState {
         channel: PortalChannel,
-        payload: Vec<u8>,
+        rendezvous: RendezvousContext,
+        profile: std::sync::Arc<PortalTrustProfile>,
+        grant: ChannelGrant,
         scenario: FixtureScenario,
         attempts: Mutex<[usize; BOARD_ENDPOINT_COUNT]>,
         initial_requests: mpsc::UnboundedSender<usize>,
@@ -440,6 +482,8 @@ mod regression_tests {
     struct ReadFixture {
         config: BoardConfig,
         channel: PortalChannel,
+        profile: std::sync::Arc<PortalTrustProfile>,
+        grant: ChannelGrant,
         initial_requests: mpsc::UnboundedReceiver<usize>,
         refresh_requests: mpsc::UnboundedReceiver<usize>,
         cancellations: mpsc::UnboundedReceiver<usize>,
@@ -466,13 +510,74 @@ mod regression_tests {
         )
         .unwrap()
         .with_generation(1);
-        let rendezvous = RendezvousContext::new_with_nonce(
-            "127.0.0.1:4545",
-            "localhost",
-            vec![1, 2, 3],
-            [0x44; 32],
+        let rendezvous =
+            RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32])
+                .unwrap();
+        let root = mint_root().unwrap();
+        let endpoint = mint_portal(&root).unwrap();
+        let operator = mint_portal(&root).unwrap();
+        let grant = ChannelGrant::new(
+            channel.id(),
+            channel.domain(),
+            [0x5a; PORTAL_CHANNEL_KEY_LENGTH],
+            2,
+            operator.identity_digest(),
+            endpoint.identity_digest(),
         )
         .unwrap();
+        let selector = grant.selector_for_policy();
+        let peer = PeerPolicy::new(
+            "endpoint.test",
+            endpoint.identity_digest(),
+            endpoint.discovery_encryption_public_key(),
+            endpoint.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let operator_policy = OperatorPolicy::new(
+            operator.identity_digest(),
+            "operator.test",
+            operator.discovery_encryption_public_key(),
+            operator.discovery_verification_public_key(),
+            vec![selector],
+        )
+        .unwrap();
+        let profile = endpoint
+            .profile_builder("endpoint.test")
+            .unwrap()
+            .clock(std::sync::Arc::new(SystemClock))
+            .peer_policy(peer)
+            .operator_policy(operator_policy)
+            .channel_grant(grant.clone())
+            .build()
+            .unwrap();
+        let operator_profile = operator
+            .profile_builder("operator.test")
+            .unwrap()
+            .clock(std::sync::Arc::new(SystemClock))
+            .peer_policy(
+                PeerPolicy::new(
+                    "endpoint.test",
+                    endpoint.identity_digest(),
+                    endpoint.discovery_encryption_public_key(),
+                    endpoint.discovery_verification_public_key(),
+                    vec![grant.selector_for_policy()],
+                )
+                .unwrap(),
+            )
+            .operator_policy(
+                OperatorPolicy::new(
+                    operator.identity_digest(),
+                    "operator.test",
+                    operator.discovery_encryption_public_key(),
+                    operator.discovery_verification_public_key(),
+                    vec![grant.selector_for_policy()],
+                )
+                .unwrap(),
+            )
+            .channel_grant(grant.clone())
+            .build()
+            .unwrap();
         let (initial_sender, initial_requests) = mpsc::unbounded_channel();
         let (refresh_sender, refresh_requests) = mpsc::unbounded_channel();
         let (cancellation_sender, cancellations) = mpsc::unbounded_channel();
@@ -480,7 +585,9 @@ mod regression_tests {
         let (winner_release, winner_receiver) = watch::channel(false);
         let state = std::sync::Arc::new(FixtureState {
             channel: channel.clone(),
-            payload: rendezvous.encode_board_payload(),
+            rendezvous,
+            profile,
+            grant,
             scenario,
             attempts: Mutex::new([0; BOARD_ENDPOINT_COUNT]),
             initial_requests: initial_sender,
@@ -489,6 +596,7 @@ mod regression_tests {
             winner_release: winner_receiver,
             cancellations: cancellation_sender,
         });
+        let fixture_grant = state.grant.clone();
         let server = tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -507,6 +615,8 @@ mod regression_tests {
         ReadFixture {
             config,
             channel,
+            profile: operator_profile,
+            grant: fixture_grant,
             initial_requests,
             refresh_requests,
             cancellations,
@@ -588,11 +698,14 @@ mod regression_tests {
         round: u64,
     ) -> Response<Full<Bytes>> {
         let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
-        let payload = ProtocolPayload::new(state.payload.clone());
-        let packet = state
-            .channel
-            .codec(round)
-            .encode(endpoint, &payload)
+        let packet = PortalChannelCodec::for_endpoint(state.profile.clone(), state.grant.clone())
+            .unwrap()
+            .seal(
+                endpoint,
+                state.channel.generation(),
+                round,
+                &state.rendezvous,
+            )
             .unwrap();
         let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
         let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
@@ -660,7 +773,10 @@ mod regression_tests {
         let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
-        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
@@ -685,7 +801,7 @@ mod regression_tests {
             .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
             .unwrap()
             .unwrap();
-        assert_eq!(discovered.address(), "127.0.0.1:4545");
+        assert_eq!(discovered.address(), "127.0.0.1:4545".parse().unwrap());
     }
 
     #[tokio::test]
@@ -695,7 +811,10 @@ mod regression_tests {
         let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
-        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
@@ -720,7 +839,7 @@ mod regression_tests {
             .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
             .unwrap()
             .unwrap();
-        assert_eq!(discovered.address(), "127.0.0.1:4545");
+        assert_eq!(discovered.address(), "127.0.0.1:4545".parse().unwrap());
     }
 
     #[tokio::test]
@@ -730,7 +849,10 @@ mod regression_tests {
         let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
-        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
@@ -755,7 +877,7 @@ mod regression_tests {
             .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
             .unwrap()
             .unwrap();
-        assert_eq!(discovered.address(), "127.0.0.1:4545");
+        assert_eq!(discovered.address(), "127.0.0.1:4545".parse().unwrap());
 
         let cancelled = collect_endpoints(
             &mut fixture.cancellations,

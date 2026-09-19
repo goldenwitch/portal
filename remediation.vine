@@ -125,6 +125,7 @@ Order: Implement tunnel identity before discovery-authentication. Moving tunnel 
 Fix: Split portal/src/tunnel.rs into tunnel/{credentials,verify,binding,headers,client,server,listener}. Use x509-parser for local X.509 path, extension, role, digest, and validity policy; use rustls ring provider helpers for TLS signatures. Added the direct time dependency already present transitively, a PKCS#8 identity capability, SystemClock, and the minimal trust::mint helpers; no new cryptographic crate was added.
 Evidence: Acceptance rows for fresh sequential/concurrent credentials, wrong peer under a common root, wrong channel binding, cross-connection proof replay, wrong method/order, changed confirmation timestamp, duplicate/missing/malformed opening headers, and certificate signature/EKU/delegation/validity/client-auth failures are covered by portal/tests/tunnel_identity.rs and tunnel::verify tests. The authority-independent happy path and action round trip are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test tunnel_identity -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
+Note: The former single retained-nonce admission shortcut is now backed by the active publication registry lookup in PortalSession and PortalServerSession::accept.
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
@@ -133,11 +134,14 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/tunnel/mod.rs
 ---
-[discovery-authentication] Implement recipient-encrypted authenticated discovery (notstarted)
+[discovery-authentication] Implement recipient-encrypted authenticated discovery (reviewing)
 Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encoding utilities, discovery envelope and its use by board publishing/resolution. Own PRB2/PDP2 framing, authenticated handoffs, active publication registry semantics, HPKE/Ed25519, and removal of the shared-key discovery wire path.
 Evidence: The current PortalChannelCodec uses XChaCha20-Poly1305 with a shared channel key. The agreed intended workflow uses the recipient's public encryption key and private decryption capability; sender authorization is a separate required check.
 Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse board storage as opaque transport. The v2 path rejects other wire versions with typed errors.
 Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify board payloads carry only the approved bootstrap envelope and integrate with quorum selection.
+Fix: Added portal/src/discovery/{packet.rs,codec.rs,publication.rs,error.rs} for PRB2/PDP2 framing, HPKE Base mode, strict Ed25519 verification, typed redacted errors, and the active publication registry. Added RustCrypto hpke 0.12.0 because its RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305 Base-mode API passes Appendix A.2. Removed the protobuf certificate-bearing bootstrap, XChaCha20 shared-key wire path, portal.channel.v1 derivation, session_proof, from_entropy, from_contract, from_key_hex, and ContinuousDecryption::accept_round APIs.
+Evidence: Intended-recipient, wrong-recipient, tampered route/name/nonce/round/endpoint, forged sender, oversized, old-wire, trailing-byte, randomized multi-endpoint quorum, duplicate-evidence, registry collision/expiry/capacity, and redacted-error rows are covered by portal/tests/discovery_authentication.rs and portal/src/discovery/packet.rs; PRB2 rejection and quorum/refresh behavior are covered by portal/src/lib.rs and portal/src/transport/rendezvous.rs; board-only PDP2/no-DER storage and action composition are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test discovery_authentication -- --nocapture; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture; cargo test -p portal --test tunnel_identity -- --nocapture.
 -> audit-baseline
 -> runtime-trust-profile
 @guidance text/markdown ./spec/authentication.md
@@ -261,6 +265,7 @@ Question: Must the codec enforce nonce uniqueness, must a publication/session ob
 Candidate shapes: Stateful issuance boundary; documented constrained low-level codec plus a guarded public publication API; a reviewed wire change. None is selected.
 Gap size: Documentation-only through public API/wire redesign, depending on ownership. Binds when a key/nonce tuple encrypts different content. Current cost: the measured confidentiality relation is exposed by ordinary calls. Entry trigger: owner selects the uniqueness boundary and compatibility requirements.
 Accept: Tests cover distinct payloads, clones, restarts, and round exhaustion under the approved ownership model; retain known wire vectors where compatibility is promised.
+Note: PDP2 replaces the deterministic shared-key nonce with a fresh HPKE encapsulation per endpoint/round, so the v1 nonce/keystream-reuse evidence no longer describes the adopted wire path; publication generation and registry ownership remain separate evidence.
 -> audit-baseline
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
@@ -273,6 +278,7 @@ Question: Should identity fields exclude the delimiter, or should derivation/AAD
 Candidate shapes: Validate the current delimiter-based format; version a length-prefixed/structured format. Neither is selected.
 Gap size: Small validation change or wire/key migration. Binds at identity construction and cross-peer interoperability. Current cost: the measured distinct identities are cryptographically indistinguishable. Entry trigger: owner selects syntax/framing and migration behavior.
 Accept: Regression vectors cover the reproduced pair, zero-free identities, and contract context framing; peers agree on any version boundary and legacy behavior is explicit.
+Note: PDP2 uses length-prefixed Text/V fields for channel context, signature input, info, and bootstrap fields, so the v1 zero-delimiter identity collision is not evidence about the adopted encoding.
 -> audit-baseline
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
@@ -286,6 +292,7 @@ Question: What is the observation horizon for selection, what does generation or
 Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collection horizon; retained per-channel history with an approved epoch/freshness model. None is selected.
 Gap size: Wording/local state through protocol epoch redesign. Binds at discovery completion, repeated calls, and publisher restarts. Current cost: global newest/freshness interpretations are not supported by the measured behavior. Entry trigger: owner chooses the selection and history contract.
 Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
+Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy context before grouping, while HPKE randomness makes ciphertext ordering and repeated active-publication observations unsuitable as freshness evidence; the v1 selection-history question remains otherwise owner-scoped.
 -> audit-baseline
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -316,6 +323,7 @@ Question: What retained evidence and retry cadence are required, and what resour
 Candidate shapes: Deduplicate identical authenticated tuples, prune positions known unusable under the approved model, and select explicit capacity/backoff behavior. These are candidates, not approved limits.
 Gap size: Local buffering/cadence work plus correctness and resource measurements. Binds during repeated incomplete authenticated snapshots. Current cost: no finite storage bound or pause is visible in that path. Entry trigger: owner approves retained-evidence and overload semantics after a bounded measurement.
 Accept: Record n, snapshot shape, iterations, request count, retained entries, and timing for a bounded fixture. Tests establish the approved resource bounds without losing permitted cross-read matches; no arbitrary capacity is presented as a protocol constant.
+Note: PDP2 deduplicates identical authenticated (endpoint, generation, round, B) tuples while buffered and enforces the profile's max-buffered-candidate cap, so randomized packets for one plaintext no longer add duplicate evidence; broader retention/cadence policy remains owner-scoped.
 -> audit-baseline
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs

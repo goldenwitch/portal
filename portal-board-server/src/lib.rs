@@ -144,6 +144,7 @@ mod tests {
         board: InMemoryBoard,
         successful_endpoints: HashSet<usize>,
         outcomes: mpsc::UnboundedSender<(usize, bool)>,
+        packets: Option<Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
     }
 
     impl ObservingBoard {
@@ -155,6 +156,20 @@ mod tests {
                 board: InMemoryBoard::new(),
                 successful_endpoints: successful_endpoints.into_iter().collect(),
                 outcomes,
+                packets: None,
+            }
+        }
+
+        fn with_packets(
+            successful_endpoints: impl IntoIterator<Item = usize>,
+            outcomes: mpsc::UnboundedSender<(usize, bool)>,
+            packets: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+        ) -> Self {
+            Self {
+                board: InMemoryBoard::new(),
+                successful_endpoints: successful_endpoints.into_iter().collect(),
+                outcomes,
+                packets: Some(packets),
             }
         }
     }
@@ -169,6 +184,12 @@ mod tests {
             if !self.successful_endpoints.contains(&endpoint_index) {
                 let _ = self.outcomes.send((endpoint_index, false));
                 return Err(BoardError::RandomnessUnavailable);
+            }
+            if let Some(packets) = &self.packets {
+                packets
+                    .lock()
+                    .expect("packet observation lock")
+                    .push(packet.as_bytes().to_vec());
             }
             let result = self.board.post(endpoint, packet);
             let _ = self.outcomes.send((endpoint_index, result.is_ok()));
@@ -221,12 +242,11 @@ mod tests {
         .unwrap();
         let rendezvous = portal::RendezvousContext::new_with_nonce(
             "127.0.0.1:4545",
-            "localhost",
-            vec![1, 2, 3],
+            "endpoint.test",
             [0x44; 32],
         )
         .unwrap();
-        let (endpoint_profile, _, selector, _) = tunnel_profiles();
+        let (endpoint_profile, _, selector) = tunnel_profiles();
         let mut session = portal::PortalSession::new(
             portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
             channel,
@@ -307,7 +327,6 @@ mod tests {
         Arc<portal::PortalTrustProfile>,
         Arc<portal::PortalTrustProfile>,
         portal::GrantSelector,
-        Vec<u8>,
     ) {
         let root = portal::mint::mint_root().unwrap();
         let endpoint = portal::mint::mint_portal(&root).unwrap();
@@ -374,12 +393,7 @@ mod tests {
             .channel_grant(grant)
             .build()
             .unwrap();
-        (
-            endpoint_profile,
-            operator_profile,
-            selector,
-            endpoint.identity_certificate_der().to_vec(),
-        )
+        (endpoint_profile, operator_profile, selector)
     }
 
     #[tokio::test]
@@ -387,9 +401,14 @@ mod tests {
         let board_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let board_address = board_listener.local_addr().unwrap();
         let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let observed_packets = Arc::new(std::sync::Mutex::new(Vec::new()));
         let board_server = tokio::spawn(serve(
             board_listener,
-            ObservingBoard::new(0..portal::BOARD_ENDPOINT_COUNT, outcome_sender),
+            ObservingBoard::with_packets(
+                0..portal::BOARD_ENDPOINT_COUNT,
+                outcome_sender,
+                observed_packets.clone(),
+            ),
         ));
         let board_config =
             portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
@@ -401,7 +420,8 @@ mod tests {
         )
         .unwrap();
 
-        let (endpoint_profile, operator_profile, selector, certificate) = tunnel_profiles();
+        let (endpoint_profile, operator_profile, selector) = tunnel_profiles();
+        let endpoint_der = endpoint_profile.identity_certificate_der().to_vec();
         let endpoint = portal::PortalListener::bind(
             endpoint_profile.clone(),
             "endpoint.test",
@@ -412,7 +432,6 @@ mod tests {
         let rendezvous = portal::RendezvousContext::new_with_nonce(
             tunnel_address.to_string(),
             "endpoint.test",
-            certificate,
             [0x44; 32],
         )
         .unwrap();
@@ -428,6 +447,17 @@ mod tests {
         for (_, successful) in collect_publication_outcomes(&mut outcome_receiver).await {
             assert!(successful);
         }
+        let observed_packets = observed_packets
+            .lock()
+            .expect("packet observation lock")
+            .clone();
+        assert!(!observed_packets.is_empty());
+        assert!(observed_packets.iter().all(|packet| {
+            packet.starts_with(b"PDP2")
+                && !packet
+                    .windows(endpoint_der.len())
+                    .any(|window| window == endpoint_der.as_slice())
+        }));
 
         let server_task = tokio::spawn(async move {
             let incoming = endpoint

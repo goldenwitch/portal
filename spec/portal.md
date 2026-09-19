@@ -146,16 +146,16 @@ follow the [discovery packet profile](authentication.md#discovery-packet).
 - a 32-byte key;
 - a required decryption width in `1..=16` for the standard board.
 
-The constructors provide four key boundaries:
+The constructors provide two key boundaries:
 
 - `new` accepts an already-derived 32-byte key;
-- `from_key_hex` accepts exactly 64 hexadecimal characters;
-- `from_entropy` derives 32 bytes with HKDF-SHA256 from exactly 32 bytes of
-  entropy, salt `portal.channel.v2`, and info
-  `Text(domain) || Text(id) || U8(0)`;
-- `from_contract` uses the same derivation with info
-  `Text(domain) || Text(id) || U8(1) || contract_digest`, where the digest is
-  exactly 32 bytes. Encoding follows the authentication profile.
+- `from_grant` wraps the provisioned `ChannelGrant` id, domain, secret, and
+  quorum width without deriving or rediscovering a channel secret.
+
+The former hexadecimal, entropy-derived, and contract-derived channel
+constructors are removed by the strict v2 cutover. Channel authorization uses
+the provisioned grant; discovery packet confidentiality uses the recipient's
+HPKE public key and sender authorization uses the provisioned Ed25519 policy.
 
 Session proofs use the [exporter-bound authorization](authentication.md#exporter-bound-authorization)
 formula and require verified connection context plus the operation stage and
