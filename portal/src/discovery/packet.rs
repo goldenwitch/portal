@@ -366,6 +366,20 @@ mod tests {
     use hpke::{kem::Kem, setup_receiver, setup_sender, OpModeR, OpModeS};
 
     #[test]
+    fn channel_context_length_prefixes_embedded_zero_fields() {
+        let first = ChannelGrant::new("b\0c", "a", [0x22; 32], 1, [0x11; 32], [0x33; 32])
+            .expect("first grant");
+        let second = ChannelGrant::new("c", "a\0b", [0x22; 32], 1, [0x11; 32], [0x33; 32])
+            .expect("second grant");
+        let first_context =
+            discovery_context(&first, &[0x44; 32], &[0x55; 32]).expect("first context");
+        let second_context =
+            discovery_context(&second, &[0x44; 32], &[0x55; 32]).expect("second context");
+
+        assert_ne!(first_context, second_context);
+    }
+
+    #[test]
     fn hpke_rfc_9180_appendix_a2_vector() {
         let (sk_recipient, recipient) = <DiscoveryKem as Kem>::derive_keypair(
             &decode_hex("1ac01f181fdf9f352797655161c58b75c656a6cc2716dcb66372da835542e1df")

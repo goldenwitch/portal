@@ -10,7 +10,7 @@ use std::{
 use bytes::Bytes;
 use h3::error::ConnectionError;
 use h3_quinn::{quinn, Connection as H3Connection, OpenStreams};
-use http::Request;
+use http::{HeaderMap, Request};
 use portal::{
     build_tunnel_context, client_config, collect_client_body, encode_hex, stage1_fields,
     stage3_fields, ActionValidity, ChannelGrant, ClockError, ClockSample, LocalClock,
@@ -396,6 +396,115 @@ fn assert_generic_close(error: quinn::ConnectionError) -> (u64, Vec<u8>) {
     signature
 }
 
+fn action_request(action: &ActionValidity, proof: &str) -> Request<()> {
+    Request::builder()
+        .method("POST")
+        .uri("https://endpoint.test/app")
+        .header(SESSION_PROOF_HEADER, proof)
+        .header(portal::ACTION_ID_HEADER, action.action_id())
+        .header(
+            portal::ACTION_SEQUENCE_HEADER,
+            action.sequence().to_string(),
+        )
+        .header(
+            portal::ACTION_NOT_BEFORE_HEADER,
+            action.not_before_millis().to_string(),
+        )
+        .header(
+            portal::ACTION_EXPIRES_HEADER,
+            action.expires_at_millis().to_string(),
+        )
+        .body(())
+        .expect("action request")
+}
+
+fn action_request_with_headers(headers: &HeaderMap) -> Request<()> {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("https://endpoint.test/app")
+        .body(())
+        .expect("action request");
+    *request.headers_mut() = headers.clone();
+    request
+}
+
+async fn probe_server_finish(
+    listener: Arc<PortalListener>,
+    profiles: &Profiles,
+    nonce: u8,
+    termination_code: Option<u64>,
+    normalize: bool,
+) -> Result<Option<u64>, TunnelError> {
+    let (mut client, mut server) = open_pair(listener, profiles, nonce).await?;
+    let window = client.agreement().action_window()?;
+    let action = ActionValidity::new(
+        "termination-probe",
+        1,
+        client.session_nonce(),
+        window.earliest_millis(),
+        window.latest_millis(),
+    )?;
+    let target_proof = client.action_proof_hex(&action)?;
+    let mut target_client_stream = client
+        .send_request(action_request(&action, &target_proof))
+        .await?;
+    let mut target_request = server
+        .next_request()
+        .await?
+        .ok_or(TunnelFailure::InvalidNegotiation)?;
+    target_request
+        .stream
+        .send_response(http::Response::builder().status(200).body(())?)
+        .await?;
+    if let Some(code) = termination_code {
+        let code = h3::error::Code::from(code);
+        target_client_stream.stop_sending(code);
+        target_client_stream.stop_stream(code);
+
+        let control_action = ActionValidity::new(
+            "termination-control",
+            2,
+            client.session_nonce(),
+            window.earliest_millis(),
+            window.latest_millis(),
+        )?;
+        let control_proof = client.action_proof_hex(&control_action)?;
+        let mut control_client_stream = client
+            .send_request(action_request(&control_action, &control_proof))
+            .await?;
+        control_client_stream.finish().await?;
+        let mut control_request = server
+            .next_request()
+            .await?
+            .ok_or(TunnelFailure::InvalidNegotiation)?;
+        control_request
+            .stream
+            .send_response(http::Response::builder().status(200).body(())?)
+            .await?;
+        control_request.stream.finish().await?;
+    } else {
+        target_client_stream.finish().await?;
+    }
+    drop(target_client_stream);
+    let result = if !normalize && termination_code.is_some() {
+        target_request
+            .stream
+            .send_data(Bytes::from_static(b"probe"))
+            .await
+    } else if normalize {
+        portal::finish_server_stream(&mut target_request.stream).await
+    } else {
+        target_request.stream.finish().await
+    };
+    let observed = match result {
+        Ok(()) => None,
+        Err(h3::error::StreamError::RemoteTerminate { code, .. }) => Some(code.value()),
+        Err(error) => return Err(format!("unexpected stream error: {error}").into()),
+    };
+    client.finish().await?;
+    Ok(observed)
+}
+
 #[tokio::test(start_paused = true)]
 async fn idle_confirmation_expires_at_handshake_budget_and_closes_connection(
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -774,6 +883,153 @@ async fn action_stream_opened_before_confirmation_is_rejected(
     };
     raw.close().await;
     assert!(rejected, "a speculative action stream was released");
+    Ok(())
+}
+
+#[tokio::test]
+async fn action_proof_replay_on_another_connection_is_rejected() -> Result<(), TunnelError> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let (mut first_client, mut first_server) = open_pair(listener.clone(), &profiles, 41).await?;
+    let first_window = first_client.agreement().action_window()?;
+    let action = ActionValidity::new(
+        "cross-connection",
+        5,
+        first_client.session_nonce(),
+        first_window.earliest_millis(),
+        first_window.latest_millis(),
+    )?;
+    let first_request = action_request(&action, &first_client.action_proof_hex(&action)?);
+    let action_headers = first_request.headers().clone();
+    let mut first_stream = first_client.send_request(first_request).await?;
+    first_stream.finish().await?;
+    let released = first_server
+        .next_request()
+        .await?
+        .expect("first connection action");
+    assert_eq!(released.action.action_id(), action.action_id());
+
+    let (mut second_client, mut second_server) = open_pair(listener, &profiles, 42).await?;
+    let replay_request = action_request_with_headers(&action_headers);
+    let mut replay_stream = second_client.send_request(replay_request).await?;
+    replay_stream.finish().await?;
+    let replay_result = second_server.next_request().await;
+    let error = match replay_result {
+        Err(error) => error,
+        Ok(Some(_)) => panic!("cross-connection replay was released"),
+        Ok(None) => panic!("cross-connection replay ended the session"),
+    };
+    assert_eq!(tunnel_failure(&error), TunnelFailure::ChannelBindingFailed);
+
+    first_client.finish().await?;
+    second_client.finish().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_actions_and_non_monotonic_sequences_are_released() -> Result<(), TunnelError> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let (mut client, mut server) = open_pair(listener, &profiles, 43).await?;
+    let window = client.agreement().action_window()?;
+    let first_action = ActionValidity::new(
+        "repeatable",
+        5,
+        client.session_nonce(),
+        window.earliest_millis(),
+        window.latest_millis(),
+    )?;
+    let first_headers = action_request(&first_action, &client.action_proof_hex(&first_action)?)
+        .headers()
+        .clone();
+    for expected_sequence in [5, 5] {
+        let mut stream = client
+            .send_request(action_request_with_headers(&first_headers))
+            .await?;
+        stream.finish().await?;
+        let released = server.next_request().await?.expect("repeated action");
+        assert_eq!(released.action.sequence(), expected_sequence);
+    }
+
+    let second_action = ActionValidity::new(
+        "repeatable",
+        3,
+        client.session_nonce(),
+        window.earliest_millis(),
+        window.latest_millis(),
+    )?;
+    let second_proof = client.action_proof_hex(&second_action)?;
+    let mut stream = client
+        .send_request(action_request(&second_action, &second_proof))
+        .await?;
+    stream.finish().await?;
+    let released = server.next_request().await?.expect("non-monotonic action");
+    assert_eq!(released.action.sequence(), 3);
+
+    client.finish().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn server_finish_maps_real_h3_quinn_stream_termination() -> Result<(), TunnelError> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 44, None, false).await?,
+        None
+    );
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 45, None, true).await?,
+        None
+    );
+    let no_error = h3::error::Code::H3_NO_ERROR.value();
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 46, Some(no_error), false).await?,
+        Some(no_error)
+    );
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 47, Some(no_error), true).await?,
+        None
+    );
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 48, Some(0), false).await?,
+        Some(0)
+    );
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 49, Some(0), true).await?,
+        None
+    );
+    let cancelled = h3::error::Code::H3_REQUEST_CANCELLED.value();
+    assert_eq!(
+        probe_server_finish(listener.clone(), &profiles, 50, Some(cancelled), false).await?,
+        Some(cancelled)
+    );
+    assert_eq!(
+        probe_server_finish(listener, &profiles, 51, Some(cancelled), true).await?,
+        None
+    );
     Ok(())
 }
 

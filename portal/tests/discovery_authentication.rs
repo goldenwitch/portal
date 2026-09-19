@@ -88,6 +88,94 @@ fn fixture(width: u8) -> Fixture {
     }
 }
 
+fn framing_fixture() -> (Fixture, ChannelGrant) {
+    let root = portal::mint::mint_root().expect("root");
+    let endpoint_minted = portal::mint::mint_portal(&root).expect("endpoint");
+    let operator_minted = portal::mint::mint_portal(&root).expect("operator");
+    let first_grant = ChannelGrant::new(
+        "b\0c",
+        "a",
+        [0x22; 32],
+        1,
+        operator_minted.identity_certificate_digest(),
+        endpoint_minted.identity_certificate_digest(),
+    )
+    .expect("first grant");
+    let second_grant = ChannelGrant::new(
+        "c",
+        "a\0b",
+        [0x22; 32],
+        1,
+        operator_minted.identity_certificate_digest(),
+        endpoint_minted.identity_certificate_digest(),
+    )
+    .expect("second grant");
+    let selectors = vec![
+        first_grant.selector_for_policy(),
+        second_grant.selector_for_policy(),
+    ];
+    let peer = PeerPolicy::new(
+        "endpoint.test",
+        endpoint_minted.identity_certificate_digest(),
+        endpoint_minted.discovery_encryption_public_key(),
+        endpoint_minted.discovery_verification_public_key(),
+        selectors.clone(),
+    )
+    .expect("peer policy");
+    let endpoint_operator = portal::OperatorPolicy::new(
+        operator_minted.identity_certificate_digest(),
+        "operator.test",
+        operator_minted.discovery_encryption_public_key(),
+        operator_minted.discovery_verification_public_key(),
+        selectors.clone(),
+    )
+    .expect("endpoint operator policy");
+    let operator_operator = portal::OperatorPolicy::new(
+        operator_minted.identity_certificate_digest(),
+        "operator.test",
+        operator_minted.discovery_encryption_public_key(),
+        operator_minted.discovery_verification_public_key(),
+        selectors,
+    )
+    .expect("operator policy");
+    let endpoint = endpoint_minted
+        .profile_builder("endpoint.test")
+        .expect("endpoint builder")
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(peer.clone())
+        .operator_policy(endpoint_operator)
+        .channel_grant(first_grant.clone())
+        .channel_grant(second_grant.clone())
+        .build()
+        .expect("endpoint profile");
+    let operator = operator_minted
+        .profile_builder("operator.test")
+        .expect("operator builder")
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(peer.clone())
+        .operator_policy(operator_operator)
+        .channel_grant(first_grant.clone())
+        .channel_grant(second_grant.clone())
+        .build()
+        .expect("operator profile");
+    let rendezvous =
+        RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x55; 32])
+            .expect("rendezvous");
+    (
+        Fixture {
+            endpoint,
+            operator,
+            grant: first_grant,
+            peer,
+            channel: PortalChannel::new("framing", "framing", [0x33; 32], 1).expect("channel"),
+            rendezvous,
+            endpoint_minted,
+            operator_minted,
+        },
+        second_grant,
+    )
+}
+
 fn endpoint_packet(fixture: &Fixture, endpoint: usize, generation: u64, round: u64) -> BoardPacket {
     PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
         .expect("endpoint codec")
@@ -241,6 +329,66 @@ fn protected_route_name_nonce_round_and_endpoint_tampering_has_no_candidate() {
     assert!(codec
         .decode_with_generation(BoardEndpoint::from_index(1).unwrap(), &packet)
         .expect("wrong endpoint parse")
+        .is_none());
+}
+
+#[test]
+fn repeated_hpke_seals_use_fresh_encapsulation_and_decode_identically() {
+    let fixture = fixture(1);
+    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let endpoint_codec =
+        PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
+            .expect("endpoint codec");
+    let first = endpoint_codec
+        .seal(endpoint, 7, 3, &fixture.rendezvous)
+        .expect("first seal");
+    let second = endpoint_codec
+        .seal(endpoint, 7, 3, &fixture.rendezvous)
+        .expect("second seal");
+
+    assert_ne!(&first.as_bytes()[4..36], &second.as_bytes()[4..36]);
+    let codec = operator_codec(&fixture);
+    let first_candidate = codec
+        .decode_with_generation(endpoint, &first)
+        .expect("first decode")
+        .expect("first candidate");
+    let second_candidate = codec
+        .decode_with_generation(endpoint, &second)
+        .expect("second decode")
+        .expect("second candidate");
+    assert_eq!(first_candidate, second_candidate);
+
+    let first_ciphertext = &first.as_bytes()[40..];
+    let second_ciphertext = &second.as_bytes()[40..];
+    let ciphertext_xor: Vec<u8> = first_ciphertext
+        .iter()
+        .zip(second_ciphertext)
+        .map(|(first, second)| first ^ second)
+        .collect();
+    let plaintext_xor = vec![0; ciphertext_xor.len()];
+    assert_ne!(ciphertext_xor, plaintext_xor);
+    assert!(ciphertext_xor.iter().any(|byte| *byte != 0));
+}
+
+#[test]
+fn length_prefixed_channel_identity_binds_discovery_packets() {
+    let (fixture, second_grant) = framing_fixture();
+    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let first_packet =
+        PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
+            .expect("first endpoint codec")
+            .seal(endpoint, 7, 3, &fixture.rendezvous)
+            .expect("first seal");
+    let second_codec = PortalChannelCodec::for_operator(
+        fixture.operator.clone(),
+        second_grant,
+        fixture.peer.clone(),
+    )
+    .expect("second operator codec");
+
+    assert!(second_codec
+        .decode_with_generation(endpoint, &first_packet)
+        .expect("cross-grant decode")
         .is_none());
 }
 

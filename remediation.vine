@@ -277,7 +277,7 @@ Accept: Tests distinguish supported DNS and local address forms from whitespace,
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
-[stream-termination] Reconcile accepted remote stream finish codes (notstarted)
+[stream-termination] Reconcile accepted remote stream finish codes (reviewing)
 Scope: portal/src/tunnel/mod.rs, finish_server_stream and its documented error normalization.
 Evidence: Source-only. The helper treats RemoteTerminate as success when code==H3_NO_ERROR OR code.value()==0. spec/tunnel.md mentions only H3_NO_ERROR and says other stream errors are returned. HTTP/3 H3_NO_ERROR is 0x100, distinct from zero.
 Limit: No runtime probe induced either remote termination code. The audit did not determine whether code zero is a deliberate adaptation for an underlying QUIC shutdown path.
@@ -285,7 +285,10 @@ Question: Is zero intentionally normalized as success, and under what transport 
 Candidate shapes: Document and test both successful cases; restrict success to the documented H3 code after verifying compatibility. The decision line below selects one.
 Gap size: Small helper and tests, plus a dependency-behavior check. Binds on stream termination handling. Current cost: docs and implementation enumerate different success codes. Entry trigger: owner confirms intended normalization with transport evidence.
 Do: Probe the h3/quinn mapping with a loopback test, then either remove the code-zero branch or name it and keep the test; add tests for normal finish, H3_NO_ERROR, and another code; align spec/tunnel.md.
+Fix: Removed numeric-zero success normalization and added a real loopback probe for normal finish, H3_NO_ERROR, zero, and H3_REQUEST_CANCELLED.
+Evidence: Raw h3/quinn send-side operations observed H3_NO_ERROR (0x100), zero, and H3_REQUEST_CANCELLED (0x10c); quinn's finish maps remote STOP_SENDING to Ok, so no zero transport adaptation is retained. `server_finish_maps_real_h3_quinn_stream_termination` passed.
 Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another error under the approved contract, with real mapping evidence where a synthetic error is insufficient.
+Verification: cargo test -p portal --test tunnel_identity server_finish_maps_real_h3_quinn_stream_termination
 -> audit-baseline
 > Decision 2026-09-19: success means a normal local finish or a remote termination with H3_NO_ERROR (0x100). Numeric zero is accepted only if a loopback test over real h3/quinn shows that a normal client finish or close surfaces as RemoteTerminate code 0; in that case the acceptance is recorded as a named transport adaptation with that test as evidence. Absent that evidence, zero is an error like any other code.
 @guidance text/markdown ./spec/tunnel.md
@@ -302,7 +305,7 @@ Verification: cargo test -p portal --lib preconnection_handoffs_remain_independe
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/session.rs
 ---
-[nonce-ownership] Establish ownership of packet nonce uniqueness (notstarted)
+[nonce-ownership] Establish ownership of packet nonce uniqueness (complete)
 Scope: PortalChannel::codec, PortalChannelCodec::encode, generation defaults/setters, and packet-codec usage contract.
 Evidence: Reproduced two encryptions through channel.codec(0) at endpoint 0 with one newly constructed channel, fixed key [1;32], and distinct equal-length payloads "first message" and "other message". Both packets had the same first 24 bytes. XOR of the ciphertext payload portions equaled XOR of the plaintexts.
 Source context: The nonce is deterministic round/generation/endpoint, generation defaults to zero, channels are cloneable, and encoding is repeatable through an immutable codec. The built-in publication methods use random generations; no collision in that publisher was observed.
@@ -311,14 +314,17 @@ Question: Must the codec enforce nonce uniqueness, must a publication/session ob
 Candidate shapes: Stateful issuance boundary; documented constrained low-level codec plus a guarded public publication API; a reviewed wire change. The decision line below selects one.
 Gap size: Documentation-only through public API/wire redesign, depending on ownership. Binds when a key/nonce tuple encrypts different content. Current cost: the measured confidentiality relation is exposed by ordinary calls. Entry trigger: owner selects the uniqueness boundary and compatibility requirements.
 Do: Add one regression test that two seals of the same plaintext at the same endpoint, generation, and round produce distinct packets whose ciphertexts do not cancel under XOR, then mark complete.
+Fix: Added repeated PDP2 sealing coverage asserting distinct encapsulations, identical authenticated candidates, and nonzero ciphertext XOR.
+Evidence: `repeated_hpke_seals_use_fresh_encapsulation_and_decode_identically` passed with the same endpoint, generation, round, and plaintext.
 Accept: Tests cover distinct payloads, clones, restarts, and round exhaustion under the approved ownership model; retain known wire vectors where compatibility is promised.
+Verification: cargo test -p portal --test discovery_authentication repeated_hpke_seals_use_fresh_encapsulation_and_decode_identically
 Note: PDP2 replaces the deterministic shared-key nonce with a fresh HPKE encapsulation per endpoint/round, so the v1 nonce/keystream-reuse evidence no longer describes the adopted wire path; publication generation and registry ownership remain separate evidence.
 -> audit-baseline
 > Decision 2026-09-19: superseded by the v2 cutover. Each PDP2 packet is a fresh HPKE encapsulation, so nonce uniqueness is owned by the HPKE sender context and no caller obligation remains. The v1 evidence is historical.
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
-[channel-framing] Disambiguate channel identity encoding (notstarted)
+[channel-framing] Disambiguate channel identity encoding (complete)
 Scope: PortalChannel::from_entropy_with_context and PortalChannelCodec::aad identity framing; allowed id/domain syntax and derivation/packet compatibility text.
 Evidence: Reproduced from_entropy with entropy [1;32], width 1, (domain="a", id="b\0c") versus (domain="a\0b", id="c"), where \0 denotes an embedded zero byte. Both channels constructed successfully, had distinct stored fields, derived identical keys, and decoded each other's endpoint-0 packet. Both derivation info and AAD use zero separators without rejecting zero bytes in fields.
 Limit: This is an input-encoding collision, not a break of HKDF or AEAD. No ordinary zero-free identity pair was shown to collide. Existing specs require nonempty fields and describe the separator encoding; changing accepted inputs or wire framing is a contract decision.
@@ -326,7 +332,10 @@ Question: Should identity fields exclude the delimiter, or should derivation/AAD
 Candidate shapes: Validate the current delimiter-based format; version a length-prefixed/structured format. The decision line below selects one.
 Gap size: Small validation change or wire/key migration. Binds at identity construction and cross-peer interoperability. Current cost: the measured distinct identities are cryptographically indistinguishable. Entry trigger: owner selects syntax/framing and migration behavior.
 Do: Add one regression test that (domain a, id b\0c) and (domain a\0b, id c) produce distinct D and cannot decode each other's packets, then mark complete.
+Fix: Added direct length-prefixed context coverage and a real cross-grant packet authentication regression for embedded-zero identities.
+Evidence: `channel_context_length_prefixes_embedded_zero_fields` and `length_prefixed_channel_identity_binds_discovery_packets` passed; the cross-grant decode returned no candidate.
 Accept: Regression vectors cover the reproduced pair, zero-free identities, and contract context framing; peers agree on any version boundary and legacy behavior is explicit.
+Verification: cargo test -p portal --lib channel_context_length_prefixes_embedded_zero_fields; cargo test -p portal --test discovery_authentication length_prefixed_channel_identity_binds_discovery_packets
 Note: PDP2 uses length-prefixed Text/V fields for channel context, signature input, info, and bootstrap fields, so the v1 zero-delimiter identity collision is not evidence about the adopted encoding.
 -> audit-baseline
 > Decision 2026-09-19: superseded by the v2 cutover. Channel identity enters D, the signature input, the HPKE info, and C only through length-prefixed Text fields, so embedded zero bytes cannot realign fields. Channel id and domain remain arbitrary nonempty UTF-8 of at most 255 bytes; no delimiter exclusion is added. There is no legacy compatibility policy because v2 is a strict cutover.
@@ -351,7 +360,7 @@ Note: Redundancy review #2: "Highest-generation/start-round selection is a non-o
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
 ---
-[action-auth-boundary] Specify action replay ownership (notstarted)
+[action-auth-boundary] Specify action replay ownership (reviewing)
 Scope: PortalServerSession::next_request, ActionValidity action-id/sequence enforcement, and authenticated-action replay/idempotency policy. Identity and connection authentication follow spec/trust.md.
 Evidence A: Reproduced two PortalChannel::new channels with (id,domain)=("first","first") and ("second","second"), equal raw key [1;32], and equal nonce [2;32]. Their operator session proofs were equal. The HMAC input is literal context, nonce, separator, and role, not channel id/domain. Entropy-derived identities were not used in this probe.
 Evidence B: Source-only. next_request parses action id/sequence but keeps no seen-id or sequence history. It constructs the action nonce from the session and checks the agreement/time window. Duplicate action delivery and cross-connection replay were not exercised over QUIC in the audit.
@@ -361,7 +370,10 @@ Question: Is action replay/idempotency enforcement owned by the tunnel, the prot
 Candidate shapes: Explicit application responsibility; protocol-owned action replay policy. The decision line below selects one. Do not infer that sequence must increase strictly merely because the field exists.
 Gap size: Documentation through action-state compatibility change. Binds when applications execute non-idempotent actions. Current cost: action replay/idempotency guarantees are not supplied by the inspected checks. Entry trigger: owner selects action replay ownership.
 Do: Add a cross-connection replay test over real QUIC, a same-connection duplicate delivery test showing both requests release, and state the ownership split in spec/tunnel.md.
+Fix: Added real loopback tests for cross-connection header replay rejection, same-connection duplicate release, and non-monotonic action sequences; the existing specification already matches the decision.
+Evidence: `action_proof_replay_on_another_connection_is_rejected` and `repeated_actions_and_non_monotonic_sequences_are_released` passed and cover the decided ownership boundary.
 Accept: Tests establish the approved duplicate-action, sequence-ordering, and cross-connection execution policy, with explicit retained-state lifetime.
+Verification: cargo test -p portal --test tunnel_identity action_proof_replay_on_another_connection_is_rejected; cargo test -p portal --test tunnel_identity repeated_actions_and_non_monotonic_sequences_are_released
 -> audit-baseline
 > Decision 2026-09-19: the tunnel owns connection binding and the application owns execution multiplicity. The stage-5 proof binds an action to one authenticated connection, its channel grant, and both identity digests, so cross-connection replay is impossible by construction. Within a connection, a repeated action is the authenticated operator repeating itself; the tunnel releases each verified request once and keeps no seen-id or sequence history. portal-action-sequence is an opaque application-defined field with no monotonicity requirement. Idempotency, deduplication, and their lifetime are the consuming application's responsibility. Evidence A is historical: v2 proofs include channel id, domain, and identity digests.
 @guidance text/markdown ./spec/trust.md

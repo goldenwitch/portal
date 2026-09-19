@@ -128,9 +128,7 @@ where
 {
     match stream.finish().await {
         Ok(()) => Ok(()),
-        Err(StreamError::RemoteTerminate { code, .. })
-            if code == h3::error::Code::H3_NO_ERROR || code.value() == 0 =>
-        {
+        Err(StreamError::RemoteTerminate { code, .. }) if code == h3::error::Code::H3_NO_ERROR => {
             Ok(())
         }
         Err(error) => Err(error),
