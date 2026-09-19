@@ -132,6 +132,7 @@ impl<D: PeerDiscovery> PortalSession<D> {
         if channel.id() != grant.channel_id()
             || channel.domain() != grant.domain()
             || channel.key_bytes() != grant.secret_bytes()
+            || channel.required_rounds() != usize::from(grant.quorum_width())
         {
             return Err(PortalSessionError::InvalidGrant);
         }
@@ -489,6 +490,22 @@ mod tests {
             session.discover().await,
             Err(PortalSessionError::InvalidState { .. })
         ));
+    }
+
+    #[test]
+    fn session_rejects_a_channel_width_that_differs_from_the_grant() {
+        let (profile, selector) = profile();
+        let result = PortalSession::new(
+            TestDiscovery {
+                peer: rendezvous("127.0.0.1:4546", 2),
+                announcements: Vec::new(),
+            },
+            PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 2).unwrap(),
+            profile,
+            selector,
+        );
+
+        assert!(matches!(result, Err(PortalSessionError::InvalidGrant)));
     }
 
     #[tokio::test]

@@ -152,3 +152,18 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::decode_hex32;
+
+    #[test]
+    fn decode_hex32_requires_exactly_64_lowercase_hex_characters() {
+        assert!(decode_hex32(&"00".repeat(32)).is_ok());
+
+        let mut uppercase = "00".repeat(32);
+        uppercase.replace_range(0..1, "A");
+        assert!(decode_hex32(&uppercase).is_err());
+        assert!(decode_hex32(&"00".repeat(31)).is_err());
+    }
+}

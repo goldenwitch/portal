@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use portal::{
-    ActionValidity, BoardConfig, BoardMovement, BoardRendezvousProvider, BoardServerTarget,
-    ChannelError, ChannelGrant, ClockRole, PeerPolicy, Portal, PortalChannel, PortalChannelCodec,
-    PortalClientSession, PortalServerRequest, PortalServerSession, ProtocolHint, ProtocolProfile,
-    QuorumAccumulator, RendezvousContext, WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
+    ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelError,
+    ChannelGrant, ClockRole, PeerPolicy, PortalChannel, PortalChannelCodec, PortalClientSession,
+    PortalServerRequest, PortalServerSession, QuorumAccumulator, RendezvousContext,
+    WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
 };
 
 fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) {
@@ -116,16 +116,6 @@ fn discovery_fixture() -> (
     )
 }
 
-struct TestProfile {
-    hint: ProtocolHint,
-}
-
-impl ProtocolProfile for TestProfile {
-    fn hint(&self) -> &ProtocolHint {
-        &self.hint
-    }
-}
-
 #[test]
 fn stable_surface_constructs_the_shared_portal_path() {
     let servers = (0..BOARD_ENDPOINT_COUNT)
@@ -149,19 +139,10 @@ fn stable_surface_constructs_the_shared_portal_path() {
 
     assert_eq!(observation.authenticated_candidates(), 1);
     assert!(observation.block().is_some());
+    assert!(quorum.commit(observation.block().expect("valid quorum block")));
+    assert_eq!(quorum.decryption().last_generation_round(), Some((0, 0)));
 
     let rendezvous = RendezvousContext::new("127.0.0.1:4545", "localhost").unwrap();
-    let profile = TestProfile {
-        hint: ProtocolHint::new("portal.test", "1", "test").unwrap(),
-    };
-    let session = BoardMovement::new()
-        .negotiate(rendezvous.clone())
-        .begin_tunnel()
-        .bind(profile);
-
-    assert_eq!(session.rendezvous().address(), rendezvous.address());
-    assert_eq!(session.hint().identifier(), "portal.test");
-    assert_eq!(Portal::new().phase(), portal::Phase::Ready);
 
     let agreement = WakeTimeAgreement::negotiate(
         rendezvous.session_nonce(),

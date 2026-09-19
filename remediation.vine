@@ -82,15 +82,17 @@ Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
 ---
-[quorum-width] Reconcile accepted round widths with endpoint capacity (notstarted)
+[quorum-width] Reconcile accepted round widths with endpoint capacity (reviewing)
 Scope: Board quorum configuration boundary, QuorumAccumulator::new and select_contiguous_block width validation; channel required_rounds validation only if the approved boundary belongs there.
-Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the board has 16 endpoint identities and matching assigns a distinct endpoint to every round. A 17-round block therefore cannot be assigned. No runtime benchmark of a dense impossible matching search was performed.
+Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the board has 16 endpoint identities and matching assigns a distinct endpoint to every round. A 17-round block therefore cannot be assigned. PortalChannel::new now rejects 0 and 17 while accepting 1 and 16, and the public quorum fixture commits a valid block.
 Contract comparison: spec/portal.md requires at least one round with no upper bound; spec/board.md requires distinct endpoints per round. These requirements admit configurations that cannot complete on this board.
 Question: Should the board-specific boundary reject widths above 16, should channel construction impose this board limit, or is a different quorum model intended?
 Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. The decision line below selects one.
 Gap size: Small if validation is board-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
 Do: Enforce 1..=16 in PortalChannel::new (matching ChannelGrant::new); add tests for 0, 1, 16, 17 at both constructors; align spec/portal.md channel requirements.
 Accept: Tests cover zero, one, 16, and 17 at the approved boundary without an unbounded search; all documented valid widths have a feasible assignment model.
+Fix: PortalChannel::new now enforces 1..=16 with ChannelError::InvalidRequiredRounds; ChannelGrant::new tests cover 0, 1, 16, and 17; the portal channel contract names the same bound.
+Verification: cargo test -p portal --lib tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::profile::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture
 Note: Spec review #6: "ChannelGrant::new does enforce 1..=16, while PortalChannel::new only checks ... width greater than zero" (./portal/src/trust/profile.rs:333; ./portal/src/lib.rs:707). The upper-bound boundary remains this owner's decision.
 -> audit-baseline
 > Decision 2026-09-19: the standard board has exactly 16 endpoint identities and every round needs a distinct one, so the quorum width bound is 1..=16 at every construction boundary. PortalChannel::new and ChannelGrant::new both reject 0 and widths above 16 with a typed error; QuorumAccumulator::new trusts the validated channel. No alternative quorum model is intended.
@@ -98,9 +100,9 @@ Note: Spec review #6: "ChannelGrant::new does enforce 1..=16, while PortalChanne
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs
 ---
-[continuity] Reconcile continuity prediction and mutation (notstarted)
+[continuity] Reconcile continuity prediction and mutation (reviewing)
 Scope: portal/src/lib.rs, ContinuousDecryption API and tests; continuous-decryption contract section.
-Evidence: Reproduced with required_rounds=2. Accept generation/round (10,20) and (10,21), then ask accepts_generation_round(9,0): false. Calling accept_generation_round(9,0,true) followed by (9,1,true) nevertheless completes, with last_generation_round=(9,1).
+Evidence: Reproduced with required_rounds=2. Accept generation/round (10,20) and (10,21), then ask accepts_generation_round(9,0): false. Calling accept_generation_round(9,0,true) followed by (9,1,true) nevertheless completes, with last_generation_round=(9,1). Mutation now checks the predicate first, resets only unauthenticated input, and treats u64::MAX duplicates as disallowed.
 Contract comparison: spec/portal.md says positions advance contiguously within a generation or begin a newer generation. The mutator resets its streak to one for other authenticated positions rather than rejecting them. The existing skipped-round test also intentionally starts a new streak at the skipped position.
 Limit: This reproduces the public continuity object, not a demonstrated rollback through ordinary board discovery. select_contiguous_block applies a separate allowed_start filter.
 Question: Should disallowed positions leave state unchanged, break/reset continuity, or start a new run? What should the predicate predict? Is accept(bool) an intentionally weaker independent API?
@@ -108,6 +110,8 @@ Candidate shapes: Enforce the current prose in mutation; document and name resta
 Gap size: Local API behavior and tests, with public compatibility implications. Binds when callers use the predicate or retain continuity across observations. Current cost: prediction and mutation disagree. Entry trigger: owner selects position/restart semantics.
 Do: Make mutation follow the predicate, narrow accept(bool) to pub(crate), replace the skipped-round test with a transition table over duplicate, skipped, backward, newer-generation, unauthenticated, and u64 boundary positions, and align the spec prose.
 Accept: A transition table covers duplicate, skipped, backward, newer-generation, unauthenticated, and u64 boundary positions; predicate, mutation, return values, and prose agree.
+Fix: ContinuousDecryption now leaves state unchanged for disallowed authenticated positions, starts one streak for a newer generation, resets unauthenticated input, and keeps accept(bool) crate-private. The public quorum fixture verifies a valid committed block still completes.
+Verification: cargo test -p portal --lib tests::continuous_decryption_transition_table_matches_the_predicate -- --nocapture; cargo test -p portal --test public_surface -- --nocapture
 -> audit-baseline
 > Decision 2026-09-19: the predicate is authoritative. accept_generation_round applies a position only when accepts_generation_round would return true; a disallowed position (skipped or backward round within the generation, or an older generation) leaves streak and last position unchanged and returns the current completion state. A newer generation starts a streak of one. A duplicate of the last position changes nothing. An unauthenticated value resets streak and position. accept(bool) is a crate-private reset/advance primitive for QuorumAccumulator, not public API.
 @guidance text/markdown ./spec/portal.md
@@ -193,29 +197,33 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/vocabulary.md
 ---
-[clock-rounding] Account for integer rounding in the shared clock model (notstarted)
+[clock-rounding] Account for integer rounding in the shared clock model (reviewing)
 Scope: portal/src/lib.rs, WakeTimeAgreement::negotiate/shared_window arithmetic and time agreement tests; time-basis contract.
-Evidence: Reproduced negotiate([1;32], 1000,1001,1001,1000, 0,1000). Reported uncertainty was 0. shared_window(Operator,1000) was [1000,1000], while shared_window(Endpoint,1001) was [1001,1001]. Integer offset halving produced symmetric zero offsets for a one-millisecond clock difference.
+Evidence: Reproduced negotiate([1;32], 1000,1001,1001,1000, 0,1000). Reported uncertainty was 0. shared_window(Operator,1000) was [1000,1000], while shared_window(Endpoint,1001) was [1001,1001]. Integer offset halving produced symmetric zero offsets for a one-millisecond clock difference. The negotiation now reports one millisecond for that discarded remainder and the windows overlap; a signed offset/odd-delay grid checks containment.
 Limit: The public arithmetic API accepted zero uncertainty; the transport defaults to 250ms. The probe does not show a production-default action rejection or quantify real clock error.
 Question: How should sub-millisecond midpoint/offset rounding be represented or bounded, and must symmetric integer offsets be preserved? What overlap or containment guarantee does shared time promise?
 Candidate shapes: Include rounding in uncertainty; use a finer internal representation with defined conversion. The decision line below selects one.
 Gap size: Local arithmetic and property tests, potentially a public precision contract change. Binds when a caller relies on the declared uncertainty bound. Current cost: the zero-uncertainty example has disjoint windows. Entry trigger: owner approves the precision/uncertainty guarantee.
 Do: Fold rounding into uncertainty in WakeTimeAgreement::negotiate, keep overflow errors, and prove containment with property-style tests over positive/negative odd offsets, odd delays, zero uncertainty, and arithmetic boundaries; record the guarantee in spec/tunnel.md.
 Accept: Approved guarantees hold for positive/negative odd offsets, odd network delays, zero uncertainty, and arithmetic boundaries; retain symmetric/even cases and explicit overflow errors.
+Fix: WakeTimeAgreement::negotiate counts odd offset-numerator, offset-halving, and operator-midpoint remainders while retaining upward network-delay rounding and symmetric i64 offsets. Tests cover signed offsets, odd/even delays, zero uncertainty, and the audit overlap.
+Verification: cargo test -p portal --lib tests::wake_time_agreement_rounding_windows_contain_the_true_shared_instant -- --nocapture; cargo test -p portal --lib tests::wake_time_agreement_rounding_preserves_audit_overlap -- --nocapture
 -> audit-baseline
 > Decision 2026-09-19: shared time promises containment: for both roles the shared window derived from a local sample contains the true shared instant. Integer arithmetic keeps symmetric i64 offsets; every discarded remainder (odd offset numerator, odd offset halving, odd operator midpoint, odd network delay) adds one millisecond to the reported uncertainty. Zero configured uncertainty therefore yields a nonzero reported uncertainty whenever rounding occurred, and the audit's one-millisecond example produces overlapping windows.
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 ---
-[product-facade] Reconcile the claimed product facade with implemented types (notstarted)
+[product-facade] Reconcile the claimed product facade with implemented types (reviewing)
 Scope: README.md Architecture section; spec/portal.md root and protocol-binding descriptions; Portal, Phase, and ProtocolSession surfaces only if an implementation change is approved.
-Evidence: Source-only. README describes one live Portal object watching the board, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources.
+Evidence: Source-only. README describes one live Portal object watching the board, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources. The obsolete facade symbols and contract sections are now removed; PortalSession remains the runtime facade, while ProtocolPayload remains the opaque discovery type.
 Limit: Absence here does not establish absence in external host applications or other product repositories. The consuming wrapper methods do consume self; their Clone derives alone were not treated as a contract violation.
 Question: Is the README aspirational, is PortalSession the intended product facade, or is runtime/profile integration missing work? Is gRPC a host responsibility?
 Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. The decision line below selects one.
 Gap size: Small for wording; potentially cross-module for integration. Binds at public API selection and product documentation. Current cost: the documented central object does not perform the described operations. Entry trigger: owner selects the intended facade and protocol ownership.
 Do: Delete the listed types and their tests and spec sections (spec/portal.md Public types, State transitions, Protocol binding); update public_surface.rs; keep ProtocolPayload only if the discovery codec still needs an opaque payload newtype.
 Accept: Public examples and architecture distinguish implemented runtime behavior from passive wrappers and external responsibilities; any approved API change has public-surface coverage.
+Fix: Removed Portal, Phase, BoardMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and their tests/re-exports. Updated public_surface.rs and spec/portal.md while retaining ProtocolPayload, ProtocolError, and PacketCodec for discovery/quorum.
+Verification: cargo test -p portal --test public_surface -- --nocapture; cargo test -p portal --lib tests::rendezvous_payload_is_prb2_and_rejects_old_wire -- --nocapture
 Note: Redundancy review #26: "The legacy facade remains blocked" (./portal/src/lib.rs:57); comments review #29-30 likewise flags the facade and channel naming as owner decisions.
 -> audit-baseline
 > Decision 2026-09-19: the passive facade is redundant for this stack. Remove Portal, Phase, BoardMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and ProtocolPayload's facade uses; PortalSession is the runtime facade and the application protocol carried over the tunnel belongs to the host. A future contract layer will let boards restrict discovery to peers that implement a desired contract; it is designed separately and does not reuse these types.
@@ -404,12 +412,14 @@ Evidence: MAX_PACKET_BYTES is 64 * 1024. The existing board limit test and the 4
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/board.rs
 ---
-[grant-binding] Enforce grant and input invariants before use (notstarted)
+[grant-binding] Enforce grant and input invariants before use (reviewing)
 Scope: PortalSession::new, PortalChannel::new, ActionValidity::new, and tunnel header hex decoding; the grant, channel, action, and header contracts.
-Evidence: Source-only. Spec review #7: "PortalSession::new ... compares only ID, domain, and secret, not channel.required_rounds() against grant.quorum_width()" (portal/src/session.rs:132). Spec review #6: "PortalChannel::new only checks nonempty values, key length, and width greater than zero" (portal/src/lib.rs:707). Spec review #20: "ActionValidity::new checks only emptiness, nonce length, and window ordering" (portal/src/lib.rs:468). Spec review #19: "decode_hex32 accepts uppercase A-F" (portal/src/tunnel/headers.rs:129).
+Evidence: Source-only. Spec review #7: "PortalSession::new ... compares only ID, domain, and secret, not channel.required_rounds() against grant.quorum_width()" (portal/src/session.rs:132). Spec review #6: "PortalChannel::new only checks nonempty values, key length, and width greater than zero" (portal/src/lib.rs:707). Spec review #20: "ActionValidity::new checks only emptiness, nonce length, and window ordering" (portal/src/lib.rs:468). Spec review #19: "decode_hex32 accepts uppercase A-F" (portal/src/tunnel/headers.rs:129). The session, channel, action, stage-5, and header boundaries now reject the reproduced invalid inputs.
 Do: Resolve one consistent validation boundary for selected grant width, direct channel constructor bounds, action-id/header-value invariants, and lowercase hex; preserve the owner decision on any board-wide quorum upper bound.
 Accept: Focused tests cover width mismatch, invalid direct channel values, action ids at empty/255/over-limit and header controls, and uppercase hex; specs and public errors name the chosen boundary.
 Gap size: Small.
+Fix: PortalSession::new rejects grant-width mismatches; PortalChannel::new enforces 255-byte text and 1..=16 rounds; ActionValidity and stage-5 proof fields share the 1..=255 HTTP-safe predicate; tunnel hex decoding uses the lowercase-only trust helper.
+Verification: cargo test -p portal --lib session::tests::session_rejects_a_channel_width_that_differs_from_the_grant -- --nocapture; cargo test -p portal --lib tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib tests::action_validity_rejects_non_header_safe_ids -- --nocapture; cargo test -p portal --lib tunnel::headers::tests::decode_hex32_requires_exactly_64_lowercase_hex_characters -- --nocapture; cargo test -p portal --lib trust::profile::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture
 -> audit-baseline
 -> runtime-trust-profile
 -> session-graph

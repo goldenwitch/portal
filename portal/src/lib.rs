@@ -54,30 +54,6 @@ use trust::{
     RENDEZVOUS_MAGIC as TRUST_RENDEZVOUS_MAGIC,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Ready,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Portal;
-
-impl Portal {
-    pub const fn new() -> Self {
-        Self
-    }
-
-    pub const fn phase(self) -> Phase {
-        Phase::Ready
-    }
-}
-
-impl Default for Portal {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub struct RendezvousContext {
     bootstrap: TrustRendezvousBootstrap,
@@ -286,7 +262,9 @@ impl std::fmt::Display for TimeAgreementError {
             Self::Overflow => "time agreement arithmetic overflowed",
             Self::InvalidLifetime => "time agreement lifetime must be non-zero",
             Self::InvalidClockUncertainty => "clock uncertainty is too large",
-            Self::InvalidActionId => "action id is empty",
+            Self::InvalidActionId => {
+                "action id must be 1..=255 bytes of visible ASCII, space, or tab"
+            }
             Self::InvalidActionWindow => "action validity window is invalid",
             Self::ActionBasisMismatch => "action belongs to a different time basis",
             Self::ActionOutsideWindow => "action is outside its validity window",
@@ -355,12 +333,8 @@ impl WakeTimeAgreement {
         if network_delay < 0 {
             return Err(TimeAgreementError::NegativeNetworkDelay);
         }
-        // tunnel.md §Time negotiation rounds one-way uncertainty upward when halving an odd network delay.
+        // tunnel.md §Time negotiation: count odd offset numerator, odd endpoint-minus-operator halving, and odd operator midpoint; network delay already rounds up.
         let network_uncertainty = (network_delay + 1) / 2;
-        let uncertainty = i128::from(clock_uncertainty_millis) + network_uncertainty;
-        if uncertainty > i128::from(u64::MAX) {
-            return Err(TimeAgreementError::InvalidClockUncertainty);
-        }
 
         // The offset is endpoint clock minus operator clock. The shared basis
         // is the midpoint, so each side applies half of that offset.
@@ -370,8 +344,17 @@ impl WakeTimeAgreement {
         let endpoint_minus_operator = offset_numerator / 2;
         let operator_offset = endpoint_minus_operator.div_euclid(2);
         let endpoint_offset = -operator_offset;
-        let midpoint_operator =
-            (i128::from(operator_sent_millis) + i128::from(operator_received_millis)) / 2;
+        let midpoint_sum = i128::from(operator_sent_millis) + i128::from(operator_received_millis);
+        let midpoint_operator = midpoint_sum / 2;
+        let rounding_millis = [offset_numerator, endpoint_minus_operator, midpoint_sum]
+            .into_iter()
+            .filter(|value| value % 2 != 0)
+            .count() as i128;
+        let uncertainty =
+            i128::from(clock_uncertainty_millis) + network_uncertainty + rounding_millis;
+        if uncertainty > i128::from(u64::MAX) {
+            return Err(TimeAgreementError::InvalidClockUncertainty);
+        }
         let established = midpoint_operator + operator_offset;
         let valid_until = established + i128::from(lifetime_millis);
         if established < i128::from(i64::MIN)
@@ -380,6 +363,8 @@ impl WakeTimeAgreement {
             || valid_until > i128::from(i64::MAX)
             || operator_offset < i128::from(i64::MIN)
             || operator_offset > i128::from(i64::MAX)
+            || endpoint_offset < i128::from(i64::MIN)
+            || endpoint_offset > i128::from(i64::MAX)
         {
             return Err(TimeAgreementError::Overflow);
         }
@@ -512,7 +497,7 @@ impl ActionValidity {
     ) -> Result<Self, TimeAgreementError> {
         let action_id = action_id.into();
         let nonce = session_nonce.as_ref();
-        if action_id.is_empty() {
+        if !trust::is_valid_action_id(&action_id) {
             return Err(TimeAgreementError::InvalidActionId);
         }
         if nonce.len() != 32 {
@@ -553,197 +538,10 @@ impl ActionValidity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BoardMovement;
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct WakeNegotiation {
-    rendezvous: RendezvousContext,
-}
-
-impl std::fmt::Debug for WakeNegotiation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("WakeNegotiation")
-            .field("rendezvous", &"<redacted>")
-            .finish()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct TunnelHandshake {
-    rendezvous: RendezvousContext,
-}
-
-impl std::fmt::Debug for TunnelHandshake {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("TunnelHandshake")
-            .field("rendezvous", &"<redacted>")
-            .finish()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct RescueSession {
-    rendezvous: RendezvousContext,
-}
-
-impl std::fmt::Debug for RescueSession {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RescueSession")
-            .field("rendezvous", &"<redacted>")
-            .finish()
-    }
-}
-
-impl BoardMovement {
-    pub const fn new() -> Self {
-        Self
-    }
-
-    pub fn negotiate(self, rendezvous: RendezvousContext) -> WakeNegotiation {
-        WakeNegotiation { rendezvous }
-    }
-}
-
-impl Default for BoardMovement {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl WakeNegotiation {
-    pub fn rendezvous(&self) -> &RendezvousContext {
-        &self.rendezvous
-    }
-
-    pub fn begin_tunnel(self) -> TunnelHandshake {
-        TunnelHandshake {
-            rendezvous: self.rendezvous,
-        }
-    }
-}
-
-impl TunnelHandshake {
-    pub fn rendezvous(&self) -> &RendezvousContext {
-        &self.rendezvous
-    }
-
-    pub fn establish(self) -> RescueSession {
-        RescueSession {
-            rendezvous: self.rendezvous,
-        }
-    }
-
-    pub fn bind<P: ProtocolProfile>(self, profile: P) -> ProtocolSession<P> {
-        ProtocolSession {
-            handshake: self,
-            profile,
-        }
-    }
-}
-
-impl RescueSession {
-    pub fn rendezvous(&self) -> &RendezvousContext {
-        &self.rendezvous
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
     UnsupportedVersion,
     InvalidMessage,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProtocolHint {
-    identifier: String,
-    version: String,
-    encoding: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProtocolHintError {
-    EmptyIdentifier,
-    EmptyVersion,
-    EmptyEncoding,
-}
-
-impl std::fmt::Display for ProtocolHintError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let message = match self {
-            Self::EmptyIdentifier => "protocol hint identifier is empty",
-            Self::EmptyVersion => "protocol hint version is empty",
-            Self::EmptyEncoding => "protocol hint encoding is empty",
-        };
-        formatter.write_str(message)
-    }
-}
-
-impl std::error::Error for ProtocolHintError {}
-
-impl ProtocolHint {
-    pub fn new(
-        identifier: impl Into<String>,
-        version: impl Into<String>,
-        encoding: impl Into<String>,
-    ) -> Result<Self, ProtocolHintError> {
-        let identifier = identifier.into();
-        let version = version.into();
-        let encoding = encoding.into();
-        if identifier.is_empty() {
-            return Err(ProtocolHintError::EmptyIdentifier);
-        }
-        if version.is_empty() {
-            return Err(ProtocolHintError::EmptyVersion);
-        }
-        if encoding.is_empty() {
-            return Err(ProtocolHintError::EmptyEncoding);
-        }
-        Ok(Self {
-            identifier,
-            version,
-            encoding,
-        })
-    }
-
-    pub fn identifier(&self) -> &str {
-        &self.identifier
-    }
-
-    pub fn version(&self) -> &str {
-        &self.version
-    }
-
-    pub fn encoding(&self) -> &str {
-        &self.encoding
-    }
-
-    pub fn is_compatible_with(&self, other: &Self) -> bool {
-        self == other
-    }
-}
-
-pub trait ProtocolProfile {
-    fn hint(&self) -> &ProtocolHint;
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct ProtocolSession<P> {
-    handshake: TunnelHandshake,
-    profile: P,
-}
-
-impl<P> std::fmt::Debug for ProtocolSession<P> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ProtocolSession")
-            .field("handshake", &"<redacted>")
-            .field("profile", &"<redacted>")
-            .finish()
-    }
 }
 
 pub const PORTAL_CHANNEL_KEY_LENGTH: usize = CHANNEL_SECRET_LENGTH;
@@ -752,6 +550,7 @@ pub const PORTAL_CHANNEL_KEY_LENGTH: usize = CHANNEL_SECRET_LENGTH;
 pub enum ChannelError {
     EmptyId,
     EmptyDomain,
+    TextTooLong { field: &'static str, actual: usize },
     InvalidKeyLength { actual: usize },
     InvalidRequiredRounds,
     EntropyUnavailable,
@@ -762,12 +561,16 @@ impl std::fmt::Display for ChannelError {
         match self {
             Self::EmptyId => formatter.write_str("portal channel id is empty"),
             Self::EmptyDomain => formatter.write_str("portal channel domain is empty"),
+            Self::TextTooLong { field, actual } => write!(
+                formatter,
+                "portal channel {field} has {actual} bytes; maximum is 255"
+            ),
             Self::InvalidKeyLength { actual } => write!(
                 formatter,
                 "portal channel key has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
             Self::InvalidRequiredRounds => {
-                formatter.write_str("portal channel requires at least one decryption round")
+                formatter.write_str("portal channel requires 1..=16 decryption rounds")
             }
             Self::EntropyUnavailable => {
                 formatter.write_str("portal channel entropy is unavailable")
@@ -815,7 +618,19 @@ impl PortalChannel {
         if domain.is_empty() {
             return Err(ChannelError::EmptyDomain);
         }
-        if required_rounds == 0 {
+        if id.len() > 255 {
+            return Err(ChannelError::TextTooLong {
+                field: "id",
+                actual: id.len(),
+            });
+        }
+        if domain.len() > 255 {
+            return Err(ChannelError::TextTooLong {
+                field: "domain",
+                actual: domain.len(),
+            });
+        }
+        if !(1..=16).contains(&required_rounds) {
             return Err(ChannelError::InvalidRequiredRounds);
         }
         let key = key.as_ref();
@@ -897,7 +712,7 @@ impl ContinuousDecryption {
         })
     }
 
-    pub fn accept(&mut self, authenticated: bool) -> bool {
+    pub(crate) fn accept(&mut self, authenticated: bool) -> bool {
         if authenticated {
             self.streak = self.streak.saturating_add(1);
         } else {
@@ -913,7 +728,9 @@ impl ContinuousDecryption {
             (None, None) => true,
             (Some(last_generation), _) if generation > last_generation => true,
             (Some(last_generation), Some(last_round)) if generation == last_generation => {
-                round == last_round.saturating_add(1)
+                last_round
+                    .checked_add(1)
+                    .is_some_and(|next_round| round == next_round)
             }
             _ => false,
         }
@@ -922,7 +739,7 @@ impl ContinuousDecryption {
     pub fn next_generation_round(&self) -> Option<(u64, u64)> {
         self.last_generation
             .zip(self.last_round)
-            .map(|(generation, round)| (generation, round.saturating_add(1)))
+            .and_then(|(generation, round)| round.checked_add(1).map(|next| (generation, next)))
     }
 
     pub fn last_generation_round(&self) -> Option<(u64, u64)> {
@@ -941,17 +758,17 @@ impl ContinuousDecryption {
             self.last_generation = None;
             return false;
         }
-        if self.last_generation == Some(generation) && self.last_round == Some(round) {
+        if !self.accepts_generation_round(generation, round) {
             return self.complete();
         }
-        let contiguous = self.last_generation == Some(generation)
-            && self
-                .last_round
-                .is_some_and(|last_round| round == last_round.saturating_add(1));
-        if contiguous {
-            self.streak = self.streak.saturating_add(1);
-        } else {
+        if self.last_generation.is_none()
+            || self
+                .last_generation
+                .is_some_and(|last_generation| generation > last_generation)
+        {
             self.streak = 1;
+        } else {
+            self.streak = self.streak.saturating_add(1);
         }
         self.last_generation = Some(generation);
         self.last_round = Some(round);
@@ -968,20 +785,6 @@ impl ContinuousDecryption {
 
     pub const fn complete(&self) -> bool {
         self.streak >= self.required_rounds
-    }
-}
-
-impl<P: ProtocolProfile> ProtocolSession<P> {
-    pub fn hint(&self) -> &ProtocolHint {
-        self.profile.hint()
-    }
-
-    pub fn rendezvous(&self) -> &RendezvousContext {
-        self.handshake.rendezvous()
-    }
-
-    pub fn profile(&self) -> &P {
-        &self.profile
     }
 }
 
@@ -1025,16 +828,6 @@ mod tests {
     }
 
     #[test]
-    fn protocol_phases_consume_the_previous_phase() {
-        let session = BoardMovement::new()
-            .negotiate(rendezvous())
-            .begin_tunnel()
-            .establish();
-
-        assert_eq!(session.rendezvous().server_name(), "localhost");
-    }
-
-    #[test]
     fn wake_time_agreement_uses_symmetric_offset_and_uncertainty() {
         let nonce = [0x66; 32];
         let agreement =
@@ -1049,6 +842,61 @@ mod tests {
         assert_eq!(operator_window, endpoint_window);
         assert_eq!(operator_window.earliest_millis(), 1_050);
         assert_eq!(operator_window.latest_millis(), 1_060);
+    }
+
+    #[test]
+    fn wake_time_agreement_rounding_windows_contain_the_true_shared_instant() {
+        let nonce = [0x68; 32];
+        for offset in -3..=3 {
+            for network_delay in 0..=4 {
+                let operator_sent = 10_000;
+                let first_leg = network_delay / 2;
+                let second_leg = network_delay - first_leg;
+                let endpoint_received = operator_sent + first_leg + offset;
+                let endpoint_sent = endpoint_received + 2;
+                let operator_received = operator_sent + first_leg + 2 + second_leg;
+                let agreement = WakeTimeAgreement::negotiate(
+                    nonce,
+                    operator_sent,
+                    endpoint_received,
+                    endpoint_sent,
+                    operator_received,
+                    0,
+                    1_000,
+                )
+                .expect("agreement");
+
+                let operator_local = operator_sent + first_leg + 1;
+                let endpoint_local = operator_local + offset;
+                let true_shared_twice = 2 * i128::from(operator_local) + i128::from(offset);
+                for (role, local) in [
+                    (ClockRole::Operator, operator_local),
+                    (ClockRole::Endpoint, endpoint_local),
+                ] {
+                    let window = agreement.shared_window(role, local).unwrap();
+                    assert!(
+                        2 * i128::from(window.earliest_millis()) <= true_shared_twice
+                            && true_shared_twice
+                                <= 2 * i128::from(window.latest_millis()),
+                        "offset={offset}, network_delay={network_delay}, role={role:?}, window={window:?}, true_shared_twice={true_shared_twice}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wake_time_agreement_rounding_preserves_audit_overlap() {
+        let agreement =
+            WakeTimeAgreement::negotiate([1; 32], 1_000, 1_001, 1_001, 1_000, 0, 1_000).unwrap();
+
+        assert_eq!(agreement.uncertainty_millis(), 1);
+        let operator_window = agreement.shared_window(ClockRole::Operator, 1_000).unwrap();
+        let endpoint_window = agreement.shared_window(ClockRole::Endpoint, 1_001).unwrap();
+        assert!(
+            operator_window.earliest_millis() <= endpoint_window.latest_millis()
+                && endpoint_window.earliest_millis() <= operator_window.latest_millis()
+        );
     }
 
     #[test]
@@ -1078,6 +926,58 @@ mod tests {
     }
 
     #[test]
+    fn action_validity_rejects_non_header_safe_ids() {
+        let nonce = [0x78; 32];
+        let valid = format!("{} \t", "a".repeat(253));
+        assert_eq!(valid.len(), 255);
+        assert!(ActionValidity::new(valid, 1, nonce, 1, 2).is_ok());
+
+        for action_id in ["", "\0", "\n", "\r", "\x7f", "\u{80}"] {
+            assert_eq!(
+                ActionValidity::new(action_id, 1, nonce, 1, 2),
+                Err(TimeAgreementError::InvalidActionId)
+            );
+        }
+        assert_eq!(
+            ActionValidity::new("a".repeat(256), 1, nonce, 1, 2),
+            Err(TimeAgreementError::InvalidActionId)
+        );
+    }
+
+    #[test]
+    fn portal_channel_validates_width_and_text_boundaries() {
+        let channel =
+            |required_rounds| PortalChannel::new("target", "domain", [0x11; 32], required_rounds);
+
+        assert_eq!(channel(0), Err(ChannelError::InvalidRequiredRounds));
+        assert!(channel(1).is_ok());
+        assert!(channel(16).is_ok());
+        assert_eq!(channel(17), Err(ChannelError::InvalidRequiredRounds));
+        assert_eq!(
+            PortalChannel::new("a".repeat(256), "domain", [0x11; 32], 1),
+            Err(ChannelError::TextTooLong {
+                field: "id",
+                actual: 256,
+            })
+        );
+        assert_eq!(
+            PortalChannel::new("target", "d".repeat(256), [0x11; 32], 1),
+            Err(ChannelError::TextTooLong {
+                field: "domain",
+                actual: 256,
+            })
+        );
+        assert!(PortalChannel::new("é".repeat(127), "domain", [0x11; 32], 1).is_ok());
+        assert_eq!(
+            PortalChannel::new("target", "é".repeat(128), [0x11; 32], 1),
+            Err(ChannelError::TextTooLong {
+                field: "domain",
+                actual: 256,
+            })
+        );
+    }
+
+    #[test]
     fn continuous_decryption_requires_an_unbroken_streak() {
         let mut decryption = ContinuousDecryption::new(3).unwrap();
 
@@ -1091,113 +991,126 @@ mod tests {
     }
 
     #[test]
-    fn continuous_decryption_ignores_duplicate_and_skipped_rounds() {
-        let mut decryption = ContinuousDecryption::new(3).unwrap();
-
-        assert!(!decryption.accept_generation_round(0, 4, true));
-        assert!(!decryption.accept_generation_round(0, 4, true));
-        assert!(!decryption.accept_generation_round(0, 6, true));
-        assert!(!decryption.accept_generation_round(0, 7, true));
-        assert!(decryption.accept_generation_round(0, 8, true));
-    }
-
-    #[test]
-    fn protocol_hint_binds_a_compiled_profile() {
-        struct TestProfile {
-            hint: ProtocolHint,
+    fn continuous_decryption_transition_table_matches_the_predicate() {
+        struct Transition {
+            generation: u64,
+            round: u64,
+            authenticated: bool,
+            predicate: bool,
+            complete: bool,
+            streak: usize,
+            last: Option<(u64, u64)>,
         }
 
-        impl ProtocolProfile for TestProfile {
-            fn hint(&self) -> &ProtocolHint {
-                &self.hint
-            }
-        }
-
-        let hint = ProtocolHint::new("test.profile", "1", "test").unwrap();
-        let profile = TestProfile { hint };
-        let session = BoardMovement::new()
-            .negotiate(rendezvous())
-            .begin_tunnel()
-            .bind(profile);
-
-        assert_eq!(session.hint().identifier(), "test.profile");
-        assert!(session.hint().is_compatible_with(session.hint()));
-    }
-
-    #[test]
-    fn protocol_hint_rejects_empty_identity_fields() {
-        assert_eq!(
-            ProtocolHint::new("", "1", "grpc"),
-            Err(ProtocolHintError::EmptyIdentifier)
-        );
-        assert_eq!(
-            ProtocolHint::new("portal.ping", "", "grpc"),
-            Err(ProtocolHintError::EmptyVersion)
-        );
-        assert_eq!(
-            ProtocolHint::new("portal.ping", "1", ""),
-            Err(ProtocolHintError::EmptyEncoding)
-        );
-    }
-
-    #[test]
-    fn protocol_debug_redacts_bootstrap_nonce_key_and_payload_bytes() {
-        struct DebugProfile {
-            hint: ProtocolHint,
-        }
-
-        impl ProtocolProfile for DebugProfile {
-            fn hint(&self) -> &ProtocolHint {
-                &self.hint
-            }
-        }
-
-        let nonce = [0x44; 32];
-        let rendezvous =
-            RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", nonce)
-                .expect("rendezvous");
-        let payload = ProtocolPayload::new(rendezvous.encode_board_payload());
-        let agreement = WakeTimeAgreement::negotiate(nonce, 1_000, 1_100, 1_110, 1_010, 5, 1_000)
-            .expect("agreement");
-        let action = ActionValidity::new("diagnose", 1, nonce, 1_050, 1_060).expect("action");
-        let channel = PortalChannel::new("audit", "portal.test", [0x55; 32], 2).expect("channel");
-        let negotiation = BoardMovement::new().negotiate(rendezvous.clone());
-        let handshake = negotiation.clone().begin_tunnel();
-        let rescue = handshake.clone().establish();
-        let peer_policy = PeerPolicy::new(
-            "endpoint.test",
-            [0x11; 32],
-            DiscoveryDecryptionKey::from_bytes([0x22; 32]).public_key(),
-            DiscoverySigningKey::from_bytes([0x33; 32])
-                .verifying_key()
-                .to_bytes(),
-            Vec::new(),
-        )
-        .expect("peer policy");
-        let discovered = DiscoveredRendezvous::new(rendezvous.clone(), 1, 1, peer_policy);
-        let session = handshake.clone().bind(DebugProfile {
-            hint: ProtocolHint::new("test.profile", "1", "test").expect("hint"),
-        });
-
-        let debug_values = [
-            format!("{rendezvous:?}"),
-            format!("{payload:?}"),
-            format!("{agreement:?}"),
-            format!("{action:?}"),
-            format!("{channel:?}"),
-            format!("{discovered:?}"),
-            format!("{negotiation:?}"),
-            format!("{handshake:?}"),
-            format!("{rescue:?}"),
-            format!("{session:?}"),
+        let transitions = [
+            Transition {
+                generation: 10,
+                round: 20,
+                authenticated: true,
+                predicate: true,
+                complete: false,
+                streak: 1,
+                last: Some((10, 20)),
+            },
+            Transition {
+                generation: 10,
+                round: 20,
+                authenticated: true,
+                predicate: false,
+                complete: false,
+                streak: 1,
+                last: Some((10, 20)),
+            },
+            Transition {
+                generation: 10,
+                round: 22,
+                authenticated: true,
+                predicate: false,
+                complete: false,
+                streak: 1,
+                last: Some((10, 20)),
+            },
+            Transition {
+                generation: 10,
+                round: 19,
+                authenticated: true,
+                predicate: false,
+                complete: false,
+                streak: 1,
+                last: Some((10, 20)),
+            },
+            Transition {
+                generation: 10,
+                round: 21,
+                authenticated: true,
+                predicate: true,
+                complete: true,
+                streak: 2,
+                last: Some((10, 21)),
+            },
+            Transition {
+                generation: 9,
+                round: 0,
+                authenticated: true,
+                predicate: false,
+                complete: true,
+                streak: 2,
+                last: Some((10, 21)),
+            },
+            Transition {
+                generation: 11,
+                round: 0,
+                authenticated: true,
+                predicate: true,
+                complete: false,
+                streak: 1,
+                last: Some((11, 0)),
+            },
+            Transition {
+                generation: 11,
+                round: 1,
+                authenticated: false,
+                predicate: true,
+                complete: false,
+                streak: 0,
+                last: None,
+            },
+            Transition {
+                generation: u64::MAX,
+                round: u64::MAX,
+                authenticated: true,
+                predicate: true,
+                complete: false,
+                streak: 1,
+                last: Some((u64::MAX, u64::MAX)),
+            },
+            Transition {
+                generation: u64::MAX,
+                round: u64::MAX,
+                authenticated: true,
+                predicate: false,
+                complete: false,
+                streak: 1,
+                last: Some((u64::MAX, u64::MAX)),
+            },
         ];
-        for debug in debug_values {
-            assert!(!debug.contains("44".repeat(32).as_str()));
-            assert!(!debug.contains("55".repeat(32).as_str()));
-            assert!(!debug.contains("127.0.0.1"));
-            assert!(!debug.contains("endpoint.test"));
+        let mut decryption = ContinuousDecryption::new(2).unwrap();
+
+        for transition in transitions {
+            assert_eq!(
+                decryption.accepts_generation_round(transition.generation, transition.round),
+                transition.predicate
+            );
+            let completed = decryption.accept_generation_round(
+                transition.generation,
+                transition.round,
+                transition.authenticated,
+            );
+            assert_eq!(completed, transition.complete);
+            assert_eq!(decryption.streak(), transition.streak);
+            assert_eq!(decryption.last_generation_round(), transition.last);
         }
-        assert!(format!("{payload:?}").contains("len: 60"));
+        assert_eq!(decryption.next_generation_round(), None);
     }
 }
 

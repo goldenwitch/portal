@@ -1687,6 +1687,10 @@ mod tests {
 
     #[test]
     fn grant_and_lifecycle_boundaries_reject_invalid_values() {
+        assert!(ChannelGrant::new("audit", "portal.test", [0x11; 32], 1, [0; 32], [1; 32]).is_ok());
+        assert!(
+            ChannelGrant::new("audit", "portal.test", [0x11; 32], 16, [0; 32], [1; 32]).is_ok()
+        );
         assert_eq!(
             ChannelGrant::new("audit", "portal.test", [0x11; 32], 0, [0; 32], [1; 32]),
             Err(ChannelGrantError::InvalidQuorumWidth { actual: 0 })

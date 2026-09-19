@@ -1,14 +1,11 @@
-# Portal facade contract
+# Portal contract
 
 This document specifies the public contract for `portal/src/lib.rs`.
-It covers rendezvous state, protocol binding, channel authentication, and
-continuous decryption. The [trust contract](trust.md) defines mint-time
+It covers the PortalSession lifecycle, rendezvous state, channel authentication,
+and continuous decryption. The [trust contract](trust.md) defines mint-time
 provisioning and the security evidence required at runtime handoffs.
 
 ## Public types
-
-`Portal` is the root application object. `Portal::new` and `Default` produce
-`Phase::Ready`.
 
 `PortalSession` is the convenience lifecycle for a Portal peer conversation.
 Its discovery, channel, and provisioned identity/trust configuration supply
@@ -20,7 +17,7 @@ and transport configuration as defined by the
 profile: Arc<PortalTrustProfile>, grant: GrantSelector) ->
 Result<PortalSession<D>, PortalSessionError<D::Error>>` resolves the selected
 grant. Construction rejects an unknown selector or a channel whose id, domain,
-or secret does not match the selected grant.
+secret, or required rounds do not match the selected grant.
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
 session channel, announces an opaque rendezvous, and discovers a peer
@@ -63,17 +60,16 @@ uses the peer handoff to establish the client tunnel; acceptance uses the local
 handoff to establish the server tunnel; and request operations use the active
 tunnel handoff. Handoff ownership remains explicit across every boundary.
 
+The application protocol carried over the tunnel is host-owned. A future
+contract layer for restricting discovery to peers that implement a desired
+application contract is designed separately.
+
 The local and peer handoffs may coexist. Therefore announcing after discovery
 may retain the public `Discovered` summary while adding or replacing the local
 publication handoff. The handoffs govern operation preconditions. Announcement
 and discovery may be repeated independently before connection. The connected
 phase offers request operations and `close`; the closed phase offers
 idempotent `close`.
-
-`ProtocolPayload` is owned opaque bytes. `BoardMovement`, `WakeNegotiation`,
-`TunnelHandshake`, and `RescueSession` are the consuming states that carry the
-Portal conversation. `ProtocolProfile` supplies the typed profile bound by
-`ProtocolSession<P>`.
 
 `BoardProfile`, `BoardEndpoint`, and `BoardPacket` are the board identity and
 packet types used by the channel codec. Their storage and HTTP behavior is
@@ -106,38 +102,6 @@ nonce representation in the [canonical encoding](authentication.md#canonical-enc
 `decode_board_payload` accepts only a decodable message that
 also satisfies the constructor invariants; malformed or invalid messages return
 `ProtocolError::InvalidMessage`.
-
-## State transitions
-
-The public state path is consuming: each transition takes ownership of the
-previous state.
-
-```text
-BoardMovement
-  -> WakeNegotiation
-  -> TunnelHandshake -> RescueSession
-                    \-> ProtocolSession<P>
-```
-
-- `BoardMovement::new` creates the initial state.
-- `negotiate` attaches a validated `RendezvousContext`.
-- `begin_tunnel` advances to `TunnelHandshake`.
-- `establish` produces `RescueSession`.
-- `bind` attaches a `ProtocolProfile` directly from `TunnelHandshake` and
-  produces `ProtocolSession<P>`.
-
-`ProtocolSession` exposes the bound profile hint and rendezvous context. The
-current public type is named `RescueSession`; it is the post-handshake Portal
-session type.
-
-## Protocol binding
-
-`ProtocolHint::new` rejects an empty identifier, version, or encoding. A hint is
-compatible with another hint only when all three fields are equal.
-
-`ProtocolProfile` supplies one `ProtocolHint`. Binding a profile does not carry
-schemas or executable code; it records the profile value in the typed
-`ProtocolSession<P>`.
 
 ## Channel derivation and authentication
 
@@ -174,6 +138,9 @@ A channel generation is an unsigned 64-bit value. `with_generation` sets it;
 the continuity width used by the quorum accumulator.
 
 ## Packet codec
+
+`ProtocolPayload` is the opaque byte newtype used by discovery and quorum
+matching; it does not bind an application protocol.
 
 The discovery codec uses the channel's peer grant and the profile's X25519 and
 Ed25519 capabilities to produce `PDP2` packets. The exact framing, signature

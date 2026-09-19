@@ -196,12 +196,7 @@ pub fn stage5_fields(
     expires_millis: i64,
 ) -> Result<Vec<u8>, ProofError> {
     // authentication.md §Canonical encoding applies HTTP header-value controls to action IDs.
-    if action_id.is_empty()
-        || action_id.len() > 255
-        || action_id
-            .bytes()
-            .any(|byte| byte < 0x20 || byte == 0x7f || byte == b'\r' || byte == b'\n')
-    {
+    if !is_valid_action_id(action_id) {
         return Err(ProofError::InvalidActionId);
     }
     let mut encoder = Encoder::new();
@@ -279,17 +274,24 @@ fn validate_channel_text(value: &str) -> Result<(), ProofError> {
     Ok(())
 }
 
+pub(crate) fn is_valid_action_id(action_id: &str) -> bool {
+    valid_action_id_bytes(action_id.as_bytes())
+}
+
+fn valid_action_id_bytes(action_id: &[u8]) -> bool {
+    !action_id.is_empty()
+        && action_id.len() <= 255
+        && action_id
+            .iter()
+            .all(|byte| *byte == b'\t' || *byte == b' ' || (0x21..=0x7e).contains(byte))
+}
+
 fn validate_stage5_fields(fields: &[u8]) -> Result<(), ProofError> {
     let mut parser = Parser::new(fields);
     let action_id = parser
         .read_v_with_limit(255)
         .map_err(ProofError::Encoding)?;
-    if action_id.is_empty()
-        || action_id
-            .iter()
-            .any(|byte| *byte < 0x20 || *byte == 0x7f || *byte == b'\r' || *byte == b'\n')
-        || std::str::from_utf8(action_id).is_err()
-    {
+    if !valid_action_id_bytes(action_id) {
         return Err(ProofError::InvalidActionId);
     }
     parser.read_u64().map_err(ProofError::Encoding)?;
