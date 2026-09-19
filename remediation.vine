@@ -43,6 +43,7 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> probe-round
 -> product-facade
 -> publication-outcome
+-> quorum-cap
 -> quorum-width
 -> readiness-commit
 -> selection-history
@@ -569,6 +570,7 @@ Gap size: L.
 -> discovery-refresh
 -> fixed-packet-size
 -> publication-outcome
+-> quorum-cap
 -> runtime-trust-profile
 -> session-graph
 -> tunnel-identity
@@ -644,6 +646,22 @@ Gap size: Small.
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/vocabulary.md
 @guidance text/markdown ./spec/trust.md
+---
+[quorum-cap] Bound the quorum width to a quarter of the board's slots (notstarted)
+Scope: PortalChannel::new and ChannelGrant::new width validation, the profile quorum-width parameter validation, spec/portal.md channel requirements, spec/authentication.md provisioned profile quorum bound, and the tests added by quorum-width.
+Evidence: Source-only. AGENTS.md hard invariant added 2026-09-19: "Portals MUST require a quorum of less than or equal to 1/4th of the slots that boards have." quorum-width (reviewing) bounded the width to 1..=16 by endpoint count; with BOARD_SLOT_COUNT = 16 the invariant tightens the upper bound to 4.
+Do: Define MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 in the board module and use it in every width validation (PortalChannel::new, ChannelGrant::new, profile construction); replace the quorum-width tests' 16/17 boundary with 4/5; update spec/portal.md, spec/authentication.md ("quorum width in 1..=16"), and the derivation sentence in spec/board.md §Scale. Keep the endpoint-count feasibility argument as a second, weaker bound in the comment.
+Accept: Widths 0 and 5 are rejected and 1 and 4 accepted at every constructor; all existing fixtures use widths <= 4; the constant is derived from BOARD_SLOT_COUNT, not hard-coded.
+Gap size: Small.
+-> audit-baseline
+-> quorum-width
+-> slot-asymmetry
+> Decision 2026-09-19: the quorum width bound is BOARD_SLOT_COUNT / 4. The board scale (endpoints, slots, packet size) is tunable; the ratio is the invariant.
+@guidance text/markdown ./AGENTS.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/board.rs
+@file text/plain ./portal/src/lib.rs
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
 Revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4. Working tree was clean before and after the audit. Environment: Windows, PowerShell, workspace D:\git\portal. No production code or spec changes were made by that audit.
