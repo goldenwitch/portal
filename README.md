@@ -1,6 +1,9 @@
 # Portal
 
-Portal is a protocol and library for establishing point to point tunnels anonymously.
+Portal is a protocol and library for establishing point to point tunnels
+through a board that learns nothing about who is talking or what they say.
+The board is credential-free opaque storage: it sees network metadata, never
+identities, channels, or bootstrap content.
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
@@ -108,32 +111,34 @@ the direct QUIC/HTTP/3 tunnel; the board is no longer in the data path.
 
 ## Architecture
 
-Portal is one live object with one business surface. A Portal instance watches
-the board, recognizes an addressed wake, establishes a tunnel, communicates
-through the active protocol, and posts board movement when it wants to wake a
-peer.
+`PortalSession` is the runtime facade. A session announces its rendezvous to
+the board, discovers a peer's rendezvous from it, and then opens or accepts a
+direct tunnel; after that the board is out of the data path and the host
+application speaks its own protocol over the tunnel's HTTP/3 request streams.
+Board and tunnel use one network stack: QUIC with HTTP/3.
 
 ```mermaid
 flowchart LR
-	D[Host runtime] --> P1[Portal instance]
-	M[Peer runtime] --> P2[Portal instance]
-	P1 <--> B[Opaque board]
-	P2 <--> B
-	P1 <-->|negotiated tunnel| P2
-	P1 --> Q[QUIC]
-	P2 --> Q
-	Q --> H[HTTP/3]
-	H --> G[gRPC and protocol profile]
+	D[Host runtime] --> P1[PortalSession]
+	M[Peer runtime] --> P2[PortalSession]
+	P1 <-->|QUIC/HTTP/3| B[Opaque board]
+	P2 <-->|QUIC/HTTP/3| B
+	P1 <-->|QUIC/HTTP/3 tunnel| P2
+	P1 --> A1[Host application protocol]
+	P2 --> A2[Host application protocol]
 ```
 
-The board and tunnel are product behavior in the `portal` library.
+The board and tunnel are product behavior in the `portal` library. The
+application protocol carried over the tunnel belongs to the host; a future
+contract layer will let boards restrict discovery to peers that implement a
+desired contract.
 
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts, canonical vocabulary, and remediation plan.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [`portal`](portal/Cargo.toml) owns the anonymous opaque board model and
+- [`portal`](portal/Cargo.toml) owns the opaque board model and
   discovery behavior; [`portal-board-server`](portal-board-server/README.md)
   serves the well-known board set.
 

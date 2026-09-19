@@ -52,8 +52,8 @@ The 64 KiB packet limit bounds the read amplification a flooder can impose: a
 reader fetches whole endpoint snapshots, so one endpoint snapshot is at most
 16 slots x 64 KiB = 1 MiB and the full board is at most 16 MiB.
 
-The native `portal-board-server` plain HTTP/1.1 adapter carries those
-operations as:
+The native `portal-board-server` adapter carries those operations over
+QUIC/HTTP/3, the same stack the direct tunnel uses:
 
 ```text
 POST /board/v1/endpoint/{0..15}/post
@@ -76,9 +76,17 @@ length, and the raw packet bytes. Other adapters may use a different wire
 format as long as they preserve endpoint, slot, revision, and opaque packet
 bytes. Every adapter must reject slot indexes outside `0..16`, packets larger
 than 64 KiB, and duplicate slot indexes before constructing a
-`BoardEndpointSnapshot`. The board transport is intentionally plain: callers
-encrypt packets before posting, so the board server does not use TLS, QUIC, or
-HTTP/3.
+`BoardEndpointSnapshot`.
+
+The board offers this contract and nothing else: a read returns all occupied
+slots of one endpoint; a post writes one packet to one randomly chosen slot.
+The board requests no client certificate, credential, or authorization header,
+and it emits no logs, telemetry, or diagnostics of any kind. Its QUIC listener
+presents a certificate that callers do not verify: the board is hostile storage
+by contract, so authenticating it would add nothing, and packets are already
+encrypted to their recipient. Network metadata (caller addresses, timing,
+packet sizes) is visible to the board and to the path; the board's guarantee
+is that it learns no identity, channel, or bootstrap content.
 
 ## Board configuration
 

@@ -22,6 +22,7 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> action-auth-boundary
 -> anonymity-language
 -> board-deadline
+-> board-transport-h3
 -> candidate-retention
 -> channel-framing
 -> clock-rounding
@@ -206,16 +207,18 @@ Accept: Approved guarantees hold for positive/negative odd offsets, odd network 
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 ---
-[product-facade] Reconcile the claimed product facade with implemented types (blocked) @hitl(owner)
+[product-facade] Reconcile the claimed product facade with implemented types (notstarted)
 Scope: README.md Architecture section; spec/portal.md root and protocol-binding descriptions; Portal, Phase, and ProtocolSession surfaces only if an implementation change is approved.
 Evidence: Source-only. README describes one live Portal object watching the board, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources.
 Limit: Absence here does not establish absence in external host applications or other product repositories. The consuming wrapper methods do consume self; their Clone derives alone were not treated as a contract violation.
 Question: Is the README aspirational, is PortalSession the intended product facade, or is runtime/profile integration missing work? Is gRPC a host responsibility?
-Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. Neither is selected, and this task does not authorize a rename or runtime rewrite.
+Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. The decision line below selects one.
 Gap size: Small for wording; potentially cross-module for integration. Binds at public API selection and product documentation. Current cost: the documented central object does not perform the described operations. Entry trigger: owner selects the intended facade and protocol ownership.
+Do: Delete the listed types and their tests and spec sections (spec/portal.md Public types, State transitions, Protocol binding); update public_surface.rs; keep ProtocolPayload only if the discovery codec still needs an opaque payload newtype.
 Accept: Public examples and architecture distinguish implemented runtime behavior from passive wrappers and external responsibilities; any approved API change has public-surface coverage.
 Note: Redundancy review #26: "The legacy facade remains blocked" (./portal/src/lib.rs:57); comments review #29-30 likewise flags the facade and channel naming as owner decisions.
 -> audit-baseline
+> Decision 2026-09-19: the passive facade is redundant for this stack. Remove Portal, Phase, BoardMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and ProtocolPayload's facade uses; PortalSession is the runtime facade and the application protocol carried over the tunnel belongs to the host. A future contract layer will let boards restrict discovery to peers that implement a desired contract; it is designed separately and does not reuse these types.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
@@ -244,6 +247,8 @@ Gap size: Local transport timing policy and controlled-network tests. Binds when
 Do: Propagate one deadline through request_detailed_once, drop the per-phase timeouts and the outer publish wrapper that duplicates it, and add deterministic paused-time tests for a slow phase, multiple addresses, and multiple source bindings; align spec/board.md.
 Accept: Deterministic tests cover delayed phases and multiple attempts under the approved scope without requiring public network access; error observations identify the applicable timeout.
 -> audit-baseline
+-> board-transport-h3
+> Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
 > Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -258,6 +263,8 @@ Gap size: Local validation and documentation, with compatibility effects for cur
 Do: Implement the validator using trust::names::CanonicalName plus std IP parsing, add tests for the reproduced inputs and the supported forms, and align spec/board.md.
 Accept: Tests distinguish supported DNS and local address forms from whitespace, scheme, port, path, query, and fragment inputs; preserve or deliberately migrate the tested local deployment path.
 -> audit-baseline
+-> board-transport-h3
+> Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
 > Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
@@ -371,16 +378,18 @@ Note: PDP2 deduplicates identical authenticated (endpoint, generation, round, B)
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
-[anonymity-language] Specify the anonymity claim and its observers (blocked) @hitl(owner)
+[anonymity-language] Specify the anonymity claim and its observers (notstarted)
 Scope: README opening product claim and board/server documentation terminology; no network architecture redesign is authorized here.
 Evidence: Source-only. README says tunnels are established anonymously. Board requests carry no caller credential/authorization header and use plain TCP/HTTP. The server obtains the TCP peer address and can log it on connection errors. Tunnels connect directly to the socket address carried in the rendezvous. Board packet encryption does not conceal source IPs from the board or direct network peers.
 Limit: These observations distinguish credential-free access from network-identity hiding; they do not establish which meaning of anonymous the product owner intended or assess an external deployment's anonymity layer.
 Question: Anonymous to which observer, with which identifiers and metadata excluded? Is credential-free board use the intended guarantee, or is another layer expected to hide network identities?
-Candidate shapes: Narrow terminology to the implemented guarantee; document an external threat-model/deployment requirement. Neither is selected.
+Candidate shapes: Narrow terminology to the implemented guarantee; document an external threat-model/deployment requirement. The decision line below selects one.
 Gap size: Small documentation/threat-model clarification unless a new product requirement is chosen. Binds at public security claims. Current cost: the opening wording admits a stronger interpretation than the inspected transport provides. Entry trigger: owner names observers and guarantees.
+Do: The README opening, architecture, and board-server README now state the observer-specific guarantee; sweep the remaining specs (trust.md Discovery, vocabulary.md) for unqualified anonymity wording and align portal-board-server behavior with telemetry-hook.
 Accept: Product wording states the approved observer-specific guarantee and relevant non-guarantees without implying an unimplemented network anonymity mechanism.
 Note: Comments review #47-49: "Direct println!/eprintln! calls ... expose generation/round pairs, endpoint numbers, source addresses, and debug attempt details" (./portal/src/transport/rendezvous.rs:81; ./portal-board-server/src/lib.rs:24).
 -> audit-baseline
+> Decision 2026-09-19: the observer is the board and the network path. The guarantee is that the board learns no identity, channel, or bootstrap content and requires no credential; network metadata (caller addresses, timing, sizes) is visible and that is accepted. No external anonymity layer is claimed or required. Product wording says this directly instead of the word anonymous.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
 @file text/plain ./portal-board-server/src/lib.rs
@@ -503,11 +512,13 @@ Gap size: Small.
 [telemetry-hook] Route diagnostic output through a redacted telemetry boundary (notstarted)
 Scope: Library and board-server println!/eprintln! calls that expose publication, read, endpoint, round, generation, attempt, or socket-address details; depends on the observer decision in [anonymity-language].
 Evidence: Source-only. Comments review #47: "library code should route" direct println!/eprintln! telemetry "through an injected hook" (portal/src/transport/rendezvous.rs:81, portal/src/transport/rendezvous.rs:87, portal/src/transport/rendezvous.rs:247, portal/src/transport/rendezvous.rs:253, portal/src/transport/rendezvous.rs:289, portal/src/transport/rendezvous.rs:301, portal/src/transport/rendezvous.rs:319, portal/src/transport/rendezvous.rs:345, portal/src/transport/rendezvous.rs:1056). Comments review #48-49 identify address-bearing errors and server diagnostics (portal/src/transport/rendezvous.rs:968; portal-board-server/src/lib.rs:24, portal-board-server/src/lib.rs:42).
-Do: Add an injected, redacted telemetry boundary for library and board-server diagnostics, preserve useful outcome observability, and record which observer-visible fields are permitted after [anonymity-language] is decided.
+Do: Remove every println!/eprintln! from portal-board-server and portal-board-reference; add a small PortalTelemetry trait (publication outcome, read outcome, resolve commit) with a no-op default, injected at BoardRendezvousProvider construction; move existing library prints behind it; tests assert the board server produces no output and that library events carry only endpoint index and outcome, never bootstrap content.
 Accept: No production library path writes directly to stdout/stderr; telemetry tests receive structured redacted events without generation/round/address leakage beyond the approved observer contract.
 Gap size: Medium.
 -> audit-baseline
+-> board-transport-h3
 -> anonymity-language
+> Decision 2026-09-19: the board side emits nothing. portal-board-server and portal-board-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
 @guidance text/markdown ./spec/board.md
@@ -539,6 +550,21 @@ Gap size: L.
 @file text/plain ./portal/src/tunnel/verify.rs
 @file text/plain ./portal/tests/discovery_authentication.rs
 @file text/plain ./portal/tests/tunnel_identity.rs
+@file text/plain ./portal-board-server/src/lib.rs
+---
+[board-transport-h3] Carry the board contract over QUIC/HTTP/3 (notstarted)
+Scope: portal/src/transport/rendezvous.rs HttpBoardTransport (client), portal-board-server/src/lib.rs (server), portal-board-reference, spec/board.md transport text, and the board e2e scenario. The board storage model, snapshot framing, paths, and status codes are unchanged.
+Evidence: Source-only. The board client and server speak HTTP/1.1 over TCP (hyper http1 in ./portal/src/transport/rendezvous.rs and ./portal-board-server/src/lib.rs) while the tunnel speaks QUIC/HTTP/3 (./portal/src/tunnel/). Two network stacks for one product.
+Do: Replace the HTTP/1.1 client and server with QUIC/HTTP/3 using the crate's existing quinn/h3 stack. The board listener presents a self-signed certificate generated at startup; the client installs a verifier that accepts any board certificate (the board is hostile storage by contract) while still requiring TLS 1.3 and ALPN h3. Keep POST /board/v1/endpoint/{n}/post|read, the 204/200/413/400/405 responses, and the binary snapshot framing. Remove hyper, hyper-util, and http-body-util from portal and portal-board-server if nothing else uses them. Keep the board server free of any output per telemetry-hook. Preserve the discovery-refresh regression fixtures by porting their loopback board to the new transport.
+Accept: The board e2e scenario, announcement outcome test, and refresh regression tests pass over QUIC/HTTP/3; a test shows the client connects to a board presenting an arbitrary self-signed certificate and rejects a non-h3 ALPN; cargo tree shows no HTTP/1.1 client or server crates remain unless justified.
+Gap size: Medium.
+-> audit-baseline
+-> slot-asymmetry
+-> tunnel-identity
+> Decision 2026-09-19: boards offer their simple contract and nothing else, over the same network stack as the tunnel: QUIC/HTTP/3 natively. Callers do not verify the board certificate. It is accepted that traffic to the board is not fully opaque.
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./portal-board-server/README.md
+@file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal-board-server/src/lib.rs
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)

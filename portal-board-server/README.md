@@ -1,14 +1,17 @@
 # Portal board server transport
 
-`portal-board-server` defines the native plain HTTP/1.1 transport for a board.
-It owns TCP, request routing, and the compact binary snapshot framing used by
-the current Portal client. It is generic over the
-`portal::Board` implementation that it serves.
+`portal-board-server` defines the native QUIC/HTTP/3 transport for a board. It
+owns the QUIC listener, request routing, and the compact binary snapshot
+framing used by the Portal client. It is generic over the `portal::Board`
+implementation that it serves.
 
-The endpoint is intentionally anonymous and unencrypted: it requests no
-client certificate, credential, or authorization header, and it does not use
-TLS. Portal callers encrypt and authenticate packet bytes before posting them;
-the board passes those bytes through opaquely.
+The board offers its contract and nothing else: read all occupied slots of an
+endpoint, or write one packet to a randomly chosen slot. It requests no client
+certificate, credential, or authorization header; callers do not verify its
+certificate; and it emits no logs or diagnostics. Portal callers encrypt and
+authenticate packet bytes to their recipient before posting; the board passes
+those bytes through opaquely and learns no identity, channel, or bootstrap
+content. Network metadata is not hidden from the board.
 
 One process can expose the well-known set of 16 logical board endpoints:
 
