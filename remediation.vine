@@ -185,12 +185,14 @@ Accept: Public examples and architecture distinguish implemented runtime behavio
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/session.rs
 ---
-[probe-round] Stop reporting snapshot framing as a packet round (notstarted)
+[probe-round] Stop reporting snapshot framing as a packet round (reviewing)
 Scope: portal/src/transport/mod.rs, probe_board_reads, BoardReadObservation.round, and opaque_round; read-observation documentation/tests.
-Evidence: Reproduced. A valid one-slot snapshot began with slot count 1, slot index 0, revision 1 and contained an encrypted packet at round 42. probe_board_reads reported round=Some(65537) for all 16 endpoints. It applies opaque_round to the first eight bytes of the entire snapshot body, not to a packet.
+Evidence: Reproduced. A valid one-slot snapshot began with slot count 1, slot index 0, revision 1 and contained an encrypted packet at round 42. probe_board_reads reported round=Some(65537) for all 16 endpoints because it applied opaque_round to the first eight bytes of the entire snapshot body, not to a packet. Focused unit tests now cover a 204 empty response, arbitrary opaque packet bytes, and a multi-slot snapshot.
 Wire context: Snapshot framing is count:u8 then slot:u8, revision:u64 little-endian, length:u32 little-endian, packet bytes. A Portal packet's round is its first eight bytes, but board packets are opaque and a snapshot may contain multiple packets.
 Do: Remove the false framing-derived round attribution. Before assigning a replacement meaning to this optional scalar, clarify whether the API should omit it or expose per-packet, explicitly unauthenticated metadata. Do not assume the first slot is authoritative or every opaque packet is a Portal packet.
 Accept: Framing bytes are never presented as a packet round; empty, arbitrary opaque, single-packet, and multi-slot snapshots have documented observations. Preserve useful raw-body digest/size behavior unless its contract is separately changed.
+Fix: Removed the BoardReadObservation.round field and opaque_round helper. probe_board_reads now reports only the raw-body SHA-256 digest, byte count, read state, and transport metadata; it does not assign packet meaning to opaque snapshots.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets.
 -> audit-baseline
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs

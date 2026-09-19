@@ -207,7 +207,6 @@ pub struct BoardReadObservation {
     pub elapsed_millis: u128,
     pub attempts: Vec<BoardAddressAttempt>,
     pub digest: Option<String>,
-    pub round: Option<u64>,
     pub state: BoardReadState,
 }
 
@@ -232,30 +231,8 @@ pub async fn probe_board_reads(
         let node = transport.node(endpoint)?;
         tasks.spawn(async move {
             let started = Instant::now();
-            match transport.request_detailed(endpoint, None).await {
-                Ok(response) => BoardReadObservation {
-                    node,
-                    elapsed_millis: started.elapsed().as_millis(),
-                    attempts: response.attempts,
-                    digest: response.body.as_ref().map(|bytes| opaque_digest(bytes)),
-                    round: response.body.as_deref().and_then(opaque_round),
-                    state: match response.body {
-                        Some(bytes) => BoardReadState::Present { bytes: bytes.len() },
-                        None => BoardReadState::Empty,
-                    },
-                },
-                Err(error) => BoardReadObservation {
-                    node: *error.node,
-                    elapsed_millis: started.elapsed().as_millis(),
-                    attempts: error.attempts,
-                    digest: None,
-                    round: None,
-                    state: BoardReadState::Failed {
-                        restriction: error.restriction,
-                        error: error.detail,
-                    },
-                },
-            }
+            let result = transport.request_detailed(endpoint, None).await;
+            observe_board_read(node, started.elapsed().as_millis(), result)
         });
     }
     let mut observations = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
@@ -271,8 +248,39 @@ fn opaque_digest(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn opaque_round(bytes: &[u8]) -> Option<u64> {
-    bytes.get(..8)?.try_into().ok().map(u64::from_le_bytes)
+fn observe_board_read(
+    node: BoardNodeIdentity,
+    elapsed_millis: u128,
+    result: Result<rendezvous::BoardRequestResponse, rendezvous::BoardRequestError>,
+) -> BoardReadObservation {
+    match result {
+        Ok(response) => {
+            let (digest, state) = match response.body {
+                Some(bytes) => (
+                    Some(opaque_digest(&bytes)),
+                    BoardReadState::Present { bytes: bytes.len() },
+                ),
+                None => (None, BoardReadState::Empty),
+            };
+            BoardReadObservation {
+                node,
+                elapsed_millis,
+                attempts: response.attempts,
+                digest,
+                state,
+            }
+        }
+        Err(error) => BoardReadObservation {
+            node: *error.node,
+            elapsed_millis,
+            attempts: error.attempts,
+            digest: None,
+            state: BoardReadState::Failed {
+                restriction: error.restriction,
+                error: error.detail,
+            },
+        },
+    }
 }
 
 pub async fn probe_board_roundtrip(
@@ -393,6 +401,109 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
 #[cfg(test)]
 mod quorum_tests {
     use super::*;
+
+    fn encoded_snapshot(records: &[(u8, u64, &[u8])]) -> Vec<u8> {
+        let mut encoded = vec![records.len() as u8];
+        for (slot, revision, packet) in records {
+            encoded.push(*slot);
+            encoded.extend_from_slice(&revision.to_le_bytes());
+            encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+            encoded.extend_from_slice(packet);
+        }
+        encoded
+    }
+
+    fn read_response(
+        endpoint: BoardEndpoint,
+        body: Option<Vec<u8>>,
+    ) -> rendezvous::BoardRequestResponse {
+        let snapshot = body
+            .as_deref()
+            .map(|body| board_wire::decode_snapshot(endpoint, body).unwrap());
+        rendezvous::BoardRequestResponse {
+            body,
+            snapshot,
+            attempts: Vec::new(),
+        }
+    }
+
+    fn test_node() -> BoardNodeIdentity {
+        BoardNodeIdentity {
+            endpoint: 0,
+            id: "board-00".to_owned(),
+            address: "127.0.0.1:80".to_owned(),
+        }
+    }
+
+    #[test]
+    fn empty_read_response_is_observed_as_empty() {
+        let node = test_node();
+        let observation = observe_board_read(
+            node.clone(),
+            7,
+            Ok(read_response(BoardEndpoint::from_index(0).unwrap(), None)),
+        );
+
+        assert_eq!(
+            observation,
+            BoardReadObservation {
+                node,
+                elapsed_millis: 7,
+                attempts: Vec::new(),
+                digest: None,
+                state: BoardReadState::Empty,
+            }
+        );
+    }
+
+    #[test]
+    fn arbitrary_single_packet_snapshot_keeps_framing_out_of_observation() {
+        let node = test_node();
+        let packet = [0xde, 0xad, 0xbe, 0xef, 0x00, 0xff, 0x42];
+        let body = encoded_snapshot(&[(0, 1, &packet)]);
+        let observation = observe_board_read(
+            node.clone(),
+            11,
+            Ok(read_response(
+                BoardEndpoint::from_index(0).unwrap(),
+                Some(body.clone()),
+            )),
+        );
+
+        assert_eq!(
+            observation,
+            BoardReadObservation {
+                node,
+                elapsed_millis: 11,
+                attempts: Vec::new(),
+                digest: Some(opaque_digest(&body)),
+                state: BoardReadState::Present { bytes: body.len() },
+            }
+        );
+    }
+
+    #[test]
+    fn multi_slot_snapshot_keeps_all_framing_out_of_observation() {
+        let node = test_node();
+        let first_packet = [0x10, 0x20, 0x30];
+        let second_packet = [0x90, 0x80, 0x70, 0x60];
+        let body = encoded_snapshot(&[(2, 17, &first_packet), (9, 42, &second_packet)]);
+        let response = read_response(BoardEndpoint::from_index(0).unwrap(), Some(body.clone()));
+        assert_eq!(response.snapshot.as_ref().unwrap().slots().len(), 2);
+
+        let observation = observe_board_read(node.clone(), 13, Ok(response));
+
+        assert_eq!(
+            observation,
+            BoardReadObservation {
+                node,
+                elapsed_millis: 13,
+                attempts: Vec::new(),
+                digest: Some(opaque_digest(&body)),
+                state: BoardReadState::Present { bytes: body.len() },
+            }
+        );
+    }
 
     #[test]
     fn malformed_packet_cannot_enter_the_quorum_candidate_set() {
