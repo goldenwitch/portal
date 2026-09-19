@@ -25,6 +25,8 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> quorum-width
 -> continuity
 -> time-handshake
+-> tunnel-identity
+-> discovery-authentication
 -> clock-rounding
 -> product-facade
 -> probe-round
@@ -60,7 +62,7 @@ Evidence: Reproduced. A loopback board returned HTTP 503 for every post. A width
 Limit: At audit revision, the spec named one provider announcement and left successful post count unspecified. Calling the state misleading was an interpretation, not an existing quorum-success rule. The approved decision below resolves that contract gap.
 > A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
 Gap size: Local dispatch lifecycle and contract tests; optional outcome telemetry remains separate from the announcement result. Binds when an application treats Announced as discoverability. Current cost: the existing result combines dispatch completion with post outcomes; the approved contract separates those stages.
-Do: Implement the dispatch contract and preserve per-endpoint outcomes only as provider-owned telemetry where the API promises it.
+Do: Implement the dispatch contract and preserve per-endpoint outcomes as publication telemetry where the API promises it.
 Accept: A controllable board/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
 Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo test -p portal-board-server --lib announcement_state_tracks_dispatch_across_write_outcomes -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
 -> audit-baseline
@@ -98,11 +100,61 @@ Scope: portal/src/tunnel.rs, PortalServerSession::accept negotiation request val
 Evidence: Reproduced over a real loopback QUIC/HTTP3 connection. Send GET to TIME_PATH with a valid operator proof but no TIME_OPERATOR_SENT_HEADER. Read the response, then send GET to TIME_CONFIRM_PATH with the valid proof and four correctly ordered timestamps matching the server's response. Both responses were 200 and accept returned a server session.
 Contract comparison: spec/tunnel.md specifies POST for both requests, includes the initial operator timestamp, and says accept rejects a different opening sequence. Source inspection found path checks but no method checks and no parsing of the first operator timestamp.
 Limit: Proof verification was not bypassed; the probe possessed the channel key and supplied valid proofs. This is a negotiation-validation mismatch, not evidence of unauthenticated tunnel access.
-Do: Validate the documented methods and required initial timestamp. Preserve the endpoint timestamp checks and normal client sequence. Surface any additional transcript-binding policy question before extending the protocol beyond its written requirements.
+Do: Validate the v2 opening exchange in spec/authentication.md, including methods, initial timestamp, exact retained timestamp checks, and stage-specific connection-bound proofs. Preserve the normal client sequence and existing time arithmetic checks.
 Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
+-> tunnel-identity
 -> audit-baseline
+@guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel.rs
+---
+[tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (notstarted)
+Scope: portal/src/tunnel.rs client/server certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
+Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the board payload. `server_config` generates a self-signed certificate and `client_config` trusts the board-carried certificate directly.
+> Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
+Do: Implement the reviewed authentication profile's credential construction, exact peer/grant checks, local lifecycle policy, and proof function. Issue fresh role-specific leaves before TLS consumes them. Use per-handshake resolver/configuration ownership and verified incoming handles; reject raw connections lacking the profile evidence. Preserve existing action checks while installing stage-5 authorization. Keep responsibilities in small modules rather than accumulating all trust/encoding/transport work in one file.
+Migration evidence: The current protobuf certificate field is tag 3 and nonce is tag 4; old constructors reject missing certificate bytes. Existing accept receives an established QUIC connection. Existing nonce/role HMACs contain no TLS connection-specific input. These are implementation constraints, not policy choices.
+Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
+-> runtime-trust-profile
+-> discovery-authentication
+-> audit-baseline
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/trust.md
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/lib.rs
+@file text/plain ./portal/src/tunnel.rs
+---
+[discovery-authentication] Implement recipient-encrypted authenticated discovery (notstarted)
+Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encoding utilities, discovery envelope and its use by board publishing/resolution. Own PRB2/PDP2 framing, authenticated handoffs, active publication registry semantics, HPKE/Ed25519, and removal of the shared-key discovery wire path.
+Evidence: The current PortalChannelCodec uses XChaCha20-Poly1305 with a shared channel key. The agreed intended workflow uses the recipient's public encryption key and private decryption capability; sender authorization is a separate required check.
+Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse board storage as opaque transport. The v2 path rejects other wire versions with typed errors.
+Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify board payloads carry only the approved bootstrap envelope and integrate with quorum selection.
+-> runtime-trust-profile
+-> audit-baseline
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/trust.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/portal.md
+---
+[runtime-trust-profile] Implement the concrete runtime-independent authentication profile (notstarted)
+Scope: Validated immutable provisioning/profile types, narrow capability views, local peer/grant lookup, and lifecycle/resource parameter validation under spec/authentication.md and spec/trust.md. Own the foundation APIs consumed through graph dependencies; wire encoding and transport execution are outside this node's implementation scope.
+> Minting may rely on a well-known CA. Runtime verification uses locally provisioned credentials, public trust, and policy plus peer evidence. Each accepting portal locally signs a fresh per-tunnel credential using its identity private key. The trust contract is the authoritative statement of the security requirements.
+> The approved v2 profile uses X.509/P-256 with root -> pathLen=0 portal identity -> role-specific leaf; exact peer policy; mutual TLS; full handshakes; canonical PRB2/PDP2; HPKE Base mode plus encrypted Ed25519-signed bootstrap context; exporter-bound HMAC stages; local lifecycle parameters; and explicit active-publication replay semantics. Compatibility is a strict v2 cutover. Minting may use an authority; runtime peering uses only the immutable local provisioning snapshot, scoped capability views, peer evidence, and local environmental inputs.
+> The board is hostile delivery infrastructure, not a peering authority. Runtime verification and issuance make no authority-service, certificate-distribution-service, online-revocation, or external-time-service calls. Portal construction from a locally provisioned bundle is the supported bare-metal deployment shape.
+> Bare-metal means execution without an OS. Follow spec/trust.md's platform boundary: this repository owns Portal library behavior and required capability contracts; the existing downstream rescue kernel owns platform implementation and integration. Keep kernel/platform implementation outside this graph's scope.
+Review result: The profile defines skew acceptance, action-stage MAC fields, publication retirement/reconnect semantics, exact peer mapping, binary encodings, fixed wire bounds, and local resource limits. No unmeasured cryptographic security or VALE proof is claimed; those remain separate evidence obligations.
+Evidence boundary: The repository has no implemented provisioning bundle, delegated tunnel issuer, or public-key discovery envelope at this point. Earlier identity wording assumed their existence. The current runtime differences are recorded here so evergreen specs can describe the intended contract directly.
+Portability evidence: The inspected transport path uses Tokio/Quinn and OS-facing networking. The bare-metal target is an architectural requirement, not evidence that the current adapters already execute without an OS. Validate library dependency/capability boundaries without expanding this task into downstream kernel work.
+Gap size: Cross-layer implementation of the approved cryptographic composition and lifecycle policy. Binds before wire/TLS migration. Current cost: the profile has a specification and test matrix but no implemented composition evidence.
+Do: Implement profile construction and validation through narrow capability views over one immutable snapshot. Choose the RFC 9180 and Ed25519 libraries and expose validated key capabilities needed by consumers. Implement exact identity/grant lookup, redacted diagnostics, and checked policy parameters; record implementation/test artifacts. Preserve the specification's proof-obligation mapping and keep prospective VALE tool/version, code-target, imported-guarantee, and refinement selection explicit.
+Evidence: Pinned rustls 0.23.44 exposes ResolvesServerCert::resolve returning an Arc<CertifiedKey>; quinn 0.11.11 exposes peer_identity and export_keying_material(output,label,context). These capabilities support the proposed integration but do not themselves establish Portal peer authorization or credential lifetime. RFC 9180 Base mode and suite identifiers were checked against the RFC. The profile's bootstrap/context/stage-1 MAC fixture was independently calculated using Node standard Buffer/SHA-256/HMAC APIs.
+Accept: The profile APIs and policy predicates compile into tested local types; reproducible framing vectors and planned adversarial cases are preserved; authority-service access is absent from runtime verification; and all follow-on agents can implement without inventing security policy. Formal verification remains a separate evidence requirement.
+-> audit-baseline
+@artifact text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/trust.md
+@guidance text/markdown ./spec/vocabulary.md
 ---
 [clock-rounding] Account for integer rounding in the shared clock model (blocked) @hitl(owner)
 Scope: portal/src/lib.rs, WakeTimeAgreement::negotiate/shared_window arithmetic and time agreement tests; time-basis contract.
@@ -227,16 +279,18 @@ Accept: Tests cover staggered responses, competing generations/payloads, repeate
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
 ---
-[action-auth-boundary] Specify action replay and tunnel identity ownership (blocked) @hitl(owner)
-Scope: PortalChannel::session_proof, PortalServerSession::next_request, ActionValidity acceptance identity/sequence policy, and authenticated-action contract.
+[action-auth-boundary] Specify action replay ownership (blocked) @hitl(owner)
+Scope: PortalServerSession::next_request, ActionValidity action-id/sequence enforcement, and authenticated-action replay/idempotency policy. Identity and connection authentication follow spec/trust.md.
 Evidence A: Reproduced two PortalChannel::new channels with (id,domain)=("first","first") and ("second","second"), equal raw key [1;32], and equal nonce [2;32]. Their operator session proofs were equal. The HMAC input is literal context, nonce, separator, and role, not channel id/domain. Entropy-derived identities were not used in this probe.
 Evidence B: Source-only. next_request parses action id/sequence but keeps no seen-id or sequence history. It constructs the action nonce from the session and checks the agreement/time window. Duplicate action delivery and cross-connection replay were not exercised over QUIC in the audit.
 Contract comparison: These observations follow the currently specified proof formula and action checks. The audit did not find an explicit at-most-once, sequence-monotonicity, or raw-key identity-isolation promise.
-Question: Is raw key possession the full tunnel identity? Must callers provision distinct keys for distinct channels? Is replay/idempotency enforcement owned by the tunnel, the protocol profile, or the application, and what is its lifetime?
-Candidate shapes: Explicit application responsibility and key provisioning rules; protocol-owned replay policy and/or versioned identity binding. None is selected. Do not infer that sequence must increase strictly merely because the field exists.
-Gap size: Documentation through authentication/state compatibility change. Binds when applications depend on isolation or execute non-idempotent actions. Current cost: those guarantees are not supplied by the inspected tunnel checks. Entry trigger: owner selects identity and replay ownership.
-Accept: Add tests that distinguish the approved guarantee from deliberate non-guarantees, including raw-key reuse, duplicate actions, sequence ordering, and connection lifetime where relevant.
+Disposition: Evidence A remains historical evidence about the shared-key proof. The trust contract supplies the identity requirements; this task retains ownership of action execution multiplicity and replay state.
+Question: Is action replay/idempotency enforcement owned by the tunnel, the protocol profile, or the application, and what is its lifetime across connections?
+Candidate shapes: Explicit application responsibility; protocol-owned action replay policy. Neither is selected. Do not infer that sequence must increase strictly merely because the field exists.
+Gap size: Documentation through action-state compatibility change. Binds when applications execute non-idempotent actions. Current cost: action replay/idempotency guarantees are not supplied by the inspected checks. Entry trigger: owner selects action replay ownership.
+Accept: Tests establish the approved duplicate-action, sequence-ordering, and cross-connection execution policy, with explicit retained-state lifetime.
 -> audit-baseline
+@guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs

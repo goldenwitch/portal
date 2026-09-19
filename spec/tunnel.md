@@ -1,14 +1,24 @@
 # Portal tunnel contract
 
-This document specifies the QUIC/HTTP/3 session lifecycle implemented by
-`portal/src/tunnel.rs`.
+This document specifies the QUIC/HTTP/3 session lifecycle for
+`portal/src/tunnel.rs`. The [trust contract](trust.md) governs provisioned trust,
+credential issuance, and the evidence required to authenticate each connection.
 
 ## Transport
 
 Portal tunnels use QUIC with HTTP/3 and ALPN `h3`. The client parses the
-rendezvous address as a socket address, uses the rendezvous server name for TLS
-verification, and connects with the certificate configuration derived from the
-rendezvous context.
+rendezvous address as a socket address, uses the rendezvous server name to
+select locally provisioned peer identity trust, and connects with the direct
+tunnel certificate presented by the accepting portal.
+
+The accepting portal issues the credential before the QUIC/TLS handshake
+consumes it. Issuance scope, delegation checks, peer authorization, live key
+possession, and connection binding follow the
+[tunnel credential contract](trust.md#tunnel-credentials). The client has its
+local peer trust configuration before connecting. The TLS profile specifies
+server-name validation separately from policy selection. Both peers present
+fresh role-specific leaves and enforce the
+[certificate profile](authentication.md#certificate-profile).
 
 `PortalClientSession::connect` completes time negotiation before returning a
 session. `PortalServerSession::accept` rejects a connection that does not begin
@@ -17,33 +27,44 @@ waits for the endpoint to become idle.
 
 ## Time negotiation
 
+The exchange runs over the authenticated transport. The authentication profile
+binds Portal authorization to that connection before application operations
+are released. The [trust contract](trust.md#environment-and-lifecycle) defines
+the initial clock-policy boundary used during certificate verification.
+
 The first request is:
 
 ```text
-POST /portal.v1.Portal/Time
+POST /portal.v2.Portal/Time
 ```
 
 It carries:
 
-- `portal-session-proof`, computed for role `operator`;
+- `portal-session-nonce` and `portal-bootstrap-digest`, selecting the active
+	local publication and checking its canonical bootstrap;
+- `portal-session-proof`, the stage-1 operator proof;
 - `portal-time-operator-sent-ms`.
 
 The server verifies the proof and returns `200 OK` with:
 
 - `portal-time-endpoint-received-ms`;
 - `portal-time-endpoint-sent-ms`;
-- `portal-session-proof`, computed for role `endpoint`.
+- `portal-session-proof`, the stage-2 endpoint proof.
 
 The client verifies the endpoint proof and uses both timestamp pairs to create a
 `WakeTimeAgreement`. The second request is:
 
 ```text
-POST /portal.v1.Portal/Time/Confirm
+POST /portal.v2.Portal/Time/Confirm
 ```
 
-It repeats the operator proof and carries all four exchange timestamps. The
-server requires the endpoint timestamps to equal the values it sent, then
-returns `200 OK` after establishing the same agreement.
+It carries the stage-3 operator proof and all four exchange timestamps. The
+server requires its endpoint timestamps and the initial operator timestamp to
+equal the retained exchange values, then returns `200 OK` with the stage-4
+endpoint proof after establishing the same agreement. The client verifies that
+proof before connection is exposed. Exact proof inputs, header syntax, ordering,
+and failure behavior follow the
+[opening exchange](authentication.md#opening-exchange).
 
 The default clock uncertainty is 250 milliseconds and the default agreement
 lifetime is 30 seconds. Negotiation rejects a non-32-byte session nonce, zero
@@ -58,8 +79,8 @@ the action's validity window.
 
 ## Authenticated actions
 
-After time confirmation, every server-side request must carry the operator
-session proof. The server constructs `ActionValidity` from these headers:
+After time confirmation, every server-side request must carry the stage-5
+operator action proof. The server constructs `ActionValidity` from these headers:
 
 ```text
 portal-action-id
@@ -72,6 +93,9 @@ portal-action-expires-ms
 expiration earlier than `not-before`. The server checks the action against the
 endpoint clock role and the negotiated agreement before returning a
 `PortalServerRequest`.
+
+Proof verification and action release also enforce the credential and monotonic
+deadlines in the [lifecycle policy](authentication.md#lifecycle-policy).
 
 ## Session streams
 

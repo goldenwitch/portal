@@ -94,6 +94,19 @@ A block is committed only after its payload decodes as a valid
 failure rejects the block and resets the decryption streak. Failed or empty
 endpoint reads are retried; authenticated candidates remain buffered.
 
+The rendezvous payload carries the bootstrap defined by the Portal contract.
+Recipient encryption, sender authentication, and the board adversary model
+follow the [discovery trust contract](trust.md#discovery) and its
+[packet profile](authentication.md#discovery-packet). Candidate grouping retains
+the authenticated channel/peer-policy context. The board supplies
+storage and delivery; each portal verifies discovery using its local
+credentials and policy. Tunnel certificates are exchanged directly under the
+[tunnel credential contract](trust.md#tunnel-credentials).
+
+The [publication and replay lifetime](authentication.md#publication-and-replay-lifetime)
+defines active publication ownership, retirement, and reconnect authorization.
+Publication registers its bootstrap and intended peer grant before dispatch.
+
 The executable proof is in `portal/src/board.rs`, `portal/src/quorum.rs`,
 `portal/src/transport/rendezvous.rs`, `portal/tests/public_surface.rs`, and the
 `portal-board-server` end-to-end scenario. CI starts the board and tunnel on

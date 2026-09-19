@@ -4,6 +4,10 @@ Portal is a protocol and library for establishing point to point tunnels anonymo
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
+The Portal library targets both hosted and bare-metal execution. The
+[platform boundary](spec/trust.md#platform-boundary) separates its protocol and
+verification contracts from the downstream rescue kernel's platform services.
+
 ## Quickstart
 
 Create one session with the shared channel and a discovery provider for the

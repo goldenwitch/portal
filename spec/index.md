@@ -5,10 +5,15 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
 ## Vocabulary
 
 - [Portal vocabulary](vocabulary.md) defines the three lifecycle handoffs and
-  the announcement terms.
+  the announcement, credential, and trust terms.
 
 ## Contracts
 
+- [Trust contract](trust.md) defines mint-time provisioning, runtime trust
+  independence, hostile discovery, tunnel credentials, and proof obligations.
+- [Authentication profile v2](authentication.md) defines algorithms, credential
+  policy, discovery wire encoding, mutual TLS, connection-bound proofs, and
+  the conformance matrix implementing the trust contract.
 - [Portal contract](portal.md) defines the public API, lifecycle, rendezvous,
   channel, and continuous decryption behavior.
 - [Board contract](board.md) defines opaque board storage, HTTP transport, and

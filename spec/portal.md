@@ -1,18 +1,21 @@
 # Portal facade contract
 
-This document specifies the public contract implemented by `portal/src/lib.rs`.
+This document specifies the public contract for `portal/src/lib.rs`.
 It covers rendezvous state, protocol binding, channel authentication, and
-continuous decryption.
+continuous decryption. The [trust contract](trust.md) defines mint-time
+provisioning and the security evidence required at runtime handoffs.
 
 ## Public types
 
 `Portal` is the root application object. `Portal::new` and `Default` produce
 `Phase::Ready`.
 
-`PortalSession::new(discovery, channel)` creates a `PortalSession`, which is
-the convenience lifecycle for a Portal peer conversation. The session owns
-the channel used for both board packet authentication and direct tunnel
-authorization.
+`PortalSession` is the convenience lifecycle for a Portal peer conversation.
+Its discovery, channel, and provisioned identity/trust configuration supply
+the credentials and policy for the handoffs defined below. Credential injection
+uses the validated `Arc<PortalTrustProfile>` shared by the session, discovery,
+and transport configuration as defined by the
+[provisioning profile](authentication.md#provisioned-profile).
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
 session channel, announces an opaque rendezvous, and discovers a peer
@@ -24,7 +27,9 @@ boundary. Runtime-owned execution keeps dispatched writes alive through
 completion; write outcomes remain publication telemetry, while `Announced`
 records the dispatch handoff. `discover` waits for a peer rendezvous, `connect`
 establishes the direct client tunnel, and `accept` establishes the direct
-server tunnel from an accepted QUIC connection. `send_request` and
+server tunnel from a configured listener's incoming handle. The
+[API ownership contract](authentication.md#api-ownership) carries the verified
+transport/profile evidence across this boundary. `send_request` and
 `next_request` forward to the active tunnel role. `close` releases the active
 tunnel and makes the session closed.
 
@@ -72,22 +77,28 @@ are defined by the tunnel contract.
 
 ## Rendezvous state
 
-`RendezvousContext` is valid only when all of these conditions hold:
+`RendezvousContext` is the rendezvous bootstrap for a direct tunnel. It is
+valid only when all of these conditions hold:
 
-- `address` is non-empty;
-- `server_name` is non-empty;
-- `certificate_der` is non-empty;
+- `address` is a socket address satisfying the canonical bootstrap profile;
+- `server_name` is a canonical name selecting locally authorized peer trust;
 - `session_nonce` is exactly 32 bytes.
 
 `RendezvousContext::new` generates the nonce. `new_with_nonce` accepts a
 caller-provided nonce for deterministic proof. The accessors return the exact
 stored values.
 
+The [trust contract](trust.md#tunnel-credentials) defines local issuance and
+verification of fresh tunnel credentials. Rendezvous data selects within
+provisioned peer policy. Its bootstrap fields are address, server name, and
+session nonce; certificate chains are exchanged in the direct handshake.
+
 The retained local and peer `RendezvousContext` values are the corresponding
 handoffs; each handoff supplies the rendezvous data for its owning operation.
 
-`encode_board_payload` serializes address, server name, certificate bytes, and
-session nonce. `decode_board_payload` accepts only a decodable message that
+`encode_board_payload` serializes the `PRB2` address, server name, and session
+nonce representation in the [canonical encoding](authentication.md#canonical-encoding).
+`decode_board_payload` accepts only a decodable message that
 also satisfies the constructor invariants; malformed or invalid messages return
 `ProtocolError::InvalidMessage`.
 
@@ -125,26 +136,30 @@ schemas or executable code; it records the profile value in the typed
 
 ## Channel derivation and authentication
 
+The channel supplies a provisioned authorization secret and the id/domain
+associated with a peer-pair grant. Discovery encryption and sender signatures
+follow the [discovery packet profile](authentication.md#discovery-packet).
+
 `PortalChannel` requires:
 
-- a non-empty channel id;
-- a non-empty domain;
+- a nonempty channel id and domain, each at most 255 UTF-8 bytes;
 - a 32-byte key;
-- at least one required decryption round.
+- a required decryption width in `1..=16` for the standard board.
 
-The constructors provide three key boundaries:
+The constructors provide four key boundaries:
 
 - `new` accepts an already-derived 32-byte key;
 - `from_key_hex` accepts exactly 64 hexadecimal characters;
-- `from_entropy` derives a key from exactly 32 bytes of entropy, the domain,
-  and the id using HKDF-SHA256 with salt `portal.channel.v1`;
-- `from_contract` adds the literal context `contract` and an exact 32-byte
-  contract digest to that derivation.
+- `from_entropy` derives 32 bytes with HKDF-SHA256 from exactly 32 bytes of
+  entropy, salt `portal.channel.v2`, and info
+  `Text(domain) || Text(id) || U8(0)`;
+- `from_contract` uses the same derivation with info
+  `Text(domain) || Text(id) || U8(1) || contract_digest`, where the digest is
+  exactly 32 bytes. Encoding follows the authentication profile.
 
-`session_proof` is HMAC-SHA256 over the literal context
-`portal.tunnel.auth.v1`, the session nonce, a zero separator, and the role,
-using the channel key. `session_proof_hex` returns its lowercase hexadecimal
-form.
+Session proofs use the [exporter-bound authorization](authentication.md#exporter-bound-authorization)
+formula and require verified connection context plus the operation stage and
+fields. Their HTTP representation is fixed lowercase hexadecimal.
 
 A channel generation is an unsigned 64-bit value. `with_generation` sets it;
 `with_random_generation` obtains it from system entropy. `required_rounds` is
@@ -152,21 +167,15 @@ the continuity width used by the quorum accumulator.
 
 ## Packet codec
 
-`PortalChannelCodec::encode` produces a `BoardPacket` with this layout:
+The discovery codec uses the channel's peer grant and the profile's X25519 and
+Ed25519 capabilities to produce `PDP2` packets. The exact framing, signature
+input, HPKE context, size bounds, and candidate acceptance order are owned by
+the [discovery packet profile](authentication.md#discovery-packet).
 
-```text
-nonce:24 bytes (round:u64, generation:u64, endpoint index:u64; little-endian)
- XChaCha20-Poly1305 ciphertext and tag
-```
-
-The 24-byte nonce is the little-endian round, generation, and endpoint index.
-The associated data is the channel domain, a zero separator, the channel id, a
-zero separator, and the endpoint index byte. The plaintext is a
-`ProtocolPayload`.
-
-Decode returns no payload when the packet is shorter than 24 bytes or when
-XChaCha20-Poly1305 authentication fails. A successful decode returns the
-encoded generation, round, and payload.
+A successful decode returns authenticated generation, round, bootstrap bytes,
+and peer-policy association. Quorum matching operates on that verified
+plaintext. Decode/authentication failure contributes no candidate; local
+configuration/resource errors remain explicit failures.
 
 ## Continuous decryption
 

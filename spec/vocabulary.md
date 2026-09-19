@@ -37,3 +37,39 @@ Phase-owned handoffs carry operational authority.
 - **Test watchdog**: an external failure supervisor around an explicit async
   state; explicit signals establish success, while the watchdog reports a
   stalled state.
+
+## Tunnel identity
+
+- **Minting**: provisioning a portal's own credentials, peer trust, and
+  verification policy before runtime operation.
+- **Provisioning authority**: an issuer used at minting, whose public trust
+  material supports local runtime verification.
+- **Trust anchor**: locally trusted public verification material.
+- **Portal identity credentials**: the portal's own identity certificate and
+  private signing capability.
+- **Peer trust**: public verification material and the identities and roles
+  authorized by local policy.
+- **Delegation authority**: permission for a portal identity to issue tunnel
+  certificates under the selected credential profile.
+- **Discovery encryption keypair**: a recipient's public encryption key and
+  corresponding private decryption capability.
+- **Sender signature**: evidence produced with a private signing key and
+  checked with the corresponding public verification key.
+- **Ephemeral tunnel credential**: a fresh per-tunnel keypair and certificate
+  for its public key, signed by the portal's identity private signing key.
+  The private key remains portal-local.
+- **Channel grant**: locally provisioned authorization for an ordered
+  operator/endpoint identity pair, channel secret, id/domain, and quorum width.
+- **Active publication**: locally owned bootstrap and intended peer grant,
+  registered before dispatch and retained for its authorization lifetime.
+- **TLS exporter**: connection-specific keying material derived by the TLS
+  implementation from a completed handshake and an application label/context.
+- **Rendezvous bootstrap**: the route, identity selection, and session nonce
+  needed to begin a direct tunnel.
+- **Connection binding**: verifiable association of Portal authorization and
+  discovery context with a particular authenticated transport connection.
+- **Runtime trust independence**: local verification of discovery, tunnel
+  establishment, and tunnel use from mint-time provisioning and peer evidence.
+
+The [trust contract](trust.md) owns these roles' security requirements; the
+[authentication profile](authentication.md) defines their concrete realization.
