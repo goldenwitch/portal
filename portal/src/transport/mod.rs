@@ -5,11 +5,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::trust::CanonicalName;
 use crate::{BoardProfile, BOARD_ENDPOINT_COUNT};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
 
 pub type BoardError = Box<dyn Error + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardConfigError {
+    InvalidWellKnownHost,
+    ZeroPort,
+}
+
+impl std::fmt::Display for BoardConfigError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidWellKnownHost => "well-known board host is invalid",
+            Self::ZeroPort => "well-known board port must not be zero",
+        })
+    }
+}
+
+impl Error for BoardConfigError {}
 
 #[derive(Debug)]
 pub struct BoardDiscoveryError(pub(crate) BoardError);
@@ -37,7 +55,7 @@ mod rendezvous;
 
 pub use board_wire::{decode_snapshot, encode_snapshot};
 use rendezvous::transport_for_config;
-pub use rendezvous::BoardRendezvousProvider;
+pub use rendezvous::{BoardRendezvousProvider, NoTelemetry, PortalTelemetry};
 
 // board.md §Board configuration fixes five-second requests and one-second publication windows.
 pub(crate) const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -99,11 +117,9 @@ impl BoardConfig {
 
     pub fn well_known_host_at(host: impl Into<String>, port: u16) -> Result<Self, BoardError> {
         let host = host.into();
-        if host.is_empty() || host.contains(['/', ':']) {
-            return Err("well-known board host must be a DNS name without a scheme or port".into());
-        }
+        validate_well_known_host(&host)?;
         if port == 0 {
-            return Err("well-known board port must not be zero".into());
+            return Err(BoardConfigError::ZeroPort.into());
         }
         Self::new(
             (0..BOARD_ENDPOINT_COUNT)
@@ -113,6 +129,36 @@ impl BoardConfig {
                 .collect::<Result<Vec<_>, _>>()?,
         )
     }
+}
+
+fn validate_well_known_host(host: &str) -> Result<(), BoardConfigError> {
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return Err(BoardConfigError::InvalidWellKnownHost);
+    }
+    if let Ok(address) = host.parse::<IpAddr>() {
+        if address.is_ipv4() {
+            return Ok(());
+        }
+        return Err(BoardConfigError::InvalidWellKnownHost);
+    }
+    if host.starts_with('[') || host.ends_with(']') {
+        let Some(ipv6) = host
+            .strip_prefix('[')
+            .and_then(|value| value.strip_suffix(']'))
+        else {
+            return Err(BoardConfigError::InvalidWellKnownHost);
+        };
+        if ipv6.parse::<std::net::Ipv6Addr>().is_ok() {
+            return Ok(());
+        }
+        return Err(BoardConfigError::InvalidWellKnownHost);
+    }
+    if host.contains(':') {
+        return Err(BoardConfigError::InvalidWellKnownHost);
+    }
+    CanonicalName::parse(host)
+        .map(|_| ())
+        .map_err(|_| BoardConfigError::InvalidWellKnownHost)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,9 +203,9 @@ pub struct BoardAddressAttempt {
 pub enum BoardNetworkRestriction {
     DnsResolution,
     Ipv6Unavailable,
-    TcpTimeout,
-    TcpHandshake,
-    Http,
+    QuicTimeout,
+    QuicHandshake,
+    Request,
     BoardResponse,
 }
 
@@ -181,7 +227,7 @@ pub fn observed_network_restrictions(
         .iter()
         .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
     {
-        restrictions.push(BoardNetworkRestriction::TcpTimeout);
+        restrictions.push(BoardNetworkRestriction::QuicTimeout);
     }
     if attempts.iter().any(|attempt| {
         matches!(
@@ -189,7 +235,7 @@ pub fn observed_network_restrictions(
             BoardAddressOutcome::Failed { .. } | BoardAddressOutcome::LocalBindFailed { .. }
         )
     }) {
-        restrictions.push(BoardNetworkRestriction::TcpHandshake);
+        restrictions.push(BoardNetworkRestriction::QuicHandshake);
     }
     restrictions
 }
@@ -199,9 +245,9 @@ impl std::fmt::Display for BoardNetworkRestriction {
         formatter.write_str(match self {
             Self::DnsResolution => "dns-resolution",
             Self::Ipv6Unavailable => "ipv6-unavailable",
-            Self::TcpTimeout => "tcp-timeout",
-            Self::TcpHandshake => "tcp-handshake",
-            Self::Http => "http",
+            Self::QuicTimeout => "quic-timeout",
+            Self::QuicHandshake => "quic-handshake",
+            Self::Request => "request",
             Self::BoardResponse => "board-response",
         })
     }
@@ -566,6 +612,34 @@ mod quorum_tests {
         assert_eq!(config.servers[0].id, "board-00");
         assert_eq!(config.servers[0].address, "boards.example.test:8080");
         assert_eq!(config.servers[15].id, "board-15");
+    }
+
+    #[test]
+    fn well_known_host_accepts_ipv4_and_bracketed_ipv6() {
+        let ipv4 = BoardConfig::well_known_host_at("127.0.0.1", 4646).unwrap();
+        assert_eq!(ipv4.servers[0].address, "127.0.0.1:4646");
+        let ipv6 = BoardConfig::well_known_host_at("[2001:db8::1]", 4646).unwrap();
+        assert_eq!(ipv6.servers[0].address, "[2001:db8::1]:4646");
+    }
+
+    #[test]
+    fn well_known_host_rejects_ambiguous_or_noncanonical_forms() {
+        for host in [
+            " ",
+            "bad host",
+            "host?query",
+            "host#fragment",
+            "https://host",
+            "user@host",
+            "host:8080",
+            "host/path",
+            "host.",
+            "2001:db8::1",
+            "[not-an-ip]",
+        ] {
+            assert!(BoardConfig::well_known_host(host).is_err(), "{host}");
+        }
+        assert!(BoardConfig::well_known_host_at("boards.example.test", 0).is_err());
     }
 
     #[tokio::test]

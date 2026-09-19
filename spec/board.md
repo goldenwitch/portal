@@ -101,11 +101,11 @@ with a typed error. `well_known_host_at` provides an explicit port; IP literals
 serve local and private deployments.
 
 One logical board request has a single five-second deadline shared by DNS
-resolution, every sequential address connect attempt, HTTP setup, and response
-collection. Each source binding in a fanout is an independent logical request
-with its own budget. A deadline error names the phase in which it expired. The
-board only provides peer discovery storage; tunnel certificate validation and
-QUIC/HTTP/3 authentication belong to the direct Portal tunnel.
+resolution, every sequential address QUIC connect attempt, HTTP/3 request setup,
+and response collection. Each source binding in a fanout is an independent
+logical request with its own budget. A deadline error names the phase in which
+it expired. The board only provides peer discovery storage; tunnel certificate
+validation and QUIC/HTTP/3 authentication belong to the direct Portal tunnel.
 
 ## Authenticated rendezvous
 

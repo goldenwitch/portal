@@ -1,13 +1,18 @@
 use std::{
-    future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf, sync::Arc,
-    time::Instant,
+    collections::HashMap,
+    future::Future,
+    net::SocketAddr,
+    panic::AssertUnwindSafe,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use super::{
     decode_snapshot, parse_source_bindings, wildcard_bind_for, BoardAddressAttempt,
     BoardAddressFamily, BoardAddressOutcome, BoardConfig, BoardDiscoveryError, BoardError,
-    BoardNetworkRestriction, BoardNodeIdentity, BoardServerTarget, BOARD_REQUEST_TIMEOUT,
-    BOARD_ROUND_INTERVAL,
+    BoardNetworkRestriction, BoardNodeIdentity, BoardReadState, BoardServerTarget,
+    BOARD_REQUEST_TIMEOUT, BOARD_ROUND_INTERVAL,
 };
 use crate::{
     quorum::{ContiguousBlock, QuorumAccumulator},
@@ -15,27 +20,49 @@ use crate::{
     DiscoveredRendezvous, PortalChannel, PortalChannelCodec, PortalTrustProfile, ProtocolPayload,
     RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use futures::{
     future::{BoxFuture, FutureExt},
     stream::FuturesUnordered,
     StreamExt,
 };
-use http::{header::CONTENT_TYPE, Method, StatusCode};
-use http_body_util::{BodyExt, Full};
-use hyper::client::conn::http1;
-use hyper::Request;
-use hyper_util::rt::TokioIo;
-use tokio::net::TcpSocket;
+use h3::error::ConnectionError;
+use h3_quinn::{
+    quinn::{self, crypto::rustls::QuicClientConfig, Endpoint},
+    Connection as H3Connection,
+};
+use http::{header::CONTENT_TYPE, Method, Request, StatusCode};
+use rustls::{
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    crypto::{verify_tls12_signature, verify_tls13_signature},
+    pki_types::{CertificateDer, ServerName, UnixTime},
+    DigitallySignedStruct, Error as RustlsError,
+};
 #[cfg(test)]
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+
+const BOARD_ALPN: &[u8] = b"h3";
+
+pub trait PortalTelemetry: Send + Sync {
+    fn publication_outcome(&self, _round: u64, _endpoint: BoardEndpoint, _posted: bool) {}
+
+    fn read_outcome(&self, _endpoint: BoardEndpoint, _outcome: &BoardReadState) {}
+
+    fn resolve_committed(&self, _generation: u64, _start_round: u64, _width: usize) {}
+}
+
+#[derive(Debug, Default)]
+pub struct NoTelemetry;
+
+impl PortalTelemetry for NoTelemetry {}
 
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     publications: PublicationTaskSet,
     read_delay: ReadDelay,
+    telemetry: Arc<dyn PortalTelemetry>,
 }
 
 struct MultiFrontQueue<T> {
@@ -74,11 +101,19 @@ struct PublicationOutcome {
     posted: bool,
 }
 
-struct PublicationTaskSet {}
+struct PublicationTaskSet {
+    telemetry: Arc<dyn PortalTelemetry>,
+}
 
 impl PublicationTaskSet {
-    const fn new() -> Self {
-        Self {}
+    fn new() -> Self {
+        Self {
+            telemetry: Arc::new(NoTelemetry),
+        }
+    }
+
+    fn with_telemetry(telemetry: Arc<dyn PortalTelemetry>) -> Self {
+        Self { telemetry }
     }
 
     fn dispatch<I, F>(&mut self, tasks: I)
@@ -86,16 +121,12 @@ impl PublicationTaskSet {
         I: IntoIterator<Item = F>,
         F: Future<Output = PublicationOutcome> + Send + 'static,
     {
+        let telemetry = self.telemetry.clone();
         for task in tasks {
+            let telemetry = telemetry.clone();
             tokio::spawn(async move {
-                match AssertUnwindSafe(task).catch_unwind().await {
-                    Ok(outcome) => println!(
-                        "endpoint board round={} endpoint={} posted={}",
-                        outcome.round,
-                        outcome.endpoint.index(),
-                        outcome.posted
-                    ),
-                    Err(_) => eprintln!("endpoint board publication task panicked"),
+                if let Ok(outcome) = AssertUnwindSafe(task).catch_unwind().await {
+                    telemetry.publication_outcome(outcome.round, outcome.endpoint, outcome.posted);
                 }
             });
         }
@@ -108,7 +139,7 @@ struct EndpointReadQueue {
     read_delay: ReadDelay,
     fronts: MultiFrontQueue<(
         BoardEndpoint,
-        Result<Option<BoardEndpointSnapshot>, BoardRequestError>,
+        Result<BoardRequestResponse, BoardRequestError>,
     )>,
 }
 
@@ -141,10 +172,7 @@ impl EndpointReadQueue {
             if delayed {
                 read_delay().await;
             }
-            let result = transport
-                .request_detailed(endpoint, None)
-                .await
-                .map(|response| response.snapshot);
+            let result = transport.request_detailed(endpoint, None).await;
             (endpoint, result)
         });
     }
@@ -153,7 +181,7 @@ impl EndpointReadQueue {
         &mut self,
     ) -> Option<(
         BoardEndpoint,
-        Result<Option<BoardEndpointSnapshot>, BoardRequestError>,
+        Result<BoardRequestResponse, BoardRequestError>,
     )> {
         self.fronts.next().await
     }
@@ -166,6 +194,20 @@ impl BoardRendezvousProvider {
             profile: BoardProfile::standard(),
             publications: PublicationTaskSet::new(),
             read_delay: default_read_delay(),
+            telemetry: Arc::new(NoTelemetry),
+        })
+    }
+
+    pub fn with_telemetry(
+        config: &BoardConfig,
+        telemetry: Arc<dyn PortalTelemetry>,
+    ) -> Result<Self, BoardError> {
+        Ok(Self {
+            transport: transport_for_config(config)?,
+            profile: BoardProfile::standard(),
+            publications: PublicationTaskSet::with_telemetry(telemetry.clone()),
+            read_delay: default_read_delay(),
+            telemetry,
         })
     }
 
@@ -246,28 +288,12 @@ impl BoardRendezvousProvider {
                 posts.push(async move {
                     let mut posted = false;
                     for source_address in transport.source_bindings() {
-                        match timeout(
-                            BOARD_REQUEST_TIMEOUT,
-                            transport.post_from_source(endpoint, packet.clone(), source_address),
-                        )
-                        .await
+                        if transport
+                            .post_from_source(endpoint, packet.clone(), source_address)
+                            .await
+                            .is_ok()
                         {
-                            Ok(Ok(())) => {
-                                posted = true;
-                            }
-                            Ok(Err(error)) => eprintln!(
-                                "endpoint board publish failed round={} endpoint={} source={:?}: {error}",
-                                round,
-                                endpoint.index(),
-                                source_address
-                            ),
-                            Err(_) => eprintln!(
-                                "endpoint board publish timed out round={} endpoint={} source={:?} after {}s",
-                                round,
-                                endpoint.index(),
-                                source_address,
-                                BOARD_REQUEST_TIMEOUT.as_secs()
-                            ),
+                            posted = true;
                         }
                     }
                     PublicationOutcome {
@@ -297,27 +323,15 @@ impl BoardRendezvousProvider {
         let mut quorum = QuorumAccumulator::new(channel.clone(), codec)?;
         loop {
             if let Some(block) = self.read_round(&mut quorum).await? {
-                println!(
-                    "BOARD_READ_BLOCK generation={} round={}..{} assignments={}",
-                    block.generation(),
-                    block.start_round(),
-                    block
-                        .start_round()
-                        .saturating_add(block.assignments().len() as u64 - 1),
-                    block.assignments().len()
-                );
                 match RendezvousContext::decode_board_payload(block.payload().as_bytes()) {
                     Ok(rendezvous) => {
                         let accepted = quorum.commit(&block);
-                        println!(
-                            "BOARD_RESOLVE_GENERATION={} ROUND={}..{} authenticated=1 streak={} accepted={}",
-                            block.generation(),
-                            block.start_round(),
-                            block.start_round().saturating_add(block.assignments().len() as u64 - 1),
-                            quorum.decryption().streak(),
-                            accepted
-                        );
                         if accepted {
+                            self.telemetry.resolve_committed(
+                                block.generation(),
+                                block.start_round(),
+                                block.assignments().len(),
+                            );
                             return Ok(DiscoveredRendezvous::new(
                                 rendezvous,
                                 block.generation(),
@@ -327,10 +341,6 @@ impl BoardRendezvousProvider {
                         }
                     }
                     Err(_) => {
-                        eprintln!(
-                            "BOARD_RESOLVE_ROUND={} authenticated=0 reason=payload-decode",
-                            block.start_round()
-                        );
                         quorum.reject();
                     }
                 }
@@ -350,14 +360,24 @@ impl BoardRendezvousProvider {
         );
 
         while let Some((endpoint, result)) = reads.next().await {
-            let snapshot = match result {
-                Ok(snapshot) => snapshot,
+            let response = match result {
+                Ok(response) => response,
                 Err(error) => {
-                    eprintln!("board read endpoint {} failed: {error:?}", endpoint.index());
+                    let outcome = BoardReadState::Failed {
+                        restriction: error.restriction,
+                        error: error.detail.clone(),
+                    };
+                    self.telemetry.read_outcome(endpoint, &outcome);
                     reads.enqueue(endpoint, true);
                     continue;
                 }
             };
+            let outcome = match response.body.as_ref() {
+                Some(body) => BoardReadState::Present { bytes: body.len() },
+                None => BoardReadState::Empty,
+            };
+            self.telemetry.read_outcome(endpoint, &outcome);
+            let snapshot = response.snapshot;
             let Some(snapshot) = snapshot else {
                 reads.enqueue(endpoint, true);
                 continue;
@@ -441,21 +461,21 @@ mod regression_tests {
     use crate::{
         encode_snapshot,
         mint::{mint_portal, mint_root},
-        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardRendezvousProvider,
-        BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel,
-        PortalChannelCodec, PortalTrustProfile, RendezvousContext, SystemClock,
-        BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
+        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardNetworkRestriction, BoardReadState,
+        BoardRendezvousProvider, BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy,
+        PortalChannel, PortalChannelCodec, PortalTelemetry, PortalTrustProfile, RendezvousContext,
+        SystemClock, BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
     };
     use bytes::Bytes;
-    use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
-    use http_body_util::Full;
-    use hyper::{
-        body::Incoming, server::conn::http1 as server_http1, service::service_fn, Request,
+    use h3_quinn::{
+        quinn::{self, crypto::rustls::QuicServerConfig, Endpoint},
+        Connection as H3Connection,
     };
-    use hyper_util::rt::TokioIo;
-    use std::{collections::HashSet, convert::Infallible, time::Duration};
+    use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
+    use rcgen::generate_simple_self_signed;
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use std::{collections::HashSet, sync::Arc, time::Duration};
     use tokio::{
-        net::TcpListener,
         sync::{mpsc, watch, Mutex, Semaphore},
         task::JoinHandle,
         time::timeout,
@@ -496,7 +516,9 @@ mod regression_tests {
     struct ReadFixture {
         config: BoardConfig,
         channel: PortalChannel,
+        rendezvous: RendezvousContext,
         profile: std::sync::Arc<PortalTrustProfile>,
+        publication_profile: std::sync::Arc<PortalTrustProfile>,
         grant: ChannelGrant,
         initial_requests: mpsc::UnboundedReceiver<usize>,
         refresh_requests: mpsc::UnboundedReceiver<usize>,
@@ -513,8 +535,9 @@ mod regression_tests {
     }
 
     async fn start_fixture(scenario: FixtureScenario) -> ReadFixture {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let board_endpoint =
+            Endpoint::server(fixture_server_config(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = board_endpoint.local_addr().unwrap();
         let config = BoardConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
         let channel = PortalChannel::new(
             "rendezvous-refresh-test",
@@ -611,25 +634,28 @@ mod regression_tests {
             cancellations: cancellation_sender,
         });
         let fixture_grant = state.grant.clone();
+        let publication_profile = state.profile.clone();
+        let fixture_rendezvous = state.rendezvous.clone();
         let server = tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else {
+                let Some(incoming) = board_endpoint.accept().await else {
                     break;
                 };
                 let state = state.clone();
                 tokio::spawn(async move {
-                    let service =
-                        service_fn(move |request| handle_fixture_request(request, state.clone()));
-                    let _ = server_http1::Builder::new()
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await;
+                    let Ok(connection) = incoming.await else {
+                        return;
+                    };
+                    serve_fixture_connection(connection, state).await;
                 });
             }
         });
         ReadFixture {
             config,
             channel,
+            rendezvous: fixture_rendezvous,
             profile: operator_profile,
+            publication_profile,
             grant: fixture_grant,
             initial_requests,
             refresh_requests,
@@ -640,24 +666,96 @@ mod regression_tests {
         }
     }
 
-    async fn handle_fixture_request(
-        request: Request<Incoming>,
+    fn fixture_server_config() -> quinn::ServerConfig {
+        fixture_server_config_with_alpn(b"h3")
+    }
+
+    fn fixture_server_config_with_alpn(alpn: &[u8]) -> quinn::ServerConfig {
+        let certified = generate_simple_self_signed(vec!["fixture-board".to_owned()]).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut tls_config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certified.cert.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+                    certified.signing_key.serialize_der(),
+                )),
+            )
+            .unwrap();
+        tls_config.alpn_protocols = vec![alpn.to_vec()];
+        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_config).unwrap()))
+    }
+
+    async fn serve_fixture_connection(
+        connection: quinn::Connection,
         state: std::sync::Arc<FixtureState>,
-    ) -> Result<Response<Full<Bytes>>, Infallible> {
+    ) {
+        let Ok(mut h3_connection) =
+            h3::server::Connection::new(H3Connection::new(connection.clone())).await
+        else {
+            return;
+        };
+        while let Ok(Some(resolver)) = h3_connection.accept().await {
+            let state = state.clone();
+            let connection = connection.clone();
+            tokio::spawn(async move {
+                let Ok((request, mut stream)) = resolver.resolve_request().await else {
+                    return;
+                };
+                let (status, body) =
+                    handle_fixture_request(request, &mut stream, state, connection).await;
+                let mut response = Response::new(());
+                *response.status_mut() = status;
+                if body.is_some() {
+                    response
+                        .headers_mut()
+                        .insert(CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+                }
+                if stream.send_response(response).await.is_err() {
+                    return;
+                }
+                if let Some(body) = body {
+                    if stream.send_data(Bytes::from(body)).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = stream.finish().await;
+            });
+        }
+    }
+
+    async fn handle_fixture_request<S>(
+        request: Request<()>,
+        stream: &mut h3::server::RequestStream<S, Bytes>,
+        state: std::sync::Arc<FixtureState>,
+        connection: quinn::Connection,
+    ) -> (StatusCode, Option<Vec<u8>>)
+    where
+        S: h3::quic::BidiStream<Bytes>,
+    {
         if request.method() != Method::POST {
-            return Ok(fixture_response(StatusCode::METHOD_NOT_ALLOWED, None));
+            return (StatusCode::METHOD_NOT_ALLOWED, None);
         }
         let Some(suffix) = request.uri().path().strip_prefix("/board/v1/endpoint/") else {
-            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+            return (StatusCode::BAD_REQUEST, None);
         };
         let Some((index_text, operation)) = suffix.split_once('/') else {
-            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+            return (StatusCode::BAD_REQUEST, None);
         };
         let Ok(endpoint_index) = index_text.parse::<usize>() else {
-            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+            return (StatusCode::BAD_REQUEST, None);
         };
-        if endpoint_index >= BOARD_ENDPOINT_COUNT || operation != "read" {
-            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+        if endpoint_index >= BOARD_ENDPOINT_COUNT {
+            return (StatusCode::BAD_REQUEST, None);
+        }
+        if operation == "post" {
+            while stream.recv_data().await.is_ok_and(|chunk| chunk.is_some()) {}
+            return (StatusCode::NO_CONTENT, None);
+        }
+        if operation != "read" {
+            return (StatusCode::BAD_REQUEST, None);
         }
         let attempt = {
             let mut attempts = state.attempts.lock().await;
@@ -667,21 +765,31 @@ mod regression_tests {
         };
         if attempt == 0 {
             let _ = state.initial_requests.send(endpoint_index);
-        } else {
+        } else if endpoint_index != BOARD_ENDPOINT_COUNT - 1 {
             let _ = state.refresh_requests.send(endpoint_index);
         }
 
         if endpoint_index == BOARD_ENDPOINT_COUNT - 1 {
+            if attempt > 0 {
+                let mut release = state.refresh_release.clone();
+                while !*release.borrow() {
+                    release.changed().await.unwrap();
+                }
+                let _ = state.refresh_requests.send(endpoint_index);
+            }
             let status = match state.scenario {
                 FixtureScenario::FailedEndpoint => StatusCode::SERVICE_UNAVAILABLE,
                 FixtureScenario::EmptyEndpoint | FixtureScenario::PendingAfterFirst => {
                     StatusCode::NO_CONTENT
                 }
             };
-            return Ok(fixture_response(status, None));
+            return (status, None);
         }
         if attempt == 0 {
-            return Ok(fixture_snapshot_response(&state, endpoint_index, 0));
+            return (
+                StatusCode::OK,
+                Some(fixture_snapshot_body(&state, endpoint_index, 0)),
+            );
         }
 
         if matches!(state.scenario, FixtureScenario::PendingAfterFirst) && endpoint_index != 0 {
@@ -689,8 +797,11 @@ mod regression_tests {
                 endpoint: endpoint_index,
                 cancellations: state.cancellations.clone(),
             };
-            std::future::pending::<()>().await;
-            return Ok(fixture_response(StatusCode::INTERNAL_SERVER_ERROR, None));
+            tokio::select! {
+                _ = std::future::pending::<()>() => {}
+                _ = connection.closed() => {}
+            }
+            return (StatusCode::INTERNAL_SERVER_ERROR, None);
         }
         let mut release = match state.scenario {
             FixtureScenario::PendingAfterFirst if endpoint_index == 0 => {
@@ -703,14 +814,13 @@ mod regression_tests {
         while !*release.borrow() {
             release.changed().await.unwrap();
         }
-        Ok(fixture_snapshot_response(&state, endpoint_index, 1))
+        (
+            StatusCode::OK,
+            Some(fixture_snapshot_body(&state, endpoint_index, 1)),
+        )
     }
 
-    fn fixture_snapshot_response(
-        state: &FixtureState,
-        endpoint_index: usize,
-        round: u64,
-    ) -> Response<Full<Bytes>> {
+    fn fixture_snapshot_body(state: &FixtureState, endpoint_index: usize, round: u64) -> Vec<u8> {
         let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
         let packet = PortalChannelCodec::for_endpoint(state.profile.clone(), state.grant.clone())
             .unwrap()
@@ -723,18 +833,58 @@ mod regression_tests {
             .unwrap();
         let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
         let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
-        fixture_response(StatusCode::OK, Some(encode_snapshot(&snapshot)))
+        encode_snapshot(&snapshot)
     }
 
-    fn fixture_response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> {
-        let mut response = Response::new(Full::new(Bytes::from(body.clone().unwrap_or_default())));
-        *response.status_mut() = status;
-        if body.is_some() {
-            response
-                .headers_mut()
-                .insert(CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum TelemetryEvent {
+        Publication {
+            round: u64,
+            endpoint: usize,
+            posted: bool,
+        },
+        Read {
+            endpoint: usize,
+            outcome: BoardReadState,
+        },
+        Commit {
+            generation: u64,
+            start_round: u64,
+            width: usize,
+        },
+    }
+
+    #[derive(Default)]
+    struct RecordingTelemetry {
+        events: std::sync::Mutex<Vec<TelemetryEvent>>,
+    }
+
+    impl PortalTelemetry for RecordingTelemetry {
+        fn publication_outcome(&self, round: u64, endpoint: BoardEndpoint, posted: bool) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(TelemetryEvent::Publication {
+                    round,
+                    endpoint: endpoint.index(),
+                    posted,
+                });
         }
-        response
+
+        fn read_outcome(&self, endpoint: BoardEndpoint, outcome: &BoardReadState) {
+            self.events.lock().unwrap().push(TelemetryEvent::Read {
+                endpoint: endpoint.index(),
+                outcome: outcome.clone(),
+            });
+        }
+
+        fn resolve_committed(&self, generation: u64, start_round: u64, width: usize) {
+            self.events.lock().unwrap().push(TelemetryEvent::Commit {
+                generation,
+                start_round,
+                width,
+            });
+        }
     }
 
     fn controlled_read_delay() -> (ReadDelay, std::sync::Arc<Semaphore>) {
@@ -766,6 +916,153 @@ mod regression_tests {
             endpoints.insert(next_signal(receiver, label).await);
         }
         endpoints
+    }
+
+    #[tokio::test]
+    async fn board_client_accepts_an_arbitrary_self_signed_certificate() {
+        let fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
+        let transport = super::HttpBoardTransport::new(fixture.config.servers.clone());
+        let response = transport
+            .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+            .await
+            .unwrap();
+        assert!(response.snapshot.is_some());
+    }
+
+    #[tokio::test]
+    async fn board_client_rejects_a_non_h3_alpn() {
+        let endpoint = Endpoint::server(
+            fixture_server_config_with_alpn(b"board-not-h3"),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let accept_task = tokio::spawn(async move {
+            if let Some(incoming) = endpoint.accept().await {
+                let _ = incoming.await;
+            }
+        });
+        let config = BoardConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
+        let transport = super::HttpBoardTransport::new(config.servers.clone());
+        let error = transport
+            .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.restriction,
+            BoardNetworkRestriction::QuicHandshake | BoardNetworkRestriction::Request
+        ));
+        let display = error.to_string();
+        assert!(!display.contains("127.0.0.1"));
+        assert!(!display.contains("attempts="));
+        accept_task.abort();
+    }
+
+    #[tokio::test]
+    async fn telemetry_events_are_redacted_during_loopback_publish_and_resolve() {
+        let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
+        let telemetry = Arc::new(RecordingTelemetry::default());
+        let (read_delay, delay_permits) = controlled_read_delay();
+        let mut provider =
+            BoardRendezvousProvider::with_telemetry(&fixture.config, telemetry.clone()).unwrap();
+        provider.read_delay = read_delay;
+        provider
+            .publish_once(
+                fixture.publication_profile.clone(),
+                fixture.grant.clone(),
+                &fixture.channel,
+                &fixture.rendezvous,
+            )
+            .await
+            .unwrap();
+
+        let channel = fixture.channel.clone();
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
+        let initial = collect_endpoints(
+            &mut fixture.initial_requests,
+            BOARD_ENDPOINT_COUNT,
+            "telemetry initial read",
+        )
+        .await;
+        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+        let refreshed = collect_endpoints(
+            &mut fixture.refresh_requests,
+            BOARD_ENDPOINT_COUNT - 1,
+            "telemetry authenticated refresh",
+        )
+        .await;
+        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        fixture.refresh_release.send(true).unwrap();
+        let discovered = timeout(Duration::from_secs(5), resolve_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovered.address(), "127.0.0.1:4545".parse().unwrap());
+
+        let expected_publications = BOARD_ENDPOINT_COUNT * fixture.channel.required_rounds();
+        let event_wait = timeout(Duration::from_secs(5), async {
+            loop {
+                let (publication_count, has_commit) = {
+                    let events = telemetry.events.lock().unwrap();
+                    (
+                        events
+                            .iter()
+                            .filter(|event| matches!(event, TelemetryEvent::Publication { .. }))
+                            .count(),
+                        events
+                            .iter()
+                            .any(|event| matches!(event, TelemetryEvent::Commit { .. })),
+                    )
+                };
+                if publication_count == expected_publications && has_commit {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        if event_wait.is_err() {
+            let events = telemetry.events.lock().unwrap().clone();
+            panic!("telemetry events did not settle: {events:?}");
+        }
+        let events = telemetry.events.lock().unwrap().clone();
+        assert!(events.iter().any(|event| {
+            matches!(
+                event,
+                TelemetryEvent::Read {
+                    outcome: BoardReadState::Present { .. },
+                    ..
+                }
+            )
+        }));
+        for event in events {
+            match event {
+                TelemetryEvent::Publication {
+                    endpoint, posted, ..
+                } => {
+                    assert!(endpoint < BOARD_ENDPOINT_COUNT);
+                    assert!(posted);
+                }
+                TelemetryEvent::Read { endpoint, outcome } => {
+                    assert!(endpoint < BOARD_ENDPOINT_COUNT);
+                    assert!(!matches!(outcome, BoardReadState::Failed { .. }));
+                }
+                TelemetryEvent::Commit {
+                    generation,
+                    start_round,
+                    width,
+                } => {
+                    assert_eq!(generation, 1);
+                    assert_eq!(start_round, 0);
+                    assert_eq!(width, 2);
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -946,6 +1243,7 @@ mod publication_tests {
 pub(super) struct HttpBoardTransport {
     servers: Vec<BoardServerTarget>,
     source_file: Option<PathBuf>,
+    endpoints: Arc<Mutex<HashMap<SocketAddr, Endpoint>>>,
 }
 
 #[derive(Debug)]
@@ -967,13 +1265,8 @@ impl std::fmt::Display for BoardRequestError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "node {} endpoint {} ({}) restriction {}: {}; attempts={:?}",
-            self.node.id,
-            self.node.endpoint,
-            self.node.address,
-            self.restriction,
-            self.detail,
-            self.attempts
+            "board endpoint {} restriction {}: {}",
+            self.node.endpoint, self.restriction, self.detail
         )
     }
 }
@@ -993,7 +1286,7 @@ fn restriction_for_attempts(attempts: &[BoardAddressAttempt]) -> BoardNetworkRes
         .iter()
         .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
     {
-        BoardNetworkRestriction::TcpTimeout
+        BoardNetworkRestriction::QuicTimeout
     } else if !attempts.is_empty()
         && attempts.iter().all(|attempt| {
             attempt.family == BoardAddressFamily::Ipv6
@@ -1002,7 +1295,7 @@ fn restriction_for_attempts(attempts: &[BoardAddressAttempt]) -> BoardNetworkRes
     {
         BoardNetworkRestriction::Ipv6Unavailable
     } else {
-        BoardNetworkRestriction::TcpHandshake
+        BoardNetworkRestriction::QuicHandshake
     }
 }
 
@@ -1011,6 +1304,7 @@ impl HttpBoardTransport {
         Self {
             servers,
             source_file: std::env::var_os("PORTAL_BOARD_SOURCE_FILE").map(PathBuf::from),
+            endpoints: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -1050,14 +1344,6 @@ impl HttpBoardTransport {
     ) -> Result<BoardRequestResponse, BoardRequestError> {
         let bindings = self.source_bindings();
         let fanout = body.is_some();
-        if self.source_file.is_some() {
-            eprintln!(
-                "board source fanout endpoint={} sources={} operation={}",
-                endpoint.index(),
-                bindings.len(),
-                if fanout { "post" } else { "read" }
-            );
-        }
         let mut first_response = None;
         let mut first_error = None;
         let mut additional_errors = Vec::new();
@@ -1082,7 +1368,7 @@ impl HttpBoardTransport {
                     if first_error.is_none() {
                         first_error = Some(error);
                     } else {
-                        additional_errors.push(error.to_string());
+                        additional_errors.push(error.detail.clone());
                     }
                 }
             }
@@ -1121,6 +1407,7 @@ impl HttpBoardTransport {
         body: Option<Vec<u8>>,
         source_address: Option<SocketAddr>,
     ) -> Result<BoardRequestResponse, BoardRequestError> {
+        let deadline = Instant::now() + BOARD_REQUEST_TIMEOUT;
         let server = self
             .servers
             .get(endpoint.index())
@@ -1135,29 +1422,33 @@ impl HttpBoardTransport {
                 detail: "board endpoint has no known server".to_owned(),
             })?;
         let node = server.node_identity(endpoint.index());
-        let mut addresses = match timeout(
-            BOARD_REQUEST_TIMEOUT,
-            tokio::net::lookup_host(&server.address),
-        )
-        .await
-        {
-            Ok(result) => result
-                .map_err(|error| BoardRequestError {
-                    node: Box::new(node.clone()),
-                    restriction: BoardNetworkRestriction::DnsResolution,
-                    attempts: Vec::new(),
-                    detail: error.to_string(),
-                })?
-                .collect::<Vec<_>>(),
-            Err(_) => {
+        let mut addresses = match remaining_timeout(deadline) {
+            Some(remaining) => {
+                match timeout(remaining, tokio::net::lookup_host(&server.address)).await {
+                    Ok(result) => result
+                        .map_err(|_| BoardRequestError {
+                            node: Box::new(node.clone()),
+                            restriction: BoardNetworkRestriction::DnsResolution,
+                            attempts: Vec::new(),
+                            detail: "board DNS resolution failed".to_owned(),
+                        })?
+                        .collect::<Vec<_>>(),
+                    Err(_) => {
+                        return Err(BoardRequestError {
+                            node: Box::new(node.clone()),
+                            restriction: BoardNetworkRestriction::DnsResolution,
+                            attempts: Vec::new(),
+                            detail: "board DNS resolution deadline expired".to_owned(),
+                        })
+                    }
+                }
+            }
+            None => {
                 return Err(BoardRequestError {
                     node: Box::new(node.clone()),
                     restriction: BoardNetworkRestriction::DnsResolution,
                     attempts: Vec::new(),
-                    detail: format!(
-                        "board DNS lookup timed out after {}s",
-                        BOARD_REQUEST_TIMEOUT.as_secs()
-                    ),
+                    detail: "board DNS resolution deadline expired".to_owned(),
                 })
             }
         };
@@ -1171,8 +1462,7 @@ impl HttpBoardTransport {
         }
         addresses.sort_by_key(|address| if address.is_ipv4() { 0 } else { 1 });
         let mut attempts = Vec::new();
-        let mut connection_errors = Vec::new();
-        let tcp_stream = 'connect: {
+        let quic_connection = 'connect: {
             for address in addresses {
                 let started = Instant::now();
                 let family = address_family(address);
@@ -1181,57 +1471,74 @@ impl HttpBoardTransport {
                     Some(source) => source,
                     None => wildcard_bind_for(address),
                 };
-                let socket = match if address.is_ipv4() {
-                    TcpSocket::new_v4()
-                } else {
-                    TcpSocket::new_v6()
-                } {
-                    Ok(socket) => socket,
+                let endpoint_handle = match self.endpoint_for(local_address) {
+                    Ok(endpoint_handle) => endpoint_handle,
                     Err(error) => {
-                        let error = error.to_string();
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
-                            outcome: BoardAddressOutcome::LocalBindFailed {
-                                error: error.clone(),
-                            },
+                            outcome: BoardAddressOutcome::LocalBindFailed { error },
                         });
-                        connection_errors.push(format!(
-                            "{address}: local {local_address} bind failed: {error}"
-                        ));
                         continue;
                     }
                 };
-                if let Err(error) = socket.bind(local_address) {
-                    let error = error.to_string();
+                let config = match board_client_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        return Err(BoardRequestError {
+                            node: Box::new(node.clone()),
+                            restriction: BoardNetworkRestriction::Request,
+                            attempts,
+                            detail: error,
+                        });
+                    }
+                };
+                let server_name = server_name_for_address(&server.address);
+                let connecting = match endpoint_handle.connect_with(config, address, &server_name) {
+                    Ok(connecting) => connecting,
+                    Err(error) => {
+                        let invalid_address =
+                            matches!(error, quinn::ConnectError::InvalidRemoteAddress(_));
+                        attempts.push(BoardAddressAttempt {
+                            address: address.to_string(),
+                            family,
+                            elapsed_millis: started.elapsed().as_millis(),
+                            outcome: if invalid_address {
+                                BoardAddressOutcome::InvalidRemoteAddress
+                            } else {
+                                BoardAddressOutcome::Failed {
+                                    error: error.to_string(),
+                                }
+                            },
+                        });
+                        continue;
+                    }
+                };
+                let Some(remaining) = remaining_timeout(deadline) else {
                     attempts.push(BoardAddressAttempt {
                         address: address.to_string(),
                         family,
                         elapsed_millis: started.elapsed().as_millis(),
-                        outcome: BoardAddressOutcome::LocalBindFailed {
-                            error: error.clone(),
-                        },
+                        outcome: BoardAddressOutcome::TimedOut,
                     });
-                    connection_errors.push(format!(
-                        "{address}: local {local_address} bind failed: {error}"
-                    ));
-                    continue;
-                }
-                let tcp_stream = match timeout(BOARD_REQUEST_TIMEOUT, socket.connect(address)).await
-                {
-                    Ok(Ok(stream)) => stream,
+                    break;
+                };
+                let connection = match timeout(remaining, connecting).await {
+                    Ok(Ok(connection)) => connection,
                     Ok(Err(error)) => {
-                        let error = error.to_string();
                         attempts.push(BoardAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
-                            outcome: BoardAddressOutcome::Failed {
-                                error: error.clone(),
+                            outcome: if matches!(error, quinn::ConnectionError::TimedOut) {
+                                BoardAddressOutcome::TimedOut
+                            } else {
+                                BoardAddressOutcome::Failed {
+                                    error: error.to_string(),
+                                }
                             },
                         });
-                        connection_errors.push(format!("{address}: {error}"));
                         continue;
                     }
                     Err(_) => {
@@ -1241,11 +1548,7 @@ impl HttpBoardTransport {
                             elapsed_millis: started.elapsed().as_millis(),
                             outcome: BoardAddressOutcome::TimedOut,
                         });
-                        connection_errors.push(format!(
-                            "{address}: TCP connect timed out after {}s",
-                            BOARD_REQUEST_TIMEOUT.as_secs()
-                        ));
-                        continue;
+                        break;
                     }
                 };
                 attempts.push(BoardAddressAttempt {
@@ -1254,90 +1557,36 @@ impl HttpBoardTransport {
                     elapsed_millis: started.elapsed().as_millis(),
                     outcome: BoardAddressOutcome::Connected,
                 });
-                break 'connect tcp_stream;
+                break 'connect connection;
             }
             return Err(BoardRequestError {
                 node: Box::new(node.clone()),
                 restriction: restriction_for_attempts(&attempts),
                 attempts,
-                detail: format!("board TCP connect failed: {}", connection_errors.join("; ")),
+                detail: "board QUIC connection failed".to_owned(),
             });
         };
         let operation = if body.is_some() { "post" } else { "read" };
-        let path = format!(
-            "http://{}/board/v1/endpoint/{}/{}",
-            server.address,
-            endpoint.index(),
-            operation,
-        );
-
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(path)
-            .header(CONTENT_TYPE, "application/octet-stream")
-            .body(Full::new(Bytes::from(body.unwrap_or_default())))
-            .map_err(|error| BoardRequestError {
-                node: Box::new(node.clone()),
-                restriction: BoardNetworkRestriction::Http,
-                attempts: attempts.clone(),
-                detail: format!("board request construction failed: {error}"),
-            })?;
-        let (mut send_request, connection) = match timeout(
-            BOARD_REQUEST_TIMEOUT,
-            http1::handshake(TokioIo::new(tcp_stream)),
-        )
-        .await
-        {
-            Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => {
-                return Err(BoardRequestError {
-                    node: Box::new(node),
-                    restriction: BoardNetworkRestriction::Http,
-                    attempts,
-                    detail: format!("board HTTP setup failed: {error}"),
-                })
-            }
-            Err(_) => {
-                return Err(BoardRequestError {
-                    node: Box::new(node),
-                    restriction: BoardNetworkRestriction::Http,
-                    attempts,
-                    detail: format!(
-                        "board HTTP setup timed out after {}s",
-                        BOARD_REQUEST_TIMEOUT.as_secs()
-                    ),
-                })
-            }
+        let path = format!("/board/v1/endpoint/{}/{}", endpoint.index(), operation);
+        let Some(remaining) = remaining_timeout(deadline) else {
+            return Err(BoardRequestError {
+                node: Box::new(node),
+                restriction: BoardNetworkRestriction::Request,
+                attempts,
+                detail: "board HTTP/3 request deadline expired".to_owned(),
+            });
         };
-        let drive_handle = tokio::spawn(connection);
-        let response_result = timeout(BOARD_REQUEST_TIMEOUT, async {
-            let response = send_request
-                .send_request(request)
-                .await
-                .map_err(|error| (false, format!("board request failed: {error}")))?;
-            match response.status() {
-                StatusCode::OK => response
-                    .into_body()
-                    .collect()
-                    .await
-                    .map(|body| Some(body.to_bytes().to_vec()))
-                    .map_err(|error| (false, format!("board response body failed: {error}"))),
-                StatusCode::NO_CONTENT => Ok(None),
-                status => Err((true, format!("board endpoint returned {status}"))),
-            }
-        })
+        let response_result = timeout(
+            remaining,
+            request_over_connection(quic_connection, &server.address, path, body),
+        )
         .await;
-        drive_handle.abort();
-        let response_body = match response_result {
-            Ok(Ok(response_body)) => response_body,
-            Ok(Err((board_response, detail))) => {
+        let (status, response_body) = match response_result {
+            Ok(Ok(response)) => response,
+            Ok(Err(detail)) => {
                 return Err(BoardRequestError {
                     node: Box::new(node),
-                    restriction: if board_response {
-                        BoardNetworkRestriction::BoardResponse
-                    } else {
-                        BoardNetworkRestriction::Http
-                    },
+                    restriction: BoardNetworkRestriction::Request,
                     attempts,
                     detail,
                 })
@@ -1345,12 +1594,29 @@ impl HttpBoardTransport {
             Err(_) => {
                 return Err(BoardRequestError {
                     node: Box::new(node),
-                    restriction: BoardNetworkRestriction::Http,
+                    restriction: BoardNetworkRestriction::Request,
                     attempts,
-                    detail: format!(
-                        "board HTTP request timed out after {}s",
-                        BOARD_REQUEST_TIMEOUT.as_secs()
-                    ),
+                    detail: "board HTTP/3 request deadline expired".to_owned(),
+                })
+            }
+        };
+        let response_body = match status {
+            StatusCode::OK => response_body,
+            StatusCode::NO_CONTENT => None,
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                return Err(BoardRequestError {
+                    node: Box::new(node),
+                    restriction: BoardNetworkRestriction::BoardResponse,
+                    attempts,
+                    detail: "board endpoint rejected an oversized packet".to_owned(),
+                })
+            }
+            _ => {
+                return Err(BoardRequestError {
+                    node: Box::new(node),
+                    restriction: BoardNetworkRestriction::BoardResponse,
+                    attempts,
+                    detail: "board endpoint returned an error response".to_owned(),
                 })
             }
         };
@@ -1379,4 +1645,172 @@ impl HttpBoardTransport {
             attempts,
         })
     }
+
+    fn endpoint_for(&self, local_bind: SocketAddr) -> Result<Endpoint, String> {
+        let mut endpoints = self
+            .endpoints
+            .lock()
+            .map_err(|_| "board QUIC endpoint cache is unavailable".to_owned())?;
+        if let Some(endpoint) = endpoints.get(&local_bind) {
+            return Ok(endpoint.clone());
+        }
+        let endpoint = Endpoint::client(local_bind)
+            .map_err(|_| "board QUIC local socket bind failed".to_owned())?;
+        endpoints.insert(local_bind, endpoint.clone());
+        Ok(endpoint)
+    }
+}
+
+fn remaining_timeout(deadline: Instant) -> Option<Duration> {
+    deadline.checked_duration_since(Instant::now())
+}
+
+fn configured_host(address: &str) -> String {
+    if let Ok(socket) = address.parse::<SocketAddr>() {
+        return socket.ip().to_string();
+    }
+    if let Some(rest) = address.strip_prefix('[') {
+        if let Some((host, _)) = rest.split_once(']') {
+            return host.to_owned();
+        }
+    }
+    address
+        .rsplit_once(':')
+        .map(|(host, _)| host.to_owned())
+        .unwrap_or_else(|| address.to_owned())
+}
+
+fn server_name_for_address(address: &str) -> String {
+    let host = configured_host(address);
+    if ServerName::try_from(host.clone()).is_ok() {
+        host
+    } else {
+        "board.invalid".to_owned()
+    }
+}
+
+#[derive(Debug)]
+struct BoardServerVerifier;
+
+impl ServerCertVerifier for BoardServerVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, RustlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+fn board_client_config() -> Result<quinn::ClientConfig, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|_| "board TLS 1.3 configuration failed".to_owned())?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(BoardServerVerifier))
+        .with_no_client_auth();
+    tls_config.alpn_protocols = vec![BOARD_ALPN.to_vec()];
+    tls_config.enable_early_data = false;
+    tls_config.resumption = rustls::client::Resumption::disabled();
+    Ok(quinn::ClientConfig::new(Arc::new(
+        QuicClientConfig::try_from(tls_config)
+            .map_err(|_| "board QUIC client configuration failed".to_owned())?,
+    )))
+}
+
+async fn request_over_connection(
+    connection: quinn::Connection,
+    server_address: &str,
+    path: String,
+    body: Option<Vec<u8>>,
+) -> Result<(StatusCode, Option<Vec<u8>>), String> {
+    let (mut driver, mut send_request) = h3::client::new(H3Connection::new(connection.clone()))
+        .await
+        .map_err(|_| "board HTTP/3 connection setup failed".to_owned())?;
+    let driver_task = tokio::spawn(async move {
+        let _: ConnectionError = std::future::poll_fn(|context| driver.poll_close(context)).await;
+    });
+    let result = async {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("https://{server_address}{path}"))
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(())
+            .map_err(|_| "board HTTP/3 request construction failed".to_owned())?;
+        let mut stream = send_request
+            .send_request(request)
+            .await
+            .map_err(|_| "board HTTP/3 request failed".to_owned())?;
+        if let Some(body) = body {
+            stream
+                .send_data(Bytes::from(body))
+                .await
+                .map_err(|_| "board HTTP/3 request body failed".to_owned())?;
+        }
+        stream
+            .finish()
+            .await
+            .map_err(|_| "board HTTP/3 request finish failed".to_owned())?;
+        let response = stream
+            .recv_response()
+            .await
+            .map_err(|_| "board HTTP/3 response failed".to_owned())?;
+        let status = response.status();
+        let response_body = if status == StatusCode::OK {
+            let mut body = Vec::new();
+            while let Some(chunk) = stream
+                .recv_data()
+                .await
+                .map_err(|_| "board HTTP/3 response body failed".to_owned())?
+            {
+                body.extend_from_slice(chunk.chunk());
+            }
+            Some(body)
+        } else {
+            None
+        };
+        Ok((status, response_body))
+    }
+    .await;
+    connection.close(quinn::VarInt::from_u32(0), b"board request complete");
+    driver_task.abort();
+    result
 }

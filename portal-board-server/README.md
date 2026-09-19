@@ -11,7 +11,9 @@ certificate, credential, or authorization header; callers do not verify its
 certificate; and it emits no logs or diagnostics. Portal callers encrypt and
 authenticate packet bytes to their recipient before posting; the board passes
 those bytes through opaquely and learns no identity, channel, or bootstrap
-content. Network metadata is not hidden from the board.
+content. Network metadata is not hidden from the board. The native listener is
+QUIC/HTTP/3 over UDP; a local reference server can be started with
+`cargo run -p portal-board-reference -- 0.0.0.0:4646`.
 
 One process can expose the well-known set of 16 logical board endpoints:
 

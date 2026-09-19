@@ -8,7 +8,7 @@ use portal::InMemoryBoard;
 #[derive(Debug, Parser)]
 #[command(name = "portal-board-reference")]
 struct Arguments {
-    #[arg(value_name = "ADDRESS", default_value = "0.0.0.0:80")]
+    #[arg(value_name = "ADDRESS", default_value = "0.0.0.0:4646")]
     listen: SocketAddr,
 }
 

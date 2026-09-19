@@ -258,6 +258,7 @@ Accept: Deterministic tests cover delayed phases and multiple attempts under the
 -> board-transport-h3
 > Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
 > Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
+Note: The H3 transport uses DNS, QUIC connect, and HTTP/3 request/response phase boundaries, with each source binding receiving a fresh logical deadline.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
@@ -274,6 +275,7 @@ Accept: Tests distinguish supported DNS and local address forms from whitespace,
 -> board-transport-h3
 > Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
 > Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
+Note: The validated host feeds the QUIC SNI; IP literals use their rustls-accepted form and otherwise use the fixed fallback name.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
@@ -531,7 +533,7 @@ Gap size: Small.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/board.rs
 ---
-[telemetry-hook] Route diagnostic output through a redacted telemetry boundary (notstarted)
+[telemetry-hook] Route diagnostic output through a redacted telemetry boundary (reviewing)
 Scope: Library and board-server println!/eprintln! calls that expose publication, read, endpoint, round, generation, attempt, or socket-address details; depends on the observer decision in [anonymity-language].
 Evidence: Source-only. Comments review #47: "library code should route" direct println!/eprintln! telemetry "through an injected hook" (portal/src/transport/rendezvous.rs:81, portal/src/transport/rendezvous.rs:87, portal/src/transport/rendezvous.rs:247, portal/src/transport/rendezvous.rs:253, portal/src/transport/rendezvous.rs:289, portal/src/transport/rendezvous.rs:301, portal/src/transport/rendezvous.rs:319, portal/src/transport/rendezvous.rs:345, portal/src/transport/rendezvous.rs:1056). Comments review #48-49 identify address-bearing errors and server diagnostics (portal/src/transport/rendezvous.rs:968; portal-board-server/src/lib.rs:24, portal-board-server/src/lib.rs:42).
 Do: Remove every println!/eprintln! from portal-board-server and portal-board-reference; add a small PortalTelemetry trait (publication outcome, read outcome, resolve commit) with a no-op default, injected at BoardRendezvousProvider construction; move existing library prints behind it; tests assert the board server produces no output and that library events carry only endpoint index and outcome, never bootstrap content.
@@ -541,6 +543,9 @@ Gap size: Medium.
 -> board-transport-h3
 -> anonymity-language
 > Decision 2026-09-19: the board side emits nothing. portal-board-server and portal-board-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
+Fix: Added PortalTelemetry and NoTelemetry, routed publication/read/commit observations through the injected hook, redacted BoardRequestError display, and added silent board-source and loopback telemetry tests.
+Evidence: Board-server output guard, arbitrary self-signed H3 client, ALPN rejection, oversize rejection, discovery-refresh, and redacted loopback publish/resolve telemetry tests pass; production transport sources contain no direct output macros.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
 @guidance text/markdown ./spec/board.md
@@ -574,7 +579,7 @@ Gap size: L.
 @file text/plain ./portal/tests/tunnel_identity.rs
 @file text/plain ./portal-board-server/src/lib.rs
 ---
-[board-transport-h3] Carry the board contract over QUIC/HTTP/3 (notstarted)
+[board-transport-h3] Carry the board contract over QUIC/HTTP/3 (reviewing)
 Scope: portal/src/transport/rendezvous.rs HttpBoardTransport (client), portal-board-server/src/lib.rs (server), portal-board-reference, spec/board.md transport text, and the board e2e scenario. The board storage model, snapshot framing, paths, and status codes are unchanged.
 Evidence: Source-only. The board client and server speak HTTP/1.1 over TCP (hyper http1 in ./portal/src/transport/rendezvous.rs and ./portal-board-server/src/lib.rs) while the tunnel speaks QUIC/HTTP/3 (./portal/src/tunnel/). Two network stacks for one product.
 Do: Replace the HTTP/1.1 client and server with QUIC/HTTP/3 using the crate's existing quinn/h3 stack. The board listener presents a self-signed certificate generated at startup; the client installs a verifier that accepts any board certificate (the board is hostile storage by contract) while still requiring TLS 1.3 and ALPN h3. Keep POST /board/v1/endpoint/{n}/post|read, the 204/200/413/400/405 responses, and the binary snapshot framing. Remove hyper, hyper-util, and http-body-util from portal and portal-board-server if nothing else uses them. Keep the board server free of any output per telemetry-hook. Preserve the discovery-refresh regression fixtures by porting their loopback board to the new transport.
@@ -584,6 +589,9 @@ Gap size: Medium.
 -> slot-asymmetry
 -> tunnel-identity
 > Decision 2026-09-19: boards offer their simple contract and nothing else, over the same network stack as the tunnel: QUIC/HTTP/3 natively. Callers do not verify the board certificate. It is accepted that traffic to the board is not fully opaque.
+Fix: Replaced the board TCP/HTTP/1.1 client and server with reusable QUIC endpoints and H3 request handling, TLS 1.3 with h3 ALPN, startup self-signed certificates, shared request deadlines, validated DNS/IP hosts, and bounded packet collection; ported all loopback fixtures and board tests.
+Evidence: The client accepts arbitrary self-signed certificates while verifying handshake signatures, rejects non-h3 ALPN, preserves source bindings and snapshot framing, and the server preserves routing/status behavior without output; the board-to-tunnel, announcement, refresh, and oversize tests pass.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./portal-board-server/README.md
 @file text/plain ./portal/src/transport/rendezvous.rs

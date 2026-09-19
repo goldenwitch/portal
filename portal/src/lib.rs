@@ -30,9 +30,9 @@ pub use session::{
 pub use transport::{
     decode_snapshot, encode_snapshot, observed_network_restrictions, probe_board_reads,
     probe_board_roundtrip, BoardAddressAttempt, BoardAddressFamily, BoardAddressOutcome,
-    BoardConfig, BoardDiscoveryError, BoardNetworkRestriction, BoardNodeIdentity,
+    BoardConfig, BoardConfigError, BoardDiscoveryError, BoardNetworkRestriction, BoardNodeIdentity,
     BoardReadObservation, BoardReadState, BoardRendezvousProvider, BoardRoundtripObservation,
-    BoardServerTarget,
+    BoardServerTarget, NoTelemetry, PortalTelemetry,
 };
 pub use trust::*;
 pub use tunnel::{
