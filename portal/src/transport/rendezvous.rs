@@ -1,4 +1,4 @@
-use std::{future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf};
+use std::{future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf, sync::Arc};
 
 use super::board_wire::decode_snapshot;
 use super::*;
@@ -23,10 +23,17 @@ pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
     publications: PublicationTaskSet,
+    read_delay: ReadDelay,
 }
 
 struct MultiFrontQueue<T> {
     fronts: FuturesUnordered<BoxFuture<'static, T>>,
+}
+
+type ReadDelay = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+
+fn default_read_delay() -> ReadDelay {
+    Arc::new(|| -> BoxFuture<'static, ()> { Box::pin(tokio::time::sleep(BOARD_ROUND_INTERVAL)) })
 }
 
 impl<T> MultiFrontQueue<T> {
@@ -45,10 +52,6 @@ impl<T> MultiFrontQueue<T> {
 
     async fn next(&mut self) -> Option<T> {
         self.fronts.next().await
-    }
-
-    fn is_empty(&self) -> bool {
-        self.fronts.is_empty()
     }
 }
 
@@ -90,6 +93,7 @@ impl PublicationTaskSet {
 struct EndpointReadQueue {
     transport: HttpBoardTransport,
     endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+    read_delay: ReadDelay,
     fronts: MultiFrontQueue<(
         BoardEndpoint,
         Result<Option<BoardEndpointSnapshot>, BoardRequestError>,
@@ -100,10 +104,12 @@ impl EndpointReadQueue {
     fn new(
         transport: HttpBoardTransport,
         endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+        read_delay: ReadDelay,
     ) -> Self {
         let mut queue = Self {
             transport,
             endpoints,
+            read_delay,
             fronts: MultiFrontQueue::new(),
         };
         queue.enqueue_all(false);
@@ -118,9 +124,10 @@ impl EndpointReadQueue {
 
     fn enqueue(&mut self, endpoint: BoardEndpoint, delayed: bool) {
         let transport = self.transport.clone();
+        let read_delay = self.read_delay.clone();
         self.fronts.push(async move {
             if delayed {
-                tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
+                read_delay().await;
             }
             let result = transport
                 .request_detailed(endpoint, None)
@@ -138,10 +145,6 @@ impl EndpointReadQueue {
     )> {
         self.fronts.next().await
     }
-
-    fn is_empty(&self) -> bool {
-        self.fronts.is_empty()
-    }
 }
 
 impl BoardRendezvousProvider {
@@ -150,6 +153,7 @@ impl BoardRendezvousProvider {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
             publications: PublicationTaskSet::new(),
+            read_delay: default_read_delay(),
         })
     }
 
@@ -301,7 +305,11 @@ impl BoardRendezvousProvider {
         &mut self,
         quorum: &mut QuorumAccumulator,
     ) -> Result<Option<ContiguousBlock>, BoardError> {
-        let mut reads = EndpointReadQueue::new(self.transport.clone(), *self.profile.endpoints());
+        let mut reads = EndpointReadQueue::new(
+            self.transport.clone(),
+            *self.profile.endpoints(),
+            self.read_delay.clone(),
+        );
 
         while let Some((endpoint, result)) = reads.next().await {
             let snapshot = match result {
@@ -323,17 +331,10 @@ impl BoardRendezvousProvider {
                     .iter()
                     .map(|slot| BoardPacket::new(slot.packet().as_bytes().to_vec())),
             );
-            let authenticated_candidates = observation.authenticated_candidates();
             if let Some(block) = observation.into_block() {
                 return Ok(Some(block));
             }
-            if authenticated_candidates == 0 {
-                reads.enqueue(endpoint, true);
-            }
-
-            if reads.is_empty() {
-                reads.enqueue_all(false);
-            }
+            reads.enqueue(endpoint, true);
         }
         Ok(None)
     }
@@ -384,6 +385,385 @@ mod queue_tests {
 
         let result = queue.next().await;
         assert_eq!(result, Some(7));
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use crate::{BoardSlotRecord, PORTAL_CHANNEL_KEY_LENGTH};
+    use bytes::Bytes;
+    use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
+    use http_body_util::Full;
+    use hyper::{
+        body::Incoming, server::conn::http1 as server_http1, service::service_fn, Request,
+    };
+    use hyper_util::rt::TokioIo;
+    use std::{collections::HashSet, convert::Infallible, time::Duration};
+    use tokio::{
+        net::TcpListener,
+        sync::{mpsc, watch, Mutex, Semaphore},
+        task::JoinHandle,
+        time::timeout,
+    };
+
+    #[derive(Clone, Copy)]
+    enum FixtureScenario {
+        EmptyEndpoint,
+        FailedEndpoint,
+        PendingAfterFirst,
+    }
+
+    struct FixtureState {
+        channel: PortalChannel,
+        payload: Vec<u8>,
+        scenario: FixtureScenario,
+        attempts: Mutex<[usize; BOARD_ENDPOINT_COUNT]>,
+        initial_requests: mpsc::UnboundedSender<usize>,
+        refresh_requests: mpsc::UnboundedSender<usize>,
+        refresh_release: watch::Receiver<bool>,
+        winner_release: watch::Receiver<bool>,
+        cancellations: mpsc::UnboundedSender<usize>,
+    }
+
+    struct PendingReadGuard {
+        endpoint: usize,
+        cancellations: mpsc::UnboundedSender<usize>,
+    }
+
+    impl Drop for PendingReadGuard {
+        fn drop(&mut self) {
+            let _ = self.cancellations.send(self.endpoint);
+        }
+    }
+
+    struct ReadFixture {
+        config: BoardConfig,
+        channel: PortalChannel,
+        initial_requests: mpsc::UnboundedReceiver<usize>,
+        refresh_requests: mpsc::UnboundedReceiver<usize>,
+        cancellations: mpsc::UnboundedReceiver<usize>,
+        refresh_release: watch::Sender<bool>,
+        winner_release: watch::Sender<bool>,
+        server: JoinHandle<()>,
+    }
+
+    impl Drop for ReadFixture {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    async fn start_fixture(scenario: FixtureScenario) -> ReadFixture {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let config = BoardConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
+        let channel = PortalChannel::new(
+            "rendezvous-refresh-test",
+            "portal.rendezvous.refresh.test",
+            [0x5a; PORTAL_CHANNEL_KEY_LENGTH],
+            2,
+        )
+        .unwrap()
+        .with_generation(1);
+        let rendezvous = RendezvousContext::new_with_nonce(
+            "127.0.0.1:4545",
+            "localhost",
+            vec![1, 2, 3],
+            [0x44; 32],
+        )
+        .unwrap();
+        let (initial_sender, initial_requests) = mpsc::unbounded_channel();
+        let (refresh_sender, refresh_requests) = mpsc::unbounded_channel();
+        let (cancellation_sender, cancellations) = mpsc::unbounded_channel();
+        let (refresh_release, refresh_receiver) = watch::channel(false);
+        let (winner_release, winner_receiver) = watch::channel(false);
+        let state = std::sync::Arc::new(FixtureState {
+            channel: channel.clone(),
+            payload: rendezvous.encode_board_payload(),
+            scenario,
+            attempts: Mutex::new([0; BOARD_ENDPOINT_COUNT]),
+            initial_requests: initial_sender,
+            refresh_requests: refresh_sender,
+            refresh_release: refresh_receiver,
+            winner_release: winner_receiver,
+            cancellations: cancellation_sender,
+        });
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let state = state.clone();
+                tokio::spawn(async move {
+                    let service =
+                        service_fn(move |request| handle_fixture_request(request, state.clone()));
+                    let _ = server_http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        ReadFixture {
+            config,
+            channel,
+            initial_requests,
+            refresh_requests,
+            cancellations,
+            refresh_release,
+            winner_release,
+            server,
+        }
+    }
+
+    async fn handle_fixture_request(
+        request: Request<Incoming>,
+        state: std::sync::Arc<FixtureState>,
+    ) -> Result<Response<Full<Bytes>>, Infallible> {
+        if request.method() != Method::POST {
+            return Ok(fixture_response(StatusCode::METHOD_NOT_ALLOWED, None));
+        }
+        let Some(suffix) = request.uri().path().strip_prefix("/board/v1/endpoint/") else {
+            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+        };
+        let Some((index_text, operation)) = suffix.split_once('/') else {
+            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+        };
+        let Ok(endpoint_index) = index_text.parse::<usize>() else {
+            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+        };
+        if endpoint_index >= BOARD_ENDPOINT_COUNT || operation != "read" {
+            return Ok(fixture_response(StatusCode::BAD_REQUEST, None));
+        }
+        let attempt = {
+            let mut attempts = state.attempts.lock().await;
+            let attempt = attempts[endpoint_index];
+            attempts[endpoint_index] += 1;
+            attempt
+        };
+        if attempt == 0 {
+            let _ = state.initial_requests.send(endpoint_index);
+        } else {
+            let _ = state.refresh_requests.send(endpoint_index);
+        }
+
+        if endpoint_index == BOARD_ENDPOINT_COUNT - 1 {
+            let status = match state.scenario {
+                FixtureScenario::FailedEndpoint => StatusCode::SERVICE_UNAVAILABLE,
+                FixtureScenario::EmptyEndpoint | FixtureScenario::PendingAfterFirst => {
+                    StatusCode::NO_CONTENT
+                }
+            };
+            return Ok(fixture_response(status, None));
+        }
+        if attempt == 0 {
+            return Ok(fixture_snapshot_response(&state, endpoint_index, 0));
+        }
+
+        if matches!(state.scenario, FixtureScenario::PendingAfterFirst) && endpoint_index != 0 {
+            let _guard = PendingReadGuard {
+                endpoint: endpoint_index,
+                cancellations: state.cancellations.clone(),
+            };
+            std::future::pending::<()>().await;
+            return Ok(fixture_response(StatusCode::INTERNAL_SERVER_ERROR, None));
+        }
+        let mut release = match state.scenario {
+            FixtureScenario::PendingAfterFirst if endpoint_index == 0 => {
+                state.winner_release.clone()
+            }
+            FixtureScenario::EmptyEndpoint
+            | FixtureScenario::FailedEndpoint
+            | FixtureScenario::PendingAfterFirst => state.refresh_release.clone(),
+        };
+        while !*release.borrow() {
+            release.changed().await.unwrap();
+        }
+        Ok(fixture_snapshot_response(&state, endpoint_index, 1))
+    }
+
+    fn fixture_snapshot_response(
+        state: &FixtureState,
+        endpoint_index: usize,
+        round: u64,
+    ) -> Response<Full<Bytes>> {
+        let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+        let payload = ProtocolPayload::new(state.payload.clone());
+        let packet = state
+            .channel
+            .codec(round)
+            .encode(endpoint, &payload)
+            .unwrap();
+        let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
+        let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
+        fixture_response(StatusCode::OK, Some(encode_fixture_snapshot(&snapshot)))
+    }
+
+    fn encode_fixture_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
+        let mut encoded = vec![snapshot.slots().len() as u8];
+        for slot in snapshot.slots() {
+            encoded.push(slot.slot() as u8);
+            encoded.extend_from_slice(&slot.revision().to_le_bytes());
+            let packet = slot.packet().as_bytes();
+            encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+            encoded.extend_from_slice(packet);
+        }
+        encoded
+    }
+
+    fn fixture_response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> {
+        let mut response = Response::new(Full::new(Bytes::from(body.clone().unwrap_or_default())));
+        *response.status_mut() = status;
+        if body.is_some() {
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+        }
+        response
+    }
+
+    fn controlled_read_delay() -> (ReadDelay, std::sync::Arc<Semaphore>) {
+        let permits = std::sync::Arc::new(Semaphore::new(0));
+        let delay_permits = permits.clone();
+        let delay: ReadDelay = std::sync::Arc::new(move || {
+            let delay_permits = delay_permits.clone();
+            Box::pin(async move {
+                delay_permits.acquire_owned().await.unwrap().forget();
+            })
+        });
+        (delay, permits)
+    }
+
+    async fn next_signal(receiver: &mut mpsc::UnboundedReceiver<usize>, label: &str) -> usize {
+        timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .unwrap_or_else(|_| panic!("watchdog: {label} signal stalled"))
+            .unwrap_or_else(|| panic!("{label} signal channel closed"))
+    }
+
+    async fn collect_endpoints(
+        receiver: &mut mpsc::UnboundedReceiver<usize>,
+        expected: usize,
+        label: &str,
+    ) -> HashSet<usize> {
+        let mut endpoints = HashSet::new();
+        while endpoints.len() < expected {
+            endpoints.insert(next_signal(receiver, label).await);
+        }
+        endpoints
+    }
+
+    #[tokio::test]
+    async fn authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active() {
+        let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
+        let (read_delay, delay_permits) = controlled_read_delay();
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        provider.read_delay = read_delay;
+        let channel = fixture.channel.clone();
+        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+
+        let initial = collect_endpoints(
+            &mut fixture.initial_requests,
+            BOARD_ENDPOINT_COUNT,
+            "initial read",
+        )
+        .await;
+        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+
+        let refreshed = collect_endpoints(
+            &mut fixture.refresh_requests,
+            BOARD_ENDPOINT_COUNT - 1,
+            "authenticated refresh",
+        )
+        .await;
+        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        fixture.refresh_release.send(true).unwrap();
+
+        let discovered = timeout(Duration::from_secs(5), resolve_task)
+            .await
+            .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovered.address(), "127.0.0.1:4545");
+    }
+
+    #[tokio::test]
+    async fn authenticated_refresh_survives_a_failed_endpoint() {
+        let mut fixture = start_fixture(FixtureScenario::FailedEndpoint).await;
+        let (read_delay, delay_permits) = controlled_read_delay();
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        provider.read_delay = read_delay;
+        let channel = fixture.channel.clone();
+        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+
+        let initial = collect_endpoints(
+            &mut fixture.initial_requests,
+            BOARD_ENDPOINT_COUNT,
+            "initial read",
+        )
+        .await;
+        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+
+        let refreshed = collect_endpoints(
+            &mut fixture.refresh_requests,
+            BOARD_ENDPOINT_COUNT - 1,
+            "authenticated refresh after failure",
+        )
+        .await;
+        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        fixture.refresh_release.send(true).unwrap();
+
+        let discovered = timeout(Duration::from_secs(5), resolve_task)
+            .await
+            .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovered.address(), "127.0.0.1:4545");
+    }
+
+    #[tokio::test]
+    async fn reaching_quorum_cancels_pending_http_reads() {
+        let mut fixture = start_fixture(FixtureScenario::PendingAfterFirst).await;
+        let (read_delay, delay_permits) = controlled_read_delay();
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        provider.read_delay = read_delay;
+        let channel = fixture.channel.clone();
+        let resolve_task = tokio::spawn(async move { provider.resolve(&channel).await });
+
+        let initial = collect_endpoints(
+            &mut fixture.initial_requests,
+            BOARD_ENDPOINT_COUNT,
+            "initial read",
+        )
+        .await;
+        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+
+        let refreshed = collect_endpoints(
+            &mut fixture.refresh_requests,
+            BOARD_ENDPOINT_COUNT - 1,
+            "pending refresh",
+        )
+        .await;
+        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        fixture.winner_release.send(true).unwrap();
+
+        let discovered = timeout(Duration::from_secs(5), resolve_task)
+            .await
+            .unwrap_or_else(|_| panic!("watchdog: resolve did not complete"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovered.address(), "127.0.0.1:4545");
+
+        let cancelled = collect_endpoints(
+            &mut fixture.cancellations,
+            BOARD_ENDPOINT_COUNT - 2,
+            "pending read cancellation",
+        )
+        .await;
+        assert_eq!(cancelled, (1..BOARD_ENDPOINT_COUNT - 1).collect());
     }
 }
 

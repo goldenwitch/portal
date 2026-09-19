@@ -26,5 +26,8 @@ rustls = { version = "0.23.40", features = ["ring"] }
 sha2 = "0.10.9"
 tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
+[dev-dependencies]
+hyper = { version = "1", features = ["server"] }
+
 [lints]
 workspace = true

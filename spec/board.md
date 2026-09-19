@@ -113,7 +113,9 @@ these properties:
 A block is committed only after its payload decodes as a valid
 `RendezvousContext`. Commit advances continuous decryption. Payload decode
 failure rejects the block and resets the decryption streak. Failed or empty
-endpoint reads are retried; authenticated candidates remain buffered.
+endpoint reads are retried, and endpoints that return authenticated candidates
+are also re-read while a quorum is incomplete; authenticated candidates remain
+buffered.
 
 The rendezvous payload carries the bootstrap defined by the Portal contract.
 Recipient encryption, sender authentication, and the board adversary model

@@ -46,13 +46,15 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 @file text/plain ./portal-board-server/src/lib.rs
 @file text/plain ./.github/workflows/ci.yml
 ---
-[discovery-refresh] Keep useful board endpoints eligible for refresh (notstarted)
+[discovery-refresh] Keep useful board endpoints eligible for refresh (reviewing)
 Scope: portal/src/transport/rendezvous.rs, BoardRendezvousProvider::read_round and EndpointReadQueue scheduling. Existing transport tests are the preferred test home.
-Evidence: Reproduced. read_round re-enqueues an endpoint after an error, an empty snapshot, or zero authenticated candidates. A nonempty authenticated response is not re-enqueued unless the entire queue empties. A continuously empty endpoint keeps that queue nonempty.
+Evidence: Reproduced. Before the fix, the deterministic 16-endpoint regression completed the initial reads but stalled waiting for authenticated refreshes while endpoint 15 kept returning 204; the focused test failed with `watchdog: authenticated refresh signal stalled`.
 Reproduce: Serve all 16 logical endpoints on an ephemeral loopback HTTP listener. Use a channel with width 2 and generation 1. Endpoints 0..14 return a valid encrypted rendezvous at round 0 on their first read and round 1 on subsequent reads. Endpoint 15 always returns 204. Drive the fixture through explicit read completions and inspect the queue/candidate state after each completion. At the audit revision, the resolve state machine stalled after exactly one read each for endpoints 0..14 and three reads of endpoint 15, before a valid quorum formed. A second read of a useful endpoint could supply the missing round with a distinct endpoint assignment.
-Limit: One controlled run with an empty endpoint was measured. Indefinite starvation under this fixture follows the inspected queue control flow; a separate failed-endpoint fixture was not run.
+Limit: The controlled fixtures establish empty and failed endpoint recovery and cancellation on one run; they do not measure production request rate or resource growth.
 Do: Recreate the regression and repair refresh scheduling so an unfinished quorum can observe later data from authenticated endpoints while other endpoints remain empty or unavailable.
 Accept: The fixture reaches a valid width-2 quorum; add a failed-endpoint variant, verify cancellation after completion, and avoid busy retries. The 2300ms outer deadline is historical test scaffolding, not a product latency requirement.
+Fix: Re-read every nonterminal endpoint after the configured board round interval, including endpoints that returned authenticated data.
+Verification: cargo test -p portal --lib transport::rendezvous::regression_tests::authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active -- --nocapture; cargo test -p portal --lib transport::rendezvous::regression_tests::authenticated_refresh_survives_a_failed_endpoint -- --nocapture; cargo test -p portal --lib transport::rendezvous::regression_tests::reaching_quorum_cancels_pending_http_reads -- --nocapture
 -> audit-baseline
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
