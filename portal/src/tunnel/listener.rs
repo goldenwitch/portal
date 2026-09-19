@@ -41,7 +41,7 @@ impl PortalListener {
     ) -> Result<Self, TunnelError> {
         super::install_crypto_provider();
         let service_name = CanonicalName::parse(service_name.as_ref())
-            .map_err(|_| TunnelFailure::InvalidBootstrap)?;
+            .map_err(|_| TunnelFailure::InvalidServiceName)?;
         if service_name != *profile.local_name() {
             return Err(TunnelFailure::PeerNotAuthorized.into());
         }
@@ -93,7 +93,7 @@ impl PortalListener {
         let peer = verify_operator_chain(&self.profile, &chain)?;
         let operator_policy = self
             .profile
-            .operator_policy(&peer.identity_digest)
+            .operator_policy(&peer.identity_certificate_digest)
             .map_err(|_| TunnelFailure::PeerNotAuthorized)?
             .clone();
         Ok(IncomingPortalConnection {
@@ -112,7 +112,7 @@ impl PortalListener {
 
 impl IncomingPortalConnection {
     pub fn peer_identity_digest(&self) -> &[u8; 32] {
-        &self.peer.identity_digest
+        &self.peer.identity_certificate_digest
     }
 
     pub fn peer_leaf_public_key(&self) -> &[u8] {
@@ -145,6 +145,7 @@ fn server_tls_config(
             service_name,
             provider,
         }));
+    // authentication.md §Certificate profile requires full handshakes with early data, tickets, and resumption disabled.
     config.alpn_protocols = vec![ALPN.to_vec()];
     config.max_early_data_size = 0;
     config.send_tls13_tickets = 0;

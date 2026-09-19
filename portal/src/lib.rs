@@ -5,7 +5,7 @@ mod discovery;
 mod quorum;
 mod session;
 mod transport;
-mod trust;
+pub mod trust;
 mod tunnel;
 
 pub use board::{
@@ -77,9 +77,15 @@ impl Default for Portal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RendezvousContext {
     bootstrap: TrustRendezvousBootstrap,
+}
+
+impl std::fmt::Debug for RendezvousContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RendezvousContext(<redacted>)")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,12 +182,24 @@ impl RendezvousContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DiscoveredRendezvous {
     rendezvous: RendezvousContext,
     generation: u64,
     round: u64,
     peer_policy: PeerPolicy,
+}
+
+impl std::fmt::Debug for DiscoveredRendezvous {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DiscoveredRendezvous")
+            .field("rendezvous", &"<redacted>")
+            .field("generation", &self.generation)
+            .field("round", &self.round)
+            .field("peer_policy", &"<redacted>")
+            .finish()
+    }
 }
 
 impl DiscoveredRendezvous {
@@ -282,7 +300,7 @@ impl std::fmt::Display for TimeAgreementError {
 
 impl std::error::Error for TimeAgreementError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WakeTimeAgreement {
     session_nonce: [u8; 32],
     operator_offset_millis: i64,
@@ -290,6 +308,23 @@ pub struct WakeTimeAgreement {
     uncertainty_millis: u64,
     established_at_shared_millis: i64,
     valid_until_shared_millis: i64,
+}
+
+impl std::fmt::Debug for WakeTimeAgreement {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WakeTimeAgreement")
+            .field("session_nonce", &"<redacted>")
+            .field("operator_offset_millis", &self.operator_offset_millis)
+            .field("endpoint_offset_millis", &self.endpoint_offset_millis)
+            .field("uncertainty_millis", &self.uncertainty_millis)
+            .field(
+                "established_at_shared_millis",
+                &self.established_at_shared_millis,
+            )
+            .field("valid_until_shared_millis", &self.valid_until_shared_millis)
+            .finish()
+    }
 }
 
 impl WakeTimeAgreement {
@@ -322,6 +357,7 @@ impl WakeTimeAgreement {
         if network_delay < 0 {
             return Err(TimeAgreementError::NegativeNetworkDelay);
         }
+        // tunnel.md §Time negotiation rounds one-way uncertainty upward when halving an odd network delay.
         let network_uncertainty = (network_delay + 1) / 2;
         let uncertainty = i128::from(clock_uncertainty_millis) + network_uncertainty;
         if uncertainty > i128::from(u64::MAX) {
@@ -446,13 +482,26 @@ impl WakeTimeAgreement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ActionValidity {
     action_id: String,
     sequence: u64,
     session_nonce: [u8; 32],
     not_before_millis: i64,
     expires_at_millis: i64,
+}
+
+impl std::fmt::Debug for ActionValidity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ActionValidity")
+            .field("action_id", &self.action_id)
+            .field("sequence", &self.sequence)
+            .field("session_nonce", &"<redacted>")
+            .field("not_before_millis", &self.not_before_millis)
+            .field("expires_at_millis", &self.expires_at_millis)
+            .finish()
+    }
 }
 
 impl ActionValidity {
@@ -509,19 +558,46 @@ impl ActionValidity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardMovement;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WakeNegotiation {
     rendezvous: RendezvousContext,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl std::fmt::Debug for WakeNegotiation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WakeNegotiation")
+            .field("rendezvous", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct TunnelHandshake {
     rendezvous: RendezvousContext,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl std::fmt::Debug for TunnelHandshake {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TunnelHandshake")
+            .field("rendezvous", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct RescueSession {
     rendezvous: RendezvousContext,
+}
+
+impl std::fmt::Debug for RescueSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RescueSession")
+            .field("rendezvous", &"<redacted>")
+            .finish()
+    }
 }
 
 impl BoardMovement {
@@ -656,10 +732,20 @@ pub trait ProtocolProfile {
     fn hint(&self) -> &ProtocolHint;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProtocolSession<P> {
     handshake: TunnelHandshake,
     profile: P,
+}
+
+impl<P> std::fmt::Debug for ProtocolSession<P> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProtocolSession")
+            .field("handshake", &"<redacted>")
+            .field("profile", &"<redacted>")
+            .finish()
+    }
 }
 
 pub const PORTAL_CHANNEL_KEY_LENGTH: usize = CHANNEL_SECRET_LENGTH;
@@ -694,13 +780,26 @@ impl std::fmt::Display for ChannelError {
 
 impl std::error::Error for ChannelError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PortalChannel {
     id: String,
     domain: String,
     key: [u8; PORTAL_CHANNEL_KEY_LENGTH],
     required_rounds: usize,
     generation: u64,
+}
+
+impl std::fmt::Debug for PortalChannel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PortalChannel")
+            .field("id", &self.id)
+            .field("domain", &self.domain)
+            .field("key", &"<redacted>")
+            .field("required_rounds", &self.required_rounds)
+            .field("generation", &self.generation)
+            .finish()
+    }
 }
 
 impl PortalChannel {
@@ -1042,10 +1141,79 @@ mod tests {
             Err(ProtocolHintError::EmptyEncoding)
         );
     }
+
+    #[test]
+    fn protocol_debug_redacts_bootstrap_nonce_key_and_payload_bytes() {
+        struct DebugProfile {
+            hint: ProtocolHint,
+        }
+
+        impl ProtocolProfile for DebugProfile {
+            fn hint(&self) -> &ProtocolHint {
+                &self.hint
+            }
+        }
+
+        let nonce = [0x44; 32];
+        let rendezvous =
+            RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", nonce)
+                .expect("rendezvous");
+        let payload = ProtocolPayload::new(rendezvous.encode_board_payload());
+        let agreement = WakeTimeAgreement::negotiate(nonce, 1_000, 1_100, 1_110, 1_010, 5, 1_000)
+            .expect("agreement");
+        let action = ActionValidity::new("diagnose", 1, nonce, 1_050, 1_060).expect("action");
+        let channel = PortalChannel::new("audit", "portal.test", [0x55; 32], 2).expect("channel");
+        let negotiation = BoardMovement::new().negotiate(rendezvous.clone());
+        let handshake = negotiation.clone().begin_tunnel();
+        let rescue = handshake.clone().establish();
+        let peer_policy = PeerPolicy::new(
+            "endpoint.test",
+            [0x11; 32],
+            DiscoveryDecryptionKey::from_bytes([0x22; 32]).public_key(),
+            DiscoverySigningKey::from_bytes([0x33; 32])
+                .verifying_key()
+                .to_bytes(),
+            Vec::new(),
+        )
+        .expect("peer policy");
+        let discovered = DiscoveredRendezvous::new(rendezvous.clone(), 1, 1, peer_policy);
+        let session = handshake.clone().bind(DebugProfile {
+            hint: ProtocolHint::new("test.profile", "1", "test").expect("hint"),
+        });
+
+        let debug_values = [
+            format!("{rendezvous:?}"),
+            format!("{payload:?}"),
+            format!("{agreement:?}"),
+            format!("{action:?}"),
+            format!("{channel:?}"),
+            format!("{discovered:?}"),
+            format!("{negotiation:?}"),
+            format!("{handshake:?}"),
+            format!("{rescue:?}"),
+            format!("{session:?}"),
+        ];
+        for debug in debug_values {
+            assert!(!debug.contains("44".repeat(32).as_str()));
+            assert!(!debug.contains("55".repeat(32).as_str()));
+            assert!(!debug.contains("127.0.0.1"));
+            assert!(!debug.contains("endpoint.test"));
+        }
+        assert!(format!("{payload:?}").contains("len: 60"));
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProtocolPayload(Vec<u8>);
+
+impl std::fmt::Debug for ProtocolPayload {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProtocolPayload")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
 
 impl ProtocolPayload {
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {

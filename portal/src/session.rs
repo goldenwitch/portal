@@ -426,13 +426,13 @@ mod tests {
             [0x11; 32],
             3,
             operator_digest,
-            portal.identity_digest(),
+            portal.identity_certificate_digest(),
         )
         .unwrap();
         let selector = grant.selector_for_policy();
         let peer = PeerPolicy::new(
             "localhost",
-            portal.identity_digest(),
+            portal.identity_certificate_digest(),
             peer_decryption.public_key(),
             peer_signing.verifying_key().to_bytes(),
             vec![selector.clone()],

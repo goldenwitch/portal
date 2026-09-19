@@ -15,6 +15,7 @@ use super::{
     TunnelError, TunnelFailure,
 };
 
+// authentication.md §Exporter-bound authorization fixes this TLS exporter label.
 const EXPORTER_LABEL: &[u8] = b"EXPORTER-Portal-Authorization-v2";
 
 pub(crate) struct TunnelBinding {

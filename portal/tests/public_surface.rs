@@ -21,13 +21,13 @@ fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) 
         [0x11; 32],
         3,
         operator_digest,
-        minted.identity_digest(),
+        minted.identity_certificate_digest(),
     )
     .unwrap();
     let selector = grant.selector_for_policy();
     let peer = portal::PeerPolicy::new(
         "localhost",
-        minted.identity_digest(),
+        minted.identity_certificate_digest(),
         peer_decryption.public_key(),
         peer_signing.verifying_key().to_bytes(),
         vec![selector.clone()],
@@ -68,21 +68,21 @@ fn discovery_fixture() -> (
         "portal.wake.v2",
         [0x11; 32],
         1,
-        operator.identity_digest(),
-        endpoint.identity_digest(),
+        operator.identity_certificate_digest(),
+        endpoint.identity_certificate_digest(),
     )
     .unwrap();
     let selector = grant.selector_for_policy();
     let peer = PeerPolicy::new(
         "endpoint.test",
-        endpoint.identity_digest(),
+        endpoint.identity_certificate_digest(),
         endpoint.discovery_encryption_public_key(),
         endpoint.discovery_verification_public_key(),
         vec![selector.clone()],
     )
     .unwrap();
     let operator_policy = portal::OperatorPolicy::new(
-        operator.identity_digest(),
+        operator.identity_certificate_digest(),
         "operator.test",
         operator.discovery_encryption_public_key(),
         operator.discovery_verification_public_key(),

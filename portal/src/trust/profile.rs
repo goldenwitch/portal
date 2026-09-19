@@ -18,10 +18,12 @@ use super::{
 pub const IDENTITY_CERTIFICATE_DIGEST_LENGTH: usize = 32;
 pub const CHANNEL_SECRET_LENGTH: usize = 32;
 pub const DISCOVERY_PUBLIC_KEY_LENGTH: usize = 32;
+// authentication.md §Provisioned profile and §Lifecycle policy define the quorum bound and local duration/resource limits.
 pub const MAX_QUORUM_WIDTH: u8 = 16;
 pub const MAX_PROFILE_DURATION_SECONDS: u64 = 31_536_000;
 pub const MAX_RESOURCE_CAP: u32 = 1_000_000;
 
+// authentication.md §Certificate profile restricts certificates to P-256 and ECDSA-SHA256.
 const EC_PUBLIC_KEY_OID: &str = "1.2.840.10045.2.1";
 const P256_CURVE_OID: &str = "1.2.840.10045.3.1.7";
 const ECDSA_SHA256_OID: &str = "1.2.840.10045.4.3.2";
@@ -556,7 +558,7 @@ impl fmt::Debug for PeerPolicy {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct OperatorPolicy {
-    identity_cert_digest: [u8; 32],
+    identity_certificate_digest: [u8; 32],
     canonical_name: CanonicalName,
     discovery_encryption_key: [u8; 32],
     discovery_verification_key: [u8; 32],
@@ -565,7 +567,7 @@ pub struct OperatorPolicy {
 
 impl OperatorPolicy {
     pub fn new(
-        identity_cert_digest: [u8; 32],
+        identity_certificate_digest: [u8; 32],
         canonical_name: impl AsRef<str>,
         discovery_encryption_key: [u8; 32],
         discovery_verification_key: [u8; 32],
@@ -577,7 +579,7 @@ impl OperatorPolicy {
         VerifyingKey::from_bytes(&discovery_verification_key)
             .map_err(|_| PolicyRecordError::InvalidPublicKey)?;
         Ok(Self {
-            identity_cert_digest,
+            identity_certificate_digest,
             canonical_name: CanonicalName::parse(canonical_name.as_ref())
                 .map_err(PolicyRecordError::Name)?,
             discovery_encryption_key,
@@ -586,8 +588,8 @@ impl OperatorPolicy {
         })
     }
 
-    pub const fn identity_cert_digest(&self) -> &[u8; 32] {
-        &self.identity_cert_digest
+    pub const fn identity_certificate_digest(&self) -> &[u8; 32] {
+        &self.identity_certificate_digest
     }
 
     pub fn canonical_name(&self) -> &CanonicalName {
@@ -611,7 +613,10 @@ impl fmt::Debug for OperatorPolicy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OperatorPolicy")
-            .field("identity_cert_digest", &self.identity_cert_digest)
+            .field(
+                "identity_certificate_digest",
+                &self.identity_certificate_digest,
+            )
             .field("canonical_name", &self.canonical_name)
             .field("discovery_encryption_key", &"<public>")
             .field("discovery_verification_key", &"<public>")
@@ -654,7 +659,10 @@ pub struct LifecycleParameters {
 }
 
 impl LifecycleParameters {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructor mirrors the fixed lifecycle parameter set"
+    )]
     pub fn new(
         leaf_lifetime_seconds: u64,
         max_peer_leaf_span_seconds: u64,
@@ -792,6 +800,7 @@ pub enum InvalidTrustProfile {
     RootCertificateConstraints,
     RootDoesNotSignIdentity,
     KeyCertificateMismatch,
+    DiscoveryKeyMismatch,
     UnsupportedCrypto,
     InvalidKeyMaterial(KeyMaterialError),
     InvalidPolicy(PolicyRecordError),
@@ -821,6 +830,9 @@ impl fmt::Display for InvalidTrustProfile {
             Self::KeyCertificateMismatch => {
                 formatter.write_str("identity signing key does not match its certificate")
             }
+            Self::DiscoveryKeyMismatch => {
+                formatter.write_str("discovery key does not match its expected public key")
+            }
             Self::UnsupportedCrypto => formatter.write_str("profile uses unsupported cryptography"),
             Self::InvalidKeyMaterial(error) => error.fmt(formatter),
             Self::InvalidPolicy(error) => error.fmt(formatter),
@@ -843,6 +855,7 @@ pub enum TrustLookupError {
     InvalidName(CanonicalNameError),
     InvalidDigestLength { actual: usize },
     PeerNotFound { server_name: String },
+    PeerIdentityNotFound,
     PeerAmbiguous { server_name: String },
     OperatorNotFound { digest: [u8; 32] },
     OperatorAmbiguous { digest: [u8; 32] },
@@ -859,6 +872,9 @@ impl fmt::Display for TrustLookupError {
             }
             Self::PeerNotFound { server_name } => {
                 write!(formatter, "no peer policy for {server_name}")
+            }
+            Self::PeerIdentityNotFound => {
+                formatter.write_str("no peer policy for the endpoint identity")
             }
             Self::PeerAmbiguous { server_name } => {
                 write!(formatter, "ambiguous peer policy for {server_name}")
@@ -1058,13 +1074,13 @@ impl PortalTrustProfile {
             .expected_discovery_encryption_key
             .is_some_and(|expected| expected != discovery_private_key.public_key())
         {
-            return Err(InvalidTrustProfile::KeyCertificateMismatch);
+            return Err(InvalidTrustProfile::DiscoveryKeyMismatch);
         }
         if builder
             .expected_discovery_verification_key
             .is_some_and(|expected| expected != discovery_signing_key.verifying_key().to_bytes())
         {
-            return Err(InvalidTrustProfile::KeyCertificateMismatch);
+            return Err(InvalidTrustProfile::DiscoveryKeyMismatch);
         }
 
         let mut peer_policies = BTreeMap::new();
@@ -1088,7 +1104,7 @@ impl PortalTrustProfile {
         let mut operator_names = BTreeMap::new();
         for operator in builder.operator_policies {
             if operator_policies
-                .insert(*operator.identity_cert_digest(), operator.clone())
+                .insert(*operator.identity_certificate_digest(), operator.clone())
                 .is_some()
             {
                 return Err(InvalidTrustProfile::DuplicateOperatorIdentity);
@@ -1096,7 +1112,7 @@ impl PortalTrustProfile {
             if operator_names
                 .insert(
                     operator.canonical_name.clone(),
-                    *operator.identity_cert_digest(),
+                    *operator.identity_certificate_digest(),
                 )
                 .is_some()
             {
@@ -1218,26 +1234,23 @@ impl PortalTrustProfile {
 
     pub fn peer_policy_by_identity_digest(
         &self,
-        identity_digest: &[u8; 32],
+        identity_certificate_digest: &[u8; 32],
     ) -> Result<&PeerPolicy, TrustLookupError> {
         self.peer_policies
             .values()
-            .find(|policy| policy.endpoint_identity_digest() == identity_digest)
-            .ok_or_else(|| TrustLookupError::PeerNotFound {
-                server_name: "<identity>".to_owned(),
-            })
+            .find(|policy| policy.endpoint_identity_digest() == identity_certificate_digest)
+            .ok_or(TrustLookupError::PeerIdentityNotFound)
     }
 
     pub fn operator_policy(
         &self,
-        identity_digest: &[u8],
+        identity_certificate_digest: &[u8],
     ) -> Result<&OperatorPolicy, TrustLookupError> {
-        let digest: [u8; 32] =
-            identity_digest
-                .try_into()
-                .map_err(|_| TrustLookupError::InvalidDigestLength {
-                    actual: identity_digest.len(),
-                })?;
+        let digest: [u8; 32] = identity_certificate_digest.try_into().map_err(|_| {
+            TrustLookupError::InvalidDigestLength {
+                actual: identity_certificate_digest.len(),
+            }
+        })?;
         self.operator_policies
             .get(&digest)
             .ok_or(TrustLookupError::OperatorNotFound { digest })

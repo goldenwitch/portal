@@ -20,13 +20,11 @@ use super::{
     binding::{bootstrap_for, TunnelBinding},
     credentials::{issue_leaf, CredentialRole, IssuedCredential},
     headers::{
-        header_i64, header_text, hex_encode, require_exact_headers, ACTION_EXPIRES_HEADER,
-        ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
-        BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
-        DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
-        STAGE_FOUR_HEADERS, STAGE_TWO_HEADERS, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
-        TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER,
-        TIME_PATH,
+        header_i64, header_text, hex_encode, require_exact_headers, BOOTSTRAP_DIGEST_HEADER,
+        DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
+        SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, STAGE_FOUR_HEADERS, STAGE_TWO_HEADERS,
+        TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
+        TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
     },
     listener::portal_provider,
     verify::{extract_peer_chain, verify_server_chain},
@@ -276,7 +274,7 @@ impl PortalClientSession {
     }
 
     pub fn peer_identity_digest(&self) -> &[u8; 32] {
-        &self.binding.peer().identity_digest
+        &self.binding.peer().identity_certificate_digest
     }
 
     pub fn peer_leaf_public_key(&self) -> &[u8] {
@@ -308,7 +306,7 @@ impl PortalClientSession {
 
     pub async fn finish(self) -> Result<(), TunnelError> {
         self.connection
-            .close(quinn::VarInt::from_u32(0), b"Portal session complete");
+            .close(quinn::VarInt::from_u32(0), b"session complete");
         self.driver.abort();
         let _ = self.driver.await;
         self.endpoint.wait_idle().await;
@@ -332,6 +330,7 @@ fn client_tls_config(
             expected_digest,
         )))
         .with_client_auth_cert(credential.chain, credential.key)?;
+    // authentication.md §Certificate profile disables early data and resumption; tunnel.md §Transport fixes ALPN to h3.
     tls_config.alpn_protocols = vec![ALPN.to_vec()];
     tls_config.enable_early_data = false;
     tls_config.resumption = rustls::client::Resumption::disabled();
@@ -346,14 +345,4 @@ fn trusted_millis(profile: &PortalTrustProfile) -> Result<i64, TunnelError> {
         .map_err(|_| TunnelFailure::ClockUnavailable)?
         .checked_mul(1_000)
         .ok_or(TunnelFailure::ClockUnavailable.into())
-}
-
-#[allow(dead_code)]
-fn _action_header_names() -> [&'static str; 4] {
-    [
-        ACTION_ID_HEADER,
-        ACTION_SEQUENCE_HEADER,
-        ACTION_NOT_BEFORE_HEADER,
-        ACTION_EXPIRES_HEADER,
-    ]
 }

@@ -5,6 +5,7 @@ use std::{
 
 use super::names::{CanonicalName, CanonicalNameError};
 
+// authentication.md §Canonical encoding requires rejecting oversized canonical values before allocation.
 pub const MAX_CANONICAL_VALUE_BYTES: usize = 64 * 1024;
 pub const RENDEZVOUS_MAGIC: &[u8; 4] = b"PRB2";
 
@@ -398,12 +399,7 @@ fn is_ipv4_mapped(address: &Ipv6Addr) -> bool {
 
 impl fmt::Debug for RendezvousBootstrap {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("RendezvousBootstrap")
-            .field("address", &self.address)
-            .field("server_name", &self.server_name)
-            .field("session_nonce", &"<redacted>")
-            .finish()
+        formatter.write_str("RendezvousBootstrap(<redacted>)")
     }
 }
 
@@ -463,6 +459,21 @@ mod tests {
             RendezvousBootstrap::new(mapped, "endpoint.test", [0x44; 32]),
             Err(RendezvousBootstrapError::Ipv4MappedIpv6)
         );
+    }
+
+    #[test]
+    fn bootstrap_debug_redacts_route_name_and_nonce() {
+        let bootstrap = RendezvousBootstrap::new(
+            "127.0.0.1:4545".parse().expect("address"),
+            "endpoint.test",
+            [0x44; 32],
+        )
+        .expect("bootstrap");
+        let debug = format!("{bootstrap:?}");
+
+        assert!(!debug.contains("127.0.0.1"));
+        assert!(!debug.contains("endpoint.test"));
+        assert!(!debug.contains("44".repeat(32).as_str()));
     }
 
     #[test]

@@ -186,7 +186,7 @@ impl fmt::Debug for AuthenticatedDiscovery {
             .field("generation", &self.generation)
             .field("round", &self.round)
             .field("bootstrap", &"<redacted>")
-            .field("peer_policy", &self.peer_policy)
+            .field("peer_policy", &"<redacted>")
             .finish()
     }
 }

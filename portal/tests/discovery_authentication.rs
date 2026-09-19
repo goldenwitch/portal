@@ -26,21 +26,21 @@ fn fixture(width: u8) -> Fixture {
         "portal.test",
         [0x11; 32],
         width,
-        operator_minted.identity_digest(),
-        endpoint_minted.identity_digest(),
+        operator_minted.identity_certificate_digest(),
+        endpoint_minted.identity_certificate_digest(),
     )
     .expect("grant");
     let selector = grant.selector_for_policy();
     let peer = PeerPolicy::new(
         "endpoint.test",
-        endpoint_minted.identity_digest(),
+        endpoint_minted.identity_certificate_digest(),
         endpoint_minted.discovery_encryption_public_key(),
         endpoint_minted.discovery_verification_public_key(),
         vec![selector.clone()],
     )
     .expect("peer policy");
     let endpoint_operator = portal::OperatorPolicy::new(
-        operator_minted.identity_digest(),
+        operator_minted.identity_certificate_digest(),
         "operator.test",
         operator_minted.discovery_encryption_public_key(),
         operator_minted.discovery_verification_public_key(),
@@ -48,7 +48,7 @@ fn fixture(width: u8) -> Fixture {
     )
     .expect("endpoint operator policy");
     let operator_operator = portal::OperatorPolicy::new(
-        operator_minted.identity_digest(),
+        operator_minted.identity_certificate_digest(),
         "operator.test",
         operator_minted.discovery_encryption_public_key(),
         operator_minted.discovery_verification_public_key(),
@@ -117,7 +117,7 @@ fn alternate_profile(
 ) -> Arc<PortalTrustProfile> {
     let selector = fixture.grant.selector_for_policy();
     let endpoint_operator = portal::OperatorPolicy::new(
-        fixture.operator_minted.identity_digest(),
+        fixture.operator_minted.identity_certificate_digest(),
         "operator.test",
         fixture.operator_minted.discovery_encryption_public_key(),
         fixture.operator_minted.discovery_verification_public_key(),
@@ -126,7 +126,7 @@ fn alternate_profile(
     .expect("operator policy");
     let peer = PeerPolicy::new(
         "endpoint.test",
-        fixture.endpoint_minted.identity_digest(),
+        fixture.endpoint_minted.identity_certificate_digest(),
         fixture.endpoint_minted.discovery_encryption_public_key(),
         fixture.endpoint_minted.discovery_verification_public_key(),
         vec![selector],
@@ -324,7 +324,7 @@ fn publication_registry_enforces_collision_expiry_and_capacity() {
         .peer_policy(fixture.peer.clone())
         .operator_policy(
             portal::OperatorPolicy::new(
-                fixture.operator_minted.identity_digest(),
+                fixture.operator_minted.identity_certificate_digest(),
                 "operator.test",
                 fixture.operator_minted.discovery_encryption_public_key(),
                 fixture.operator_minted.discovery_verification_public_key(),

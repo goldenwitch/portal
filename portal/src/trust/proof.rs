@@ -11,6 +11,7 @@ use super::{
 
 type HmacSha256 = Hmac<Sha256>;
 
+// authentication.md §Exporter-bound authorization fixes stages 1..5 and their field widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ProofStage {
@@ -65,12 +66,16 @@ pub enum ProofError {
     InvalidKeyLength {
         actual: usize,
     },
+    InvalidInputLength {
+        actual: usize,
+    },
     InvalidStage(u8),
     InvalidFields {
         stage: u8,
         actual: usize,
         expected: usize,
     },
+    InvalidBootstrap,
     InvalidActionId,
 }
 
@@ -84,6 +89,9 @@ impl fmt::Display for ProofError {
             Self::InvalidKeyLength { actual } => {
                 write!(formatter, "proof key has {actual} bytes; expected 32")
             }
+            Self::InvalidInputLength { actual } => {
+                write!(formatter, "proof input has {actual} bytes; expected 32")
+            }
             Self::InvalidStage(stage) => write!(formatter, "unsupported proof stage {stage}"),
             Self::InvalidFields {
                 stage,
@@ -93,6 +101,7 @@ impl fmt::Display for ProofError {
                 formatter,
                 "proof stage {stage} has {actual} field bytes; expected {expected}"
             ),
+            Self::InvalidBootstrap => formatter.write_str("rendezvous bootstrap is invalid"),
             Self::InvalidActionId => formatter.write_str("action id is not a valid stage-5 value"),
         }
     }
@@ -120,11 +129,7 @@ pub fn build_tunnel_context(
 
     let bootstrap_digest = bootstrap.sha256().map_err(|error| match error {
         super::RendezvousBootstrapError::Encoding(error) => ProofError::Encoding(error),
-        _ => ProofError::InvalidFields {
-            stage: 0,
-            actual: 0,
-            expected: 0,
-        },
+        _ => ProofError::InvalidBootstrap,
     })?;
     let mut encoder = Encoder::new();
     encoder.push_text("portal.tunnel.context.v2")?;
@@ -206,6 +211,7 @@ pub fn stage5_fields(
     not_before_millis: i64,
     expires_millis: i64,
 ) -> Result<Vec<u8>, ProofError> {
+    // authentication.md §Canonical encoding applies HTTP header-value controls to action IDs.
     if action_id.is_empty()
         || action_id.len() > 255
         || action_id
@@ -237,7 +243,7 @@ pub fn exporter_bound_proof(
         });
     }
     if exporter.len() != 32 {
-        return Err(ProofError::InvalidKeyLength {
+        return Err(ProofError::InvalidInputLength {
             actual: exporter.len(),
         });
     }

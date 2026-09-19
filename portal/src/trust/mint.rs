@@ -49,7 +49,7 @@ impl MintedPortal {
         &self.identity_key_der
     }
 
-    pub fn identity_digest(&self) -> [u8; 32] {
+    pub fn identity_certificate_digest(&self) -> [u8; 32] {
         use sha2::{Digest, Sha256};
 
         Sha256::digest(&self.identity_certificate_der)

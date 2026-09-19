@@ -37,6 +37,7 @@ mod rendezvous;
 use rendezvous::transport_for_config;
 pub use rendezvous::BoardRendezvousProvider;
 
+// board.md §Board configuration fixes five-second requests and one-second publication windows.
 pub(crate) const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const BOARD_ROUND_INTERVAL: Duration = Duration::from_secs(1);
 

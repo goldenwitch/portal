@@ -1,17 +1,30 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt};
 
 use super::{
     AuthenticatedDiscovery, BoardEndpoint, BoardPacket, DiscoveryError, PortalChannel,
     PortalChannelCodec, ProtocolPayload,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RoundCandidate {
     pub endpoint: BoardEndpoint,
     pub generation: u64,
     pub round: u64,
     pub payload: ProtocolPayload,
-    pub peer_policy_id: [u8; 32],
+    pub endpoint_identity_digest: [u8; 32],
+}
+
+impl fmt::Debug for RoundCandidate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RoundCandidate")
+            .field("endpoint", &self.endpoint)
+            .field("generation", &self.generation)
+            .field("round", &self.round)
+            .field("payload", &self.payload)
+            .field("endpoint_identity_digest", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,13 +33,26 @@ pub struct RoundAssignment {
     pub endpoint: BoardEndpoint,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ContiguousBlock {
     generation: u64,
     start_round: u64,
     payload: ProtocolPayload,
-    peer_policy_id: [u8; 32],
+    endpoint_identity_digest: [u8; 32],
     assignments: Vec<RoundAssignment>,
+}
+
+impl fmt::Debug for ContiguousBlock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContiguousBlock")
+            .field("generation", &self.generation)
+            .field("start_round", &self.start_round)
+            .field("payload", &self.payload)
+            .field("endpoint_identity_digest", &"<redacted>")
+            .field("assignments", &self.assignments)
+            .finish()
+    }
 }
 
 impl ContiguousBlock {
@@ -42,8 +68,8 @@ impl ContiguousBlock {
         &self.payload
     }
 
-    pub const fn peer_policy_id(&self) -> &[u8; 32] {
-        &self.peer_policy_id
+    pub const fn endpoint_identity_digest(&self) -> &[u8; 32] {
+        &self.endpoint_identity_digest
     }
 
     pub fn assignments(&self) -> &[RoundAssignment] {
@@ -51,10 +77,20 @@ impl ContiguousBlock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QuorumObservation {
     authenticated_candidates: usize,
     block: Option<ContiguousBlock>,
+}
+
+impl fmt::Debug for QuorumObservation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("QuorumObservation")
+            .field("authenticated_candidates", &self.authenticated_candidates)
+            .field("block", &self.block)
+            .finish()
+    }
 }
 
 impl QuorumObservation {
@@ -153,7 +189,7 @@ impl QuorumAccumulator {
                     && current.round == assignment.round
                     && current.payload == block.payload
                     && current.endpoint == assignment.endpoint
-                    && current.peer_policy_id == block.peer_policy_id
+                    && current.endpoint_identity_digest == block.endpoint_identity_digest
             })
         });
         Some(block)
@@ -166,7 +202,7 @@ fn round_candidate(decoded: AuthenticatedDiscovery, endpoint: BoardEndpoint) -> 
         generation: decoded.generation,
         round: decoded.round,
         payload: decoded.payload,
-        peer_policy_id: *decoded.peer_policy.endpoint_identity_digest(),
+        endpoint_identity_digest: *decoded.peer_policy.endpoint_identity_digest(),
     }
 }
 
@@ -185,12 +221,12 @@ pub fn select_contiguous_block(
         let Some((_, _, _, group)) = groups.iter_mut().find(|(generation, payload, policy, _)| {
             *generation == candidate.generation
                 && *payload == candidate.payload
-                && *policy == candidate.peer_policy_id
+                && *policy == candidate.endpoint_identity_digest
         }) else {
             groups.push((
                 candidate.generation,
                 candidate.payload.clone(),
-                candidate.peer_policy_id,
+                candidate.endpoint_identity_digest,
                 vec![candidate],
             ));
             continue;
@@ -199,7 +235,7 @@ pub fn select_contiguous_block(
     }
 
     let mut blocks = Vec::new();
-    for (generation, payload, peer_policy_id, group) in groups {
+    for (generation, payload, endpoint_identity_digest, group) in groups {
         let mut starts = group
             .iter()
             .map(|candidate| candidate.round)
@@ -242,12 +278,13 @@ pub fn select_contiguous_block(
                 generation,
                 start_round,
                 payload: payload.clone(),
-                peer_policy_id,
+                endpoint_identity_digest,
                 assignments,
             });
         }
     }
 
+    // board.md §Authenticated rendezvous selects the highest generation, then the highest start round.
     let best_generation = blocks.iter().map(|block| block.generation).max()?;
     let best_start = blocks
         .iter()
@@ -260,7 +297,10 @@ pub fn select_contiguous_block(
         .collect::<Vec<_>>();
     let first = best.first()?.clone();
     best.iter()
-        .all(|block| block.payload == first.payload && block.peer_policy_id == first.peer_policy_id)
+        .all(|block| {
+            block.payload == first.payload
+                && block.endpoint_identity_digest == first.endpoint_identity_digest
+        })
         .then_some(first)
 }
 
@@ -328,7 +368,7 @@ mod tests {
             generation: 1,
             round,
             payload: ProtocolPayload::new(payload.to_vec()),
-            peer_policy_id: [0x11; 32],
+            endpoint_identity_digest: [0x11; 32],
         }
     }
 
@@ -403,7 +443,33 @@ mod tests {
     #[test]
     fn different_peer_policies_do_not_group() {
         let mut candidates = vec![candidate(0, 10, b"wake"), candidate(1, 11, b"wake")];
-        candidates[1].peer_policy_id = [0x22; 32];
+        candidates[1].endpoint_identity_digest = [0x22; 32];
         assert!(select_contiguous_block(&candidates, 2, None).is_none());
+    }
+
+    #[test]
+    fn quorum_debug_redacts_payload_and_identity_bytes() {
+        let candidate = RoundCandidate {
+            endpoint: BoardEndpoint::from_index(0).expect("endpoint"),
+            generation: 1,
+            round: 1,
+            payload: ProtocolPayload::new(vec![0x44; 32]),
+            endpoint_identity_digest: [0x11; 32],
+        };
+        let block = select_contiguous_block(std::slice::from_ref(&candidate), 1, None)
+            .expect("contiguous block");
+        let observation = QuorumObservation {
+            authenticated_candidates: 1,
+            block: Some(block),
+        };
+
+        for debug in [
+            format!("{candidate:?}"),
+            format!("{:?}", observation.block()),
+            format!("{observation:?}"),
+        ] {
+            assert!(!debug.contains("44".repeat(32).as_str()));
+            assert!(!debug.contains("11".repeat(32).as_str()));
+        }
     }
 }

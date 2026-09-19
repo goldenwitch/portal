@@ -30,6 +30,7 @@ use super::{
     ServerRequestStream, TunnelError, TunnelFailure,
 };
 
+// authentication.md §Opening exchange uses one generic wire failure for every negotiation error.
 const NEGOTIATION_CLOSE_CODE: u32 = 0x100;
 const NEGOTIATION_CLOSE_REASON: &[u8] = b"tunnel negotiation failed";
 
@@ -127,6 +128,7 @@ impl PortalServerSession {
         require_exact_headers(request.headers(), STAGE_ONE_HEADERS)?;
         require_empty_body(&mut stream).await?;
         let session_nonce = header_hex32(request.headers(), SESSION_NONCE_HEADER)?;
+        // authentication.md §Opening exchange selects the active publication by nonce before proof verification.
         let publication = publications
             .lookup(&session_nonce, &incoming_peer_identity)
             .map_err(|error| -> TunnelError { Box::new(error) })?;
@@ -190,6 +192,7 @@ impl PortalServerSession {
         )?;
         require_exact_headers(request.headers(), STAGE_THREE_HEADERS)?;
         require_empty_body(&mut stream).await?;
+        // authentication.md §Publication and replay lifetime requires an active-publication recheck before confirmation.
         let refreshed_publication = publications
             .lookup(&session_nonce, &incoming_peer_identity)
             .map_err(|error| -> TunnelError { Box::new(error) })?;
@@ -246,6 +249,7 @@ impl PortalServerSession {
             .body(())?;
         stream.send_response(response).await?;
         finish_server_stream(&mut stream).await?;
+        // authentication.md §Opening exchange keeps the failure close armed until acknowledgement succeeds.
         close_guard.disarm();
         Ok(Self {
             connection,
@@ -271,7 +275,7 @@ impl PortalServerSession {
     }
 
     pub fn peer_identity_digest(&self) -> &[u8; 32] {
-        &self.binding.peer().identity_digest
+        &self.binding.peer().identity_certificate_digest
     }
 
     pub fn peer_leaf_public_key(&self) -> &[u8] {
@@ -279,6 +283,7 @@ impl PortalServerSession {
     }
 
     pub async fn next_request(&mut self) -> Result<Option<PortalServerRequest>, TunnelError> {
+        // authentication.md §Lifecycle policy rechecks credentials and deadlines before action release.
         if let Err(error) = self.binding.ensure_live() {
             close_negotiation(&self.transport);
             return Err(error);

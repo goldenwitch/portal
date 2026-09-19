@@ -41,8 +41,8 @@ fn profiles_with_clock(clock: Arc<dyn LocalClock>) -> Profiles {
     let root = portal::mint::mint_root().expect("root");
     let endpoint = portal::mint::mint_portal(&root).expect("endpoint");
     let operator = portal::mint::mint_portal(&root).expect("operator");
-    let endpoint_digest = endpoint.identity_digest();
-    let operator_digest = operator.identity_digest();
+    let endpoint_digest = endpoint.identity_certificate_digest();
+    let operator_digest = operator.identity_certificate_digest();
     let grant = ChannelGrant::new(
         "tunnel-test",
         "portal.tunnel.test",
@@ -1114,13 +1114,13 @@ async fn valid_chain_from_wrong_identity_under_common_root_is_rejected() {
         [0x5a; 32],
         1,
         *profiles.grant.operator_identity_digest(),
-        wrong_endpoint.identity_digest(),
+        wrong_endpoint.identity_certificate_digest(),
     )
     .expect("wrong grant");
     let wrong_selector = wrong_grant.selector_for_policy();
     let wrong_peer = PeerPolicy::new(
         "endpoint.test",
-        wrong_endpoint.identity_digest(),
+        wrong_endpoint.identity_certificate_digest(),
         wrong_endpoint.discovery_encryption_public_key(),
         wrong_endpoint.discovery_verification_public_key(),
         vec![wrong_selector.clone()],

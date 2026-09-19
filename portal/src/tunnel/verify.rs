@@ -15,6 +15,7 @@ use crate::trust::PortalTrustProfile;
 
 use super::{TunnelError, TunnelFailure};
 
+// authentication.md §Certificate profile restricts certificates to P-256 and ECDSA-SHA256.
 const EC_PUBLIC_KEY_OID: &str = "1.2.840.10045.2.1";
 const P256_CURVE_OID: &str = "1.2.840.10045.3.1.7";
 const ECDSA_SHA256_OID: &str = "1.2.840.10045.4.3.2";
@@ -33,7 +34,7 @@ pub(crate) struct ValidityInterval {
 
 #[derive(Clone)]
 pub(crate) struct PeerCredential {
-    pub(crate) identity_digest: [u8; 32],
+    pub(crate) identity_certificate_digest: [u8; 32],
     pub(crate) leaf_public_key: Vec<u8>,
     pub(crate) interval: ValidityInterval,
     pub(crate) chain: Vec<CertificateDer<'static>>,
@@ -43,7 +44,10 @@ impl fmt::Debug for PeerCredential {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PeerCredential")
-            .field("identity_digest", &self.identity_digest)
+            .field(
+                "identity_certificate_digest",
+                &self.identity_certificate_digest,
+            )
             .field("leaf_public_key", &"<public key>")
             .field("interval", &self.interval)
             .finish()
@@ -57,7 +61,7 @@ pub(crate) fn verify_server_chain(
     expected_digest: &[u8; 32],
 ) -> Result<PeerCredential, TunnelError> {
     let peer = verify_chain(profile, chain, PeerRole::Endpoint)?;
-    if peer.identity_digest != *expected_digest {
+    if peer.identity_certificate_digest != *expected_digest {
         return Err(TunnelFailure::PeerNotAuthorized.into());
     }
     let leaf = parse_certificate(chain.first().ok_or(TunnelFailure::MissingPeerCertificate)?)?;
@@ -71,7 +75,7 @@ pub(crate) fn verify_operator_chain(
 ) -> Result<PeerCredential, TunnelError> {
     let peer = verify_chain(profile, chain, PeerRole::Operator)?;
     let policy = profile
-        .operator_policy(&peer.identity_digest)
+        .operator_policy(&peer.identity_certificate_digest)
         .map_err(|_| TunnelFailure::PeerNotAuthorized)?;
     let leaf = parse_certificate(chain.first().ok_or(TunnelFailure::MissingPeerCertificate)?)?;
     validate_leaf_name_and_role(&leaf, policy.canonical_name().as_str(), PeerRole::Operator)?;
@@ -152,12 +156,12 @@ fn verify_chain(
     {
         return Err(TunnelFailure::CredentialInvalid.into());
     }
-    let identity_digest = Sha256::digest(chain[1].as_ref());
+    let identity_certificate_digest = Sha256::digest(chain[1].as_ref());
     let mut digest = [0u8; 32];
-    digest.copy_from_slice(&identity_digest);
+    digest.copy_from_slice(&identity_certificate_digest);
     let leaf_public_key = leaf.public_key().subject_public_key.data.to_vec();
     Ok(PeerCredential {
-        identity_digest: digest,
+        identity_certificate_digest: digest,
         leaf_public_key,
         interval,
         chain: chain
@@ -292,6 +296,7 @@ fn validate_supported_certificate(
 fn validate_critical_extensions(
     certificate: &x509_parser::certificate::X509Certificate<'_>,
 ) -> Result<(), TunnelError> {
+    // authentication.md §Certificate profile defines the complete allowed critical-extension set.
     for extension in certificate.extensions() {
         if extension.critical
             && !matches!(
@@ -404,9 +409,7 @@ impl ServerCertVerifier for PortalServerVerifier {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, RustlsError> {
         if server_name.to_str() != self.server_name {
-            return Err(RustlsError::General(
-                "Portal server name mismatch".to_owned(),
-            ));
+            return Err(RustlsError::General("server name mismatch".to_owned()));
         }
         let mut chain = Vec::with_capacity(intermediates.len() + 1);
         chain.push(end_entity.clone());
@@ -417,7 +420,7 @@ impl ServerCertVerifier for PortalServerVerifier {
             &self.server_name,
             &self.expected_digest,
         )
-        .map_err(|_| RustlsError::General("Portal server certificate rejected".to_owned()))?;
+        .map_err(|_| RustlsError::General("server certificate rejected".to_owned()))?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -480,7 +483,7 @@ impl ClientCertVerifier for PortalClientVerifier {
         chain.push(end_entity.clone());
         chain.extend(intermediates.iter().cloned());
         verify_operator_chain(&self.profile, &chain)
-            .map_err(|_| RustlsError::General("Portal client certificate rejected".to_owned()))?;
+            .map_err(|_| RustlsError::General("client certificate rejected".to_owned()))?;
         Ok(ClientCertVerified::assertion())
     }
 

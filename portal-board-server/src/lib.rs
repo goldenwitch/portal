@@ -3,7 +3,10 @@
 use std::{convert::Infallible, error::Error, net::SocketAddr, sync::Arc};
 
 use bytes::Bytes;
-use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
+use http::{
+    header::{HeaderValue, CONTENT_TYPE},
+    Method, Response, StatusCode,
+};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, Request};
 use hyper_util::rt::TokioIo;
@@ -121,9 +124,10 @@ fn response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> 
     let mut response = Response::new(Full::new(Bytes::from(body.clone().unwrap_or_default())));
     *response.status_mut() = status;
     if body.is_some() {
-        response
-            .headers_mut()
-            .insert(CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
     }
     response
 }
@@ -331,8 +335,8 @@ mod tests {
         let root = portal::mint::mint_root().unwrap();
         let endpoint = portal::mint::mint_portal(&root).unwrap();
         let operator = portal::mint::mint_portal(&root).unwrap();
-        let endpoint_digest = endpoint.identity_digest();
-        let operator_digest = operator.identity_digest();
+        let endpoint_digest = endpoint.identity_certificate_digest();
+        let operator_digest = operator.identity_certificate_digest();
         let grant = ChannelGrant::new(
             "portal-e2e",
             "portal.e2e.v1",

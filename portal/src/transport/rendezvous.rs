@@ -521,21 +521,21 @@ mod regression_tests {
             channel.domain(),
             [0x5a; PORTAL_CHANNEL_KEY_LENGTH],
             2,
-            operator.identity_digest(),
-            endpoint.identity_digest(),
+            operator.identity_certificate_digest(),
+            endpoint.identity_certificate_digest(),
         )
         .unwrap();
         let selector = grant.selector_for_policy();
         let peer = PeerPolicy::new(
             "endpoint.test",
-            endpoint.identity_digest(),
+            endpoint.identity_certificate_digest(),
             endpoint.discovery_encryption_public_key(),
             endpoint.discovery_verification_public_key(),
             vec![selector.clone()],
         )
         .unwrap();
         let operator_policy = OperatorPolicy::new(
-            operator.identity_digest(),
+            operator.identity_certificate_digest(),
             "operator.test",
             operator.discovery_encryption_public_key(),
             operator.discovery_verification_public_key(),
@@ -558,7 +558,7 @@ mod regression_tests {
             .peer_policy(
                 PeerPolicy::new(
                     "endpoint.test",
-                    endpoint.identity_digest(),
+                    endpoint.identity_certificate_digest(),
                     endpoint.discovery_encryption_public_key(),
                     endpoint.discovery_verification_public_key(),
                     vec![grant.selector_for_policy()],
@@ -567,7 +567,7 @@ mod regression_tests {
             )
             .operator_policy(
                 OperatorPolicy::new(
-                    operator.identity_digest(),
+                    operator.identity_certificate_digest(),
                     "operator.test",
                     operator.discovery_encryption_public_key(),
                     operator.discovery_verification_public_key(),

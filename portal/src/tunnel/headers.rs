@@ -17,6 +17,7 @@ pub const ACTION_ID_HEADER: &str = "portal-action-id";
 pub const ACTION_SEQUENCE_HEADER: &str = "portal-action-sequence";
 pub const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
 pub const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
+// tunnel.md §Time negotiation fixes 250 ms clock uncertainty and a 30 s agreement lifetime.
 pub const DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS: u64 = 250;
 pub const DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS: u64 = 30_000;
 

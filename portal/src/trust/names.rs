@@ -46,6 +46,7 @@ impl CanonicalName {
         if value.is_empty() {
             return Err(CanonicalNameError::Empty);
         }
+        // authentication.md §Provisioned profile defines the 1..=253-byte name and 1..=63-byte label limits.
         if value.len() > 253 {
             return Err(CanonicalNameError::TooLong);
         }

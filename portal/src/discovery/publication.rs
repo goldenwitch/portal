@@ -47,7 +47,10 @@ impl PublicationRegistry {
         grant: ChannelGrant,
         now: Instant,
     ) -> Result<Publication, DiscoveryError> {
-        let mut state = self.state.lock().expect("publication registry lock");
+        let mut state = self
+            .state
+            .lock()
+            .expect("publication registry lock is not poisoned");
         retire_expired_locked(&mut state, now);
         if state
             .profile
@@ -57,11 +60,11 @@ impl PublicationRegistry {
         {
             return Err(DiscoveryError::PeerNotAuthorized);
         }
-        let nonce: [u8; 32] = rendezvous
+        let publication_nonce: [u8; 32] = rendezvous
             .session_nonce()
             .try_into()
             .map_err(|_| DiscoveryError::InvalidMessage)?;
-        if let Some(existing) = state.publications.get(&nonce) {
+        if let Some(existing) = state.publications.get(&publication_nonce) {
             if existing.rendezvous == rendezvous && existing.grant == grant {
                 return Ok(existing.clone());
             }
@@ -81,29 +84,34 @@ impl PublicationRegistry {
             grant,
             expires_at,
         };
-        state.publications.insert(nonce, publication.clone());
+        state
+            .publications
+            .insert(publication_nonce, publication.clone());
         Ok(publication)
     }
 
     pub fn lookup(
         &self,
-        nonce: &[u8; 32],
+        publication_nonce: &[u8; 32],
         operator_identity_digest: &[u8; 32],
     ) -> Result<Publication, DiscoveryError> {
-        self.lookup_at(nonce, operator_identity_digest, Instant::now())
+        self.lookup_at(publication_nonce, operator_identity_digest, Instant::now())
     }
 
     pub fn lookup_at(
         &self,
-        nonce: &[u8; 32],
+        publication_nonce: &[u8; 32],
         operator_identity_digest: &[u8; 32],
         now: Instant,
     ) -> Result<Publication, DiscoveryError> {
-        let mut state = self.state.lock().expect("publication registry lock");
+        let mut state = self
+            .state
+            .lock()
+            .expect("publication registry lock is not poisoned");
         retire_expired_locked(&mut state, now);
         let publication = state
             .publications
-            .get(nonce)
+            .get(publication_nonce)
             .ok_or(DiscoveryError::PublicationInactive)?;
         if publication.grant.operator_identity_digest() != operator_identity_digest {
             return Err(DiscoveryError::PeerNotAuthorized);
@@ -111,12 +119,12 @@ impl PublicationRegistry {
         Ok(publication.clone())
     }
 
-    pub fn retire(&self, nonce: &[u8; 32]) -> bool {
+    pub fn retire(&self, publication_nonce: &[u8; 32]) -> bool {
         self.state
             .lock()
-            .expect("publication registry lock")
+            .expect("publication registry lock is not poisoned")
             .publications
-            .remove(nonce)
+            .remove(publication_nonce)
             .is_some()
     }
 
@@ -125,7 +133,10 @@ impl PublicationRegistry {
     }
 
     pub fn retire_expired_at(&self, now: Instant) -> usize {
-        let mut state = self.state.lock().expect("publication registry lock");
+        let mut state = self
+            .state
+            .lock()
+            .expect("publication registry lock is not poisoned");
         let before = state.publications.len();
         retire_expired_locked(&mut state, now);
         before - state.publications.len()
@@ -134,13 +145,16 @@ impl PublicationRegistry {
     pub fn retire_all(&self) {
         self.state
             .lock()
-            .expect("publication registry lock")
+            .expect("publication registry lock is not poisoned")
             .publications
             .clear();
     }
 
     pub fn replace_profile(&self, profile: Arc<PortalTrustProfile>) {
-        let mut state = self.state.lock().expect("publication registry lock");
+        let mut state = self
+            .state
+            .lock()
+            .expect("publication registry lock is not poisoned");
         state.profile = profile;
         state.publications.clear();
     }
@@ -148,7 +162,7 @@ impl PublicationRegistry {
     pub fn active_len(&self) -> usize {
         self.state
             .lock()
-            .expect("publication registry lock")
+            .expect("publication registry lock is not poisoned")
             .publications
             .len()
     }

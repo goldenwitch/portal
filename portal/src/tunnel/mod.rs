@@ -31,6 +31,7 @@ pub type TunnelError = Box<dyn Error + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TunnelFailure {
     InvalidBootstrap,
+    InvalidServiceName,
     CredentialInvalid,
     PeerNotAuthorized,
     MissingPeerCertificate,
@@ -49,6 +50,7 @@ impl fmt::Display for TunnelFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
             Self::InvalidBootstrap => "rendezvous bootstrap is invalid",
+            Self::InvalidServiceName => "tunnel service name is invalid",
             Self::CredentialInvalid => "tunnel credential is invalid",
             Self::PeerNotAuthorized => "tunnel peer is not authorized",
             Self::MissingPeerCertificate => "tunnel peer did not present a certificate chain",

@@ -2,6 +2,7 @@
 
 use std::array;
 
+// board.md §Opaque board surface fixes 16 endpoint identities, 16 slots per endpoint, and a 64 KiB packet limit.
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub const BOARD_SLOT_COUNT: usize = 16;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;

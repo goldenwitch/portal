@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub const PDP_MAGIC: &[u8; 4] = b"PDP2";
+// authentication.md §Discovery packet fixes the 312-byte B, 333-byte M, 457-byte packet, 64-byte signature, 32-byte encapsulated key, and 16-byte AEAD tag limits.
 pub const MAX_BOOTSTRAP_BYTES: usize = 312;
 pub const MAX_MESSAGE_BYTES: usize = 333;
 pub const MAX_PACKET_BYTES: usize = 457;
@@ -51,10 +52,10 @@ pub(crate) fn seal(
         return Err(DiscoveryError::PeerNotAuthorized);
     }
 
-    let endpoint_signing_key = profile.discovery_verification_public_key().to_bytes();
+    let endpoint_verification_key = profile.discovery_verification_public_key().to_bytes();
     let context = discovery_context(
         grant,
-        &endpoint_signing_key,
+        &endpoint_verification_key,
         operator.discovery_encryption_key(),
     )?;
     let bootstrap_bytes = bootstrap.encode_board_payload();
@@ -105,6 +106,7 @@ pub(crate) fn seal(
             .to_be_bytes(),
     );
     packet.extend_from_slice(&ciphertext);
+    // authentication.md §Discovery packet rejects packets over 457 bytes before HPKE open.
     if packet.len() > MAX_PACKET_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
@@ -196,6 +198,7 @@ pub(crate) fn open(
     let verifying_key = VerifyingKey::from_bytes(peer_policy.discovery_verification_key())
         .map_err(|_| DiscoveryError::InvalidConfiguration)?;
     let signature = Signature::from_bytes(&signature_bytes);
+    // authentication.md §Discovery packet requires strict signature verification before candidate acceptance.
     if verifying_key
         .verify_strict(&signature_input(&context, message)?, &signature)
         .is_err()
@@ -235,7 +238,7 @@ fn validate_endpoint_profile(
 
 fn discovery_context(
     grant: &ChannelGrant,
-    endpoint_signing_key: &[u8; 32],
+    endpoint_verification_key: &[u8; 32],
     operator_encryption_key: &[u8; 32],
 ) -> Result<Vec<u8>, DiscoveryError> {
     let mut encoder = Encoder::new();
@@ -248,7 +251,7 @@ fn discovery_context(
         .map_err(|_| DiscoveryError::InvalidMessage)?;
     encoder.push_bytes(grant.endpoint_identity_digest());
     encoder.push_bytes(grant.operator_identity_digest());
-    encoder.push_bytes(endpoint_signing_key);
+    encoder.push_bytes(endpoint_verification_key);
     encoder.push_bytes(operator_encryption_key);
     Ok(encoder.finish())
 }
@@ -442,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_fixture_vectors_are_printed_for_conformance() {
+    fn discovery_fixture_vectors_match_conformance() {
         let grant = ChannelGrant::new(
             "audit",
             "portal.test",
@@ -465,25 +468,25 @@ mod tests {
         .expect("message");
         let signature_input = signature_input(&context, &message).expect("signature input");
         let info = hpke_info(&context).expect("info");
-        println!("discovery.D.hex={}", hex_encode(&context));
-        println!("discovery.M.hex={}", hex_encode(&message));
-        println!(
-            "discovery.signature_input.hex={}",
-            hex_encode(&signature_input)
+        let expected_context = hex("0000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e746573740000000561756469743333333333333333333333333333333333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222266666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777");
+        let expected_message = hex("030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444");
+        assert_eq!(context, expected_context);
+        assert_eq!(message, expected_message);
+        let mut expected_signature_input = Encoder::new();
+        expected_signature_input
+            .push_text("portal.discovery.signature.v2")
+            .expect("signature label");
+        expected_signature_input
+            .push_v(&expected_context)
+            .expect("signature context");
+        expected_signature_input
+            .push_v(&expected_message)
+            .expect("signature message");
+        assert_eq!(signature_input, expected_signature_input.finish());
+        assert_eq!(signature_input.len(), 305);
+        assert_eq!(
+            info.as_slice(),
+            hex("898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56")
         );
-        println!("discovery.info.hex={}", hex_encode(&info));
-    }
-
-    fn hex_encode(bytes: &[u8]) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        bytes
-            .iter()
-            .flat_map(|byte| {
-                [
-                    HEX[(byte >> 4) as usize] as char,
-                    HEX[(byte & 0x0f) as usize] as char,
-                ]
-            })
-            .collect()
     }
 }
