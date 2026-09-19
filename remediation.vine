@@ -15,7 +15,7 @@ Test discipline: Async tests coordinate through explicit readiness, completion, 
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
 ---
-[integration] Verify the reconciled public behavior (notstarted)
+[integration] Verify the reconciled public behavior (complete)
 Scope: Cross-module acceptance and the existing portal-board-server end-to-end scenario; no independent product policy ownership.
 Do: Review completed dispositions and run the documented workspace gates. Extend the existing end-to-end coverage for the approved multi-round, failure, and request-response behavior where local tests do not establish composition. Record commands, outcomes, test counts, and any remaining unverified limitations.
 Observed baseline: The existing board-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
@@ -418,7 +418,7 @@ Verification: `cargo test -p portal --lib transport::rendezvous::regression_test
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
-[anonymity-language] Specify the anonymity claim and its observers (notstarted)
+[anonymity-language] Specify the anonymity claim and its observers (complete)
 Scope: README opening product claim and board/server documentation terminology; no network architecture redesign is authorized here.
 Evidence: Source-only. README says tunnels are established anonymously. Board requests carry no caller credential/authorization header and use plain TCP/HTTP. The server obtains the TCP peer address and can log it on connection errors. Tunnels connect directly to the socket address carried in the rendezvous. Board packet encryption does not conceal source IPs from the board or direct network peers.
 Limit: These observations distinguish credential-free access from network-identity hiding; they do not establish which meaning of anonymous the product owner intended or assess an external deployment's anonymity layer.
@@ -516,7 +516,7 @@ Gap size: Medium.
 @guidance text/markdown ./spec/trust.md
 @file text/plain ./portal/src/tunnel/verify.rs
 ---
-[handle-ownership] Carry authenticated handoff ownership across discovery and connection (notstarted)
+[handle-ownership] Carry authenticated handoff ownership across discovery and connection (complete)
 Scope: BoardRendezvousProvider construction, PortalSession announcement/discovery, and the authenticated handle passed into outbound connection.
 Evidence: Source-only. Spec review #10: "BoardRendezvousProvider::from_config accepts only BoardConfig" and "the provider struct has no profile field" (portal/src/transport/rendezvous.rs:152, portal/src/transport/rendezvous.rs:23). Spec review #11: "PortalSession::announce discards the PublicationRegistry::register result and returns ()" (portal/src/session.rs:182). Spec review #12: "PortalSession::discover returns only RendezvousContext" while the client "accepts a raw rendezvous rather than DiscoveredRendezvous" (portal/src/session.rs:206, portal/src/tunnel/client.rs:81).
 Do: Reconcile provider/profile ownership, publication-handle ownership, and authenticated discovery-handoff ownership with the API-ownership table; carry the verified peer-policy evidence through connect or explicitly narrow the public contract.
@@ -583,7 +583,7 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal-board-server/src/lib.rs
 ---
-[module-structure] Split oversized runtime modules and shared fixtures (notstarted)
+[module-structure] Split oversized runtime modules and shared fixtures (complete)
 Scope: Module boundaries and test-fixture ownership across lib.rs, trust/profile.rs, transport/rendezvous.rs, tunnel/verify.rs, and portal integration tests.
 Evidence: Source-only. Redundancy review #36-39: "Oversized files are lib.rs ... trust/profile.rs ... transport/rendezvous.rs ... tunnel/verify.rs" and each mixes multiple concerns (portal/src/lib.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal/src/tunnel/verify.rs:1). Review #41-42 identifies mixed certificate adapters/fixtures and integration-style tests (portal/src/tunnel/verify.rs:1; portal/src/session.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal-board-server/src/lib.rs:1). Review #48-52 identifies repeated profile, board, tunnel, packet, and header fixtures (portal/src/session.rs:365; portal/tests/tunnel_identity.rs:138; portal/tests/discovery_authentication.rs:19; portal-board-server/src/lib.rs:220).
 Do: Preserve public behavior while staging the proposed layout: leave lib.rs as core declarations/re-exports and move rendezvous, time, channel, and facade concerns; split trust profile certificate validation from policy/key modules; split provider, HTTP transport, and regression tests; separate tunnel trust validation from rustls adapters and fixtures; and centralize shared minting, board, tunnel, packet, and header builders under approved test support.

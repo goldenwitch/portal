@@ -7,9 +7,11 @@ identities, channels, or bootstrap content.
 
 The repository owns the Portal product runtime and board service.[^mint][^rescue]
 
-The Portal library targets both hosted and bare-metal execution. The
-[platform boundary](spec/trust.md#platform-boundary) separates its protocol and
-verification contracts from the downstream rescue kernel's platform services.
+The Portal library ships hosted adapters today (Tokio, quinn, OS sockets,
+system entropy); bare-metal integration is the downstream rescue kernel's
+responsibility. The [platform boundary](spec/trust.md#platform-boundary)
+separates its protocol and verification contracts from that kernel's platform
+services.
 
 ## Quickstart
 
