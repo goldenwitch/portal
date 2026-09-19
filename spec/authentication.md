@@ -89,6 +89,17 @@ type names may follow repository conventions while preserving these contracts:
 | Outbound connection | Authenticated discovery handle, channel grant, profile snapshot | One connection attempt with its own client credential and expected endpoint policy |
 | Accepted connection | Listener-issued incoming handle plus the selected publication/grant | Server session after peer/grant checks and the opening exchange |
 
+The currently exposed `PublicationRegistry` is cloneable; its clones share one
+nonce-keyed publication map and profile snapshot. `new` creates the registry;
+`register`/`register_at` add or return an existing identical publication;
+`lookup`/`lookup_at` authorize an operator against a live nonce;
+`retire` removes one nonce; `retire_expired`/`retire_expired_at` sweep expired
+entries; `retire_all` clears the map; `replace_profile` installs a profile and
+clears the map; and `active_len` reports the current map size. Registration
+rejects a nonce collision with different rendezvous or grant content and
+enforces the profile's active-publication cap. The register and lookup paths
+perform lazy expiry sweeps; `active_len` does not sweep.
+
 An incoming handle retains the listener profile, local credential/role, validated
 peer chain, and SNI association. It is constructed by the configured listener
 path. `PortalServerSession::accept` consumes this evidence after QUIC establishment;
@@ -237,7 +248,7 @@ Retries of the same publication reuse its bootstrap verbatim. `B` denotes
 these canonical bytes and `BH = SHA256(B)`.
 
 Profile-v2 parsing accepts only these schemas and version literals. Other
-versions and certificate-bearing protobuf payloads produce
+versions and legacy certificate-bearing payloads produce
 `UnsupportedVersion` or `InvalidMessage`. There is one v2 implementation path.
 
 ## Discovery packet
@@ -403,10 +414,12 @@ exchange. A connection binds one bootstrap and one grant. Subsequent action
 requests carry stage-5 proofs and the existing action-validity headers.
 
 The receiver processes the time requests in order and exposes no application
-request before the exchange completes. Speculative arrival is either buffered
-within configured limits or rejected; it cannot bypass the gate. A negotiation
-failure closes the connection, retires its private resources, and returns a
-typed local error. The wire error is a generic authorization/protocol failure.
+request before the exchange completes. Speculative arrival is rejected while
+the confirmation gate is closed; the server applies the confirmation request
+shape to that next stream, and it cannot bypass the gate. A negotiation failure
+closes the connection with QUIC application code `0x100` and reason
+`tunnel negotiation failed`, retires its private resources, and returns a typed
+local error.
 
 ## Error and state contract
 
@@ -482,8 +495,8 @@ D.length = 183
 D.hex = 0000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e746573740000000561756469743333333333333333333333333333333333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222266666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777
 M.length = 81
 M.hex = 030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
-signature_input.length = 301
-signature_input.hex = 0000001d706f7274616c2e646973636f766572792e7369676e61747572652e7632000000b70000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e74657374000000056175646974333333333333333333333333333333333333333333333333333333333333333322222222222222222222222222222222222222222222222222222222222222226666666666666666666666666666666666666666666666666666666666666666777777777777777777777777777777777777777777777777777777777700000051030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
+signature_input.length = 305
+signature_input.hex = 0000001d706f7274616c2e646973636f766572792e7369676e61747572652e7632000000b70000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e74657374000000056175646974333333333333333333333333333333333333333333333333333333333333333322222222222222222222222222222222222222222222222222222222222222226666666666666666666666666666666666666666666666666666666666666666777777777777777777777777777777777777777777777777777777777777777700000051030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
 info.hex = 898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56
 ```
 

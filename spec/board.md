@@ -105,6 +105,7 @@ candidates across reads and asks `QuorumAccumulator` for a block with all of
 these properties:
 
 - one generation and one payload;
+- one authenticated channel/peer-policy context;
 - the channel's required number of contiguous rounds;
 - a distinct endpoint identity assigned to every round;
 - a generation/round position allowed by the previous committed block;
@@ -115,7 +116,13 @@ A block is committed only after its payload decodes as a valid
 failure rejects the block and resets the decryption streak. Failed or empty
 endpoint reads are retried, and endpoints that return authenticated candidates
 are also re-read while a quorum is incomplete; authenticated candidates remain
-buffered.
+buffered. The default implementation delays each re-read by the one-second
+`BOARD_ROUND_INTERVAL`; failed, empty, and authenticated endpoints are
+re-enqueued until a block is returned or the resolve operation is cancelled.
+Identical authenticated endpoint/generation/round/payload tuples are
+deduplicated while buffered. The profile's maximum buffered-candidate cap is
+enforced, and exhaustion returns `CapacityExceeded` rather than silently
+evicting candidates.
 
 The rendezvous payload carries the bootstrap defined by the Portal contract.
 Recipient encryption, sender authentication, and the board adversary model

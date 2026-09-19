@@ -16,6 +16,11 @@ the credentials and policy for the handoffs defined below. Credential injection
 uses the validated `Arc<PortalTrustProfile>` shared by the session, discovery,
 and transport configuration as defined by the
 [provisioning profile](authentication.md#provisioned-profile).
+`PortalSession::new<D: PeerDiscovery>(discovery: D, channel: PortalChannel,
+profile: Arc<PortalTrustProfile>, grant: GrantSelector) ->
+Result<PortalSession<D>, PortalSessionError<D::Error>>` resolves the selected
+grant. Construction rejects an unknown selector or a channel whose id, domain,
+or secret does not match the selected grant.
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
 session channel, announces an opaque rendezvous, and discovers a peer

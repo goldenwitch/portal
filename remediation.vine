@@ -28,16 +28,25 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> continuity
 -> discovery-authentication
 -> discovery-refresh
+-> grant-binding
+-> handle-ownership
 -> host-validation
+-> module-structure
 -> nonce-ownership
+-> path-validation-time
+-> platform-capabilities
 -> probe-round
 -> product-facade
 -> publication-outcome
 -> quorum-width
+-> readiness-commit
 -> selection-history
 -> session-graph
 -> slot-asymmetry
+-> slot-selector-scope
+-> snapshot-retirement
 -> stream-termination
+-> telemetry-hook
 -> time-handshake
 -> tunnel-identity
 @guidance text/markdown ./README.md
@@ -80,6 +89,7 @@ Question: Should the board-specific boundary reject widths above 16, should chan
 Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. Neither is selected.
 Gap size: Small if validation is board-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
 Accept: Tests cover zero, one, 16, and 17 at the approved boundary without an unbounded search; all documented valid widths have a feasible assignment model.
+Note: Spec review #6: "ChannelGrant::new does enforce 1..=16, while PortalChannel::new only checks ... width greater than zero" (./portal/src/trust/profile.rs:333; ./portal/src/lib.rs:707). The upper-bound boundary remains this owner's decision.
 -> audit-baseline
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
@@ -107,7 +117,7 @@ Do: Validate the v2 opening exchange in spec/authentication.md, including method
 Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
 Note: Tunnel identity tests already cover the happy path, wrong method, out-of-order Confirm, changed confirmation timestamp, and missing, duplicate, and malformed initial security headers; residue for this node is deterministic deadline-specific tests.
 Fix: Anchored connection deadlines to Tokio time using the profile's LocalClock sample, enabled Tokio's deterministic test clock, and added a generic QUIC close guard for failed opening exchanges. The confirmation gate rejects speculative application streams rather than buffering them.
-Evidence: `idle_confirmation_expires_at_handshake_budget_and_closes_connection` covers the exact handshake budget and peer-observed close; `zero_connection_deadline_rejects_before_opening_exchange` covers zero/negative remaining connection time; `unavailable_clock_rejects_before_opening_exchange` covers fail-closed clock unavailability; `expired_clock_closes_connection_before_action_release` covers the pre-action credential/deadline recheck and peer-observed close; `confirmation_failures_share_a_generic_wire_close` covers two distinct typed confirmation failures with one generic wire close; `action_stream_opened_before_confirmation_is_rejected` covers the speculative-arrival gate. The pre-existing GET/no-timestamp probe is rejected by `opening_rejects_wrong_method_order_and_missing_headers`.
+Evidence: `idle_confirmation_expires_at_handshake_budget_and_closes_connection` covers the exact handshake budget and peer-observed close; `zero_connection_deadline_rejects_before_opening_exchange` covers an expired connection with negative remaining time after controlled-clock advancement, not an exact-zero boundary; `unavailable_clock_rejects_before_opening_exchange` covers fail-closed clock unavailability; `expired_clock_closes_connection_before_action_release` covers the pre-action credential/deadline recheck and peer-observed close; `confirmation_failures_share_a_generic_wire_close` covers two distinct typed confirmation failures with one generic wire close; `action_stream_opened_before_confirmation_is_rejected` covers the speculative-arrival gate. The pre-existing GET/no-timestamp probe is rejected by `opening_rejects_wrong_method_order_and_missing_headers`.
 Verification: `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace --all-targets`; `cargo test -p portal --test tunnel_identity -- --nocapture`.
 -> audit-baseline
 -> tunnel-identity
@@ -121,10 +131,10 @@ Verification: `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo
 @file text/plain ./portal/tests/tunnel_identity.rs
 ---
 [tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (reviewing)
-Scope: portal/src/tunnel.rs client/server certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
+Scope: portal/src/tunnel/{credentials,verify,binding,headers,client,server,listener}.rs certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
 Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the board payload. `server_config` generates a self-signed certificate and `client_config` trusts the board-carried certificate directly.
 Do: Implement the reviewed authentication profile's credential construction, exact peer/grant checks, local lifecycle policy, and proof function. Issue fresh role-specific leaves before TLS consumes them. Use per-handshake resolver/configuration ownership and verified incoming handles; reject raw connections lacking the profile evidence. Preserve existing action checks while installing stage-5 authorization. Keep responsibilities in small modules rather than accumulating all trust/encoding/transport work in one file.
-Migration evidence: The current protobuf certificate field is tag 3 and nonce is tag 4; old constructors reject missing certificate bytes. Existing accept receives an established QUIC connection. Existing nonce/role HMACs contain no TLS connection-specific input. These are implementation constraints, not policy choices.
+Migration evidence: At the audit revision, the protobuf certificate field was tag 3 and nonce was tag 4; old constructors rejected missing certificate bytes. Existing accept received an established QUIC connection. Existing nonce/role HMACs contained no TLS connection-specific input. These are historical implementation constraints, not policy choices.
 Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
 Order: Implement tunnel identity before discovery-authentication. Moving tunnel trust onto the provisioned profile makes the certificate currently carried in the board payload unused by the tunnel, allowing discovery-authentication to remove it and introduce PDP2/HPKE without changing the board codec here.
 -> audit-baseline
@@ -147,7 +157,7 @@ Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encodi
 Evidence: The current PortalChannelCodec uses XChaCha20-Poly1305 with a shared channel key. The agreed intended workflow uses the recipient's public encryption key and private decryption capability; sender authorization is a separate required check.
 Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse board storage as opaque transport. The v2 path rejects other wire versions with typed errors.
 Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify board payloads carry only the approved bootstrap envelope and integrate with quorum selection.
-Fix: Added portal/src/discovery/{packet.rs,codec.rs,publication.rs,error.rs} for PRB2/PDP2 framing, HPKE Base mode, strict Ed25519 verification, typed redacted errors, and the active publication registry. Added RustCrypto hpke 0.12.0 because its RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305 Base-mode API passes Appendix A.2. Removed the protobuf certificate-bearing bootstrap, XChaCha20 shared-key wire path, portal.channel.v1 derivation, session_proof, from_entropy, from_contract, from_key_hex, and ContinuousDecryption::accept_round APIs.
+Fix: Added portal/src/discovery/{packet.rs,codec.rs,publication.rs,error.rs} for PRB2/PDP2 framing, HPKE Base mode, strict Ed25519 verification, typed redacted errors, and the active publication registry. Added RustCrypto hpke 0.12.0 because its RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305 Base-mode API passes Appendix A.2. Removed the legacy protobuf certificate-bearing bootstrap, XChaCha20 shared-key wire path, portal.channel.v1 derivation, old shared-key `session_proof` API, from_entropy, from_contract, from_key_hex, and ContinuousDecryption::accept_round APIs. The v2 `SESSION_PROOF_HEADER` remains for exporter-bound stage proofs.
 Evidence: Intended-recipient, wrong-recipient, tampered route/name/nonce/round/endpoint, forged sender, oversized, old-wire, trailing-byte, randomized multi-endpoint quorum, duplicate-evidence, registry collision/expiry/capacity, and redacted-error rows are covered by portal/tests/discovery_authentication.rs and portal/src/discovery/packet.rs; PRB2 rejection and quorum/refresh behavior are covered by portal/src/lib.rs and portal/src/transport/rendezvous.rs; board-only PDP2/no-DER storage and action composition are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test discovery_authentication -- --nocapture; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture; cargo test -p portal --test tunnel_identity -- --nocapture.
 -> audit-baseline
@@ -198,6 +208,7 @@ Question: Is the README aspirational, is PortalSession the intended product faca
 Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. Neither is selected, and this task does not authorize a rename or runtime rewrite.
 Gap size: Small for wording; potentially cross-module for integration. Binds at public API selection and product documentation. Current cost: the documented central object does not perform the described operations. Entry trigger: owner selects the intended facade and protocol ownership.
 Accept: Public examples and architecture distinguish implemented runtime behavior from passive wrappers and external responsibilities; any approved API change has public-surface coverage.
+Note: Redundancy review #26: "The legacy facade remains blocked" (./portal/src/lib.rs:57); comments review #29-30 likewise flags the facade and channel naming as owner decisions.
 -> audit-baseline
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/portal.md
@@ -242,7 +253,7 @@ Accept: Tests distinguish supported DNS and local address forms from whitespace,
 @file text/plain ./portal/src/transport/mod.rs
 ---
 [stream-termination] Reconcile accepted remote stream finish codes (blocked) @hitl(owner)
-Scope: portal/src/tunnel.rs, finish_server_stream and its documented error normalization.
+Scope: portal/src/tunnel/mod.rs, finish_server_stream and its documented error normalization.
 Evidence: Source-only. The helper treats RemoteTerminate as success when code==H3_NO_ERROR OR code.value()==0. spec/tunnel.md mentions only H3_NO_ERROR and says other stream errors are returned. HTTP/3 H3_NO_ERROR is 0x100, distinct from zero.
 Limit: No runtime probe induced either remote termination code. The audit did not determine whether code zero is a deliberate adaptation for an underlying QUIC shutdown path.
 Question: Is zero intentionally normalized as success, and under what transport conditions? Preserve that question until the h3/quinn mapping is checked.
@@ -251,7 +262,7 @@ Gap size: Small helper and tests, plus a dependency-behavior check. Binds on str
 Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another error under the approved contract, with real mapping evidence where a synthetic error is insufficient.
 -> audit-baseline
 @guidance text/markdown ./spec/tunnel.md
-@file text/plain ./portal/src/tunnel.rs
+@file text/plain ./portal/src/tunnel/mod.rs
 ---
 [session-graph] Describe the implemented lifecycle branches accurately (reviewing)
 Scope: spec/portal.md stable session state diagram and lifecycle wording; portal/src/session.rs transition tests.
@@ -301,6 +312,7 @@ Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collec
 Gap size: Wording/local state through protocol epoch redesign. Binds at discovery completion, repeated calls, and publisher restarts. Current cost: global newest/freshness interpretations are not supported by the measured behavior. Entry trigger: owner chooses the selection and history contract.
 Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
 Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy context before grouping, while HPKE randomness makes ciphertext ordering and repeated active-publication observations unsuitable as freshness evidence; the v1 selection-history question remains otherwise owner-scoped.
+Note: Redundancy review #2: "Highest-generation/start-round selection is a non-obvious contract rule with no comment" (./portal/src/quorum.rs:251).
 -> audit-baseline
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -321,7 +333,7 @@ Accept: Tests establish the approved duplicate-action, sequence-ordering, and cr
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
-@file text/plain ./portal/src/tunnel.rs
+@file text/plain ./portal/src/tunnel/mod.rs
 ---
 [candidate-retention] Bound incomplete-quorum work according to an approved policy (blocked) @hitl(owner)
 Scope: QuorumAccumulator::inspect_snapshot/take_continuity_block candidate storage and the all-authenticated/no-block retry cadence in read_round; retention contract and load tests.
@@ -345,6 +357,7 @@ Question: Anonymous to which observer, with which identifiers and metadata exclu
 Candidate shapes: Narrow terminology to the implemented guarantee; document an external threat-model/deployment requirement. Neither is selected.
 Gap size: Small documentation/threat-model clarification unless a new product requirement is chosen. Binds at public security claims. Current cost: the opening wording admits a stronger interpretation than the inspected transport provides. Entry trigger: owner names observers and guarantees.
 Accept: Product wording states the approved observer-specific guarantee and relevant non-guarantees without implying an unimplemented network anonymity mechanism.
+Note: Comments review #47-49: "Direct println!/eprintln! calls ... expose generation/round pairs, endpoint numbers, source addresses, and debug attempt details" (./portal/src/transport/rendezvous.rs:81; ./portal-board-server/src/lib.rs:24).
 -> audit-baseline
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
@@ -359,6 +372,150 @@ Evidence: MAX_PACKET_BYTES is 64 * 1024. The existing board limit test and the 4
 > Each board slot holds at most 64 KiB.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/board.rs
+---
+[grant-binding] Enforce grant and input invariants before use (notstarted)
+Scope: PortalSession::new, PortalChannel::new, ActionValidity::new, and tunnel header hex decoding; the grant, channel, action, and header contracts.
+Evidence: Source-only. Spec review #7: "PortalSession::new ... compares only ID, domain, and secret, not channel.required_rounds() against grant.quorum_width()" (portal/src/session.rs:132). Spec review #6: "PortalChannel::new only checks nonempty values, key length, and width greater than zero" (portal/src/lib.rs:707). Spec review #20: "ActionValidity::new checks only emptiness, nonce length, and window ordering" (portal/src/lib.rs:468). Spec review #19: "decode_hex32 accepts uppercase A-F" (portal/src/tunnel/headers.rs:129).
+Do: Resolve one consistent validation boundary for selected grant width, direct channel constructor bounds, action-id/header-value invariants, and lowercase hex; preserve the owner decision on any board-wide quorum upper bound.
+Accept: Focused tests cover width mismatch, invalid direct channel values, action ids at empty/255/over-limit and header controls, and uppercase hex; specs and public errors name the chosen boundary.
+Gap size: Small.
+-> audit-baseline
+-> runtime-trust-profile
+-> session-graph
+-> tunnel-identity
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/session.rs
+@file text/plain ./portal/src/lib.rs
+@file text/plain ./portal/src/tunnel/headers.rs
+---
+[readiness-commit] Commit tunnel readiness atomically after acknowledgement (notstarted)
+Scope: Server confirmation readiness, client connect completion, lifecycle failure paths, and PortalSession close semantics.
+Evidence: Source-only. Spec review #13: "The server performs its last publication lookup before sending confirmation ... then immediately disarms the guard" (portal/src/tunnel/server.rs:194, portal/src/tunnel/server.rs:247, portal/src/tunnel/server.rs:249). Spec review #14: "the client returns ... without a final ensure_live check" (portal/src/tunnel/client.rs:243, portal/src/tunnel/client.rs:253). Spec review #18: "client action_proof_hex and send_request only return the error" (portal/src/tunnel/client.rs:291, portal/src/tunnel/client.rs:305). Spec review #33: "PortalSession::close explicitly finishes only client tunnels; the server branch only drops the tunnel" (portal/src/session.rs:326).
+Do: Serialize the server's final active-publication, snapshot, and deadline checks with acknowledgement delivery; add the client's final live check; close the client transport on lifecycle failures; and define server close behavior consistently with the vocabulary.
+Accept: Focused tests cover acknowledgement-before-readiness, client final checks, close-on-expiry/deadline/clock failure, and client/server close semantics with explicit peer-observed outcomes.
+Gap size: Medium.
+-> audit-baseline
+-> session-graph
+-> tunnel-identity
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/tunnel.md
+@guidance text/markdown ./spec/vocabulary.md
+@file text/plain ./portal/src/tunnel/server.rs
+@file text/plain ./portal/src/tunnel/client.rs
+@file text/plain ./portal/src/session.rs
+---
+[snapshot-retirement] Enforce active-snapshot retirement across pending and ready work (notstarted)
+Scope: PublicationRegistry replacement/retirement, pending tunnel negotiation, listener admission, and active snapshot lifecycle.
+Evidence: Source-only. Spec review #15: "replace_profile only swaps the registry profile and clears its map" while "TunnelBinding::ensure_live checks only monotonic/time validity" (portal/src/discovery/publication.rs:142, portal/src/tunnel/binding.rs:119). Spec review #16: "Registry retirement only removes map entries ... with no cancellation signal" and expiry is lazy because "active_len does not" sweep (portal/src/discovery/publication.rs:114, portal/src/discovery/publication.rs:103). Spec review #17: "max_pending_verifications is validated and exposed but has no runtime consumer" (portal/src/tunnel/listener.rs:56, portal/src/tunnel/listener.rs:78).
+Do: Introduce an active-snapshot/retirement token shared by publications, pending negotiations, and established bindings; cancel pending negotiations on retirement; enforce pending-verification admission; and make expiry behavior explicit and tested.
+Accept: Deterministic tests cover profile replacement, publication expiry/retirement races, pending negotiation cancellation, pending-verification admission, and old-Arc rejection without retaining authorization after retirement.
+Gap size: Large.
+-> audit-baseline
+-> discovery-authentication
+-> runtime-trust-profile
+-> tunnel-identity
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/trust.md
+@file text/plain ./portal/src/discovery/publication.rs
+@file text/plain ./portal/src/tunnel/binding.rs
+@file text/plain ./portal/src/tunnel/listener.rs
+---
+[path-validation-time] Apply the clamped validation time to certificate path checks (notstarted)
+Scope: Certificate path validation and validity-time handling in portal/src/tunnel/verify.rs.
+Evidence: Source-only. Spec review #21: "validation_time computed and discarded" and "no time-aware path validator consumes it" (portal/src/tunnel/verify.rs:327, portal/src/tunnel/verify.rs:344).
+Do: Either pass the clamped validation time into standard path validation or narrow the authentication contract with an explicit owner decision; keep the skew and validity predicates aligned with the selected behavior.
+Accept: Fixed-time tests cover lower/upper clamping, skew boundaries, issuer/leaf validity, and unavailable time; the implementation and authentication profile name the same validation-time rule.
+Gap size: Medium.
+-> audit-baseline
+-> tunnel-identity
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/trust.md
+@file text/plain ./portal/src/tunnel/verify.rs
+---
+[handle-ownership] Carry authenticated handoff ownership across discovery and connection (notstarted)
+Scope: BoardRendezvousProvider construction, PortalSession announcement/discovery, and the authenticated handle passed into outbound connection.
+Evidence: Source-only. Spec review #10: "BoardRendezvousProvider::from_config accepts only BoardConfig" and "the provider struct has no profile field" (portal/src/transport/rendezvous.rs:152, portal/src/transport/rendezvous.rs:23). Spec review #11: "PortalSession::announce discards the PublicationRegistry::register result and returns ()" (portal/src/session.rs:182). Spec review #12: "PortalSession::discover returns only RendezvousContext" while the client "accepts a raw rendezvous rather than DiscoveredRendezvous" (portal/src/session.rs:206, portal/src/tunnel/client.rs:81).
+Do: Reconcile provider/profile ownership, publication-handle ownership, and authenticated discovery-handoff ownership with the API-ownership table; carry the verified peer-policy evidence through connect or explicitly narrow the public contract.
+Accept: Tests prove the selected provider ownership, retained publication lifetime, authenticated discovery-handle lifetime, and rejection of raw or mismatched connection inputs; the API-ownership table and Rust signatures agree.
+Gap size: Large.
+-> audit-baseline
+-> discovery-authentication
+-> runtime-trust-profile
+-> session-graph
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/portal.md
+@file text/plain ./portal/src/transport/rendezvous.rs
+@file text/plain ./portal/src/session.rs
+@file text/plain ./portal/src/tunnel/client.rs
+---
+[platform-capabilities] Reconcile the bare-metal capability contract with shipped adapters (notstarted)
+Scope: spec/trust.md platform boundary and the transport, execution, timer, entropy, memory, and protected-state assumptions of the Portal adapters.
+Evidence: Source-only. Spec review #25: "the library supports bare-metal consumers through explicit transport, execution, timer, entropy, memory, and protected-state capabilities" (spec/trust.md:133), while "only the clock has a capability trait" (portal/src/trust/clock.rs:45). The review identified Tokio/Quinn and OS-facing networking in the shipped transport path.
+Question: Should the trust specification be narrowed to the currently hosted adapters, or should the library introduce the promised capability boundaries before claiming bare-metal support?
+Do: Record the owner's choice, then align the platform boundary, adapter interfaces, deployment claims, and acceptance evidence without expanding this node into rescue-kernel implementation.
+Accept: The trust contract names only capabilities actually supplied by this repository, or each promised capability has an explicit trait boundary, adapter, and test; hosted and bare-metal claims no longer contradict the source.
+Gap size: Large.
+-> audit-baseline
+-> runtime-trust-profile
+@guidance text/markdown ./spec/trust.md
+@file text/plain ./portal/src/trust/clock.rs
+@file text/plain ./portal/src/transport/mod.rs
+@file text/plain ./portal/src/tunnel/client.rs
+---
+[slot-selector-scope] Define the public scope of deterministic slot selection (notstarted)
+Scope: InMemoryBoard::with_selector, SlotSelector visibility, and the board flood-asymmetry guarantee.
+Evidence: Source-only. Spec review #29: "Every implementation must preserve unpredictable server-side slot assignment" while "public InMemoryBoard::with_selector accepts arbitrary selectors" (spec/board.md:33; portal/src/board.rs:224).
+Question: Should deterministic selectors remain public with the flood guarantee qualified to production selectors/adapters, or should deterministic selectors be test-only/private while production implementations enforce unpredictability?
+Do: Choose one boundary and make the board contract, visibility, constructor behavior, and tests describe the same production/test distinction.
+Accept: Production slot assignment is demonstrably server-side and unpredictable under the selected public API; deterministic fixtures remain available only under the approved test or explicitly qualified boundary.
+Gap size: Small.
+-> audit-baseline
+-> slot-asymmetry
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/board.rs
+---
+[telemetry-hook] Route diagnostic output through a redacted telemetry boundary (notstarted)
+Scope: Library and board-server println!/eprintln! calls that expose publication, read, endpoint, round, generation, attempt, or socket-address details; depends on the observer decision in [anonymity-language].
+Evidence: Source-only. Comments review #47: "library code should route" direct println!/eprintln! telemetry "through an injected hook" (portal/src/transport/rendezvous.rs:81, portal/src/transport/rendezvous.rs:87, portal/src/transport/rendezvous.rs:247, portal/src/transport/rendezvous.rs:253, portal/src/transport/rendezvous.rs:289, portal/src/transport/rendezvous.rs:301, portal/src/transport/rendezvous.rs:319, portal/src/transport/rendezvous.rs:345, portal/src/transport/rendezvous.rs:1056). Comments review #48-49 identify address-bearing errors and server diagnostics (portal/src/transport/rendezvous.rs:968; portal-board-server/src/lib.rs:24, portal-board-server/src/lib.rs:42).
+Do: Add an injected, redacted telemetry boundary for library and board-server diagnostics, preserve useful outcome observability, and record which observer-visible fields are permitted after [anonymity-language] is decided.
+Accept: No production library path writes directly to stdout/stderr; telemetry tests receive structured redacted events without generation/round/address leakage beyond the approved observer contract.
+Gap size: Medium.
+-> audit-baseline
+-> anonymity-language
+@guidance text/markdown ./README.md
+@guidance text/markdown ./portal-board-server/README.md
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/transport/rendezvous.rs
+@file text/plain ./portal-board-server/src/lib.rs
+---
+[module-structure] Split oversized runtime modules and shared fixtures (notstarted)
+Scope: Module boundaries and test-fixture ownership across lib.rs, trust/profile.rs, transport/rendezvous.rs, tunnel/verify.rs, and portal integration tests.
+Evidence: Source-only. Redundancy review #36-39: "Oversized files are lib.rs ... trust/profile.rs ... transport/rendezvous.rs ... tunnel/verify.rs" and each mixes multiple concerns (portal/src/lib.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal/src/tunnel/verify.rs:1). Review #41-42 identifies mixed certificate adapters/fixtures and integration-style tests (portal/src/tunnel/verify.rs:1; portal/src/session.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal-board-server/src/lib.rs:1). Review #48-52 identifies repeated profile, board, tunnel, packet, and header fixtures (portal/src/session.rs:365; portal/tests/tunnel_identity.rs:138; portal/tests/discovery_authentication.rs:19; portal-board-server/src/lib.rs:220).
+Do: Preserve public behavior while staging the proposed layout: leave lib.rs as core declarations/re-exports and move rendezvous, time, channel, and facade concerns; split trust profile certificate validation from policy/key modules; split provider, HTTP transport, and regression tests; separate tunnel trust validation from rustls adapters and fixtures; and centralize shared minting, board, tunnel, packet, and header builders under approved test support.
+Target layout: lib.rs plus rendezvous/time/channel/facade modules; trust profile/policy/key/certificate modules; transport provider/http/tests modules; tunnel verification/adapters/tests modules; shared portal testing or tests/common helpers with integration-style loopback scenarios in integration targets.
+Accept: Each moved concern has one owner, shared fixtures are reused without exposing secrets, public-surface and end-to-end tests remain green, and module extraction introduces no contract or behavior change.
+Gap size: L.
+-> audit-baseline
+-> discovery-authentication
+-> discovery-refresh
+-> publication-outcome
+-> runtime-trust-profile
+-> session-graph
+-> tunnel-identity
+@guidance text/markdown ./spec/index.md
+@guidance text/markdown ./spec/authentication.md
+@guidance text/markdown ./spec/portal.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/lib.rs
+@file text/plain ./portal/src/trust/profile.rs
+@file text/plain ./portal/src/transport/rendezvous.rs
+@file text/plain ./portal/src/tunnel/verify.rs
+@file text/plain ./portal/tests/discovery_authentication.rs
+@file text/plain ./portal/tests/tunnel_identity.rs
+@file text/plain ./portal-board-server/src/lib.rs
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
 Revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4. Working tree was clean before and after the audit. Environment: Windows, PowerShell, workspace D:\git\portal. No production code or spec changes were made by that audit.
