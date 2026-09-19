@@ -11,7 +11,7 @@ The board has these fixed limits:
 
 - 16 endpoint identities (`BOARD_ENDPOINT_COUNT`);
 - 16 slots per endpoint (`BOARD_SLOT_COUNT`);
-- 256 KiB maximum packet size (`MAX_PACKET_BYTES`);
+- 64 KiB maximum packet size (`MAX_PACKET_BYTES`);
 
 `BoardEndpoint::from_index` accepts indexes `0..16` and rejects `16` or
 higher. `BoardProfile::standard` contains every endpoint exactly once.
@@ -27,6 +27,27 @@ A post writes one packet to one endpoint. The server-side slot selector chooses
 one slot; writing that slot replaces its previous record and advances its
 revision. A read returns a `BoardEndpointSnapshot` containing only occupied
 slots. Empty slots are not represented.
+
+## Slot assignment and flood asymmetry
+
+The board is asymmetric to flood if and only if the board assigns slots
+randomly. A post never names its slot; the server-side `SlotSelector` draws
+the slot from entropy the caller cannot observe or influence. An honest
+publisher therefore needs one post per endpoint per round to place its packet,
+while an adversary who wants to displace that packet cannot target its slot and
+must overwrite every slot of every endpoint faster than the reader polls. If
+slot choice were deterministic, caller-supplied, or predictable from request
+contents, one adversarial post per honest post would suffice and the asymmetry
+would vanish. Every `Board` implementation and adapter must preserve
+server-side unpredictable slot selection.
+
+Random assignment also means a publisher may overwrite its own earlier packet
+on the same endpoint. Redundancy across endpoints and rounds, not slot
+persistence, carries an announcement to the reader.
+
+The 64 KiB packet limit bounds the read amplification a flooder can impose: a
+reader fetches whole endpoint snapshots, so one endpoint snapshot is at most
+16 slots x 64 KiB = 1 MiB and the full board is at most 16 MiB.
 
 The native `portal-board-server` plain HTTP/1.1 adapter carries those
 operations as:
@@ -51,7 +72,7 @@ records containing a slot byte, a little-endian revision, a little-endian byte
 length, and the raw packet bytes. Other adapters may use a different wire
 format as long as they preserve endpoint, slot, revision, and opaque packet
 bytes. Every adapter must reject slot indexes outside `0..16`, packets larger
-than 256 KiB, and duplicate slot indexes before constructing a
+than 64 KiB, and duplicate slot indexes before constructing a
 `BoardEndpointSnapshot`. The board transport is intentionally plain: callers
 encrypt packets before posting, so the board server does not use TLS, QUIC, or
 HTTP/3.

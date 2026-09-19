@@ -4,7 +4,7 @@ use std::array;
 
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub const BOARD_SLOT_COUNT: usize = 16;
-pub const MAX_PACKET_BYTES: usize = 256 * 1024;
+pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BoardEndpoint(u8);

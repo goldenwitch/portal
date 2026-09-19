@@ -1,8 +1,6 @@
 vine 1.2.0
-title: Portal audit remediation
 prefix: portal-remediation
-audit-date: 2026-09-18
-audit-revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4
+title: Portal audit remediation
 ---
 [remediation] Reconcile Portal behavior and published contracts (planning)
 Purpose: Resolve the observations from the 2026-09-18 repository audit without treating the audit's interpretations as new product requirements.
@@ -14,34 +12,37 @@ Decisions: Questions and candidate shapes below are unresolved, not approved sol
 Acceptance: Each observation has an evidence-backed disposition, implementation and documentation agree on approved behavior, and the repository acceptance gates pass. An explicitly approved limitation is a possible disposition; silently dropping a finding is not.
 Test discipline: Async tests coordinate through explicit readiness, completion, or failure signals and assert verifiable state-machine transitions. Deadline behavior uses deterministic control of time or transport state; a separate test watchdog may supervise a stalled explicit state while signals establish success.
 -> integration
+@guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
 ---
 [integration] Verify the reconciled public behavior (notstarted)
 Scope: Cross-module acceptance and the existing portal-board-server end-to-end scenario; no independent product policy ownership.
 Do: Review completed dispositions and run the documented workspace gates. Extend the existing end-to-end coverage for the approved multi-round, failure, and request-response behavior where local tests do not establish composition. Record commands, outcomes, test counts, and any remaining unverified limitations.
 Observed baseline: The existing board-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
 Accept: All adopted contracts have focused tests and necessary composition coverage; no finding is marked resolved solely because the pre-existing suite passes. Root completion requires owner review of any accepted limitations.
+-> action-auth-boundary
+-> anonymity-language
+-> board-deadline
+-> candidate-retention
+-> channel-framing
+-> clock-rounding
+-> continuity
+-> discovery-authentication
 -> discovery-refresh
+-> host-validation
+-> nonce-ownership
+-> probe-round
+-> product-facade
 -> publication-outcome
 -> quorum-width
--> continuity
+-> selection-history
+-> session-graph
+-> slot-asymmetry
+-> stream-termination
 -> time-handshake
 -> tunnel-identity
--> discovery-authentication
--> clock-rounding
--> product-facade
--> probe-round
--> board-deadline
--> host-validation
--> stream-termination
--> session-graph
--> nonce-ownership
--> channel-framing
--> selection-history
--> action-auth-boundary
--> candidate-retention
--> anonymity-language
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/index.md
+@guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
 @file text/plain ./portal-board-server/src/lib.rs
 @file text/plain ./.github/workflows/ci.yml
 ---
@@ -60,12 +61,12 @@ Accept: The fixture reaches a valid width-2 quorum; add a failed-endpoint varian
 Scope: portal/src/transport/rendezvous.rs, publish_window/publish_once and PeerDiscovery::announce; portal/src/session.rs, announce result-to-state transition; corresponding announcement contract text.
 Evidence: Reproduced. A loopback board returned HTTP 503 for every post. A width-1 session made 16 posts, logged confirmations=0, returned Ok from announce, and entered Announced. publish_window logs transport failures and unconditionally returns Ok after collecting them.
 Limit: At audit revision, the spec named one provider announcement and left successful post count unspecified. Calling the state misleading was an interpretation, not an existing quorum-success rule. The approved decision below resolves that contract gap.
-> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
 Gap size: Local dispatch lifecycle and contract tests; optional outcome telemetry remains separate from the announcement result. Binds when an application treats Announced as discoverability. Current cost: the existing result combines dispatch completion with post outcomes; the approved contract separates those stages.
 Do: Implement the dispatch contract and preserve per-endpoint outcomes as publication telemetry where the API promises it.
 Accept: A controllable board/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
 Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo test -p portal-board-server --lib announcement_state_tracks_dispatch_across_write_outcomes -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
 -> audit-baseline
+> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
 ---
@@ -102,8 +103,8 @@ Contract comparison: spec/tunnel.md specifies POST for both requests, includes t
 Limit: Proof verification was not bypassed; the probe possessed the channel key and supplied valid proofs. This is a negotiation-validation mismatch, not evidence of unauthenticated tunnel access.
 Do: Validate the v2 opening exchange in spec/authentication.md, including methods, initial timestamp, exact retained timestamp checks, and stage-specific connection-bound proofs. Preserve the normal client sequence and existing time arithmetic checks.
 Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
--> tunnel-identity
 -> audit-baseline
+-> tunnel-identity
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel.rs
@@ -111,13 +112,13 @@ Accept: The current happy path succeeds; wrong methods and missing/malformed req
 [tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (notstarted)
 Scope: portal/src/tunnel.rs client/server certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
 Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the board payload. `server_config` generates a self-signed certificate and `client_config` trusts the board-carried certificate directly.
-> Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
 Do: Implement the reviewed authentication profile's credential construction, exact peer/grant checks, local lifecycle policy, and proof function. Issue fresh role-specific leaves before TLS consumes them. Use per-handshake resolver/configuration ownership and verified incoming handles; reject raw connections lacking the profile evidence. Preserve existing action checks while installing stage-5 authorization. Keep responsibilities in small modules rather than accumulating all trust/encoding/transport work in one file.
 Migration evidence: The current protobuf certificate field is tag 3 and nonce is tag 4; old constructors reject missing certificate bytes. Existing accept receives an established QUIC connection. Existing nonce/role HMACs contain no TLS connection-specific input. These are implementation constraints, not policy choices.
 Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
--> runtime-trust-profile
--> discovery-authentication
 -> audit-baseline
+-> discovery-authentication
+-> runtime-trust-profile
+> Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
@@ -131,8 +132,8 @@ Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encodi
 Evidence: The current PortalChannelCodec uses XChaCha20-Poly1305 with a shared channel key. The agreed intended workflow uses the recipient's public encryption key and private decryption capability; sender authorization is a separate required check.
 Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse board storage as opaque transport. The v2 path rejects other wire versions with typed errors.
 Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify board payloads carry only the approved bootstrap envelope and integrate with quorum selection.
--> runtime-trust-profile
 -> audit-baseline
+-> runtime-trust-profile
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/board.md
@@ -140,10 +141,6 @@ Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sen
 ---
 [runtime-trust-profile] Implement the concrete runtime-independent authentication profile (notstarted)
 Scope: Validated immutable provisioning/profile types, narrow capability views, local peer/grant lookup, and lifecycle/resource parameter validation under spec/authentication.md and spec/trust.md. Own the foundation APIs consumed through graph dependencies; wire encoding and transport execution are outside this node's implementation scope.
-> Minting may rely on a well-known CA. Runtime verification uses locally provisioned credentials, public trust, and policy plus peer evidence. Each accepting portal locally signs a fresh per-tunnel credential using its identity private key. The trust contract is the authoritative statement of the security requirements.
-> The approved v2 profile uses X.509/P-256 with root -> pathLen=0 portal identity -> role-specific leaf; exact peer policy; mutual TLS; full handshakes; canonical PRB2/PDP2; HPKE Base mode plus encrypted Ed25519-signed bootstrap context; exporter-bound HMAC stages; local lifecycle parameters; and explicit active-publication replay semantics. Compatibility is a strict v2 cutover. Minting may use an authority; runtime peering uses only the immutable local provisioning snapshot, scoped capability views, peer evidence, and local environmental inputs.
-> The board is hostile delivery infrastructure, not a peering authority. Runtime verification and issuance make no authority-service, certificate-distribution-service, online-revocation, or external-time-service calls. Portal construction from a locally provisioned bundle is the supported bare-metal deployment shape.
-> Bare-metal means execution without an OS. Follow spec/trust.md's platform boundary: this repository owns Portal library behavior and required capability contracts; the existing downstream rescue kernel owns platform implementation and integration. Keep kernel/platform implementation outside this graph's scope.
 Review result: The profile defines skew acceptance, action-stage MAC fields, publication retirement/reconnect semantics, exact peer mapping, binary encodings, fixed wire bounds, and local resource limits. No unmeasured cryptographic security or VALE proof is claimed; those remain separate evidence obligations.
 Evidence boundary: The repository has no implemented provisioning bundle, delegated tunnel issuer, or public-key discovery envelope at this point. Earlier identity wording assumed their existence. The current runtime differences are recorded here so evergreen specs can describe the intended contract directly.
 Portability evidence: The inspected transport path uses Tokio/Quinn and OS-facing networking. The bare-metal target is an architectural requirement, not evidence that the current adapters already execute without an OS. Validate library dependency/capability boundaries without expanding this task into downstream kernel work.
@@ -152,6 +149,10 @@ Do: Implement profile construction and validation through narrow capability view
 Evidence: Pinned rustls 0.23.44 exposes ResolvesServerCert::resolve returning an Arc<CertifiedKey>; quinn 0.11.11 exposes peer_identity and export_keying_material(output,label,context). These capabilities support the proposed integration but do not themselves establish Portal peer authorization or credential lifetime. RFC 9180 Base mode and suite identifiers were checked against the RFC. The profile's bootstrap/context/stage-1 MAC fixture was independently calculated using Node standard Buffer/SHA-256/HMAC APIs.
 Accept: The profile APIs and policy predicates compile into tested local types; reproducible framing vectors and planned adversarial cases are preserved; authority-service access is absent from runtime verification; and all follow-on agents can implement without inventing security policy. Formal verification remains a separate evidence requirement.
 -> audit-baseline
+> Minting may rely on a well-known CA. Runtime verification uses locally provisioned credentials, public trust, and policy plus peer evidence. Each accepting portal locally signs a fresh per-tunnel credential using its identity private key. The trust contract is the authoritative statement of the security requirements.
+> The approved v2 profile uses X.509/P-256 with root -> pathLen=0 portal identity -> role-specific leaf; exact peer policy; mutual TLS; full handshakes; canonical PRB2/PDP2; HPKE Base mode plus encrypted Ed25519-signed bootstrap context; exporter-bound HMAC stages; local lifecycle parameters; and explicit active-publication replay semantics. Compatibility is a strict v2 cutover. Minting may use an authority; runtime peering uses only the immutable local provisioning snapshot, scoped capability views, peer evidence, and local environmental inputs.
+> The board is hostile delivery infrastructure, not a peering authority. Runtime verification and issuance make no authority-service, certificate-distribution-service, online-revocation, or external-time-service calls. Portal construction from a locally provisioned bundle is the supported bare-metal deployment shape.
+> Bare-metal means execution without an OS. Follow spec/trust.md's platform boundary: this repository owns Portal library behavior and required capability contracts; the existing downstream rescue kernel owns platform implementation and integration. Keep kernel/platform implementation outside this graph's scope.
 @artifact text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/vocabulary.md
@@ -232,11 +233,11 @@ Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another er
 [session-graph] Describe the implemented lifecycle branches accurately (reviewing)
 Scope: spec/portal.md stable session state diagram and lifecycle wording; portal/src/session.rs transition tests.
 Evidence: Source-only. The diagram is Ready -> Announced -> Discovered -> Connected(Client|Server) -> Closed. Actual discover is allowed from Ready, Announced, or Discovered; connect requires a stored peer rendezvous, not an announcement. accept requires a stored local rendezvous, not discovery. Announce after Discovered retains Discovered. Close is permitted before connection and is idempotent when already Closed. The broad prose about rejecting further lifecycle operations therefore needs its close exception. README's connecting-peer quickstart uses discovery without announcement.
-> Use three independent handoffs: local publication (`announce` -> `accept`), peer discovery (`discover` -> `connect`), and active tunnel (request operations -> `close`). PortalSessionState summarizes lifecycle; handoff ownership governs each operation.
 Do: Document these handoffs and the observed independent branches, with focused lifecycle tests. Preserve phase independence and the observed branch structure.
 Accept: Client and server paths, repeated preconnection operations, missing-rendezvous errors, close from available states, and connected/closed operation restrictions match the diagram and tests. Bring any desired runtime policy change to the owner separately.
 Verification: cargo test -p portal --lib preconnection_handoffs_remain_independent_and_close_is_idempotent; cargo test --workspace --all-targets.
 -> audit-baseline
+> Use three independent handoffs: local publication (`announce` -> `accept`), peer discovery (`discover` -> `connect`), and active tunnel (request operations -> `close`). PortalSessionState summarizes lifecycle; handoff ownership governs each operation.
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/session.rs
 ---
@@ -321,6 +322,16 @@ Accept: Product wording states the approved observer-specific guarantee and rele
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
 @file text/plain ./portal-board-server/src/lib.rs
+---
+[slot-asymmetry] Record the board flood-asymmetry rationale and 64 KiB packet limit (complete)
+Scope: spec/board.md slot assignment section, spec/authentication.md storage-limit reference, portal/src/board.rs MAX_PACKET_BYTES.
+Decision: Owner decision recorded 2026-09-19. Flood resistance depends on server-side random slot assignment, and the packet limit is reduced from 256 KiB to 64 KiB to bound snapshot read amplification.
+Evidence: MAX_PACKET_BYTES is 64 * 1024. The existing board limit test and the 413 adapter path exercise the constant; workspace gates were rerun after the change.
+-> audit-baseline
+> The board is asymmetric to flood iff the board assigns slots randomly. Slot selection stays server-side and unpredictable to callers.
+> Each board slot holds at most 64 KiB.
+@guidance text/markdown ./spec/board.md
+@file text/plain ./portal/src/board.rs
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
 Revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4. Working tree was clean before and after the audit. Environment: Windows, PowerShell, workspace D:\git\portal. No production code or spec changes were made by that audit.

@@ -271,7 +271,7 @@ input validation, including rejection of all-zero X25519 DH output.
 
 This profile's maximum bootstrap is 312 bytes (IPv6 and a 253-byte name),
 maximum `M` is 333 bytes, and maximum packet is 457 bytes, within the board's
-256 KiB storage limit. Reject profile packets exceeding 457 bytes before
+64 KiB storage limit. Reject profile packets exceeding 457 bytes before
 allocation. The
 receiver opens HPKE, parses `P` and `M` exactly, and verifies the Ed25519
 signature with strict canonical encoding and small-order-key rejection.
