@@ -33,7 +33,8 @@ server tunnel from a configured listener's incoming handle. The
 [API ownership contract](authentication.md#api-ownership) carries the verified
 transport/profile evidence across this boundary. `send_request` and
 `next_request` forward to the active tunnel role. `close` releases the active
-tunnel and makes the session closed.
+tunnel, sends a normal QUIC close for either role, waits for transport shutdown,
+and makes the session closed.
 
 Once connected, `agreement` exposes the negotiated `WakeTimeAgreement` and
 `session_nonce` exposes the active tunnel nonce for constructing authenticated
@@ -113,10 +114,10 @@ follow the [discovery packet profile](authentication.md#discovery-packet).
 
 - a nonempty channel id and domain, each at most 255 UTF-8 bytes;
 - a 32-byte key;
-- a required decryption width in `1..=16`. The standard board has exactly 16
-  endpoint identities and every round needs a distinct one, so wider blocks
-  cannot be assigned; `PortalChannel::new` and `ChannelGrant::new` both reject
-  `0` and widths above `16`.
+- a required decryption width in `1..=4`. The standard board has 16 slots and
+  the hard quorum invariant caps this width at `BOARD_SLOT_COUNT / 4`; every
+  round also needs a distinct endpoint identity. `PortalChannel::new` and
+  `ChannelGrant::new` both reject `0` and widths above `4`.
 
 The constructors provide two key boundaries:
 

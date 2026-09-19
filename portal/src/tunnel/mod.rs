@@ -18,10 +18,10 @@ use crate::trust::PortalTrustProfile;
 pub use client::{client_config, PortalClientSession};
 pub use headers::{
     ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
-    BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
-    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
-    TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
-    TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER,
+    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 pub use listener::{IncomingPortalConnection, PortalListener};
 pub use server::{PortalServerRequest, PortalServerSession};
@@ -51,6 +51,8 @@ pub enum TunnelFailure {
     DuplicateHeader,
     UnexpectedRequest,
     ChannelMismatch,
+    PublicationInactive,
+    CapacityExceeded,
     ClockUnavailable,
     DeadlineExceeded,
     HandshakeBudgetExceeded,
@@ -70,6 +72,8 @@ impl fmt::Display for TunnelFailure {
             Self::DuplicateHeader => "tunnel security header occurred more than once",
             Self::UnexpectedRequest => "tunnel request was unexpected",
             Self::ChannelMismatch => "channel grant does not match the selected channel",
+            Self::PublicationInactive => "tunnel publication or profile is inactive",
+            Self::CapacityExceeded => "tunnel admission capacity exceeded",
             Self::ClockUnavailable => "trusted local clock is unavailable",
             Self::DeadlineExceeded => "tunnel credential or connection deadline expired",
             Self::HandshakeBudgetExceeded => "tunnel handshake budget expired",

@@ -139,11 +139,12 @@ fn verify_chain(
             return Err(TunnelFailure::CredentialInvalid.into());
         }
     }
-    let interval = interval_for(&[&root, &identity, &leaf])?;
+    let certificates = [&root, &identity, &leaf];
+    let interval = interval_for(&certificates)?;
     let now = profile
         .trusted_time()
         .map_err(|_| TunnelFailure::ClockUnavailable)?;
-    validate_interval(profile, interval, now)?;
+    validate_interval(profile, &certificates, interval, now)?;
     let leaf_not_before = leaf.validity().not_before.timestamp();
     let leaf_not_after = leaf.validity().not_after.timestamp();
     let leaf_span = leaf_not_after
@@ -308,7 +309,7 @@ fn interval_for(
         .map(|certificate| certificate.validity().not_after.timestamp())
         .min()
         .ok_or(TunnelFailure::CredentialInvalid)?;
-    if lower > upper {
+    if lower >= upper {
         return Err(TunnelFailure::CredentialInvalid.into());
     }
     Ok(ValidityInterval { lower, upper })
@@ -316,6 +317,7 @@ fn interval_for(
 
 fn validate_interval(
     profile: &PortalTrustProfile,
+    certificates: &[&x509_parser::certificate::X509Certificate<'_>],
     interval: ValidityInterval,
     now: i64,
 ) -> Result<(), TunnelError> {
@@ -331,9 +333,23 @@ fn validate_interval(
     {
         return Err(TunnelFailure::CredentialInvalid.into());
     }
-    let _validation_time = now
+    let clamped_time = now
         .max(i128::from(interval.lower))
         .min(i128::from(interval.upper));
+    let validation_time = if clamped_time == i128::from(interval.upper) {
+        clamped_time
+            .checked_sub(1)
+            .ok_or(TunnelFailure::CredentialInvalid)?
+    } else {
+        clamped_time
+    };
+    for certificate in certificates {
+        let not_before = i128::from(certificate.validity().not_before.timestamp());
+        let not_after = i128::from(certificate.validity().not_after.timestamp());
+        if not_before > validation_time || validation_time >= not_after {
+            return Err(TunnelFailure::CredentialInvalid.into());
+        }
+    }
     Ok(())
 }
 
@@ -523,7 +539,8 @@ mod tests {
 
     use super::*;
     use crate::trust::{
-        identity_certificate_digest, IdentitySigningKey, PortalTrustProfile, SystemClock,
+        identity_certificate_digest, ClockError, ClockSample, IdentitySigningKey, LocalClock,
+        PortalTrustProfile, SystemClock, UnavailableClock,
     };
 
     struct Fixture {
@@ -611,6 +628,106 @@ mod tests {
 
     fn expected_digest(identity_der: &[u8]) -> [u8; 32] {
         identity_certificate_digest(identity_der)
+    }
+
+    struct FixedClock(i64);
+
+    impl LocalClock for FixedClock {
+        fn sample(&self) -> Result<ClockSample, ClockError> {
+            Ok(ClockSample::trusted(self.0))
+        }
+    }
+
+    fn profile_at(fixture: &Fixture, clock: Arc<dyn LocalClock>) -> Arc<PortalTrustProfile> {
+        PortalTrustProfile::builder()
+            .root_certificate_der(fixture.root_der.clone())
+            .identity_certificate_der(fixture.identity_der.clone())
+            .identity_signing_key(
+                IdentitySigningKey::from_pkcs8_der(&fixture.identity_key_der)
+                    .expect("identity key"),
+            )
+            .local_name("endpoint.test")
+            .discovery_private_key([1; 32])
+            .discovery_signing_key([2; 32])
+            .clock(clock)
+            .build()
+            .expect("profile")
+    }
+
+    #[test]
+    fn certificate_validity_uses_clamped_time_with_skew_boundaries() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("whole second");
+        let profile = profile_at(
+            &fixture,
+            Arc::new(FixedClock(now.unix_timestamp())) as Arc<dyn LocalClock>,
+        );
+        let leaf_ending_within_skew = leaf(
+            &fixture.identity_der,
+            &fixture.identity_key_der,
+            ExtendedKeyUsagePurpose::ServerAuth,
+            Some(now - time::Duration::seconds(60)),
+            Some(now - time::Duration::seconds(1)),
+        );
+        assert!(verify_server_chain(
+            &profile,
+            &leaf_ending_within_skew,
+            "endpoint.test",
+            &expected_digest(&fixture.identity_der),
+        )
+        .is_ok());
+
+        let leaf_starting_within_skew = leaf(
+            &fixture.identity_der,
+            &fixture.identity_key_der,
+            ExtendedKeyUsagePurpose::ServerAuth,
+            Some(now + time::Duration::seconds(1)),
+            Some(now + time::Duration::seconds(60)),
+        );
+        assert!(verify_server_chain(
+            &profile,
+            &leaf_starting_within_skew,
+            "endpoint.test",
+            &expected_digest(&fixture.identity_der),
+        )
+        .is_ok());
+
+        let leaf_ending_outside_skew = leaf(
+            &fixture.identity_der,
+            &fixture.identity_key_der,
+            ExtendedKeyUsagePurpose::ServerAuth,
+            Some(now - time::Duration::seconds(90)),
+            Some(now - time::Duration::seconds(31)),
+        );
+        assert!(verify_server_chain(
+            &profile,
+            &leaf_ending_outside_skew,
+            "endpoint.test",
+            &expected_digest(&fixture.identity_der),
+        )
+        .is_err());
+
+        let unavailable = profile_at(&fixture, Arc::new(UnavailableClock));
+        let valid = leaf(
+            &fixture.identity_der,
+            &fixture.identity_key_der,
+            ExtendedKeyUsagePurpose::ServerAuth,
+            None,
+            None,
+        );
+        let error = verify_server_chain(
+            &unavailable,
+            &valid,
+            "endpoint.test",
+            &expected_digest(&fixture.identity_der),
+        )
+        .expect_err("unavailable time must fail closed");
+        assert_eq!(
+            error.downcast_ref::<TunnelFailure>(),
+            Some(&TunnelFailure::ClockUnavailable)
+        );
     }
 
     #[test]

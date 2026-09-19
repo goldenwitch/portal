@@ -22,8 +22,8 @@ fresh role-specific leaves and enforce the
 
 `PortalClientSession::connect` completes time negotiation before returning a
 session. `PortalServerSession::accept` rejects a connection that does not begin
-with the same negotiation sequence. `finish` closes the client connection and
-waits for the endpoint to become idle.
+with the same negotiation sequence. `finish` closes the role's connection
+normally and waits for transport shutdown.
 
 ## Time negotiation
 
@@ -49,27 +49,34 @@ The server verifies the proof and returns `200 OK` with:
 
 - `portal-time-endpoint-received-ms`;
 - `portal-time-endpoint-sent-ms`;
+- `portal-time-lifetime-ms`, the endpoint's remaining connection lifetime offer;
 - `portal-session-proof`, the stage-2 endpoint proof.
 
-The client verifies the endpoint proof and uses both timestamp pairs to create a
-`WakeTimeAgreement`. The second request is:
+The client verifies the endpoint proof and uses both timestamp pairs plus the
+offer to create a `WakeTimeAgreement`. It takes the minimum of the endpoint
+offer and its own remaining connection deadline, then sends that chosen value in
+the second request:
 
 ```text
 POST /portal.v2.Portal/Time/Confirm
 ```
 
-It carries the stage-3 operator proof and all four exchange timestamps. The
-server requires its endpoint timestamps and the initial operator timestamp to
-equal the retained exchange values, then returns `200 OK` with the stage-4
-endpoint proof after establishing the same agreement. The client verifies that
-proof before connection is exposed. Exact proof inputs, header syntax, ordering,
-and failure behavior follow the
+It carries the stage-3 operator proof, all four exchange timestamps, and
+`portal-time-lifetime-ms`. The server requires its endpoint timestamps and the
+initial operator timestamp to equal the retained exchange values, requires the
+chosen lifetime to be positive and no greater than its stage-2 offer, then
+returns `200 OK` with the chosen lifetime and stage-4 endpoint proof after
+establishing the same agreement. The client verifies that proof and echoed
+lifetime before connection is exposed. Exact proof inputs, header syntax,
+ordering, and failure behavior follow the
 [opening exchange](authentication.md#opening-exchange).
 
-The default clock uncertainty is 250 milliseconds and the default agreement
-lifetime is 30 seconds. Negotiation rejects a non-32-byte session nonce, zero
-lifetime, reversed timestamp pairs, negative calculated network delay,
-uncertainty overflow, and arithmetic overflow.
+The clock uncertainty is 250 milliseconds. The agreement lifetime is not a
+separate fixed policy: it is the chosen remaining connection lifetime, so
+`valid_until_shared_millis` tracks the tunnel deadline. Negotiation rejects a
+non-32-byte session nonce, a non-positive or over-offer lifetime, reversed
+timestamp pairs, negative calculated network delay, uncertainty overflow, and
+arithmetic overflow.
 
 The agreement stores symmetric operator/endpoint offsets, uncertainty, the
 shared establishment time, and the shared expiration time. Shared time

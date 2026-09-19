@@ -41,8 +41,8 @@ impl ProofStage {
     fn validate_fields(self, fields: &[u8]) -> Result<(), ProofError> {
         let expected = match self {
             Self::OperatorTimeRequest => 8,
-            Self::EndpointTimeResponse => 24,
-            Self::OperatorConfirmation | Self::EndpointConfirmationAcknowledgement => 32,
+            Self::EndpointTimeResponse => 32,
+            Self::OperatorConfirmation | Self::EndpointConfirmationAcknowledgement => 40,
             Self::OperatorAction => return validate_stage5_fields(fields),
         };
         if fields.len() == expected {
@@ -153,11 +153,13 @@ pub fn stage2_fields(
     operator_sent_millis: i64,
     endpoint_received_millis: i64,
     endpoint_sent_millis: i64,
-) -> [u8; 24] {
+    lifetime_millis: i64,
+) -> [u8; 32] {
     encode_stage_fields(&[
         operator_sent_millis,
         endpoint_received_millis,
         endpoint_sent_millis,
+        lifetime_millis,
     ])
 }
 
@@ -166,12 +168,14 @@ pub fn stage3_fields(
     endpoint_received_millis: i64,
     endpoint_sent_millis: i64,
     operator_received_millis: i64,
-) -> [u8; 32] {
+    lifetime_millis: i64,
+) -> [u8; 40] {
     encode_stage_fields(&[
         operator_sent_millis,
         endpoint_received_millis,
         endpoint_sent_millis,
         operator_received_millis,
+        lifetime_millis,
     ])
 }
 
@@ -180,12 +184,14 @@ pub fn stage4_fields(
     endpoint_received_millis: i64,
     endpoint_sent_millis: i64,
     operator_received_millis: i64,
-) -> [u8; 32] {
+    lifetime_millis: i64,
+) -> [u8; 40] {
     stage3_fields(
         operator_sent_millis,
         endpoint_received_millis,
         endpoint_sent_millis,
         operator_received_millis,
+        lifetime_millis,
     )
 }
 

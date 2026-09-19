@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey as Ed25519SigningKey, VerifyingKey};
 use p256::{
@@ -14,14 +21,17 @@ use super::{
     names::{CanonicalName, CanonicalNameError},
     proof::{exporter_bound_proof, ProofError},
 };
+use crate::board::MAX_QUORUM_WIDTH as BOARD_MAX_QUORUM_WIDTH;
 
 pub const IDENTITY_CERTIFICATE_DIGEST_LENGTH: usize = 32;
 pub const CHANNEL_SECRET_LENGTH: usize = 32;
 pub const DISCOVERY_PUBLIC_KEY_LENGTH: usize = 32;
 // authentication.md §Provisioned profile and §Lifecycle policy define the quorum bound and local duration/resource limits.
-pub const MAX_QUORUM_WIDTH: u8 = 16;
+pub const MAX_QUORUM_WIDTH: u8 = BOARD_MAX_QUORUM_WIDTH as u8;
 pub const MAX_PROFILE_DURATION_SECONDS: u64 = 31_536_000;
 pub const MAX_RESOURCE_CAP: u32 = 1_000_000;
+
+type ActiveSnapshotToken = Arc<AtomicBool>;
 
 pub fn identity_certificate_digest(der: &[u8]) -> [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
     let digest = Sha256::digest(der);
@@ -311,7 +321,7 @@ impl fmt::Display for ChannelGrantError {
             Self::InvalidQuorumWidth { actual } => {
                 write!(
                     formatter,
-                    "channel grant quorum width {actual} is outside 1..=16"
+                    "channel grant quorum width {actual} is outside 1..={BOARD_MAX_QUORUM_WIDTH}"
                 )
             }
         }
@@ -342,7 +352,7 @@ impl ChannelGrant {
         let domain = domain.into();
         validate_channel_text(&channel_id, "id", true)?;
         validate_channel_text(&domain, "domain", false)?;
-        if !(1..=MAX_QUORUM_WIDTH).contains(&quorum_width) {
+        if !(1..=BOARD_MAX_QUORUM_WIDTH).contains(&usize::from(quorum_width)) {
             return Err(ChannelGrantError::InvalidQuorumWidth {
                 actual: quorum_width,
             });
@@ -1035,6 +1045,7 @@ pub struct PortalTrustProfile {
     channel_grants: Vec<ChannelGrant>,
     parameters: LifecycleParameters,
     clock: Arc<dyn LocalClock>,
+    active_snapshot: ActiveSnapshotToken,
 }
 
 impl PortalTrustProfile {
@@ -1169,7 +1180,20 @@ impl PortalTrustProfile {
             channel_grants: builder.channel_grants,
             parameters: builder.parameters,
             clock: builder.clock,
+            active_snapshot: Arc::new(AtomicBool::new(true)),
         }))
+    }
+
+    pub(crate) fn active_snapshot_token(&self) -> ActiveSnapshotToken {
+        self.active_snapshot.clone()
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.active_snapshot.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn retire(&self) {
+        self.active_snapshot.store(false, Ordering::Release);
     }
 
     pub fn root_trust_anchor(&self) -> &[u8] {
@@ -1688,16 +1712,14 @@ mod tests {
     #[test]
     fn grant_and_lifecycle_boundaries_reject_invalid_values() {
         assert!(ChannelGrant::new("audit", "portal.test", [0x11; 32], 1, [0; 32], [1; 32]).is_ok());
-        assert!(
-            ChannelGrant::new("audit", "portal.test", [0x11; 32], 16, [0; 32], [1; 32]).is_ok()
-        );
+        assert!(ChannelGrant::new("audit", "portal.test", [0x11; 32], 4, [0; 32], [1; 32]).is_ok());
         assert_eq!(
             ChannelGrant::new("audit", "portal.test", [0x11; 32], 0, [0; 32], [1; 32]),
             Err(ChannelGrantError::InvalidQuorumWidth { actual: 0 })
         );
         assert_eq!(
-            ChannelGrant::new("audit", "portal.test", [0x11; 32], 17, [0; 32], [1; 32]),
-            Err(ChannelGrantError::InvalidQuorumWidth { actual: 17 })
+            ChannelGrant::new("audit", "portal.test", [0x11; 32], 5, [0; 32], [1; 32]),
+            Err(ChannelGrantError::InvalidQuorumWidth { actual: 5 })
         );
         assert_eq!(
             LifecycleParameters::new(0, 1, 1, 1, 1, 0, 1, 1, 1, 1),

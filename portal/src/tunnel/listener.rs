@@ -6,7 +6,7 @@ use rustls::{
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::trust::{CanonicalName, OperatorPolicy, PortalTrustProfile};
 
@@ -23,6 +23,7 @@ pub struct PortalListener {
     profile: Arc<PortalTrustProfile>,
     service_name: CanonicalName,
     handshake_slots: Arc<Semaphore>,
+    pending_verification_slots: Arc<Semaphore>,
 }
 
 pub struct IncomingPortalConnection {
@@ -31,6 +32,7 @@ pub struct IncomingPortalConnection {
     pub(crate) peer: PeerCredential,
     pub(crate) operator_policy: OperatorPolicy,
     pub(crate) sni: String,
+    pub(crate) pending_verification_permit: OwnedSemaphorePermit,
 }
 
 impl PortalListener {
@@ -55,6 +57,9 @@ impl PortalListener {
             service_name,
             handshake_slots: Arc::new(Semaphore::new(
                 profile.parameters().max_concurrent_handshakes() as usize,
+            )),
+            pending_verification_slots: Arc::new(Semaphore::new(
+                profile.parameters().max_pending_verifications() as usize,
             )),
         })
     }
@@ -89,6 +94,14 @@ impl PortalListener {
         )
         .await
         .map_err(|_| TunnelFailure::HandshakeBudgetExceeded)??;
+        if !self.profile.is_active() {
+            return Err(TunnelFailure::PublicationInactive.into());
+        }
+        let pending_verification_permit = self
+            .pending_verification_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| TunnelFailure::CapacityExceeded)?;
         let chain = extract_peer_chain(&connection)?;
         let peer = verify_operator_chain(&self.profile, &chain)?;
         let operator_policy = self
@@ -102,6 +115,7 @@ impl PortalListener {
             peer,
             operator_policy,
             sni: self.service_name.as_str().to_owned(),
+            pending_verification_permit,
         })
     }
 

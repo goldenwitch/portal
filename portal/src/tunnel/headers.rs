@@ -15,13 +15,13 @@ pub const TIME_OPERATOR_SENT_HEADER: &str = "portal-time-operator-sent-ms";
 pub const TIME_ENDPOINT_RECEIVED_HEADER: &str = "portal-time-endpoint-received-ms";
 pub const TIME_ENDPOINT_SENT_HEADER: &str = "portal-time-endpoint-sent-ms";
 pub const TIME_OPERATOR_RECEIVED_HEADER: &str = "portal-time-operator-received-ms";
+pub const TIME_LIFETIME_HEADER: &str = "portal-time-lifetime-ms";
 pub const ACTION_ID_HEADER: &str = "portal-action-id";
 pub const ACTION_SEQUENCE_HEADER: &str = "portal-action-sequence";
 pub const ACTION_NOT_BEFORE_HEADER: &str = "portal-action-not-before-ms";
 pub const ACTION_EXPIRES_HEADER: &str = "portal-action-expires-ms";
-// tunnel.md §Time negotiation fixes 250 ms clock uncertainty and a 30 s agreement lifetime.
+// tunnel.md §Time negotiation fixes 250 ms clock uncertainty.
 pub const DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS: u64 = 250;
-pub const DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS: u64 = 30_000;
 
 pub(crate) const STAGE_ONE_HEADERS: &[&str] = &[
     SESSION_NONCE_HEADER,
@@ -32,6 +32,7 @@ pub(crate) const STAGE_ONE_HEADERS: &[&str] = &[
 pub(crate) const STAGE_TWO_HEADERS: &[&str] = &[
     TIME_ENDPOINT_RECEIVED_HEADER,
     TIME_ENDPOINT_SENT_HEADER,
+    TIME_LIFETIME_HEADER,
     SESSION_PROOF_HEADER,
 ];
 pub(crate) const STAGE_THREE_HEADERS: &[&str] = &[
@@ -40,8 +41,9 @@ pub(crate) const STAGE_THREE_HEADERS: &[&str] = &[
     TIME_ENDPOINT_RECEIVED_HEADER,
     TIME_ENDPOINT_SENT_HEADER,
     TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_LIFETIME_HEADER,
 ];
-pub(crate) const STAGE_FOUR_HEADERS: &[&str] = &[SESSION_PROOF_HEADER];
+pub(crate) const STAGE_FOUR_HEADERS: &[&str] = &[TIME_LIFETIME_HEADER, SESSION_PROOF_HEADER];
 pub(crate) const ACTION_HEADERS: &[&str] = &[
     SESSION_PROOF_HEADER,
     ACTION_ID_HEADER,

@@ -21,10 +21,10 @@ use super::{
     credentials::{issue_leaf, CredentialRole, IssuedCredential},
     headers::{
         header_i64, header_text, require_exact_headers, BOOTSTRAP_DIGEST_HEADER,
-        DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
-        SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, STAGE_FOUR_HEADERS, STAGE_TWO_HEADERS,
-        TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
-        TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+        DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
+        STAGE_FOUR_HEADERS, STAGE_TWO_HEADERS, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+        TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+        TIME_OPERATOR_SENT_HEADER, TIME_PATH,
     },
     listener::portal_provider,
     verify::{extract_peer_chain, verify_server_chain},
@@ -32,6 +32,15 @@ use super::{
 };
 
 const ALPN: &[u8] = b"h3";
+const NEGOTIATION_CLOSE_CODE: u32 = 0x100;
+const NEGOTIATION_CLOSE_REASON: &[u8] = b"tunnel negotiation failed";
+
+fn close_lifecycle_failure(connection: &quinn::Connection) {
+    connection.close(
+        quinn::VarInt::from_u32(NEGOTIATION_CLOSE_CODE),
+        NEGOTIATION_CLOSE_REASON,
+    );
+}
 
 pub fn client_config(
     rendezvous: &RendezvousContext,
@@ -39,6 +48,9 @@ pub fn client_config(
     grant: &ChannelGrant,
 ) -> Result<quinn::ClientConfig, TunnelError> {
     let bootstrap = bootstrap_for(rendezvous)?;
+    if !profile.is_active() {
+        return Err(TunnelFailure::PublicationInactive.into());
+    }
     let peer = profile
         .peer_policy(bootstrap.server_name().as_str())
         .map_err(|_| TunnelFailure::PeerNotAuthorized)?;
@@ -98,6 +110,9 @@ impl PortalClientSession {
         grant: ChannelGrant,
     ) -> Result<Self, TunnelError> {
         let bootstrap = bootstrap_for(rendezvous)?;
+        if !profile.is_active() {
+            return Err(TunnelFailure::PublicationInactive.into());
+        }
         let peer_policy = profile
             .peer_policy(bootstrap.server_name().as_str())
             .map_err(|_| TunnelFailure::PeerNotAuthorized)?;
@@ -179,6 +194,10 @@ impl PortalClientSession {
         require_exact_headers(response.headers(), STAGE_TWO_HEADERS)?;
         let endpoint_received = header_i64(response.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
         let endpoint_sent = header_i64(response.headers(), TIME_ENDPOINT_SENT_HEADER)?;
+        let endpoint_lifetime = header_i64(response.headers(), TIME_LIFETIME_HEADER)?;
+        if endpoint_lifetime <= 0 {
+            return Err(TunnelFailure::InvalidNegotiation.into());
+        }
         let endpoint_proof = header_text(response.headers(), SESSION_PROOF_HEADER)?;
         let body = super::collect_client_body(&mut stream).await?;
         if !body.is_empty() {
@@ -186,10 +205,19 @@ impl PortalClientSession {
         }
         binding.verify_hex(
             2,
-            &stage2_fields(operator_sent, endpoint_received, endpoint_sent),
+            &stage2_fields(
+                operator_sent,
+                endpoint_received,
+                endpoint_sent,
+                endpoint_lifetime,
+            ),
             &endpoint_proof,
         )?;
         let operator_received = super::trusted_millis(&profile)?;
+        let lifetime_millis = binding.remaining_lifetime_millis()?.min(endpoint_lifetime);
+        if lifetime_millis <= 0 {
+            return Err(TunnelFailure::DeadlineExceeded.into());
+        }
         let agreement = WakeTimeAgreement::negotiate(
             bootstrap.session_nonce(),
             operator_sent,
@@ -197,7 +225,7 @@ impl PortalClientSession {
             endpoint_sent,
             operator_received,
             DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
-            DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+            lifetime_millis as u64,
         )?;
         let request = Request::builder()
             .method("POST")
@@ -214,6 +242,7 @@ impl PortalClientSession {
                         endpoint_received,
                         endpoint_sent,
                         operator_received,
+                        lifetime_millis,
                     ),
                 )?,
             )
@@ -221,6 +250,7 @@ impl PortalClientSession {
             .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
             .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
             .header(TIME_OPERATOR_RECEIVED_HEADER, operator_received.to_string())
+            .header(TIME_LIFETIME_HEADER, lifetime_millis.to_string())
             .body(())?;
         let mut stream = send_request.send_request(request).await?;
         stream.finish().await?;
@@ -229,6 +259,10 @@ impl PortalClientSession {
             return Err(TunnelFailure::InvalidNegotiation.into());
         }
         require_exact_headers(response.headers(), STAGE_FOUR_HEADERS)?;
+        let confirmed_lifetime = header_i64(response.headers(), TIME_LIFETIME_HEADER)?;
+        if confirmed_lifetime != lifetime_millis {
+            return Err(TunnelFailure::InvalidNegotiation.into());
+        }
         let endpoint_proof = header_text(response.headers(), SESSION_PROOF_HEADER)?;
         let body = super::collect_client_body(&mut stream).await?;
         if !body.is_empty() {
@@ -241,9 +275,14 @@ impl PortalClientSession {
                 endpoint_received,
                 endpoint_sent,
                 operator_received,
+                confirmed_lifetime,
             ),
             &endpoint_proof,
         )?;
+        if let Err(error) = binding.ensure_live() {
+            close_lifecycle_failure(&connection);
+            return Err(error);
+        }
         let driver = driver.0.take().ok_or(TunnelFailure::InvalidNegotiation)?;
         Ok(Self {
             endpoint,
@@ -282,7 +321,10 @@ impl PortalClientSession {
     }
 
     pub fn action_proof_hex(&self, action: &ActionValidity) -> Result<String, TunnelError> {
-        self.binding.ensure_live()?;
+        if let Err(error) = self.binding.ensure_live() {
+            close_lifecycle_failure(&self.connection);
+            return Err(error);
+        }
         let fields = crate::trust::stage5_fields(
             action.action_id(),
             action.sequence(),
@@ -296,7 +338,10 @@ impl PortalClientSession {
         &mut self,
         request: Request<()>,
     ) -> Result<ClientRequestStream, TunnelError> {
-        self.binding.ensure_live()?;
+        if let Err(error) = self.binding.ensure_live() {
+            close_lifecycle_failure(&self.connection);
+            return Err(error);
+        }
         Ok(self.send_request.send_request(request).await?)
     }
 

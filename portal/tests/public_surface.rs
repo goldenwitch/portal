@@ -4,7 +4,7 @@ use portal::{
     ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelError,
     ChannelGrant, ClockRole, PeerPolicy, PortalChannel, PortalChannelCodec, PortalClientSession,
     PortalServerRequest, PortalServerSession, QuorumAccumulator, RendezvousContext,
-    WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
+    WakeTimeAgreement, BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
 };
 
 fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) {
@@ -175,4 +175,14 @@ fn stable_surface_constructs_the_shared_portal_path() {
     let _: Option<PortalServerRequest> = None;
     let _: Option<PortalServerSession> = None;
     let _: Result<(), ChannelError> = Ok(());
+}
+
+#[test]
+fn public_quorum_width_boundaries_follow_board_scale() {
+    assert_eq!(MAX_QUORUM_WIDTH, BOARD_SLOT_COUNT / 4);
+    let channel = |width| PortalChannel::new("target", "domain", [0x11; 32], width);
+    assert_eq!(channel(0), Err(ChannelError::InvalidRequiredRounds));
+    assert!(channel(1).is_ok());
+    assert!(channel(4).is_ok());
+    assert_eq!(channel(5), Err(ChannelError::InvalidRequiredRounds));
 }

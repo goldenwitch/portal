@@ -39,9 +39,10 @@ fields are:
   Ed25519 verification keys, and permitted channel/role relationships.
 - For accepting roles, records mapping permitted operator identity certificate
   digests to their canonical names, discovery public keys, and channel grants.
-- Channel grants containing id, domain, 32-byte secret, quorum width, and the
-  authorized ordered operator/endpoint identity pair. A secret is provisioned
-  for that pair and grant; grant selection uses local policy.
+- Channel grants containing id, domain, 32-byte secret, quorum width in
+  `1..=4` (`BOARD_SLOT_COUNT / 4` for the standard board), and the authorized
+  ordered operator/endpoint identity pair. A secret is provisioned for that
+  pair and grant; grant selection uses local policy.
 - Explicit lifecycle and resource parameters described below, and a local clock
   interface that can report an unavailable or untrusted time sample.
 
@@ -70,7 +71,8 @@ the bootstrap contains no additional peer identifier.
 
 Provisioning validates key/certificate matches, chain and delegation constraints,
 unique mappings, matching root, explicit policy parameters, and quorum width in
-`1..=16`. Ambiguous mappings or unsupported cryptography produce
+`1..=4`, bounded by `BOARD_SLOT_COUNT / 4`. Ambiguous mappings or unsupported
+cryptography produce
 `InvalidTrustProfile` before network activity.
 
 ### API ownership
@@ -178,8 +180,10 @@ notAfter  = min(identity.notAfter, root.notAfter, now + leaf_lifetime_seconds)
 Arithmetic is checked. Issuance requires `notBefore <= now < notAfter` and a
 positive interval. For verification, let `lower` be the latest notBefore and
 `upper` the earliest notAfter across the leaf, identity, and provisioned root.
-Require `lower <= upper`, `lower <= now + skew`, and `now - skew <= upper`.
-Perform standard path validation at `validation_time = clamp(now, lower, upper)`.
+Require `lower < upper`, `lower <= now + skew`, and `now - skew <= upper`.
+Use `validation_time = clamp(now, lower, upper)` for the complete path,
+treating the integer-second `upper` as an exclusive `notAfter` boundary when
+checking each certificate's `notBefore <= validation_time < notAfter` validity.
 This chooses a single locally justified time for the complete path; signature,
 name, usage, and delegation checks retain their full requirements.
 The received leaf's `notAfter - notBefore` must be positive and at most
@@ -191,8 +195,12 @@ of `max_connection_seconds` and `upper + skew - now` for both the local and
 peer paths at that sampled local time. A zero or negative remaining duration
 rejects authentication. Handshake processing has
 its own monotonic budget. Recheck credential validity before releasing each
-action; close on expiry, deadline, or clock failure. The application time
-agreement is subject to these outer limits.
+action; close on expiry, deadline, or clock failure. The client also performs
+this live check after verifying the stage-4 acknowledgement and before
+returning the established session. A lifecycle failure from action-proof
+creation or request submission closes the client transport before returning
+the typed error. The application time agreement is subject to these outer
+limits.
 
 Long-term configuration updates occur through authenticated local provisioning.
 Installing a replacement snapshot closes sessions and retires publications
@@ -377,9 +385,9 @@ direction and phase:
 | Stage | Sender and meaning | `fields` |
 | --- | --- | --- |
 | 1 | Operator time request | `I64(operator_sent_ms)` |
-| 2 | Endpoint time response | `I64(operator_sent_ms) || I64(endpoint_received_ms) || I64(endpoint_sent_ms)` |
-| 3 | Operator confirmation | The four exchange timestamps, ordered operator-sent, endpoint-received, endpoint-sent, operator-received, each `I64` |
-| 4 | Endpoint confirmation acknowledgement | The same four timestamps in the same order |
+| 2 | Endpoint time response | `I64(operator_sent_ms) || I64(endpoint_received_ms) || I64(endpoint_sent_ms) || I64(lifetime_ms)` |
+| 3 | Operator confirmation | The four exchange timestamps, ordered operator-sent, endpoint-received, endpoint-sent, operator-received, each `I64`, followed by `I64(chosen_lifetime_ms)` |
+| 4 | Endpoint confirmation acknowledgement | The same four timestamps and chosen lifetime in the same order |
 | 5 | Operator action | `Text(action_id) || U64(sequence) || I64(not_before_ms) || I64(expires_ms)` |
 
 The stage identifies the operation and role. HTTP/3 integrity binds the complete
@@ -398,19 +406,23 @@ The opening HTTP/3 requests use `/portal.v2.Portal/Time` and
 - `portal-session-proof`: stage-1 proof in lowercase hex;
 - `portal-time-operator-sent-ms`: canonical signed decimal i64.
 
-The server selects the active publication by nonce and authenticated operator
+the server selects the active publication by nonce and authenticated operator
 grant, checks the digest, request authority, method `POST`, exact path, and
-proof, and retains the initial timestamp. Endpoint timestamps and stage-2 proof
+proof, and retains the initial timestamp. Endpoint timestamps, the positive
+remaining connection lifetime offer, and the stage-2 proof over all four fields
 are returned in a `200 OK` response using the tunnel contract's time headers.
 
 The operator verifies stage 2 using its stored initial timestamp, samples the
-receive time, computes the time agreement, and sends a POST confirmation with
-the four timestamps and stage-3 proof. The server requires all three previously
-known timestamps to match exactly, checks stage 3, computes the same agreement,
-and returns `200 OK` with stage-4 proof. The client checks stage 4 before connect
-returns. The server exposes its session only after confirmation is validated
-and its acknowledgement is sent successfully. Peer receipt of an acknowledgement
-is an asynchronous delivery event; the client remains gated until it verifies it.
+receive time, takes the minimum of its own remaining connection lifetime and the
+endpoint offer, and sends a POST confirmation with the four timestamps, the
+chosen lifetime, and stage-3 proof. The server requires all three previously
+known timestamps to match exactly, requires `0 < chosen_lifetime_ms <=
+offered_lifetime_ms`, checks stage 3, computes the same agreement, and returns
+`200 OK` with the chosen lifetime and stage-4 proof. The client checks stage 4
+before connect returns. The server exposes its session only after confirmation
+is validated and its acknowledgement is sent successfully. Peer receipt of an
+acknowledgement is an asynchronous delivery event; the client remains gated
+until it verifies it.
 
 Each recognized security header occurs exactly once. Decimal integers use the
 shortest base-10 representation, with a minus sign only for negative i64 values.

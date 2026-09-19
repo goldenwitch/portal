@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use h3_quinn::quinn;
 use sha2::{Digest, Sha256};
@@ -27,6 +33,7 @@ pub(crate) struct TunnelBinding {
     local_interval: ValidityInterval,
     peer: PeerCredential,
     deadline: Instant,
+    active_snapshot: Arc<AtomicBool>,
 }
 
 impl TunnelBinding {
@@ -38,6 +45,9 @@ impl TunnelBinding {
         connection: &quinn::Connection,
         peer: PeerCredential,
     ) -> Result<Self, TunnelError> {
+        if !profile.is_active() {
+            return Err(TunnelFailure::PublicationInactive.into());
+        }
         if channel.id() != grant.channel_id()
             || channel.domain() != grant.domain()
             || channel.key_bytes() != grant.secret_bytes()
@@ -82,6 +92,7 @@ impl TunnelBinding {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(remaining))
             .ok_or(TunnelFailure::DeadlineExceeded)?;
+        let active_snapshot = profile.active_snapshot_token();
         Ok(Self {
             profile,
             grant,
@@ -90,6 +101,7 @@ impl TunnelBinding {
             local_interval,
             peer,
             deadline,
+            active_snapshot,
         })
     }
 
@@ -119,6 +131,9 @@ impl TunnelBinding {
     }
 
     pub(crate) fn ensure_live(&self) -> Result<(), TunnelError> {
+        if !self.active_snapshot.load(Ordering::Acquire) {
+            return Err(TunnelFailure::PublicationInactive.into());
+        }
         if Instant::now() >= self.deadline {
             return Err(TunnelFailure::DeadlineExceeded.into());
         }
@@ -132,8 +147,28 @@ impl TunnelBinding {
         Ok(())
     }
 
+    pub(crate) fn remaining_lifetime_millis(&self) -> Result<i64, TunnelError> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        let remaining = i64::try_from(remaining).map_err(|_| TunnelFailure::DeadlineExceeded)?;
+        if remaining == 0 {
+            return Err(TunnelFailure::DeadlineExceeded.into());
+        }
+        Ok(remaining)
+    }
+
     pub(crate) fn profile(&self) -> &Arc<PortalTrustProfile> {
         &self.profile
+    }
+
+    pub(crate) fn commit_ready(
+        &self,
+        publications: &crate::PublicationRegistry,
+        publication: &crate::Publication,
+    ) -> Result<(), TunnelError> {
+        publications.commit_ready(&self.profile, publication, || self.ensure_live())
     }
 
     pub(crate) fn peer(&self) -> &PeerCredential {

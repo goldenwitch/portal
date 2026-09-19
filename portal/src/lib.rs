@@ -11,7 +11,7 @@ mod tunnel;
 pub use board::{
     Board, BoardEndpoint, BoardEndpointService, BoardEndpointSnapshot, BoardError, BoardPacket,
     BoardProfile, BoardSlotRecord, InMemoryBoard, SlotSelector, SystemSlotSelector,
-    BOARD_ENDPOINT_COUNT, BOARD_PACKET_BYTES, BOARD_SLOT_COUNT,
+    BOARD_ENDPOINT_COUNT, BOARD_PACKET_BYTES, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
 };
 pub use discovery::{
     AuthenticatedDiscovery, DiscoveryError, PortalChannelCodec, Publication, PublicationRegistry,
@@ -39,10 +39,10 @@ pub use tunnel::{
     ClientRequestStream, IncomingPortalConnection, PortalClientSession, PortalListener,
     PortalServerRequest, PortalServerSession, ServerRequestStream, TunnelError, TunnelFailure,
     ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
-    BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
-    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
-    TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
-    TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER,
+    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 
 use std::net::SocketAddr;
@@ -569,7 +569,10 @@ impl std::fmt::Display for ChannelError {
                 "portal channel key has {actual} bytes, expected {PORTAL_CHANNEL_KEY_LENGTH}"
             ),
             Self::InvalidRequiredRounds => {
-                formatter.write_str("portal channel requires 1..=16 decryption rounds")
+                write!(
+                    formatter,
+                    "portal channel requires 1..={MAX_QUORUM_WIDTH} decryption rounds"
+                )
             }
             Self::EntropyUnavailable => {
                 formatter.write_str("portal channel entropy is unavailable")
@@ -629,7 +632,7 @@ impl PortalChannel {
                 actual: domain.len(),
             });
         }
-        if !(1..=16).contains(&required_rounds) {
+        if !(1..=MAX_QUORUM_WIDTH).contains(&required_rounds) {
             return Err(ChannelError::InvalidRequiredRounds);
         }
         let key = key.as_ref();
@@ -950,8 +953,8 @@ mod tests {
 
         assert_eq!(channel(0), Err(ChannelError::InvalidRequiredRounds));
         assert!(channel(1).is_ok());
-        assert!(channel(16).is_ok());
-        assert_eq!(channel(17), Err(ChannelError::InvalidRequiredRounds));
+        assert!(channel(4).is_ok());
+        assert_eq!(channel(5), Err(ChannelError::InvalidRequiredRounds));
         assert_eq!(
             PortalChannel::new("a".repeat(256), "domain", [0x11; 32], 1),
             Err(ChannelError::TextTooLong {

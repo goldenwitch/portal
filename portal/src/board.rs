@@ -5,6 +5,8 @@ use std::array;
 // board.md §Opaque board surface fixes 16 endpoint identities, 16 slots per endpoint, and a 64 KiB packet size.
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub const BOARD_SLOT_COUNT: usize = 16;
+// AGENTS.md and board.md §Scale require quorum width to be at most one quarter of board slots.
+pub const MAX_QUORUM_WIDTH: usize = BOARD_SLOT_COUNT / 4;
 pub const BOARD_PACKET_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

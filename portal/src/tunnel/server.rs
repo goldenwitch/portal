@@ -17,11 +17,10 @@ use super::{
         header_hex32, header_i64, header_text, header_u64, require_empty_body,
         require_exact_headers, require_request_shape, ACTION_EXPIRES_HEADER, ACTION_HEADERS,
         ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
-        BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
-        DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
-        STAGE_ONE_HEADERS, STAGE_THREE_HEADERS, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
-        TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER,
-        TIME_PATH,
+        BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER,
+        SESSION_PROOF_HEADER, STAGE_ONE_HEADERS, STAGE_THREE_HEADERS, TIME_CONFIRM_PATH,
+        TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER,
+        TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
     },
     listener::IncomingPortalConnection,
     ServerRequestStream, TunnelError, TunnelFailure,
@@ -115,6 +114,7 @@ impl PortalServerSession {
         let incoming_peer = incoming.peer.clone();
         let raw_connection = incoming.connection.clone();
         let connection = incoming.connection;
+        let _pending_verification_permit = incoming.pending_verification_permit;
         let mut connection = h3::server::Connection::new(H3Connection::new(connection)).await?;
         let mut close_guard = NegotiationCloseGuard::new(raw_connection.clone());
         let Some(resolver) = connection.accept().await? else {
@@ -162,15 +162,22 @@ impl PortalServerSession {
         binding.verify_hex(1, &stage1_fields(operator_sent), &operator_proof)?;
         let endpoint_received = super::trusted_millis(&profile)?;
         let endpoint_sent = super::trusted_millis(&profile)?;
+        let lifetime_offer = binding.remaining_lifetime_millis()?;
         let response = Response::builder()
             .status(StatusCode::OK)
             .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
             .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
+            .header(TIME_LIFETIME_HEADER, lifetime_offer.to_string())
             .header(
                 SESSION_PROOF_HEADER,
                 binding.proof_hex(
                     2,
-                    &stage2_fields(operator_sent, endpoint_received, endpoint_sent),
+                    &stage2_fields(
+                        operator_sent,
+                        endpoint_received,
+                        endpoint_sent,
+                        lifetime_offer,
+                    ),
                 )?,
             )
             .body(())?;
@@ -203,9 +210,12 @@ impl PortalServerSession {
             header_i64(request.headers(), TIME_ENDPOINT_RECEIVED_HEADER)?;
         let provided_endpoint_sent = header_i64(request.headers(), TIME_ENDPOINT_SENT_HEADER)?;
         let operator_received = header_i64(request.headers(), TIME_OPERATOR_RECEIVED_HEADER)?;
+        let chosen_lifetime = header_i64(request.headers(), TIME_LIFETIME_HEADER)?;
         if provided_operator_sent != operator_sent
             || provided_endpoint_received != endpoint_received
             || provided_endpoint_sent != endpoint_sent
+            || chosen_lifetime <= 0
+            || chosen_lifetime > lifetime_offer
         {
             return Err(TunnelFailure::InvalidNegotiation.into());
         }
@@ -217,6 +227,7 @@ impl PortalServerSession {
                 endpoint_received,
                 endpoint_sent,
                 operator_received,
+                chosen_lifetime,
             ),
             &operator_proof,
         )?;
@@ -227,10 +238,11 @@ impl PortalServerSession {
             endpoint_sent,
             operator_received,
             DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
-            DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+            chosen_lifetime as u64,
         )?;
         let response = Response::builder()
             .status(StatusCode::OK)
+            .header(TIME_LIFETIME_HEADER, chosen_lifetime.to_string())
             .header(
                 SESSION_PROOF_HEADER,
                 binding.proof_hex(
@@ -240,13 +252,14 @@ impl PortalServerSession {
                         endpoint_received,
                         endpoint_sent,
                         operator_received,
+                        chosen_lifetime,
                     ),
                 )?,
             )
             .body(())?;
         stream.send_response(response).await?;
         finish_server_stream(&mut stream).await?;
-        // authentication.md §Opening exchange keeps the failure close armed until acknowledgement succeeds.
+        binding.commit_ready(&publications, &publication)?;
         close_guard.disarm();
         Ok(Self {
             connection,
@@ -339,6 +352,13 @@ impl PortalServerSession {
             stream,
             action,
         }))
+    }
+
+    pub async fn finish(self) -> Result<(), TunnelError> {
+        self.transport
+            .close(quinn::VarInt::from_u32(0), b"session complete");
+        let _ = self.transport.closed().await;
+        Ok(())
     }
 }
 

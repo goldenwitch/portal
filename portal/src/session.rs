@@ -327,7 +327,10 @@ impl<D: PeerDiscovery> PortalSession<D> {
             Some(ActiveTunnel::Client(tunnel)) => {
                 tunnel.finish().await.map_err(PortalSessionError::Tunnel)
             }
-            Some(ActiveTunnel::Server(_)) | None => Ok(()),
+            Some(ActiveTunnel::Server(tunnel)) => {
+                tunnel.finish().await.map_err(PortalSessionError::Tunnel)
+            }
+            None => Ok(()),
         }
     }
 

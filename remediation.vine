@@ -463,11 +463,14 @@ Verification: cargo test -p portal --lib session::tests::session_rejects_a_chann
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/tunnel/headers.rs
 ---
-[readiness-commit] Commit tunnel readiness atomically after acknowledgement (notstarted)
+[readiness-commit] Commit tunnel readiness atomically after acknowledgement (reviewing)
 Scope: Server confirmation readiness, client connect completion, lifecycle failure paths, and PortalSession close semantics.
 Evidence: Source-only. Spec review #13: "The server performs its last publication lookup before sending confirmation ... then immediately disarms the guard" (portal/src/tunnel/server.rs:194, portal/src/tunnel/server.rs:247, portal/src/tunnel/server.rs:249). Spec review #14: "the client returns ... without a final ensure_live check" (portal/src/tunnel/client.rs:243, portal/src/tunnel/client.rs:253). Spec review #18: "client action_proof_hex and send_request only return the error" (portal/src/tunnel/client.rs:291, portal/src/tunnel/client.rs:305). Spec review #33: "PortalSession::close explicitly finishes only client tunnels; the server branch only drops the tunnel" (portal/src/session.rs:326).
 Do: Serialize the server's final active-publication, snapshot, and deadline checks with acknowledgement delivery; add the client's final live check; close the client transport on lifecycle failures; and define server close behavior consistently with the vocabulary.
 Accept: Focused tests cover acknowledgement-before-readiness, client final checks, close-on-expiry/deadline/clock failure, and client/server close semantics with explicit peer-observed outcomes.
+Fix: Added a registry-serialized readiness commit after successful stage-4 acknowledgement; it rechecks the active profile snapshot, publication identity/expiry, and binding liveness before disarming the negotiation close guard. The client now performs a final `ensure_live` check after stage 4 and closes its transport on lifecycle failures from connect completion, action-proof creation, or request submission. Added normal server-role `finish`/drain behavior and routed `PortalSession::close` through it.
+Evidence: `retirement_between_stage_one_and_confirmation_prevents_ready_tunnel`, `client_lifecycle_failures_close_the_transport`, and `server_finish_closes_the_transport_normally` cover pending publication retirement, both client lifecycle APIs with peer-observed closure, and normal server shutdown. The existing opening, deadline, clock, action, and generic-close cases remain passing.
+Verification: `cargo check -p portal --lib`; `cargo test -p portal --test tunnel_identity -- --nocapture` (21 passed, 0 failed).
 Gap size: Medium.
 -> audit-baseline
 -> session-graph
@@ -479,11 +482,14 @@ Gap size: Medium.
 @file text/plain ./portal/src/tunnel/client.rs
 @file text/plain ./portal/src/session.rs
 ---
-[snapshot-retirement] Enforce active-snapshot retirement across pending and ready work (notstarted)
+[snapshot-retirement] Enforce active-snapshot retirement across pending and ready work (reviewing)
 Scope: PublicationRegistry replacement/retirement, pending tunnel negotiation, listener admission, and active snapshot lifecycle.
 Evidence: Source-only. Spec review #15: "replace_profile only swaps the registry profile and clears its map" while "TunnelBinding::ensure_live checks only monotonic/time validity" (portal/src/discovery/publication.rs:142, portal/src/tunnel/binding.rs:119). Spec review #16: "Registry retirement only removes map entries ... with no cancellation signal" and expiry is lazy because "active_len does not" sweep (portal/src/discovery/publication.rs:114, portal/src/discovery/publication.rs:103). Spec review #17: "max_pending_verifications is validated and exposed but has no runtime consumer" (portal/src/tunnel/listener.rs:56, portal/src/tunnel/listener.rs:78).
 Do: Introduce an active-snapshot/retirement token shared by publications, pending negotiations, and established bindings; cancel pending negotiations on retirement; enforce pending-verification admission; and make expiry behavior explicit and tested.
 Accept: Deterministic tests cover profile replacement, publication expiry/retirement races, pending negotiation cancellation, pending-verification admission, and old-Arc rejection without retaining authorization after retirement.
+Fix: Added an atomic activity token to each immutable trust profile. Publications capture and observe it; replacement retires the old token and publication tokens; pending opening exchanges retain the pending-verification permit and recheck the token; established bindings reject retired snapshots on `ensure_live`. `active_len` now sweeps expiry. The listener enforces `max_pending_verifications` with a distinct semaphore and returns typed `CapacityExceeded`; the parameter is retained because it now has a runtime consumer.
+Evidence: `retirement_between_stage_one_and_confirmation_prevents_ready_tunnel` covers pending cancellation, `profile_replacement_retires_ready_bindings_and_old_arcs` covers ready binding and old-Arc rejection, `active_len_retires_expired_publications` covers lazy expiry cleanup, and `pending_verification_cap_returns_capacity_exceeded` covers admission capacity.
+Verification: `cargo test -p portal --test tunnel_identity -- --nocapture` (24 passed, 0 failed); `cargo test -p portal --test discovery_authentication -- --nocapture` (9 passed, 0 failed).
 Gap size: Large.
 -> audit-baseline
 -> discovery-authentication
@@ -495,11 +501,14 @@ Gap size: Large.
 @file text/plain ./portal/src/tunnel/binding.rs
 @file text/plain ./portal/src/tunnel/listener.rs
 ---
-[path-validation-time] Apply the clamped validation time to certificate path checks (notstarted)
+[path-validation-time] Apply the clamped validation time to certificate path checks (reviewing)
 Scope: Certificate path validation and validity-time handling in portal/src/tunnel/verify.rs.
 Evidence: Source-only. Spec review #21: "validation_time computed and discarded" and "no time-aware path validator consumes it" (portal/src/tunnel/verify.rs:327, portal/src/tunnel/verify.rs:344).
 Do: Either pass the clamped validation time into standard path validation or narrow the authentication contract with an explicit owner decision; keep the skew and validity predicates aligned with the selected behavior.
 Accept: Fixed-time tests cover lower/upper clamping, skew boundaries, issuer/leaf validity, and unavailable time; the implementation and authentication profile name the same validation-time rule.
+Fix: `verify_chain` now passes the complete root/identity/leaf path to interval validation. It applies one clamped integer-second validation time, treats `notAfter` as exclusive, and checks every certificate at that time after the outer skew predicates; the authentication contract now states the same rule.
+Evidence: `certificate_validity_uses_clamped_time_with_skew_boundaries` covers a leaf ending within skew, a future notBefore within skew, an end outside skew, and unavailable time. Existing signature, EKU, path-constraint, and validity failures remain covered.
+Verification: `cargo test -p portal --lib tunnel::verify::tests -- --nocapture` (4 passed, 0 failed).
 Gap size: Medium.
 -> audit-baseline
 -> tunnel-identity
@@ -641,7 +650,7 @@ Verification: Recorded focused runs passed board::tests (4), transport::board_wi
 @file text/plain ./portal/src/discovery/packet.rs
 @file text/plain ./portal/src/board.rs
 ---
-[agreement-lifetime] Keep the negotiated clock offset for the tunnel's life (notstarted)
+[agreement-lifetime] Keep the negotiated clock offset for the tunnel's life (reviewing)
 Scope: WakeTimeAgreement lifetime selection in portal/src/tunnel/{client,server}.rs, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS in portal/src/tunnel/headers.rs, spec/tunnel.md time negotiation text.
 Evidence: Source-only. AGENTS.md hard invariant: the mutual offset "SHOULD be valid for the rest of the tunnel's life". Both roles negotiate with a fixed 30-second lifetime (DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS), so actions are refused after 30 seconds even though the connection deadline may be far later.
 Do: Derive the agreement lifetime from the connection deadline computed in TunnelBinding (the earlier of max_connection_seconds and the credential upper bound) so valid_until_shared_millis coincides with the connection's end; remove the 30-second default or keep it only as a floor for test fixtures with an explicit name; both peers must compute the same value from the exchanged timestamps and their own deadline, so send the endpoint's chosen lifetime in the stage-2 response and have the operator take the minimum of its own and the endpoint's, then confirm it in stage 3 so both agree. Update spec/tunnel.md.
@@ -651,6 +660,9 @@ Gap size: Small.
 -> time-handshake
 -> tunnel-identity
 > Decision 2026-09-19: the clock agreement is negotiated once as an offset and stays valid until the connection deadline; no separate agreement lifetime exists.
+Fix: Removed the fixed production lifetime. The endpoint derives a positive remaining-millisecond offer from its TunnelBinding deadline, the operator chooses the minimum of its own remaining deadline and that offer, and stages 2, 3, and 4 authenticate and echo the lifetime as a shortest-form signed decimal i64 header and appended proof field.
+Evidence: Stage-2, stage-3, and stage-4 proof validation now requires 32, 40, and 40 field bytes respectively while the stage-1 framing remains unchanged. The paused controlled-clock 10-minute tunnel accepts an action after 31 seconds and both peers report the same valid_until_shared_millis; a chosen lifetime above the endpoint offer is rejected.
+Verification: cargo test -p portal --test tunnel_identity negotiated_lifetime_keeps_a_ten_minute_tunnel_live_after_thirty_seconds -- --nocapture; cargo test -p portal --test tunnel_identity confirmation_lifetime_above_endpoint_offer_is_rejected -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused lifetime tests passed; full tunnel slice 21 passed; workspace total 122 passed).
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel/headers.rs
@@ -670,7 +682,7 @@ Verification: Source review of spec/vocabulary.md, spec/trust.md, spec/authentic
 @guidance text/markdown ./spec/vocabulary.md
 @guidance text/markdown ./spec/trust.md
 ---
-[quorum-cap] Bound the quorum width to a quarter of the board's slots (notstarted)
+[quorum-cap] Bound the quorum width to a quarter of the board's slots (reviewing)
 Scope: PortalChannel::new and ChannelGrant::new width validation, the profile quorum-width parameter validation, spec/portal.md channel requirements, spec/authentication.md provisioned profile quorum bound, and the tests added by quorum-width.
 Evidence: Source-only. AGENTS.md hard invariant added 2026-09-19: "Portals MUST require a quorum of less than or equal to 1/4th of the slots that boards have." quorum-width (reviewing) bounded the width to 1..=16 by endpoint count; with BOARD_SLOT_COUNT = 16 the invariant tightens the upper bound to 4.
 Do: Define MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 in the board module and use it in every width validation (PortalChannel::new, ChannelGrant::new, profile construction); replace the quorum-width tests' 16/17 boundary with 4/5; update spec/portal.md, spec/authentication.md ("quorum width in 1..=16"), and the derivation sentence in spec/board.md §Scale. Keep the endpoint-count feasibility argument as a second, weaker bound in the comment.
@@ -680,6 +692,9 @@ Gap size: Small.
 -> quorum-width
 -> slot-asymmetry
 > Decision 2026-09-19: the quorum width bound is BOARD_SLOT_COUNT / 4. The board scale (endpoints, slots, packet size) is tunable; the ratio is the invariant.
+Fix: Added the public MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 constant and used it at PortalChannel and ChannelGrant construction boundaries, with the profile compatibility value derived from the same board constant. Updated public boundary coverage and all valid fixtures to stay at or below 4; 0 and 5 are rejected while 1 and 4 are accepted.
+Evidence: The PortalChannel unit test, ChannelGrant/profile unit test, and public_surface boundary test pass. The portal and authentication contracts now state the quarter-slot bound and retain the distinct-endpoint feasibility requirement.
+Verification: cargo test -p portal --lib tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::profile::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused tests passed 1, 1, and 2 respectively; workspace total 122 passed).
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./spec/portal.md
