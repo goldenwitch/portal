@@ -4,6 +4,7 @@ mod board;
 mod quorum;
 mod session;
 mod transport;
+mod trust;
 mod tunnel;
 
 pub use board::{
@@ -25,6 +26,7 @@ pub use transport::{
     BoardNetworkRestriction, BoardNodeIdentity, BoardReadObservation, BoardReadState,
     BoardRendezvousProvider, BoardRoundtripObservation, BoardServerTarget,
 };
+pub use trust::*;
 pub use tunnel::{
     client_config, collect_client_body, collect_server_body, finish_server_stream, server_config,
     ClientRequestStream, PortalClientSession, PortalServerRequest, PortalServerSession,
