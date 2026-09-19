@@ -1,4 +1,7 @@
-use std::fmt;
+use std::{
+    fmt,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockError {
@@ -52,6 +55,20 @@ impl ClockSample {
 
 pub trait LocalClock: Send + Sync {
     fn sample(&self) -> Result<ClockSample, ClockError>;
+}
+
+#[derive(Debug, Default)]
+pub struct SystemClock;
+
+impl LocalClock for SystemClock {
+    fn sample(&self) -> Result<ClockSample, ClockError> {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ClockError::InvalidSample)?
+            .as_secs();
+        let seconds = i64::try_from(seconds).map_err(|_| ClockError::InvalidSample)?;
+        Ok(ClockSample::trusted(seconds))
+    }
 }
 
 #[derive(Debug, Default)]

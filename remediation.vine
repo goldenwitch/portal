@@ -105,29 +105,33 @@ Contract comparison: spec/tunnel.md specifies POST for both requests, includes t
 Limit: Proof verification was not bypassed; the probe possessed the channel key and supplied valid proofs. This is a negotiation-validation mismatch, not evidence of unauthenticated tunnel access.
 Do: Validate the v2 opening exchange in spec/authentication.md, including methods, initial timestamp, exact retained timestamp checks, and stage-specific connection-bound proofs. Preserve the normal client sequence and existing time arithmetic checks.
 Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
+Note: Tunnel identity tests already cover the happy path, wrong method, out-of-order Confirm, changed confirmation timestamp, and missing, duplicate, and malformed initial security headers; residue for this node is deterministic deadline-specific tests.
 -> audit-baseline
 -> tunnel-identity
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel.rs
 ---
-[tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (notstarted)
+[tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (reviewing)
 Scope: portal/src/tunnel.rs client/server certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
 Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the board payload. `server_config` generates a self-signed certificate and `client_config` trusts the board-carried certificate directly.
 Do: Implement the reviewed authentication profile's credential construction, exact peer/grant checks, local lifecycle policy, and proof function. Issue fresh role-specific leaves before TLS consumes them. Use per-handshake resolver/configuration ownership and verified incoming handles; reject raw connections lacking the profile evidence. Preserve existing action checks while installing stage-5 authorization. Keep responsibilities in small modules rather than accumulating all trust/encoding/transport work in one file.
 Migration evidence: The current protobuf certificate field is tag 3 and nonce is tag 4; old constructors reject missing certificate bytes. Existing accept receives an established QUIC connection. Existing nonce/role HMACs contain no TLS connection-specific input. These are implementation constraints, not policy choices.
 Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
+Order: Implement tunnel identity before discovery-authentication. Moving tunnel trust onto the provisioned profile makes the certificate currently carried in the board payload unused by the tunnel, allowing discovery-authentication to remove it and introduce PDP2/HPKE without changing the board codec here.
 -> audit-baseline
--> discovery-authentication
 -> runtime-trust-profile
 > Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
+Fix: Split portal/src/tunnel.rs into tunnel/{credentials,verify,binding,headers,client,server,listener}. Use x509-parser for local X.509 path, extension, role, digest, and validity policy; use rustls ring provider helpers for TLS signatures. Added the direct time dependency already present transitively, a PKCS#8 identity capability, SystemClock, and the minimal trust::mint helpers; no new cryptographic crate was added.
+Evidence: Acceptance rows for fresh sequential/concurrent credentials, wrong peer under a common root, wrong channel binding, cross-connection proof replay, wrong method/order, changed confirmation timestamp, duplicate/missing/malformed opening headers, and certificate signature/EKU/delegation/validity/client-auth failures are covered by portal/tests/tunnel_identity.rs and tunnel::verify tests. The authority-independent happy path and action round trip are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test tunnel_identity -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
-@file text/plain ./portal/src/tunnel.rs
+@file text/plain ./portal/src/tunnel/mod.rs
 ---
 [discovery-authentication] Implement recipient-encrypted authenticated discovery (notstarted)
 Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encoding utilities, discovery envelope and its use by board publishing/resolution. Own PRB2/PDP2 framing, authenticated handoffs, active publication registry semantics, HPKE/Ed25519, and removal of the shared-key discovery wire path.

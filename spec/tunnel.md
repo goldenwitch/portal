@@ -107,8 +107,9 @@ The stream types are the h3 client/server bidirectional request streams.
 `finish_server_stream` treats a normal local finish and a remote
 `H3_NO_ERROR` termination as successful; other stream errors are returned.
 
-The executable proof for the time, proof, and action invariants is in the
-unit tests in `portal/src/lib.rs` and `portal/tests/public_surface.rs`. The
+The executable proof for the time, proof, action, identity, and connection
+binding invariants is in the unit tests in `portal/src/lib.rs`, the public
+surface test, and `portal/tests/tunnel_identity.rs`. The
 `portal-board-server` end-to-end scenario additionally proves the complete
 path from an opaque board rendezvous through a real QUIC/HTTP/3 tunnel and an
 authenticated action.

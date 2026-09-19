@@ -130,13 +130,13 @@ fn response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> 
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, time::Duration};
+    use std::{collections::HashSet, sync::Arc, time::Duration};
 
     use super::*;
     use http_body_util::BodyExt;
     use portal::{
-        Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket, InMemoryBoard,
-        PortalSessionState,
+        ActionValidity, Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket,
+        ChannelGrant, InMemoryBoard, OperatorPolicy, PeerPolicy, PortalSessionState,
     };
     use tokio::{net::TcpStream, sync::mpsc};
 
@@ -213,8 +213,8 @@ mod tests {
         let board_config =
             portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
         let channel = portal::PortalChannel::new(
-            "portal-announce-test",
-            "portal.announce.test",
+            "portal-e2e",
+            "portal.e2e.v1",
             [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
             1,
         )
@@ -226,10 +226,14 @@ mod tests {
             [0x44; 32],
         )
         .unwrap();
+        let (endpoint_profile, _, selector, _) = tunnel_profiles();
         let mut session = portal::PortalSession::new(
             portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
             channel,
-        );
+            endpoint_profile,
+            selector,
+        )
+        .unwrap();
 
         session.announce(rendezvous).await.unwrap();
         let state = session.state();
@@ -299,6 +303,85 @@ mod tests {
         server.abort();
     }
 
+    fn tunnel_profiles() -> (
+        Arc<portal::PortalTrustProfile>,
+        Arc<portal::PortalTrustProfile>,
+        portal::GrantSelector,
+        Vec<u8>,
+    ) {
+        let root = portal::mint::mint_root().unwrap();
+        let endpoint = portal::mint::mint_portal(&root).unwrap();
+        let operator = portal::mint::mint_portal(&root).unwrap();
+        let endpoint_digest = endpoint.identity_digest();
+        let operator_digest = operator.identity_digest();
+        let grant = ChannelGrant::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+            operator_digest,
+            endpoint_digest,
+        )
+        .unwrap();
+        let selector = grant.selector_for_policy();
+        let endpoint_peer = PeerPolicy::new(
+            "endpoint.test",
+            endpoint_digest,
+            endpoint.discovery_encryption_public_key(),
+            endpoint.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let operator_peer = PeerPolicy::new(
+            "endpoint.test",
+            endpoint_digest,
+            endpoint.discovery_encryption_public_key(),
+            endpoint.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let endpoint_operator = OperatorPolicy::new(
+            operator_digest,
+            "operator.test",
+            operator.discovery_encryption_public_key(),
+            operator.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let operator_operator = OperatorPolicy::new(
+            operator_digest,
+            "operator.test",
+            operator.discovery_encryption_public_key(),
+            operator.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let endpoint_profile = endpoint
+            .profile_builder("endpoint.test")
+            .unwrap()
+            .clock(Arc::new(portal::SystemClock))
+            .peer_policy(endpoint_peer)
+            .operator_policy(endpoint_operator)
+            .channel_grant(grant.clone())
+            .build()
+            .unwrap();
+        let operator_profile = operator
+            .profile_builder("operator.test")
+            .unwrap()
+            .clock(Arc::new(portal::SystemClock))
+            .peer_policy(operator_peer)
+            .operator_policy(operator_operator)
+            .channel_grant(grant)
+            .build()
+            .unwrap();
+        (
+            endpoint_profile,
+            operator_profile,
+            selector,
+            endpoint.identity_certificate_der().to_vec(),
+        )
+    }
+
     #[tokio::test]
     async fn portal_discovers_and_tunnels_through_the_well_known_board() {
         let board_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -318,21 +401,28 @@ mod tests {
         )
         .unwrap();
 
-        let (server_config, certificate) = portal::server_config().unwrap();
-        let endpoint =
-            quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let (endpoint_profile, operator_profile, selector, certificate) = tunnel_profiles();
+        let endpoint = portal::PortalListener::bind(
+            endpoint_profile.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
         let tunnel_address = endpoint.local_addr().unwrap();
         let rendezvous = portal::RendezvousContext::new_with_nonce(
             tunnel_address.to_string(),
-            "localhost",
-            certificate.as_ref().to_vec(),
+            "endpoint.test",
+            certificate,
             [0x44; 32],
         )
         .unwrap();
         let mut server_session = portal::PortalSession::new(
             portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
             channel.clone(),
-        );
+            endpoint_profile,
+            selector.clone(),
+        )
+        .unwrap();
         server_session.announce(rendezvous.clone()).await.unwrap();
         assert_eq!(server_session.state(), PortalSessionState::Announced);
         for (_, successful) in collect_publication_outcomes(&mut outcome_receiver).await {
@@ -343,12 +433,9 @@ mod tests {
             let incoming = endpoint
                 .accept()
                 .await
-                .ok_or_else(|| "tunnel endpoint closed".to_owned())?;
-            let connection = incoming
-                .await
                 .map_err(|error| format!("tunnel connection failed: {error}"))?;
             server_session
-                .accept(connection)
+                .accept(incoming)
                 .await
                 .map_err(|error| error.to_string())?;
             let Some(mut request) = server_session
@@ -371,29 +458,41 @@ mod tests {
         let mut client_session = portal::PortalSession::new(
             portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
             channel,
-        );
+            operator_profile,
+            selector,
+        )
+        .unwrap();
         let discovered = client_session.discover().await.unwrap();
         assert_eq!(discovered.address(), rendezvous.address());
         client_session.connect().await.unwrap();
 
         let agreement = client_session.agreement().unwrap();
         let action_window = agreement.action_window().unwrap();
-        let session_proof = client_session
-            .channel()
-            .session_proof_hex(client_session.session_nonce().unwrap(), "operator");
+        let action = ActionValidity::new(
+            "e2e-action",
+            1,
+            client_session.session_nonce().unwrap(),
+            action_window.earliest_millis(),
+            action_window.latest_millis(),
+        )
+        .unwrap();
+        let session_proof = client_session.action_proof_hex(&action).unwrap();
         let request = Request::builder()
             .method(Method::POST)
-            .uri("https://localhost/portal.e2e/action")
+            .uri("https://endpoint.test/portal.e2e/action")
             .header(portal::SESSION_PROOF_HEADER, session_proof)
-            .header(portal::ACTION_ID_HEADER, "e2e-action")
-            .header(portal::ACTION_SEQUENCE_HEADER, "1")
+            .header(portal::ACTION_ID_HEADER, action.action_id())
+            .header(
+                portal::ACTION_SEQUENCE_HEADER,
+                action.sequence().to_string(),
+            )
             .header(
                 portal::ACTION_NOT_BEFORE_HEADER,
-                action_window.earliest_millis().to_string(),
+                action.not_before_millis().to_string(),
             )
             .header(
                 portal::ACTION_EXPIRES_HEADER,
-                action_window.latest_millis().to_string(),
+                action.expires_at_millis().to_string(),
             )
             .body(())
             .unwrap();

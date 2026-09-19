@@ -1,10 +1,11 @@
 mod clock;
 mod encoding;
+pub mod mint;
 mod names;
 mod profile;
 mod proof;
 
-pub use clock::{ClockError, ClockSample, LocalClock, UnavailableClock};
+pub use clock::{ClockError, ClockSample, LocalClock, SystemClock, UnavailableClock};
 pub use encoding::{
     encode_i64, encode_text, encode_u16, encode_u32, encode_u64, encode_u8, encode_v, Encoder,
     EncodingError, Parser, RendezvousBootstrap, RendezvousBootstrapError,

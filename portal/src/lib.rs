@@ -28,13 +28,14 @@ pub use transport::{
 };
 pub use trust::*;
 pub use tunnel::{
-    client_config, collect_client_body, collect_server_body, finish_server_stream, server_config,
-    ClientRequestStream, PortalClientSession, PortalServerRequest, PortalServerSession,
-    ServerRequestStream, TunnelError, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
-    ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
-    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
-    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
-    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    client_config, collect_client_body, collect_server_body, finish_server_stream,
+    ClientRequestStream, IncomingPortalConnection, PortalClientSession, PortalListener,
+    PortalServerRequest, PortalServerSession, ServerRequestStream, TunnelError, TunnelFailure,
+    ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
+    BOOTSTRAP_DIGEST_HEADER, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+    DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER,
+    TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
+    TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 
 use chacha20poly1305::{
@@ -816,6 +817,10 @@ impl PortalChannel {
 
     pub fn key_hex(&self) -> String {
         hex_encode(&self.key)
+    }
+
+    pub(crate) const fn key_bytes(&self) -> &[u8; PORTAL_CHANNEL_KEY_LENGTH] {
+        &self.key
     }
 
     pub fn with_generation(mut self, generation: u64) -> Self {

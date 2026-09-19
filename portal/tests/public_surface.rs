@@ -1,9 +1,57 @@
+use std::sync::Arc;
+
 use portal::{
     ActionValidity, BoardConfig, BoardMovement, BoardProfile, BoardRendezvousProvider,
     BoardServerTarget, ChannelError, ClockRole, PacketCodec, Portal, PortalChannel,
     PortalClientSession, PortalServerRequest, PortalServerSession, ProtocolHint, ProtocolPayload,
     ProtocolProfile, QuorumAccumulator, RendezvousContext, WakeTimeAgreement, BOARD_ENDPOINT_COUNT,
 };
+
+fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) {
+    let root = portal::mint::mint_root().unwrap();
+    let minted = portal::mint::mint_portal(&root).unwrap();
+    let operator_digest = [0x22; 32];
+    let operator_decryption = portal::DiscoveryDecryptionKey::from_bytes([0x24; 32]);
+    let operator_signing = portal::DiscoverySigningKey::from_bytes([0x25; 32]);
+    let peer_decryption = portal::DiscoveryDecryptionKey::from_bytes([0x26; 32]);
+    let peer_signing = portal::DiscoverySigningKey::from_bytes([0x27; 32]);
+    let grant = portal::ChannelGrant::new(
+        "target-a",
+        "portal.wake.v1",
+        [0x11; 32],
+        3,
+        operator_digest,
+        minted.identity_digest(),
+    )
+    .unwrap();
+    let selector = grant.selector_for_policy();
+    let peer = portal::PeerPolicy::new(
+        "localhost",
+        minted.identity_digest(),
+        peer_decryption.public_key(),
+        peer_signing.verifying_key().to_bytes(),
+        vec![selector.clone()],
+    )
+    .unwrap();
+    let operator = portal::OperatorPolicy::new(
+        operator_digest,
+        "operator.test",
+        operator_decryption.public_key(),
+        operator_signing.verifying_key().to_bytes(),
+        vec![selector.clone()],
+    )
+    .unwrap();
+    let profile = minted
+        .profile_builder("local.test")
+        .unwrap()
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(peer)
+        .operator_policy(operator)
+        .channel_grant(grant)
+        .build()
+        .unwrap();
+    (profile, selector)
+}
 
 struct TestProfile {
     hint: ProtocolHint,
@@ -68,7 +116,8 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .unwrap();
 
     let provider = BoardRendezvousProvider::from_config(&board).unwrap();
-    let session = portal::PortalSession::new(provider, channel);
+    let (profile, selector) = tunnel_profile();
+    let session = portal::PortalSession::new(provider, channel, profile, selector).unwrap();
     assert_eq!(session.state(), portal::PortalSessionState::Ready);
     let _: Option<PortalClientSession> = None;
     let _: Option<PortalServerRequest> = None;

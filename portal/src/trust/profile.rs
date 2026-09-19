@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey as Ed25519SigningKey, VerifyingKey};
 use p256::{
     ecdsa::{Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey},
-    pkcs8::DecodePrivateKey,
+    pkcs8::{DecodePrivateKey, EncodePrivateKey},
 };
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
@@ -102,6 +102,13 @@ impl IdentitySigningCapability<'_> {
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         let signature: Signature = self.key.sign(message);
         signature.to_der().as_bytes().to_vec()
+    }
+
+    pub fn pkcs8_der(&self) -> Result<Vec<u8>, KeyMaterialError> {
+        self.key
+            .to_pkcs8_der()
+            .map(|document| document.as_bytes().to_vec())
+            .map_err(|_| KeyMaterialError::InvalidPkcs8)
     }
 
     pub fn verifying_key(&self) -> P256VerifyingKey {
@@ -362,6 +369,10 @@ impl ChannelGrant {
 
     pub fn mac_capability(&self) -> ChannelMacCapability<'_> {
         ChannelMacCapability { key: &self.secret }
+    }
+
+    pub(crate) const fn secret_bytes(&self) -> &[u8; CHANNEL_SECRET_LENGTH] {
+        &self.secret
     }
 
     fn selector(&self) -> GrantSelector {
@@ -1144,6 +1155,10 @@ impl PortalTrustProfile {
         self.identity_signing_key.signing_capability()
     }
 
+    pub fn identity_signing_key_pkcs8_der(&self) -> Result<Vec<u8>, KeyMaterialError> {
+        self.identity_signing_key.signing_capability().pkcs8_der()
+    }
+
     pub fn local_name(&self) -> &CanonicalName {
         &self.local_name
     }
@@ -1237,6 +1252,21 @@ impl PortalTrustProfile {
                 && grant.identity_pair
                     == OrderedIdentityPair::new(operator_identity_digest, endpoint_identity_digest)
         });
+        let first = matches.next().ok_or(TrustLookupError::GrantNotFound)?;
+        if matches.next().is_some() {
+            return Err(TrustLookupError::GrantAmbiguous);
+        }
+        Ok(first)
+    }
+
+    pub fn channel_grant_by_selector(
+        &self,
+        selector: &GrantSelector,
+    ) -> Result<&ChannelGrant, TrustLookupError> {
+        let mut matches = self
+            .channel_grants
+            .iter()
+            .filter(|grant| grant.selector() == *selector);
         let first = matches.next().ok_or(TrustLookupError::GrantNotFound)?;
         if matches.next().is_some() {
             return Err(TrustLookupError::GrantAmbiguous);
