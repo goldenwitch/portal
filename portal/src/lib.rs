@@ -11,13 +11,12 @@ mod tunnel;
 pub use board::{
     Board, BoardEndpoint, BoardEndpointService, BoardEndpointSnapshot, BoardError, BoardPacket,
     BoardProfile, BoardSlotRecord, InMemoryBoard, SlotSelector, SystemSlotSelector,
-    BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_PACKET_BYTES,
+    BOARD_ENDPOINT_COUNT, BOARD_PACKET_BYTES, BOARD_SLOT_COUNT,
 };
 pub use discovery::{
     AuthenticatedDiscovery, DiscoveryError, PortalChannelCodec, Publication, PublicationRegistry,
-    MAX_BOOTSTRAP_BYTES as MAX_DISCOVERY_BOOTSTRAP_BYTES,
-    MAX_MESSAGE_BYTES as MAX_DISCOVERY_MESSAGE_BYTES,
-    MAX_PACKET_BYTES as MAX_DISCOVERY_PACKET_BYTES, PDP_MAGIC,
+    DISCOVERY_PACKET_BYTES, MAX_BOOTSTRAP_BYTES as MAX_DISCOVERY_BOOTSTRAP_BYTES,
+    MAX_MESSAGE_BYTES as MAX_DISCOVERY_MESSAGE_BYTES, PDP_MAGIC,
 };
 pub use quorum::{
     select_contiguous_block, ContiguousBlock, QuorumAccumulator, QuorumObservation,

@@ -18,6 +18,10 @@ struct Fixture {
 }
 
 fn fixture(width: u8) -> Fixture {
+    fixture_with_name(width, "endpoint.test", "127.0.0.1:4545")
+}
+
+fn fixture_with_name(width: u8, endpoint_name: &str, address: &str) -> Fixture {
     let root = portal::mint::mint_root().expect("root");
     let endpoint_minted = portal::mint::mint_portal(&root).expect("endpoint");
     let operator_minted = portal::mint::mint_portal(&root).expect("operator");
@@ -32,7 +36,7 @@ fn fixture(width: u8) -> Fixture {
     .expect("grant");
     let selector = grant.selector_for_policy();
     let peer = PeerPolicy::new(
-        "endpoint.test",
+        endpoint_name,
         endpoint_minted.identity_certificate_digest(),
         endpoint_minted.discovery_encryption_public_key(),
         endpoint_minted.discovery_verification_public_key(),
@@ -56,7 +60,7 @@ fn fixture(width: u8) -> Fixture {
     )
     .expect("operator policy");
     let endpoint = endpoint_minted
-        .profile_builder("endpoint.test")
+        .profile_builder(endpoint_name)
         .expect("endpoint builder")
         .clock(Arc::new(portal::SystemClock))
         .peer_policy(peer.clone())
@@ -74,8 +78,7 @@ fn fixture(width: u8) -> Fixture {
         .build()
         .expect("operator profile");
     let rendezvous =
-        RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32])
-            .expect("rendezvous");
+        RendezvousContext::new_with_nonce(address, endpoint_name, [0x44; 32]).expect("rendezvous");
     Fixture {
         endpoint,
         operator,
@@ -86,6 +89,16 @@ fn fixture(width: u8) -> Fixture {
         endpoint_minted,
         operator_minted,
     }
+}
+
+fn maximum_server_name() -> String {
+    format!(
+        "{}.{}.{}.{}",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61)
+    )
 }
 
 fn framing_fixture() -> (Fixture, ChannelGrant) {
@@ -371,6 +384,17 @@ fn repeated_hpke_seals_use_fresh_encapsulation_and_decode_identically() {
 }
 
 #[test]
+fn sealed_packets_are_fixed_size_for_short_and_maximum_bootstraps() {
+    let short = endpoint_packet(&fixture(1), 0, 7, 3);
+    let name = maximum_server_name();
+    let long_fixture = fixture_with_name(1, &name, "[2001:db8::1]:4545");
+    let long = endpoint_packet(&long_fixture, 0, 7, 3);
+
+    assert_eq!(short.as_bytes().len(), portal::BOARD_PACKET_BYTES);
+    assert_eq!(long.as_bytes().len(), portal::BOARD_PACKET_BYTES);
+}
+
+#[test]
 fn length_prefixed_channel_identity_binds_discovery_packets() {
     let (fixture, second_grant) = framing_fixture();
     let endpoint = BoardEndpoint::from_index(0).unwrap();
@@ -402,14 +426,16 @@ fn packet_bounds_versions_and_trailing_bytes_are_typed() {
     let mut oversized = packet.as_bytes().to_vec();
     oversized.extend(std::iter::repeat_n(
         0,
-        portal::MAX_DISCOVERY_PACKET_BYTES + 1 - oversized.len(),
+        portal::BOARD_PACKET_BYTES + 1 - oversized.len(),
     ));
     assert_eq!(
         codec.decode_with_generation(endpoint, &BoardPacket::new(oversized)),
         Err(DiscoveryError::InvalidMessage)
     );
+    let mut old_wire = vec![0; portal::BOARD_PACKET_BYTES];
+    old_wire[..4].copy_from_slice(b"PDP1");
     assert_eq!(
-        codec.decode_with_generation(endpoint, &BoardPacket::new(b"PDP1-old-wire".to_vec())),
+        codec.decode_with_generation(endpoint, &BoardPacket::new(old_wire)),
         Err(DiscoveryError::UnsupportedVersion)
     );
     assert_eq!(

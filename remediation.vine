@@ -510,7 +510,7 @@ Gap size: Large.
 @file text/plain ./portal/src/session.rs
 @file text/plain ./portal/src/tunnel/client.rs
 ---
-[platform-capabilities] Reconcile the bare-metal capability contract with shipped adapters (notstarted)
+[platform-capabilities] Reconcile the bare-metal capability contract with shipped adapters (reviewing)
 Scope: spec/trust.md platform boundary and the transport, execution, timer, entropy, memory, and protected-state assumptions of the Portal adapters.
 Evidence: Source-only. Spec review #25: "the library supports bare-metal consumers through explicit transport, execution, timer, entropy, memory, and protected-state capabilities" (spec/trust.md:133), while "only the clock has a capability trait" (portal/src/trust/clock.rs:45). The review identified Tokio/Quinn and OS-facing networking in the shipped transport path.
 Question: Should the trust specification be narrowed to the currently hosted adapters, or should the library introduce the promised capability boundaries before claiming bare-metal support?
@@ -520,6 +520,9 @@ Gap size: Large.
 -> audit-baseline
 -> runtime-trust-profile
 > Decision 2026-09-19: narrow the specification. spec/trust.md states that this repository ships hosted adapters (Tokio, quinn, OS sockets, system entropy) today and that the clock is the only capability trait; further capability boundaries are designed when the rescue kernel states what it can supply. No trait work in this repository now.
+Fix: Rewrote spec/trust.md's platform boundary around the hosted Tokio/quinn/OS-socket/system-entropy adapters and the clock-only capability trait; retained protocol/verification ownership here and boot/drivers/scheduling ownership downstream.
+Evidence: Source review confirms the shipped transport uses Tokio, quinn, OS sockets, and system entropy, while the clock is the only capability trait; no bare-metal adapter was added.
+Verification: Source review of spec/trust.md and portal/src/trust/clock.rs; workspace gates remain pending the concurrent session/tunnel/transport migration build fixes.
 @guidance text/markdown ./spec/trust.md
 @file text/plain ./portal/src/trust/clock.rs
 @file text/plain ./portal/src/transport/mod.rs
@@ -605,7 +608,7 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal-board-server/src/lib.rs
 ---
-[fixed-packet-size] Make every board packet exactly the slot size (notstarted)
+[fixed-packet-size] Make every board packet exactly the slot size (reviewing)
 Scope: portal/src/discovery/packet.rs PDP2 framing and padding, portal/src/board.rs packet acceptance, portal-board-server body handling, spec/authentication.md discovery packet sizes and fixture, spec/board.md packet limit text.
 Evidence: Source-only. AGENTS.md hard invariant: boards write "a provided single fixed size packet". board.rs accepts any length up to MAX_PACKET_BYTES (64 KiB) and PDP2 packets are at most 457 bytes, so the board observes variable packet sizes and the contract is not fixed-size.
 Do: Define BOARD_PACKET_BYTES = 64 * 1024 as the exact packet size. The board (InMemoryBoard, BoardSlotRecord, snapshot decoder, server body handling) rejects any packet whose length is not exactly BOARD_PACKET_BYTES with a typed error; the 413 response covers oversize and a 400 covers undersize. PDP2 pads inside the HPKE plaintext: P = V(M) || S || zero padding to a fixed plaintext length such that the sealed packet is exactly BOARD_PACKET_BYTES; the parser reads V(M) and S, then requires the remainder to be all zero. Update the size constants, the spec's size bounds and fixture, and every test fixture that posts arbitrary short packets (use a helper that pads test packets).
@@ -615,6 +618,10 @@ Gap size: Medium.
 -> slot-asymmetry
 -> discovery-authentication
 > Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the board observes only uniform packets.
+> Decision 2026-09-19: fixed-size packets are load-bearing for the opaque board kernel and are not a convenience limit. The size itself, with endpoint and slot counts, is a scale parameter the owner will tune to the point where the defensive asymmetry blocks flooding while serving as many real users as possible; contract shape stays fixed while scale moves.
+Fix: Added BOARD_PACKET_BYTES = 65536 and BoardError::WrongPacketSize enforcement to the board model and snapshot decoder; bounded HTTP/3 posts return 413 for oversize and 400 for undersize; PDP2 seals fixed-length plaintext with authenticated zero padding and rejects nonzero padding or non-exact packet lengths.
+Evidence: Board unit tests cover both wrong-size directions; board-wire tests reject a short record; portal-board-server tests cover exact round-trip, 413, 400, and the discovery/tunnel scenario; discovery tests cover short IPv4 and maximum-name IPv6 packet lengths and authenticated nonzero padding.
+Verification: Recorded focused runs passed board::tests (4), transport::board_wire (3), portal-board-server (8), and discovery_authentication (9); workspace fmt/check/clippy/test gates are currently blocked by unrelated concurrent session/tunnel/transport migration errors.
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./spec/authentication.md
@@ -635,7 +642,7 @@ Gap size: Small.
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel/headers.rs
 ---
-[portal-hash] Name the verifiable portal hash (notstarted)
+[portal-hash] Name the verifiable portal hash (reviewing)
 Scope: spec/vocabulary.md, spec/trust.md provisioning table, spec/authentication.md certificate profile wording.
 Evidence: Source-only. AGENTS.md hard invariant: "Each portal MUST have a verifiable hash". The implementation already uses the SHA-256 digest of the identity certificate DER as the exact peer selector (identity_certificate_digest in trust/profile.rs and tunnel/verify.rs), but no contract names it as the portal's hash.
 Do: Define "portal hash" in vocabulary.md as SHA-256 over the exact provisioned identity certificate DER, state in trust.md that peer policy selects portals by hash and that the TLS handshake proves possession of the matching key, and reference it from authentication.md where identity digests appear.
@@ -643,6 +650,9 @@ Accept: The term appears once in vocabulary.md and the contracts use it consiste
 Gap size: Small.
 -> audit-baseline
 -> runtime-trust-profile
+Fix: Defined portal hash as SHA-256 over the exact provisioned identity certificate DER, named hash-based peer selection and matching-key proof in spec/trust.md, and referenced the term from spec/authentication.md; no code change.
+Evidence: The existing identity_certificate_digest implementation already computes this exact digest and peer policy already uses it as the identity selector.
+Verification: Source review of spec/vocabulary.md, spec/trust.md, spec/authentication.md, and portal/src/trust/profile.rs.
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/vocabulary.md
 @guidance text/markdown ./spec/trust.md

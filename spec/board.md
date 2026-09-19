@@ -11,11 +11,12 @@ The board has these fixed limits:
 
 - 16 endpoint identities (`BOARD_ENDPOINT_COUNT`);
 - 16 slots per endpoint (`BOARD_SLOT_COUNT`);
-- 64 KiB maximum packet size (`MAX_PACKET_BYTES`);
+- 64 KiB exact packet size (`BOARD_PACKET_BYTES`);
 
 `BoardEndpoint::from_index` accepts indexes `0..16` and rejects `16` or
 higher. `BoardProfile::standard` contains every endpoint exactly once.
-`BoardPacket` is opaque bytes at this layer. Board requests are intentionally
+`BoardPacket` is opaque bytes at this layer, and every accepted packet is
+exactly `BOARD_PACKET_BYTES` bytes. Board requests are intentionally
 unauthenticated: they carry no caller identity, credential, or authorization
 header, and the board never decrypts or validates packet contents.
 
@@ -23,10 +24,10 @@ header, and the board never decrypts or validates packet contents.
 standard set of 16 endpoint services and delegates slot choice to a
 `SlotSelector`; `SystemSlotSelector` chooses a slot from system entropy.
 
-A post writes one packet to one endpoint. The server-side slot selector chooses
-one slot; writing that slot replaces its previous record and advances its
-revision. A read returns a `BoardEndpointSnapshot` containing only occupied
-slots. Empty slots are not represented.
+A post writes one fixed-size packet to one endpoint. The server-side slot
+selector chooses one slot; writing that slot replaces its previous record and
+advances its revision. A read returns a `BoardEndpointSnapshot` containing only
+occupied slots. Empty slots are not represented.
 
 ## Slot assignment and flood asymmetry
 
@@ -48,9 +49,30 @@ Random assignment also means a publisher may overwrite its own earlier packet
 on the same endpoint. Redundancy across endpoints and rounds, not slot
 persistence, carries an announcement to the reader.
 
-The 64 KiB packet limit bounds the read amplification a flooder can impose: a
-reader fetches whole endpoint snapshots, so one endpoint snapshot is at most
-16 slots x 64 KiB = 1 MiB and the full board is at most 16 MiB.
+The fixed 64 KiB packet size is what keeps the board an opaque kernel: every
+write and every stored record looks the same, so the board cannot distinguish
+bootstrap sizes, name lengths, address families, or padding from content, and
+a flooder's packets are indistinguishable from honest ones except by count.
+It also bounds the read amplification a flooder can impose: a reader fetches
+whole endpoint snapshots, so one endpoint snapshot is at most 16 slots x
+64 KiB = 1 MiB and the full board is at most 16 MiB.
+
+## Scale
+
+The three board scale parameters are endpoint count, slots per endpoint, and
+packet size. Together with the quorum width they set the defensive asymmetry
+(how many posts a flooder needs per honest post to displace an announcement
+before the reader sees it) against capacity (how many concurrent honest
+publications the board can carry). The current values are a starting point;
+the intent is to find the scale at which the asymmetry still blocks flooding
+while the board serves as many real users as possible. Changing scale changes
+only the constants here and in the discovery packet profile; the contract
+shape does not change.
+
+A portal's required quorum width MUST be at most one quarter of the slots a
+board endpoint has (`BOARD_SLOT_COUNT / 4`, currently 4). Above that, a
+modest flood on one endpoint can starve honest quorum formation faster than
+random slot assignment protects it.
 
 The native `portal-board-server` adapter carries those operations over
 QUIC/HTTP/3, the same stack the direct tunnel uses:
@@ -63,7 +85,8 @@ POST /board/v1/endpoint/{0..15}/read
 Responses are:
 
 - post success: `204 No Content`;
-- post over the packet limit: `413 Payload Too Large`;
+- post over the fixed packet size: `413 Payload Too Large`;
+- post below the fixed packet size: `400 Bad Request`;
 - read with no occupied slots: `204 No Content`;
 - read with a snapshot: `200 OK` and a compact binary snapshot body;
 - invalid endpoint: `400 Bad Request`;
@@ -74,8 +97,8 @@ adapter uses a compact binary snapshot framing: one slot count byte followed by
 records containing a slot byte, a little-endian revision, a little-endian byte
 length, and the raw packet bytes. Other adapters may use a different wire
 format as long as they preserve endpoint, slot, revision, and opaque packet
-bytes. Every adapter must reject slot indexes outside `0..16`, packets larger
-than 64 KiB, and duplicate slot indexes before constructing a
+bytes. Every adapter must reject slot indexes outside `0..16`, packet lengths
+other than 64 KiB, and duplicate slot indexes before constructing a
 `BoardEndpointSnapshot`.
 
 The board offers this contract and nothing else: a read returns all occupied

@@ -35,7 +35,7 @@ fields are:
 - The local canonical name, X25519 discovery private key, and Ed25519 discovery
   signing key; the corresponding public keys are checked on construction.
 - Peer policy records indexed by canonical `server_name`. Each record contains
-  the expected endpoint identity certificate digest, its X25519 encryption and
+  the expected endpoint identity certificate portal hash, its X25519 encryption and
   Ed25519 verification keys, and permitted channel/role relationships.
 - For accepting roles, records mapping permitted operator identity certificate
   digests to their canonical names, discovery public keys, and channel grants.
@@ -118,7 +118,8 @@ grant. SNI selects the local service, and never supplies a claimed client identi
 The certification path is `tunnel leaf -> portal identity -> provisioned root`.
 The root is local trust; the peer presents the leaf and its portal identity
 certificate, in that order. Validation checks the signatures on both links
-against that path and the authorized identity certificate's SHA-256 digest.
+against that path and the authorized identity certificate's portal hash (its
+SHA-256 digest).
 The leaf's issuer name alone is insufficient to select an identity.
 
 The portal identity has critical `basicConstraints CA=true, pathLen=0` and
@@ -267,13 +268,17 @@ D = Text("portal.discovery.context.v2") || Text(channel_domain)
 M = U8(board_endpoint_index) || U64(generation) || U64(round) || V(B)
 S = Ed25519.Sign(endpoint_discovery_signing_key,
                  Text("portal.discovery.signature.v2") || V(D) || V(M))
-P = V(M) || S
+P = V(M) || S || Z
+|P| = L = BOARD_PACKET_BYTES - 4 - 32 - 4 - 16 = 65480
+Z = zero bytes filling the remainder of P
 info = SHA256(Text("portal.discovery.hpke.v2") || V(D))
 enc, ct = HPKE.SealBase(operator_x25519_public_key, info, empty_aad, P)
 packet = "PDP2" || enc || V(ct)
 ```
 
 Identity digests are SHA-256 of the exact provisioned identity certificate DER;
+these digests are the [portal hashes](vocabulary.md#tunnel-identity) used by
+the trust policy;
 raw Ed25519 and X25519 public keys are each 32 bytes. `S` is 64 bytes and `enc`
 is 32 bytes. Each packet uses a fresh single-shot HPKE context at sequence zero.
 Retransmission may reuse the identical packet bytes; changed plaintext requires
@@ -281,11 +286,12 @@ a new HPKE encapsulation. The implementation uses an RFC 9180 library with KEM
 input validation, including rejection of all-zero X25519 DH output.
 
 This profile's maximum bootstrap is 312 bytes (IPv6 and a 253-byte name),
-maximum `M` is 333 bytes, and maximum packet is 457 bytes, within the board's
-64 KiB storage limit. Reject profile packets exceeding 457 bytes before
-allocation. The
-receiver opens HPKE, parses `P` and `M` exactly, and verifies the Ed25519
-signature with strict canonical encoding and small-order-key rejection.
+and maximum `M` is 333 bytes; these remain parse limits inside the fixed-size
+packet. The sealed packet is exactly `BOARD_PACKET_BYTES` (65536) bytes.
+Reject a packet whose length is not 65536 before HPKE open. The receiver opens
+HPKE, parses `P` and `M` exactly, requires every byte of `Z` to be zero, and
+verifies the Ed25519 signature with strict canonical encoding and small-order-
+key rejection.
 It then checks the actual read endpoint equals the signed index in `0..15`,
 validates `B`, and checks `server_name` equals the selected policy's name.
 Only then may `(generation, round, B, authenticated peer policy)` enter quorum
@@ -498,6 +504,9 @@ M.hex = 030000000000000007000000000000000b0000003c50524232047f00000111c10000000d
 signature_input.length = 305
 signature_input.hex = 0000001d706f7274616c2e646973636f766572792e7369676e61747572652e7632000000b70000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e74657374000000056175646974333333333333333333333333333333333333333333333333333333333333333322222222222222222222222222222222222222222222222222222222222222226666666666666666666666666666666666666666666666666666666666666666777777777777777777777777777777777777777777777777777777777777777700000051030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
 info.hex = 898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56
+packet.length = 65536
+plaintext.length = 65480
+plaintext.padding = zero bytes after V(M) || S, authenticated inside HPKE
 ```
 
 ### Acceptance matrix

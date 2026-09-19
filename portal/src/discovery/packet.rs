@@ -11,17 +11,20 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     trust::{ChannelGrant, Encoder, Parser, PeerPolicy, PortalTrustProfile},
-    BoardEndpoint, DiscoveryError, ProtocolError, RendezvousContext,
+    BoardEndpoint, DiscoveryError, ProtocolError, RendezvousContext, BOARD_PACKET_BYTES,
 };
 
 pub const PDP_MAGIC: &[u8; 4] = b"PDP2";
-// authentication.md §Discovery packet fixes the 312-byte B, 333-byte M, 457-byte packet, 64-byte signature, 32-byte encapsulated key, and 16-byte AEAD tag limits.
+// authentication.md §Discovery packet fixes the 312-byte B, 333-byte M, exact 64 KiB packet, 64-byte signature, 32-byte encapsulated key, and 16-byte AEAD tag limits.
 pub const MAX_BOOTSTRAP_BYTES: usize = 312;
 pub const MAX_MESSAGE_BYTES: usize = 333;
-pub const MAX_PACKET_BYTES: usize = 457;
+pub const DISCOVERY_PACKET_BYTES: usize = BOARD_PACKET_BYTES;
 const SIGNATURE_BYTES: usize = 64;
 const ENCAPSULATED_KEY_BYTES: usize = 32;
 const AEAD_TAG_BYTES: usize = 16;
+const PACKET_HEADER_BYTES: usize = 4 + ENCAPSULATED_KEY_BYTES + 4;
+const FIXED_PLAINTEXT_BYTES: usize = BOARD_PACKET_BYTES - PACKET_HEADER_BYTES - AEAD_TAG_BYTES;
+const FIXED_CIPHERTEXT_BYTES: usize = FIXED_PLAINTEXT_BYTES + AEAD_TAG_BYTES;
 
 type DiscoveryKem = X25519HkdfSha256;
 type DiscoveryKdf = HkdfSha256;
@@ -40,6 +43,18 @@ pub(crate) fn seal(
     generation: u64,
     round: u64,
     bootstrap: &RendezvousContext,
+) -> Result<Vec<u8>, DiscoveryError> {
+    seal_with_padding(profile, grant, endpoint, generation, round, bootstrap, 0)
+}
+
+fn seal_with_padding(
+    profile: &Arc<PortalTrustProfile>,
+    grant: &ChannelGrant,
+    endpoint: BoardEndpoint,
+    generation: u64,
+    round: u64,
+    bootstrap: &RendezvousContext,
+    padding_byte: u8,
 ) -> Result<Vec<u8>, DiscoveryError> {
     validate_endpoint_profile(profile, grant, bootstrap)?;
     let operator = profile
@@ -75,6 +90,11 @@ pub(crate) fn seal(
         .push_v(&message)
         .map_err(|_| DiscoveryError::InvalidMessage)?;
     plaintext.push_bytes(&signature);
+    let mut plaintext = plaintext.finish();
+    if plaintext.len() > FIXED_PLAINTEXT_BYTES {
+        return Err(DiscoveryError::InvalidMessage);
+    }
+    plaintext.resize(FIXED_PLAINTEXT_BYTES, padding_byte);
 
     let info = hpke_info(&context)?;
     let recipient =
@@ -91,13 +111,13 @@ pub(crate) fn seal(
     )
     .map_err(|_| DiscoveryError::DiscoveryAuthenticationFailed)?;
     let ciphertext = sender
-        .seal(&plaintext.finish(), &[])
+        .seal(&plaintext, &[])
         .map_err(|_| DiscoveryError::DiscoveryAuthenticationFailed)?;
-    if ciphertext.len() > MAX_MESSAGE_BYTES + SIGNATURE_BYTES + AEAD_TAG_BYTES + 4 {
+    if ciphertext.len() != FIXED_CIPHERTEXT_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
 
-    let mut packet = Vec::with_capacity(4 + ENCAPSULATED_KEY_BYTES + 4 + ciphertext.len());
+    let mut packet = Vec::with_capacity(BOARD_PACKET_BYTES);
     packet.extend_from_slice(PDP_MAGIC);
     packet.extend_from_slice(&encapped_key.to_bytes());
     let mut ciphertext_length = Encoder::new();
@@ -105,8 +125,8 @@ pub(crate) fn seal(
         .push_u32(u32::try_from(ciphertext.len()).map_err(|_| DiscoveryError::InvalidMessage)?);
     packet.extend_from_slice(&ciphertext_length.finish());
     packet.extend_from_slice(&ciphertext);
-    // authentication.md §Discovery packet rejects packets over 457 bytes before HPKE open.
-    if packet.len() > MAX_PACKET_BYTES {
+    // authentication.md §Discovery packet requires one exact board-sized packet before HPKE open.
+    if packet.len() != BOARD_PACKET_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
     Ok(packet)
@@ -119,7 +139,7 @@ pub(crate) fn open(
     endpoint: BoardEndpoint,
     packet: &[u8],
 ) -> Result<Option<PacketCandidate>, DiscoveryError> {
-    if packet.len() > MAX_PACKET_BYTES {
+    if packet.len() != BOARD_PACKET_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
     if packet.len() < PDP_MAGIC.len() || &packet[..PDP_MAGIC.len()] != PDP_MAGIC {
@@ -134,7 +154,7 @@ pub(crate) fn open(
         .read_bytes(ENCAPSULATED_KEY_BYTES)
         .map_err(|_| DiscoveryError::InvalidMessage)?;
     let ciphertext = parser
-        .read_v_with_limit(MAX_MESSAGE_BYTES + SIGNATURE_BYTES + AEAD_TAG_BYTES + 4)
+        .read_v_with_limit(FIXED_CIPHERTEXT_BYTES)
         .map_err(|_| DiscoveryError::InvalidMessage)?;
     parser
         .finish()
@@ -181,6 +201,9 @@ pub(crate) fn open(
         Ok(plaintext) => plaintext,
         Err(_) => return Ok(None),
     };
+    if plaintext.len() != FIXED_PLAINTEXT_BYTES {
+        return Err(DiscoveryError::InvalidMessage);
+    }
 
     let mut plaintext_parser = Parser::new(&plaintext);
     let message = plaintext_parser
@@ -189,9 +212,9 @@ pub(crate) fn open(
     let signature = plaintext_parser
         .read_bytes(SIGNATURE_BYTES)
         .map_err(|_| DiscoveryError::InvalidMessage)?;
-    plaintext_parser
-        .finish()
-        .map_err(|_| DiscoveryError::InvalidMessage)?;
+    if plaintext_parser.remaining().iter().any(|byte| *byte != 0) {
+        return Err(DiscoveryError::InvalidMessage);
+    }
     let mut signature_bytes = [0u8; SIGNATURE_BYTES];
     signature_bytes.copy_from_slice(signature);
     let verifying_key = VerifyingKey::from_bytes(peer_policy.discovery_verification_key())
@@ -500,5 +523,88 @@ mod tests {
             decode_hex("898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56")
                 .expect("hex")
         );
+    }
+
+    #[test]
+    fn nonzero_authenticated_padding_is_invalid_message() {
+        let root = crate::mint::mint_root().expect("root");
+        let endpoint_minted = crate::mint::mint_portal(&root).expect("endpoint");
+        let operator_minted = crate::mint::mint_portal(&root).expect("operator");
+        let grant = ChannelGrant::new(
+            "audit",
+            "portal.test",
+            [0x11; 32],
+            1,
+            operator_minted.identity_certificate_digest(),
+            endpoint_minted.identity_certificate_digest(),
+        )
+        .expect("grant");
+        let selector = grant.selector_for_policy();
+        let peer = PeerPolicy::new(
+            "endpoint.test",
+            endpoint_minted.identity_certificate_digest(),
+            endpoint_minted.discovery_encryption_public_key(),
+            endpoint_minted.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .expect("peer policy");
+        let endpoint_operator = crate::OperatorPolicy::new(
+            operator_minted.identity_certificate_digest(),
+            "operator.test",
+            operator_minted.discovery_encryption_public_key(),
+            operator_minted.discovery_verification_public_key(),
+            vec![selector.clone()],
+        )
+        .expect("endpoint operator policy");
+        let operator_operator = crate::OperatorPolicy::new(
+            operator_minted.identity_certificate_digest(),
+            "operator.test",
+            operator_minted.discovery_encryption_public_key(),
+            operator_minted.discovery_verification_public_key(),
+            vec![selector],
+        )
+        .expect("operator policy");
+        let endpoint = endpoint_minted
+            .profile_builder("endpoint.test")
+            .expect("endpoint builder")
+            .clock(Arc::new(crate::SystemClock))
+            .peer_policy(peer.clone())
+            .operator_policy(endpoint_operator)
+            .channel_grant(grant.clone())
+            .build()
+            .expect("endpoint profile");
+        let operator = operator_minted
+            .profile_builder("operator.test")
+            .expect("operator builder")
+            .clock(Arc::new(crate::SystemClock))
+            .peer_policy(peer.clone())
+            .operator_policy(operator_operator)
+            .channel_grant(grant.clone())
+            .build()
+            .expect("operator profile");
+        let bootstrap =
+            RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32])
+                .expect("bootstrap");
+        let packet = seal_with_padding(
+            &endpoint,
+            &grant,
+            BoardEndpoint::from_index(0).expect("endpoint"),
+            7,
+            3,
+            &bootstrap,
+            1,
+        )
+        .expect("packet");
+
+        assert!(matches!(
+            open(
+                &operator,
+                &grant,
+                &peer,
+                BoardEndpoint::from_index(0).expect("endpoint"),
+                &packet,
+            ),
+            Err(DiscoveryError::InvalidMessage)
+        ));
     }
 }

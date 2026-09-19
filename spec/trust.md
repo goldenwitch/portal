@@ -27,9 +27,9 @@ logical components:
 
 | Component | Contents and purpose |
 | --- | --- |
-| Own identity | Identity certificate and private signing capability |
+| Own identity | Identity certificate, its portal hash, and private signing capability |
 | Issuance authority | Permission for that identity to issue tunnel certificates |
-| Peer trust | Public trust anchors and the identities and roles authorized under them |
+| Peer trust | Public trust anchors and the identities and roles authorized under them by portal hash |
 | Discovery credentials | Own private decryption capability, recipients' public encryption keys, and the material needed to authenticate senders |
 | Verification policy | Algorithms, delegation constraints, peer selection, validity, clock, and lifecycle rules |
 
@@ -44,9 +44,10 @@ and certificate-signing key usage. The profile also defines leaf usages and
 the identity/name checks applied by the verifier.
 
 Peer policy binds discovery credentials and selectors to authorized identities
-and roles. A common root establishes a certification hierarchy; authorization
-selects the permitted peers within it. Selectors received during discovery are
-resolved within that locally provisioned policy.
+and roles, and selects portals by their portal hashes. A common root establishes
+a certification hierarchy; authorization selects the permitted peers within it.
+Selectors received during discovery are resolved within that locally provisioned
+policy.
 
 ## Discovery
 
@@ -79,6 +80,11 @@ signing key signs that certificate under its provisioned issuance authority.
 The certificate and required public chain are presented directly in the TLS
 handshake. The ephemeral private key stays local for the credential's defined
 lifetime.
+
+Peer policy selects the expected portal by its portal hash. The mutual TLS
+handshake then proves possession of the private key for the presented tunnel
+credential authorized by that hash; a copied certificate without its matching
+private key is insufficient.
 
 Issuance happens before the handshake consumes the server credential. The
 issuance scope is a tunnel: two new tunnels accepted on one listener receive
@@ -127,18 +133,19 @@ failure outcome. Retry and resource cleanup follow the owning lifecycle.
 
 ## Platform boundary
 
-Bare-metal execution means execution without an operating system. Portal's
-library contract supports hosted and bare-metal consumers through explicit
-capabilities for transport I/O, execution and timers, clocks, entropy, memory,
-and protected provisioning/state storage. The host or downstream rescue kernel
-supplies those capabilities and satisfies their stated security assumptions.
+Bare-metal execution means execution without an operating system. This
+repository ships hosted adapters today: Tokio supplies execution and
+timers, quinn supplies QUIC, operating-system sockets supply networking, and
+system entropy supplies randomness. The clock is the only capability trait
+currently exposed by the library. This is not evidence that the current
+adapters execute without an operating system.
 
-This repository owns Portal protocol behavior, cryptographic verification,
-credential and session state, and the capability contracts those operations
-require. The downstream rescue kernel owns boot, hardware drivers, scheduling,
-and platform integration. Platform implementation and kernel design remain
-downstream responsibilities. Library verification states the host-capability
-assumptions on which its guarantees depend.
+This repository owns Portal protocol behavior and cryptographic verification,
+credential and session state, and the hosted adapter composition. The
+downstream rescue kernel owns boot, hardware drivers, scheduling, and platform
+integration. Further capability boundaries are designed when that kernel
+states what it can supply; platform implementation and kernel design remain
+downstream responsibilities.
 
 ## Environment and lifecycle
 

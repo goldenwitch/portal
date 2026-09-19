@@ -70,6 +70,9 @@ Phase-owned handoffs carry operational authority.
   discovery context with a particular authenticated transport connection.
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from mint-time provisioning and peer evidence.
+- **Portal hash**: the SHA-256 digest of the exact provisioned portal identity
+  certificate DER; peer policy uses this digest as the portal's verifiable
+  identity selector.
 
 The [trust contract](trust.md) owns these roles' security requirements; the
 [authentication profile](authentication.md) defines their concrete realization.

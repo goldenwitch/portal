@@ -12,7 +12,7 @@ use http::{
     header::{HeaderValue, CONTENT_TYPE},
     Method, Request, Response, StatusCode,
 };
-use portal::{encode_snapshot, Board, BoardEndpoint, BoardError, BoardPacket, MAX_PACKET_BYTES};
+use portal::{encode_snapshot, Board, BoardEndpoint, BoardError, BoardPacket, BOARD_PACKET_BYTES};
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::sync::Mutex;
@@ -103,10 +103,16 @@ where
                 Err(BodyLimitError::Stream) => {
                     return send_response(stream, StatusCode::BAD_REQUEST, None).await;
                 }
+                Err(BodyLimitError::TooShort) => {
+                    return send_response(stream, StatusCode::BAD_REQUEST, None).await;
+                }
             };
             let status = match state.lock().await.post(endpoint, BoardPacket::new(body)) {
                 Ok(_) => StatusCode::NO_CONTENT,
-                Err(BoardError::PacketTooLarge { .. }) => StatusCode::PAYLOAD_TOO_LARGE,
+                Err(BoardError::WrongPacketSize { actual, expected }) if actual > expected => {
+                    StatusCode::PAYLOAD_TOO_LARGE
+                }
+                Err(BoardError::WrongPacketSize { .. }) => StatusCode::BAD_REQUEST,
                 Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             send_response(stream, status, None).await
@@ -130,6 +136,7 @@ where
 
 enum BodyLimitError {
     TooLarge,
+    TooShort,
     Stream,
 }
 
@@ -139,17 +146,20 @@ async fn read_limited_body<S>(
 where
     S: h3::quic::RecvStream,
 {
-    let mut body = Vec::with_capacity(MAX_PACKET_BYTES);
+    let mut body = Vec::with_capacity(BOARD_PACKET_BYTES);
     while let Some(chunk) = stream
         .recv_data()
         .await
         .map_err(|_| BodyLimitError::Stream)?
     {
-        if body.len().saturating_add(chunk.remaining()) > MAX_PACKET_BYTES {
+        if body.len().saturating_add(chunk.remaining()) > BOARD_PACKET_BYTES {
             stream.stop_sending(Code::H3_REQUEST_CANCELLED);
             return Err(BodyLimitError::TooLarge);
         }
         body.extend_from_slice(chunk.chunk());
+    }
+    if body.len() != BOARD_PACKET_BYTES {
+        return Err(BodyLimitError::TooShort);
     }
     Ok(body)
 }
@@ -518,7 +528,7 @@ mod tests {
     async fn plain_http_round_trips_opaque_packet_bytes() {
         let (address, server) = spawn_board_server(InMemoryBoard::new());
         let mut client = TestClient::connect(address).await.unwrap();
-        let packet = Bytes::from_static(&[0x00, 0xff, 0x10, 0x80]);
+        let packet = Bytes::from(vec![0x00; BOARD_PACKET_BYTES]);
         let (status, _) = client
             .request("/board/v1/endpoint/03/post", packet.clone())
             .await
@@ -530,9 +540,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, StatusCode::OK);
-        assert!(snapshot
-            .windows(packet.len())
-            .any(|window| window == packet.as_ref()));
+        let snapshot =
+            portal::decode_snapshot(BoardEndpoint::from_index(3).unwrap(), &snapshot).unwrap();
+        assert_eq!(snapshot.slots().len(), 1);
+        assert_eq!(
+            snapshot.slots()[0].packet().as_bytes().len(),
+            BOARD_PACKET_BYTES
+        );
+        assert_eq!(snapshot.slots()[0].packet().as_bytes(), packet.as_ref());
 
         server.abort();
     }
@@ -583,11 +598,31 @@ mod tests {
         let (status, _) = client
             .request(
                 "/board/v1/endpoint/00/post",
-                Bytes::from(vec![0x5a; portal::MAX_PACKET_BYTES + 1]),
+                Bytes::from(vec![0x5a; portal::BOARD_PACKET_BYTES + 1]),
             )
             .await
             .unwrap();
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(outcome_receiver.try_recv().is_err());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn undersize_post_is_rejected_before_board_receives_the_packet() {
+        let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let (address, server) = spawn_board_server(ObservingBoard::new(
+            0..portal::BOARD_ENDPOINT_COUNT,
+            outcome_sender,
+        ));
+        let mut client = TestClient::connect(address).await.unwrap();
+        let (status, _) = client
+            .request(
+                "/board/v1/endpoint/00/post",
+                Bytes::from(vec![0x5a; portal::BOARD_PACKET_BYTES - 1]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(outcome_receiver.try_recv().is_err());
         server.abort();
     }
@@ -738,7 +773,8 @@ mod tests {
             .clone();
         assert!(!observed_packets.is_empty());
         assert!(observed_packets.iter().all(|packet| {
-            packet.starts_with(b"PDP2")
+            packet.len() == portal::BOARD_PACKET_BYTES
+                && packet.starts_with(b"PDP2")
                 && !packet
                     .windows(endpoint_der.len())
                     .any(|window| window == endpoint_der.as_slice())

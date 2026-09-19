@@ -2,10 +2,10 @@
 
 use std::array;
 
-// board.md §Opaque board surface fixes 16 endpoint identities, 16 slots per endpoint, and a 64 KiB packet limit.
+// board.md §Opaque board surface fixes 16 endpoint identities, 16 slots per endpoint, and a 64 KiB packet size.
 pub const BOARD_ENDPOINT_COUNT: usize = 16;
 pub const BOARD_SLOT_COUNT: usize = 16;
-pub const MAX_PACKET_BYTES: usize = 64 * 1024;
+pub const BOARD_PACKET_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BoardEndpoint(u8);
@@ -66,6 +66,20 @@ impl BoardPacket {
         Self(bytes.into())
     }
 
+    #[doc(hidden)]
+    pub fn padded(bytes: impl AsRef<[u8]>) -> Result<Self, BoardError> {
+        let bytes = bytes.as_ref();
+        if bytes.len() > BOARD_PACKET_BYTES {
+            return Err(BoardError::WrongPacketSize {
+                actual: bytes.len(),
+                expected: BOARD_PACKET_BYTES,
+            });
+        }
+        let mut padded = vec![0; BOARD_PACKET_BYTES];
+        padded[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self(padded))
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
@@ -83,10 +97,10 @@ impl BoardSlotRecord {
         if slot >= BOARD_SLOT_COUNT {
             return Err(BoardError::InvalidSlot { slot });
         }
-        if packet.as_bytes().len() > MAX_PACKET_BYTES {
-            return Err(BoardError::PacketTooLarge {
+        if packet.as_bytes().len() != BOARD_PACKET_BYTES {
+            return Err(BoardError::WrongPacketSize {
                 actual: packet.as_bytes().len(),
-                maximum: MAX_PACKET_BYTES,
+                expected: BOARD_PACKET_BYTES,
             });
         }
         Ok(Self {
@@ -187,10 +201,10 @@ impl BoardEndpointService {
         if slot >= BOARD_SLOT_COUNT {
             return Err(BoardError::InvalidSlot { slot });
         }
-        if packet.as_bytes().len() > MAX_PACKET_BYTES {
-            return Err(BoardError::PacketTooLarge {
+        if packet.as_bytes().len() != BOARD_PACKET_BYTES {
+            return Err(BoardError::WrongPacketSize {
                 actual: packet.as_bytes().len(),
-                maximum: MAX_PACKET_BYTES,
+                expected: BOARD_PACKET_BYTES,
             });
         }
         self.next_revision = self.next_revision.saturating_add(1);
@@ -235,6 +249,12 @@ impl<S: SlotSelector> InMemoryBoard<S> {
         endpoint: BoardEndpoint,
         packet: BoardPacket,
     ) -> Result<usize, BoardError> {
+        if packet.as_bytes().len() != BOARD_PACKET_BYTES {
+            return Err(BoardError::WrongPacketSize {
+                actual: packet.as_bytes().len(),
+                expected: BOARD_PACKET_BYTES,
+            });
+        }
         let slot = self.selector.choose_slot()?;
         self.services[endpoint.index()].post_at_slot(slot, packet)?;
         Ok(slot)
@@ -271,7 +291,7 @@ impl<S: SlotSelector + 'static> Board for InMemoryBoard<S> {
 pub enum BoardError {
     InvalidSlot { slot: usize },
     DuplicateSlot { slot: usize },
-    PacketTooLarge { actual: usize, maximum: usize },
+    WrongPacketSize { actual: usize, expected: usize },
     RandomnessUnavailable,
 }
 
@@ -282,10 +302,10 @@ impl std::fmt::Display for BoardError {
             Self::DuplicateSlot { slot } => {
                 write!(formatter, "duplicate board snapshot slot: {slot}")
             }
-            Self::PacketTooLarge { actual, maximum } => {
+            Self::WrongPacketSize { actual, expected } => {
                 write!(
                     formatter,
-                    "board packet has {actual} bytes; maximum is {maximum}"
+                    "board packet has {actual} bytes; expected {expected}"
                 )
             }
             Self::RandomnessUnavailable => formatter.write_str("board slot randomness unavailable"),
@@ -313,16 +333,24 @@ mod tests {
         let mut board = InMemoryBoard::with_selector(FixedSlotSelector(7));
 
         assert!(board.read(endpoint).is_empty());
-        board.post(endpoint, BoardPacket::new(vec![1])).unwrap();
+        board
+            .post(endpoint, BoardPacket::padded([1]).unwrap())
+            .unwrap();
         let snapshot = board.read(endpoint);
         assert_eq!(snapshot.slots().len(), 1);
         assert_eq!(snapshot.slots()[0].slot(), 7);
-        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[1]);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes()[0], 1);
+        assert_eq!(
+            snapshot.slots()[0].packet().as_bytes().len(),
+            BOARD_PACKET_BYTES
+        );
 
-        board.post(endpoint, BoardPacket::new(vec![2])).unwrap();
+        board
+            .post(endpoint, BoardPacket::padded([2]).unwrap())
+            .unwrap();
         let snapshot = board.read(endpoint);
         assert_eq!(snapshot.slots().len(), 1);
-        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[2]);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes()[0], 2);
     }
 
     #[test]
@@ -330,14 +358,14 @@ mod tests {
         let endpoint = BoardEndpoint::from_index(0).unwrap();
         let snapshot = BoardEndpointSnapshot::new(
             endpoint,
-            vec![BoardSlotRecord::new(2, 1, BoardPacket::new(vec![1, 2, 3])).unwrap()],
+            vec![BoardSlotRecord::new(2, 1, BoardPacket::padded([1, 2, 3]).unwrap()).unwrap()],
         )
         .unwrap();
 
         assert_eq!(snapshot.slots().len(), 1);
         assert_eq!(snapshot.slots()[0].slot(), 2);
         assert_eq!(snapshot.slots()[0].revision(), 1);
-        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &[1, 2, 3]);
+        assert_eq!(&snapshot.slots()[0].packet().as_bytes()[..3], &[1, 2, 3]);
     }
 
     #[test]
@@ -346,8 +374,8 @@ mod tests {
         let error = BoardEndpointSnapshot::new(
             endpoint,
             vec![
-                BoardSlotRecord::new(2, 1, BoardPacket::new(vec![1])).unwrap(),
-                BoardSlotRecord::new(2, 2, BoardPacket::new(vec![2])).unwrap(),
+                BoardSlotRecord::new(2, 1, BoardPacket::padded([1]).unwrap()).unwrap(),
+                BoardSlotRecord::new(2, 2, BoardPacket::padded([2]).unwrap()).unwrap(),
             ],
         )
         .unwrap_err();
@@ -356,21 +384,23 @@ mod tests {
     }
 
     #[test]
-    fn endpoints_are_fixed_and_packet_limit_is_enforced() {
+    fn endpoints_are_fixed_and_packet_size_is_enforced() {
         assert!(BoardEndpoint::from_index(BOARD_ENDPOINT_COUNT - 1).is_some());
         assert!(BoardEndpoint::from_index(BOARD_ENDPOINT_COUNT).is_none());
 
         let endpoint = BoardEndpoint::from_index(0).unwrap();
-        let mut board = InMemoryBoard::with_selector(FixedSlotSelector(0));
-        let error = board
-            .post(endpoint, BoardPacket::new(vec![0; MAX_PACKET_BYTES + 1]))
-            .unwrap_err();
-        assert_eq!(
-            error,
-            BoardError::PacketTooLarge {
-                actual: MAX_PACKET_BYTES + 1,
-                maximum: MAX_PACKET_BYTES,
-            }
-        );
+        for length in [BOARD_PACKET_BYTES - 1, BOARD_PACKET_BYTES + 1] {
+            let mut board = InMemoryBoard::with_selector(FixedSlotSelector(0));
+            let error = board
+                .post(endpoint, BoardPacket::new(vec![0; length]))
+                .unwrap_err();
+            assert_eq!(
+                error,
+                BoardError::WrongPacketSize {
+                    actual: length,
+                    expected: BOARD_PACKET_BYTES,
+                }
+            );
+        }
     }
 }

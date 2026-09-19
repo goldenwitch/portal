@@ -1,4 +1,7 @@
-use crate::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord, BOARD_SLOT_COUNT};
+use crate::{
+    BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord, BOARD_PACKET_BYTES,
+    BOARD_SLOT_COUNT,
+};
 
 use super::BoardError;
 
@@ -30,6 +33,13 @@ pub fn decode_snapshot(
         let revision = read_u64(bytes, &mut cursor)?;
         let packet_length = usize::try_from(read_u32(bytes, &mut cursor)?)
             .map_err(|_| "board snapshot packet length overflow".to_owned())?;
+        if packet_length != BOARD_PACKET_BYTES {
+            return Err(crate::BoardError::WrongPacketSize {
+                actual: packet_length,
+                expected: BOARD_PACKET_BYTES,
+            }
+            .into());
+        }
         let packet = read_bytes(bytes, &mut cursor, packet_length)?.to_vec();
         slots.push(
             BoardSlotRecord::new(slot, revision, BoardPacket::new(packet))
@@ -88,7 +98,8 @@ mod tests {
     #[test]
     fn decodes_raw_packet_bytes_without_message_interpretation() {
         let endpoint = BoardEndpoint::from_index(3).unwrap();
-        let packet = [0x00, 0xff, 0x10, 0x80];
+        let mut packet = vec![0; BOARD_PACKET_BYTES];
+        packet[..4].copy_from_slice(&[0x00, 0xff, 0x10, 0x80]);
         let mut encoded = vec![1, 7];
         encoded.extend_from_slice(&9_u64.to_le_bytes());
         encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
@@ -99,7 +110,28 @@ mod tests {
         assert_eq!(snapshot.slots().len(), 1);
         assert_eq!(snapshot.slots()[0].slot(), 7);
         assert_eq!(snapshot.slots()[0].revision(), 9);
-        assert_eq!(snapshot.slots()[0].packet().as_bytes(), &packet);
+        assert_eq!(snapshot.slots()[0].packet().as_bytes(), packet);
+    }
+
+    #[test]
+    fn rejects_snapshot_records_with_the_wrong_packet_size() {
+        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let packet = [0x00, 0xff, 0x10, 0x80];
+        let mut encoded = vec![1, 0];
+        encoded.extend_from_slice(&1_u64.to_le_bytes());
+        encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        encoded.extend_from_slice(&packet);
+
+        let error = decode_snapshot(endpoint, &encoded).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "board packet has {} bytes; expected {}",
+                packet.len(),
+                BOARD_PACKET_BYTES
+            )
+        );
     }
 
     #[test]
