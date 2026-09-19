@@ -1,7 +1,7 @@
 # Portal tunnel contract
 
 This document specifies the QUIC/HTTP/3 session lifecycle for
-`portal/src/tunnel.rs`. The [trust contract](trust.md) governs provisioned trust,
+the `portal/src/tunnel/` module. The [trust contract](trust.md) governs provisioned trust,
 credential issuance, and the evidence required to authenticate each connection.
 
 ## Transport

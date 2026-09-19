@@ -98,19 +98,27 @@ Accept: A transition table covers duplicate, skipped, backward, newer-generation
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
-[time-handshake] Enforce the documented initial time exchange (notstarted)
-Scope: portal/src/tunnel.rs, PortalServerSession::accept negotiation request validation and focused QUIC tests.
+[time-handshake] Enforce the documented initial time exchange (reviewing)
+Scope: portal/src/tunnel/{server.rs,client.rs,headers.rs,mod.rs,binding.rs}, portal/Cargo.toml, portal/tests/tunnel_identity.rs, spec/tunnel.md.
 Evidence: Reproduced over a real loopback QUIC/HTTP3 connection. Send GET to TIME_PATH with a valid operator proof but no TIME_OPERATOR_SENT_HEADER. Read the response, then send GET to TIME_CONFIRM_PATH with the valid proof and four correctly ordered timestamps matching the server's response. Both responses were 200 and accept returned a server session.
 Contract comparison: spec/tunnel.md specifies POST for both requests, includes the initial operator timestamp, and says accept rejects a different opening sequence. Source inspection found path checks but no method checks and no parsing of the first operator timestamp.
 Limit: Proof verification was not bypassed; the probe possessed the channel key and supplied valid proofs. This is a negotiation-validation mismatch, not evidence of unauthenticated tunnel access.
 Do: Validate the v2 opening exchange in spec/authentication.md, including methods, initial timestamp, exact retained timestamp checks, and stage-specific connection-bound proofs. Preserve the normal client sequence and existing time arithmetic checks.
 Accept: The current happy path succeeds; wrong methods and missing/malformed required initial timestamps are rejected in focused tests. Await handshake responses and assert explicit completion or rejection states. Do not use a wall-clock timeout to synchronize or prove failure; if deadline behavior is tested, inject deterministic time or transport state and assert the resulting state/error. The audit's outer five-second deadline is historical evidence only, not a tunnel timeout contract.
 Note: Tunnel identity tests already cover the happy path, wrong method, out-of-order Confirm, changed confirmation timestamp, and missing, duplicate, and malformed initial security headers; residue for this node is deterministic deadline-specific tests.
+Fix: Anchored connection deadlines to Tokio time using the profile's LocalClock sample, enabled Tokio's deterministic test clock, and added a generic QUIC close guard for failed opening exchanges. The confirmation gate rejects speculative application streams rather than buffering them.
+Evidence: `idle_confirmation_expires_at_handshake_budget_and_closes_connection` covers the exact handshake budget and peer-observed close; `zero_connection_deadline_rejects_before_opening_exchange` covers zero/negative remaining connection time; `unavailable_clock_rejects_before_opening_exchange` covers fail-closed clock unavailability; `expired_clock_closes_connection_before_action_release` covers the pre-action credential/deadline recheck and peer-observed close; `confirmation_failures_share_a_generic_wire_close` covers two distinct typed confirmation failures with one generic wire close; `action_stream_opened_before_confirmation_is_rejected` covers the speculative-arrival gate. The pre-existing GET/no-timestamp probe is rejected by `opening_rejects_wrong_method_order_and_missing_headers`.
+Verification: `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace --all-targets`; `cargo test -p portal --test tunnel_identity -- --nocapture`.
 -> audit-baseline
 -> tunnel-identity
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/tunnel.md
-@file text/plain ./portal/src/tunnel.rs
+@file text/plain ./portal/src/tunnel/server.rs
+@file text/plain ./portal/src/tunnel/client.rs
+@file text/plain ./portal/src/tunnel/headers.rs
+@file text/plain ./portal/src/tunnel/mod.rs
+@file text/plain ./portal/src/tunnel/binding.rs
+@file text/plain ./portal/tests/tunnel_identity.rs
 ---
 [tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (reviewing)
 Scope: portal/src/tunnel.rs client/server certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.

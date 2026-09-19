@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use h3_quinn::Connection as H3Connection;
+use h3_quinn::{quinn, Connection as H3Connection};
 use http::{Request, Response, StatusCode};
 
 use crate::{
@@ -30,8 +30,45 @@ use super::{
     ServerRequestStream, TunnelError, TunnelFailure,
 };
 
+const NEGOTIATION_CLOSE_CODE: u32 = 0x100;
+const NEGOTIATION_CLOSE_REASON: &[u8] = b"tunnel negotiation failed";
+
+fn close_negotiation(connection: &quinn::Connection) {
+    connection.close(
+        quinn::VarInt::from_u32(NEGOTIATION_CLOSE_CODE),
+        NEGOTIATION_CLOSE_REASON,
+    );
+}
+
+struct NegotiationCloseGuard {
+    connection: quinn::Connection,
+    armed: bool,
+}
+
+impl NegotiationCloseGuard {
+    fn new(connection: quinn::Connection) -> Self {
+        Self {
+            connection,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for NegotiationCloseGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            close_negotiation(&self.connection);
+        }
+    }
+}
+
 pub struct PortalServerSession {
     connection: h3::server::Connection<H3Connection, Bytes>,
+    transport: quinn::Connection,
     channel: PortalChannel,
     session_nonce: Vec<u8>,
     agreement: WakeTimeAgreement,
@@ -53,9 +90,20 @@ impl PortalServerSession {
     ) -> Result<Self, TunnelError> {
         let profile = incoming.profile.clone();
         let budget = Duration::from_secs(profile.parameters().handshake_budget_seconds());
-        tokio::time::timeout(budget, Self::accept_inner(incoming, channel, publications))
+        let transport = incoming.connection.clone();
+        match tokio::time::timeout(budget, Self::accept_inner(incoming, channel, publications))
             .await
-            .map_err(|_| TunnelFailure::HandshakeBudgetExceeded)?
+        {
+            Ok(Ok(session)) => Ok(session),
+            Ok(Err(error)) => {
+                close_negotiation(&transport);
+                Err(error)
+            }
+            Err(_) => {
+                close_negotiation(&transport);
+                Err(TunnelFailure::HandshakeBudgetExceeded.into())
+            }
+        }
     }
 
     async fn accept_inner(
@@ -70,6 +118,7 @@ impl PortalServerSession {
         let raw_connection = incoming.connection.clone();
         let connection = incoming.connection;
         let mut connection = h3::server::Connection::new(H3Connection::new(connection)).await?;
+        let mut close_guard = NegotiationCloseGuard::new(raw_connection.clone());
         let Some(resolver) = connection.accept().await? else {
             return Err(TunnelFailure::InvalidNegotiation.into());
         };
@@ -133,6 +182,7 @@ impl PortalServerSession {
             return Err(TunnelFailure::InvalidNegotiation.into());
         };
         let (request, mut stream) = resolver.resolve_request().await?;
+        // Reject speculative application streams while the confirmation gate is closed.
         require_request_shape(
             &request,
             TIME_CONFIRM_PATH,
@@ -196,8 +246,10 @@ impl PortalServerSession {
             .body(())?;
         stream.send_response(response).await?;
         finish_server_stream(&mut stream).await?;
+        close_guard.disarm();
         Ok(Self {
             connection,
+            transport: raw_connection,
             channel,
             session_nonce: bootstrap.session_nonce().to_vec(),
             agreement,
@@ -227,7 +279,10 @@ impl PortalServerSession {
     }
 
     pub async fn next_request(&mut self) -> Result<Option<PortalServerRequest>, TunnelError> {
-        self.binding.ensure_live()?;
+        if let Err(error) = self.binding.ensure_live() {
+            close_negotiation(&self.transport);
+            return Err(error);
+        }
         let resolver = match self.connection.accept().await {
             Ok(Some(resolver)) => resolver,
             Ok(None) => return Ok(None),
@@ -263,11 +318,20 @@ impl PortalServerSession {
             &fields,
             &header_text(request.headers(), SESSION_PROOF_HEADER)?,
         )?;
-        let now = trusted_millis(self.binding.profile())?;
+        let now = match trusted_millis(self.binding.profile()) {
+            Ok(now) => now,
+            Err(error) => {
+                close_negotiation(&self.transport);
+                return Err(error);
+            }
+        };
         self.agreement
             .accepts_action(&action, ClockRole::Endpoint, now)
             .map_err(|error| format_action_error(error, &self.agreement, now))?;
-        self.binding.ensure_live()?;
+        if let Err(error) = self.binding.ensure_live() {
+            close_negotiation(&self.transport);
+            return Err(error);
+        }
         Ok(Some(PortalServerRequest {
             request,
             stream,

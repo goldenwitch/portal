@@ -1,18 +1,28 @@
-use std::{error::Error, sync::Arc};
+use std::{
+    error::Error,
+    sync::{
+        atomic::{AtomicBool, AtomicI64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
+use bytes::Bytes;
 use h3::error::ConnectionError;
-use h3_quinn::{quinn, Connection as H3Connection};
+use h3_quinn::{quinn, Connection as H3Connection, OpenStreams};
 use http::Request;
 use portal::{
     build_tunnel_context, client_config, collect_client_body, stage1_fields, stage3_fields,
-    ActionValidity, ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession,
-    PortalListener, PortalServerSession, PortalTrustProfile, PublicationRegistry,
-    RendezvousBootstrap, RendezvousContext, SystemClock, TunnelError, BOOTSTRAP_DIGEST_HEADER,
-    SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    ActionValidity, ChannelGrant, ClockError, ClockSample, LocalClock, OperatorPolicy, PeerPolicy,
+    PortalChannel, PortalClientSession, PortalListener, PortalServerSession, PortalTrustProfile,
+    PublicationRegistry, RendezvousBootstrap, RendezvousContext, SystemClock, TunnelError,
+    TunnelFailure, WakeTimeAgreement, BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER,
+    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
     TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 struct Profiles {
     root: portal::mint::MintedRoot,
@@ -23,6 +33,11 @@ struct Profiles {
 }
 
 fn profiles() -> Profiles {
+    let clock: Arc<dyn LocalClock> = Arc::new(SystemClock);
+    profiles_with_clock(clock)
+}
+
+fn profiles_with_clock(clock: Arc<dyn LocalClock>) -> Profiles {
     let root = portal::mint::mint_root().expect("root");
     let endpoint = portal::mint::mint_portal(&root).expect("endpoint");
     let operator = portal::mint::mint_portal(&root).expect("operator");
@@ -57,7 +72,7 @@ fn profiles() -> Profiles {
     let endpoint_profile = endpoint
         .profile_builder("endpoint.test")
         .expect("endpoint builder")
-        .clock(Arc::new(SystemClock))
+        .clock(clock.clone())
         .peer_policy(endpoint_policy.clone())
         .operator_policy(operator_policy.clone())
         .channel_grant(grant.clone())
@@ -66,7 +81,7 @@ fn profiles() -> Profiles {
     let operator_profile = operator
         .profile_builder("operator.test")
         .expect("operator builder")
-        .clock(Arc::new(SystemClock))
+        .clock(clock)
         .peer_policy(endpoint_policy)
         .operator_policy(operator_policy)
         .channel_grant(grant.clone())
@@ -79,6 +94,686 @@ fn profiles() -> Profiles {
         operator: operator_profile,
         grant,
     }
+}
+
+struct ControlledClock {
+    unix_seconds: AtomicI64,
+    available: AtomicBool,
+}
+
+impl ControlledClock {
+    fn new(unix_seconds: i64) -> Self {
+        Self {
+            unix_seconds: AtomicI64::new(unix_seconds),
+            available: AtomicBool::new(true),
+        }
+    }
+
+    fn set(&self, unix_seconds: i64) {
+        self.unix_seconds.store(unix_seconds, Ordering::SeqCst);
+        self.available.store(true, Ordering::SeqCst);
+    }
+
+    fn set_unavailable(&self) {
+        self.available.store(false, Ordering::SeqCst);
+    }
+
+    fn now(&self) -> i64 {
+        self.unix_seconds.load(Ordering::SeqCst)
+    }
+}
+
+impl LocalClock for ControlledClock {
+    fn sample(&self) -> Result<ClockSample, ClockError> {
+        if !self.available.load(Ordering::SeqCst) {
+            return Err(ClockError::Unavailable);
+        }
+        Ok(ClockSample::trusted(
+            self.unix_seconds.load(Ordering::SeqCst),
+        ))
+    }
+}
+
+fn controlled_profiles() -> (Profiles, Arc<ControlledClock>) {
+    let now = SystemClock.sample().expect("system clock").unix_seconds();
+    let clock = Arc::new(ControlledClock::new(now));
+    (profiles_with_clock(clock.clone()), clock)
+}
+
+struct RawClient {
+    endpoint: quinn::Endpoint,
+    connection: quinn::Connection,
+    send_request: h3::client::SendRequest<OpenStreams, Bytes>,
+    driver_task: JoinHandle<Result<(), ConnectionError>>,
+}
+
+impl RawClient {
+    async fn close(self) {
+        self.connection
+            .close(quinn::VarInt::from_u32(0), b"test complete");
+        self.driver_task.abort();
+        let _ = self.driver_task.await;
+        self.endpoint.wait_idle().await;
+    }
+}
+
+async fn connect_raw(
+    rendezvous: &RendezvousContext,
+    profiles: &Profiles,
+) -> Result<RawClient, TunnelError> {
+    let config = client_config(rendezvous, profiles.operator.clone(), &profiles.grant)?;
+    let endpoint = quinn::Endpoint::client("0.0.0.0:0".parse()?)?;
+    let connection = endpoint
+        .connect_with(config, rendezvous.address(), rendezvous.server_name())?
+        .await?;
+    let (mut driver, send_request) = h3::client::new(H3Connection::new(connection.clone())).await?;
+    let driver_task = tokio::spawn(async move {
+        Err::<(), ConnectionError>(std::future::poll_fn(|context| driver.poll_close(context)).await)
+    });
+    Ok(RawClient {
+        endpoint,
+        connection,
+        send_request,
+        driver_task,
+    })
+}
+
+struct OpeningMaterial {
+    bootstrap: RendezvousBootstrap,
+    context: Vec<u8>,
+    exporter: [u8; 32],
+    operator_sent: i64,
+}
+
+fn opening_material(
+    profiles: &Profiles,
+    rendezvous: &RendezvousContext,
+    connection: &quinn::Connection,
+) -> Result<OpeningMaterial, TunnelError> {
+    let bootstrap = RendezvousBootstrap::new(
+        rendezvous.address(),
+        rendezvous.server_name(),
+        rendezvous.session_nonce(),
+    )?;
+    let context = build_tunnel_context(
+        &bootstrap,
+        profiles.grant.domain(),
+        profiles.grant.channel_id(),
+        profiles.grant.operator_identity_digest(),
+        profiles.grant.endpoint_identity_digest(),
+    )?;
+    let context_digest = Sha256::digest(&context);
+    let mut exporter = [0u8; 32];
+    connection
+        .export_keying_material(
+            &mut exporter,
+            b"EXPORTER-Portal-Authorization-v2",
+            &context_digest,
+        )
+        .map_err(|error| format!("exporter failed: {error:?}"))?;
+    let operator_sent = profiles
+        .operator
+        .trusted_time()?
+        .checked_mul(1_000)
+        .ok_or(TunnelFailure::ClockUnavailable)?;
+    Ok(OpeningMaterial {
+        bootstrap,
+        context,
+        exporter,
+        operator_sent,
+    })
+}
+
+async fn send_stage_one(
+    raw: &mut RawClient,
+    rendezvous: &RendezvousContext,
+    material: &OpeningMaterial,
+    profiles: &Profiles,
+) -> Result<(i64, i64), TunnelError> {
+    let stage_one = profiles.grant.mac_capability().proof(
+        &material.exporter,
+        &material.context,
+        1,
+        &stage1_fields(material.operator_sent),
+    )?;
+    let mut stream = raw
+        .send_request
+        .send_request(
+            Request::builder()
+                .method("POST")
+                .uri(format!("https://{}{TIME_PATH}", rendezvous.server_name()))
+                .header(
+                    SESSION_NONCE_HEADER,
+                    hex(&material.bootstrap.session_nonce()[..]),
+                )
+                .header(
+                    BOOTSTRAP_DIGEST_HEADER,
+                    hex(&material.bootstrap.sha256()?[..]),
+                )
+                .header(SESSION_PROOF_HEADER, hex(&stage_one))
+                .header(
+                    TIME_OPERATOR_SENT_HEADER,
+                    material.operator_sent.to_string(),
+                )
+                .body(())?,
+        )
+        .await?;
+    stream.finish().await?;
+    let response = stream.recv_response().await?;
+    if response.status() != http::StatusCode::OK {
+        return Err(TunnelFailure::InvalidNegotiation.into());
+    }
+    let endpoint_received = response
+        .headers()
+        .get(TIME_ENDPOINT_RECEIVED_HEADER)
+        .ok_or(TunnelFailure::InvalidNegotiation)?
+        .to_str()?
+        .parse::<i64>()?;
+    let endpoint_sent = response
+        .headers()
+        .get(TIME_ENDPOINT_SENT_HEADER)
+        .ok_or(TunnelFailure::InvalidNegotiation)?
+        .to_str()?
+        .parse::<i64>()?;
+    let _ = collect_client_body(&mut stream).await?;
+    Ok((endpoint_received, endpoint_sent))
+}
+
+async fn send_stage_one_without_response(
+    raw: &mut RawClient,
+    rendezvous: &RendezvousContext,
+    material: &OpeningMaterial,
+    profiles: &Profiles,
+) -> Result<(), TunnelError> {
+    let stage_one = profiles.grant.mac_capability().proof(
+        &material.exporter,
+        &material.context,
+        1,
+        &stage1_fields(material.operator_sent),
+    )?;
+    let mut stream = raw
+        .send_request
+        .send_request(
+            Request::builder()
+                .method("POST")
+                .uri(format!("https://{}{TIME_PATH}", rendezvous.server_name()))
+                .header(
+                    SESSION_NONCE_HEADER,
+                    hex(&material.bootstrap.session_nonce()[..]),
+                )
+                .header(
+                    BOOTSTRAP_DIGEST_HEADER,
+                    hex(&material.bootstrap.sha256()?[..]),
+                )
+                .header(SESSION_PROOF_HEADER, hex(&stage_one))
+                .header(
+                    TIME_OPERATOR_SENT_HEADER,
+                    material.operator_sent.to_string(),
+                )
+                .body(())?,
+        )
+        .await?;
+    stream.finish().await?;
+    let _ = stream.recv_response().await;
+    Ok(())
+}
+
+async fn send_confirm(
+    raw: &mut RawClient,
+    rendezvous: &RendezvousContext,
+    endpoint_received: i64,
+    endpoint_sent: i64,
+    operator_received: i64,
+    operator_sent: i64,
+    proof: String,
+) -> Result<(), TunnelError> {
+    let mut confirm = raw
+        .send_request
+        .send_request(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "https://{}{TIME_CONFIRM_PATH}",
+                    rendezvous.server_name()
+                ))
+                .header(SESSION_PROOF_HEADER, proof)
+                .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
+                .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
+                .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
+                .header(TIME_OPERATOR_RECEIVED_HEADER, operator_received.to_string())
+                .body(())?,
+        )
+        .await?;
+    confirm.finish().await?;
+    let _ = confirm.recv_response().await;
+    Ok(())
+}
+
+fn spawn_server_accept(
+    listener: Arc<PortalListener>,
+    profiles: &Profiles,
+    rendezvous: &RendezvousContext,
+) -> (
+    JoinHandle<Result<PortalServerSession, TunnelError>>,
+    oneshot::Receiver<()>,
+    oneshot::Sender<()>,
+) {
+    let publications = PublicationRegistry::new(profiles.endpoint.clone());
+    publications
+        .register(rendezvous.clone(), profiles.grant.clone())
+        .expect("publication");
+    let (ready_sender, ready_receiver) = oneshot::channel();
+    let (proceed_sender, proceed_receiver) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let incoming = listener.accept().await?;
+        let _ = ready_sender.send(());
+        proceed_receiver.await.expect("server proceed");
+        PortalServerSession::accept(incoming, channel(), publications).await
+    });
+    (server_task, ready_receiver, proceed_sender)
+}
+
+fn tunnel_failure(error: &TunnelError) -> TunnelFailure {
+    *error
+        .downcast_ref::<TunnelFailure>()
+        .expect("expected a typed tunnel failure")
+}
+
+fn close_signature(error: quinn::ConnectionError) -> (u64, Vec<u8>) {
+    match error {
+        quinn::ConnectionError::ApplicationClosed(close) => {
+            (close.error_code.into_inner(), close.reason.to_vec())
+        }
+        other => panic!("expected a peer application close, got {other:?}"),
+    }
+}
+
+fn assert_generic_close(error: quinn::ConnectionError) -> (u64, Vec<u8>) {
+    let signature = close_signature(error);
+    assert_eq!(signature.0, 0x100);
+    assert_eq!(signature.1, b"tunnel negotiation failed");
+    signature
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_confirmation_expires_at_handshake_budget_and_closes_connection(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let rendezvous = rendezvous(
+        &profiles,
+        listener.local_addr().expect("address").to_string(),
+        21,
+    );
+    let (server_task, ready_receiver, proceed_sender) =
+        spawn_server_accept(listener, &profiles, &rendezvous);
+    let mut raw = connect_raw(&rendezvous, &profiles).await?;
+    ready_receiver.await.expect("server ready");
+    proceed_sender.send(()).expect("server proceed");
+    let material = opening_material(&profiles, &rendezvous, &raw.connection)?;
+    send_stage_one(&mut raw, &rendezvous, &material, &profiles).await?;
+
+    tokio::time::advance(Duration::from_secs(
+        profiles.endpoint.parameters().handshake_budget_seconds(),
+    ))
+    .await;
+
+    let result = server_task.await.expect("server join");
+    let error = match result {
+        Ok(_) => panic!("idle confirmation unexpectedly completed"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        tunnel_failure(&error),
+        TunnelFailure::HandshakeBudgetExceeded
+    );
+    assert_generic_close(raw.connection.closed().await);
+    raw.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn zero_connection_deadline_rejects_before_opening_exchange(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let (profiles, clock) = controlled_profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let rendezvous = rendezvous(
+        &profiles,
+        listener.local_addr().expect("address").to_string(),
+        22,
+    );
+    let (server_task, ready_receiver, proceed_sender) =
+        spawn_server_accept(listener, &profiles, &rendezvous);
+    let mut raw = connect_raw(&rendezvous, &profiles).await?;
+    let material = opening_material(&profiles, &rendezvous, &raw.connection)?;
+    ready_receiver.await.expect("server ready");
+    clock.set(clock.now() + 10_000_000);
+    proceed_sender.send(()).expect("server proceed");
+    send_stage_one_without_response(&mut raw, &rendezvous, &material, &profiles).await?;
+
+    let result = server_task.await.expect("server join");
+    let error = match result {
+        Ok(_) => panic!("expired connection deadline was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(tunnel_failure(&error), TunnelFailure::DeadlineExceeded);
+    assert_generic_close(raw.connection.closed().await);
+    raw.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn unavailable_clock_rejects_before_opening_exchange(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let (profiles, clock) = controlled_profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let rendezvous = rendezvous(
+        &profiles,
+        listener.local_addr().expect("address").to_string(),
+        23,
+    );
+    let (server_task, ready_receiver, proceed_sender) =
+        spawn_server_accept(listener, &profiles, &rendezvous);
+    let mut raw = connect_raw(&rendezvous, &profiles).await?;
+    let material = opening_material(&profiles, &rendezvous, &raw.connection)?;
+    ready_receiver.await.expect("server ready");
+    clock.set_unavailable();
+    proceed_sender.send(()).expect("server proceed");
+    send_stage_one_without_response(&mut raw, &rendezvous, &material, &profiles).await?;
+
+    let result = server_task.await.expect("server join");
+    let error = match result {
+        Ok(_) => panic!("unavailable clock was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(tunnel_failure(&error), TunnelFailure::ClockUnavailable);
+    assert_generic_close(raw.connection.closed().await);
+    raw.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_clock_closes_connection_before_action_release(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let (profiles, clock) = controlled_profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let (mut client, mut server) = open_pair(listener, &profiles, 24).await?;
+    let window = client.agreement().action_window()?;
+    let action = ActionValidity::new(
+        "expired-clock",
+        1,
+        client.session_nonce(),
+        window.earliest_millis(),
+        window.latest_millis(),
+    )?;
+    let proof = client.action_proof_hex(&action)?;
+    let request = Request::builder()
+        .method("POST")
+        .uri("https://endpoint.test/app")
+        .header(SESSION_PROOF_HEADER, proof)
+        .header(portal::ACTION_ID_HEADER, action.action_id())
+        .header(
+            portal::ACTION_SEQUENCE_HEADER,
+            action.sequence().to_string(),
+        )
+        .header(
+            portal::ACTION_NOT_BEFORE_HEADER,
+            action.not_before_millis().to_string(),
+        )
+        .header(
+            portal::ACTION_EXPIRES_HEADER,
+            action.expires_at_millis().to_string(),
+        )
+        .body(())?;
+    let mut stream = client.send_request(request).await?;
+    clock.set(clock.now() + 10_000_000);
+    let server_task = tokio::spawn(async move { server.next_request().await });
+    let _ = stream.finish().await;
+    let result = server_task.await.expect("server join");
+    let error = match result {
+        Ok(_) => panic!("expired action was released"),
+        Err(error) => error,
+    };
+    assert_eq!(tunnel_failure(&error), TunnelFailure::DeadlineExceeded);
+    assert!(stream.recv_response().await.is_err());
+    client.finish().await?;
+    Ok(())
+}
+
+async fn run_confirm_failure(
+    listener: Arc<PortalListener>,
+    profiles: &Profiles,
+    nonce: u8,
+    changed_timestamp: bool,
+) -> Result<((u64, Vec<u8>), TunnelFailure), Box<dyn Error + Send + Sync>> {
+    let rendezvous = rendezvous(profiles, listener.local_addr()?.to_string(), nonce);
+    let (server_task, ready_receiver, proceed_sender) =
+        spawn_server_accept(listener, profiles, &rendezvous);
+    let mut raw = connect_raw(&rendezvous, profiles).await?;
+    ready_receiver.await.expect("server ready");
+    proceed_sender.send(()).expect("server proceed");
+    let material = opening_material(profiles, &rendezvous, &raw.connection)?;
+    let (endpoint_received, endpoint_sent) =
+        send_stage_one(&mut raw, &rendezvous, &material, profiles).await?;
+    let operator_received = profiles
+        .operator
+        .trusted_time()?
+        .checked_mul(1_000)
+        .ok_or(TunnelFailure::ClockUnavailable)?;
+    let operator_sent = if changed_timestamp {
+        material
+            .operator_sent
+            .checked_add(1)
+            .ok_or(TunnelFailure::ClockUnavailable)?
+    } else {
+        material.operator_sent
+    };
+    let valid_proof = profiles.grant.mac_capability().proof(
+        &material.exporter,
+        &material.context,
+        3,
+        &stage3_fields(
+            operator_sent,
+            endpoint_received,
+            endpoint_sent,
+            operator_received,
+        ),
+    )?;
+    let proof = if changed_timestamp {
+        hex(&valid_proof)
+    } else {
+        let mut invalid = hex(&valid_proof);
+        let last = invalid.pop().expect("proof hex");
+        invalid.push(if last == '0' { '1' } else { '0' });
+        invalid
+    };
+    send_confirm(
+        &mut raw,
+        &rendezvous,
+        endpoint_received,
+        endpoint_sent,
+        operator_received,
+        operator_sent,
+        proof,
+    )
+    .await?;
+    let result = server_task.await.expect("server join");
+    let error = match result {
+        Ok(_) => panic!("failed confirmation was accepted"),
+        Err(error) => error,
+    };
+    let local_error = tunnel_failure(&error);
+    let close = assert_generic_close(raw.connection.closed().await);
+    raw.close().await;
+    Ok((close, local_error))
+}
+
+#[tokio::test]
+async fn confirmation_failures_share_a_generic_wire_close(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let changed = run_confirm_failure(listener.clone(), &profiles, 25, true).await?;
+    let wrong_proof = run_confirm_failure(listener, &profiles, 26, false).await?;
+    assert_eq!(changed.0, wrong_proof.0);
+    assert_eq!(changed.1, TunnelFailure::InvalidNegotiation);
+    assert_eq!(wrong_proof.1, TunnelFailure::ChannelBindingFailed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn action_stream_opened_before_confirmation_is_rejected(
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let profiles = profiles();
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("address"),
+        )
+        .expect("listener"),
+    );
+    let rendezvous = rendezvous(
+        &profiles,
+        listener.local_addr().expect("address").to_string(),
+        27,
+    );
+    let (server_task, ready_receiver, proceed_sender) =
+        spawn_server_accept(listener, &profiles, &rendezvous);
+    let mut raw = connect_raw(&rendezvous, &profiles).await?;
+    ready_receiver.await.expect("server ready");
+    proceed_sender.send(()).expect("server proceed");
+    let material = opening_material(&profiles, &rendezvous, &raw.connection)?;
+    let (endpoint_received, endpoint_sent) =
+        send_stage_one(&mut raw, &rendezvous, &material, &profiles).await?;
+    let operator_received = profiles
+        .operator
+        .trusted_time()?
+        .checked_mul(1_000)
+        .ok_or(TunnelFailure::ClockUnavailable)?;
+    let agreement = WakeTimeAgreement::negotiate(
+        material.bootstrap.session_nonce(),
+        material.operator_sent,
+        endpoint_received,
+        endpoint_sent,
+        operator_received,
+        portal::DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
+        portal::DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS,
+    )?;
+    let window = agreement.action_window()?;
+    let action = ActionValidity::new(
+        "speculative",
+        1,
+        material.bootstrap.session_nonce(),
+        window.earliest_millis(),
+        window.latest_millis(),
+    )?;
+    let action_fields = portal::stage5_fields(
+        action.action_id(),
+        action.sequence(),
+        action.not_before_millis(),
+        action.expires_at_millis(),
+    )?;
+    let action_proof = profiles.grant.mac_capability().proof(
+        &material.exporter,
+        &material.context,
+        5,
+        &action_fields,
+    )?;
+    let mut action_stream = raw
+        .send_request
+        .send_request(
+            Request::builder()
+                .method("POST")
+                .uri("https://endpoint.test/app")
+                .header(SESSION_PROOF_HEADER, hex(&action_proof))
+                .header(portal::ACTION_ID_HEADER, action.action_id())
+                .header(
+                    portal::ACTION_SEQUENCE_HEADER,
+                    action.sequence().to_string(),
+                )
+                .header(
+                    portal::ACTION_NOT_BEFORE_HEADER,
+                    action.not_before_millis().to_string(),
+                )
+                .header(
+                    portal::ACTION_EXPIRES_HEADER,
+                    action.expires_at_millis().to_string(),
+                )
+                .body(())?,
+        )
+        .await?;
+    action_stream.finish().await?;
+    let stage_three = profiles.grant.mac_capability().proof(
+        &material.exporter,
+        &material.context,
+        3,
+        &stage3_fields(
+            material.operator_sent,
+            endpoint_received,
+            endpoint_sent,
+            operator_received,
+        ),
+    )?;
+    send_confirm(
+        &mut raw,
+        &rendezvous,
+        endpoint_received,
+        endpoint_sent,
+        operator_received,
+        material.operator_sent,
+        hex(&stage_three),
+    )
+    .await?;
+    let result = server_task.await.expect("server join");
+    let rejected = match result {
+        Err(error) => {
+            assert_eq!(tunnel_failure(&error), TunnelFailure::InvalidNegotiation);
+            true
+        }
+        Ok(mut server) => match server.next_request().await {
+            Ok(Some(_)) => false,
+            Ok(None) | Err(_) => true,
+        },
+    };
+    raw.close().await;
+    assert!(rejected, "a speculative action stream was released");
+    Ok(())
 }
 
 fn channel() -> PortalChannel {

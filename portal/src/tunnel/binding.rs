@@ -1,10 +1,8 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use h3_quinn::quinn;
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 
 use crate::{
     trust::{build_tunnel_context, ChannelGrant, PortalTrustProfile, RendezvousBootstrap},
