@@ -2,6 +2,8 @@ use bytes::{Buf, Bytes};
 use h3::quic::RecvStream;
 use http::{header::HeaderMap, Method, Request};
 
+use crate::trust::decode_hex;
+
 use super::{TunnelError, TunnelFailure};
 
 pub const SESSION_NONCE_HEADER: &str = "portal-session-nonce";
@@ -128,24 +130,13 @@ pub(crate) fn header_hex32(headers: &HeaderMap, name: &str) -> Result<[u8; 32], 
 }
 
 pub(crate) fn decode_hex32(value: &str) -> Result<[u8; 32], TunnelError> {
-    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let decoded = decode_hex(value).map_err(|_| TunnelFailure::InvalidHeader)?;
+    if decoded.len() != 32 {
         return Err(TunnelFailure::InvalidHeader.into());
     }
-    let mut output = [0u8; 32];
-    for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        output[index] = (hex_value(pair[0]) << 4) | hex_value(pair[1]);
-    }
-    Ok(output)
-}
-
-pub(crate) fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    output
+    decoded
+        .try_into()
+        .map_err(|_| TunnelFailure::InvalidHeader.into())
 }
 
 pub(crate) async fn require_empty_body<S>(
@@ -160,13 +151,4 @@ where
         }
     }
     Ok(())
-}
-
-fn hex_value(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
-        b'A'..=b'F' => byte - b'A' + 10,
-        _ => 0,
-    }
 }

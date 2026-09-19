@@ -28,10 +28,11 @@ pub use session::{
 };
 
 pub use transport::{
-    observed_network_restrictions, probe_board_reads, probe_board_roundtrip, BoardAddressAttempt,
-    BoardAddressFamily, BoardAddressOutcome, BoardConfig, BoardDiscoveryError,
-    BoardNetworkRestriction, BoardNodeIdentity, BoardReadObservation, BoardReadState,
-    BoardRendezvousProvider, BoardRoundtripObservation, BoardServerTarget,
+    decode_snapshot, encode_snapshot, observed_network_restrictions, probe_board_reads,
+    probe_board_roundtrip, BoardAddressAttempt, BoardAddressFamily, BoardAddressOutcome,
+    BoardConfig, BoardDiscoveryError, BoardNetworkRestriction, BoardNodeIdentity,
+    BoardReadObservation, BoardReadState, BoardRendezvousProvider, BoardRoundtripObservation,
+    BoardServerTarget,
 };
 pub use trust::*;
 pub use tunnel::{
@@ -48,7 +49,7 @@ pub use tunnel::{
 use std::net::SocketAddr;
 
 use trust::{
-    CanonicalName as TrustCanonicalName, RendezvousBootstrap as TrustRendezvousBootstrap,
+    RendezvousBootstrap as TrustRendezvousBootstrap,
     RendezvousBootstrapError as TrustRendezvousBootstrapError,
     RENDEZVOUS_MAGIC as TRUST_RENDEZVOUS_MAGIC,
 };
@@ -108,6 +109,12 @@ impl std::fmt::Display for RendezvousError {
 
 impl std::error::Error for RendezvousError {}
 
+impl From<TrustRendezvousBootstrapError> for RendezvousError {
+    fn from(_: TrustRendezvousBootstrapError) -> Self {
+        Self::InvalidBootstrap
+    }
+}
+
 impl RendezvousContext {
     pub fn new(
         address: impl ToString,
@@ -127,8 +134,7 @@ impl RendezvousContext {
             .to_string()
             .parse::<SocketAddr>()
             .map_err(|_| RendezvousError::InvalidAddress)?;
-        let bootstrap = TrustRendezvousBootstrap::new(address, server_name.into(), session_nonce)
-            .map_err(|_| RendezvousError::InvalidBootstrap)?;
+        let bootstrap = TrustRendezvousBootstrap::new(address, server_name.into(), session_nonce)?;
         Ok(Self { bootstrap })
     }
 
@@ -140,16 +146,8 @@ impl RendezvousContext {
         self.bootstrap.server_name().as_str()
     }
 
-    pub fn socket_address(&self) -> SocketAddr {
-        self.bootstrap.address()
-    }
-
     pub fn session_nonce(&self) -> &[u8] {
         self.bootstrap.session_nonce()
-    }
-
-    pub fn canonical_server_name(&self) -> &TrustCanonicalName {
-        self.bootstrap.server_name()
     }
 
     pub(crate) fn bootstrap(&self) -> &TrustRendezvousBootstrap {

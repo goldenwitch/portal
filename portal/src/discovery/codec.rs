@@ -67,20 +67,6 @@ impl PortalChannelCodec {
         })
     }
 
-    pub fn new(
-        profile: Arc<PortalTrustProfile>,
-        grant: ChannelGrant,
-        peer_policy: PeerPolicy,
-    ) -> Result<Self, DiscoveryError> {
-        Self::for_operator(profile, grant, peer_policy)
-    }
-
-    pub fn with_position(mut self, generation: u64, round: u64) -> Self {
-        self.generation = generation;
-        self.round = round;
-        self
-    }
-
     pub fn seal(
         &self,
         endpoint: BoardEndpoint,
@@ -123,23 +109,6 @@ impl PortalChannelCodec {
             candidate,
             peer_policy.clone(),
         )))
-    }
-
-    pub fn decode_with_round(
-        &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
-    ) -> Result<Option<(u64, ProtocolPayload, PeerPolicy)>, DiscoveryError> {
-        Ok(self
-            .decode_with_generation(endpoint, packet)?
-            .map(|candidate| (candidate.round, candidate.payload, candidate.peer_policy)))
-    }
-
-    pub fn peer_policy(&self) -> Option<&PeerPolicy> {
-        match &self.authorization {
-            Authorization::Endpoint => None,
-            Authorization::Operator(policy) => Some(policy),
-        }
     }
 
     pub fn max_buffered_candidates(&self) -> u32 {

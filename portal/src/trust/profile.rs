@@ -23,6 +23,13 @@ pub const MAX_QUORUM_WIDTH: u8 = 16;
 pub const MAX_PROFILE_DURATION_SECONDS: u64 = 31_536_000;
 pub const MAX_RESOURCE_CAP: u32 = 1_000_000;
 
+pub fn identity_certificate_digest(der: &[u8]) -> [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
+    let digest = Sha256::digest(der);
+    let mut output = [0u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH];
+    output.copy_from_slice(&digest);
+    output
+}
+
 // authentication.md §Certificate profile restricts certificates to P-256 and ECDSA-SHA256.
 const EC_PUBLIC_KEY_OID: &str = "1.2.840.10045.2.1";
 const P256_CURVE_OID: &str = "1.2.840.10045.3.1.7";
@@ -130,13 +137,13 @@ pub struct DiscoveryDecryptionKey {
 }
 
 impl DiscoveryDecryptionKey {
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub fn from_bytes(bytes: [u8; DISCOVERY_PUBLIC_KEY_LENGTH]) -> Self {
         Self {
             key: StaticSecret::from(bytes),
         }
     }
 
-    pub fn public_key(&self) -> [u8; 32] {
+    pub fn public_key(&self) -> [u8; DISCOVERY_PUBLIC_KEY_LENGTH] {
         X25519PublicKey::from(&self.key).to_bytes()
     }
 
@@ -145,8 +152,8 @@ impl DiscoveryDecryptionKey {
     }
 }
 
-impl From<[u8; 32]> for DiscoveryDecryptionKey {
-    fn from(bytes: [u8; 32]) -> Self {
+impl From<[u8; DISCOVERY_PUBLIC_KEY_LENGTH]> for DiscoveryDecryptionKey {
+    fn from(bytes: [u8; DISCOVERY_PUBLIC_KEY_LENGTH]) -> Self {
         Self::from_bytes(bytes)
     }
 }
@@ -166,11 +173,14 @@ impl DiscoveryDecryptionCapability<'_> {
         self.key.to_bytes()
     }
 
-    pub fn public_key(&self) -> [u8; 32] {
+    pub fn public_key(&self) -> [u8; DISCOVERY_PUBLIC_KEY_LENGTH] {
         X25519PublicKey::from(self.key).to_bytes()
     }
 
-    pub fn diffie_hellman(&self, peer_public_key: &[u8; 32]) -> Result<[u8; 32], CapabilityError> {
+    pub fn diffie_hellman(
+        &self,
+        peer_public_key: &[u8; DISCOVERY_PUBLIC_KEY_LENGTH],
+    ) -> Result<[u8; DISCOVERY_PUBLIC_KEY_LENGTH], CapabilityError> {
         let shared = self
             .key
             .diffie_hellman(&X25519PublicKey::from(*peer_public_key));
@@ -193,7 +203,7 @@ pub struct DiscoverySigningKey {
 }
 
 impl DiscoverySigningKey {
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub fn from_bytes(bytes: [u8; DISCOVERY_PUBLIC_KEY_LENGTH]) -> Self {
         Self {
             key: Ed25519SigningKey::from_bytes(&bytes),
         }
@@ -208,8 +218,8 @@ impl DiscoverySigningKey {
     }
 }
 
-impl From<[u8; 32]> for DiscoverySigningKey {
-    fn from(bytes: [u8; 32]) -> Self {
+impl From<[u8; DISCOVERY_PUBLIC_KEY_LENGTH]> for DiscoverySigningKey {
+    fn from(bytes: [u8; DISCOVERY_PUBLIC_KEY_LENGTH]) -> Self {
         Self::from_bytes(bytes)
     }
 }
@@ -325,8 +335,8 @@ impl ChannelGrant {
         domain: impl Into<String>,
         secret: [u8; CHANNEL_SECRET_LENGTH],
         quorum_width: u8,
-        operator_identity_digest: [u8; 32],
-        endpoint_identity_digest: [u8; 32],
+        operator_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+        endpoint_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
     ) -> Result<Self, ChannelGrantError> {
         let channel_id = channel_id.into();
         let domain = domain.into();
@@ -409,20 +419,23 @@ impl fmt::Debug for ChannelGrant {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OrderedIdentityPair {
-    operator: [u8; 32],
-    endpoint: [u8; 32],
+    operator: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+    endpoint: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
 }
 
 impl OrderedIdentityPair {
-    pub const fn new(operator: [u8; 32], endpoint: [u8; 32]) -> Self {
+    pub const fn new(
+        operator: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+        endpoint: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+    ) -> Self {
         Self { operator, endpoint }
     }
 
-    pub const fn operator(self) -> [u8; 32] {
+    pub const fn operator(self) -> [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
         self.operator
     }
 
-    pub const fn endpoint(self) -> [u8; 32] {
+    pub const fn endpoint(self) -> [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
         self.endpoint
     }
 }
@@ -442,8 +455,8 @@ impl GrantSelector {
     pub fn new(
         channel_id: impl Into<String>,
         domain: impl Into<String>,
-        operator_identity_digest: [u8; 32],
-        endpoint_identity_digest: [u8; 32],
+        operator_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+        endpoint_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
     ) -> Result<Self, ChannelGrantError> {
         let grant = ChannelGrant::new(
             channel_id,
@@ -493,18 +506,18 @@ impl std::error::Error for PolicyRecordError {}
 #[derive(Clone, PartialEq, Eq)]
 pub struct PeerPolicy {
     server_name: CanonicalName,
-    endpoint_identity_digest: [u8; 32],
-    discovery_encryption_key: [u8; 32],
-    discovery_verification_key: [u8; 32],
+    endpoint_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+    discovery_encryption_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
+    discovery_verification_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
     permitted_grants: Vec<GrantSelector>,
 }
 
 impl PeerPolicy {
     pub fn new(
         server_name: impl AsRef<str>,
-        endpoint_identity_digest: [u8; 32],
-        discovery_encryption_key: [u8; 32],
-        discovery_verification_key: [u8; 32],
+        endpoint_identity_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
+        discovery_encryption_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
+        discovery_verification_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
         permitted_grants: Vec<GrantSelector>,
     ) -> Result<Self, PolicyRecordError> {
         if discovery_encryption_key.iter().all(|byte| *byte == 0) {
@@ -558,19 +571,19 @@ impl fmt::Debug for PeerPolicy {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct OperatorPolicy {
-    identity_certificate_digest: [u8; 32],
+    identity_certificate_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
     canonical_name: CanonicalName,
-    discovery_encryption_key: [u8; 32],
-    discovery_verification_key: [u8; 32],
+    discovery_encryption_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
+    discovery_verification_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
     permitted_grants: Vec<GrantSelector>,
 }
 
 impl OperatorPolicy {
     pub fn new(
-        identity_certificate_digest: [u8; 32],
+        identity_certificate_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
         canonical_name: impl AsRef<str>,
-        discovery_encryption_key: [u8; 32],
-        discovery_verification_key: [u8; 32],
+        discovery_encryption_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
+        discovery_verification_key: [u8; DISCOVERY_PUBLIC_KEY_LENGTH],
         permitted_grants: Vec<GrantSelector>,
     ) -> Result<Self, PolicyRecordError> {
         if discovery_encryption_key.iter().all(|byte| *byte == 0) {
@@ -588,7 +601,7 @@ impl OperatorPolicy {
         })
     }
 
-    pub const fn identity_certificate_digest(&self) -> &[u8; 32] {
+    pub const fn identity_certificate_digest(&self) -> &[u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
         &self.identity_certificate_digest
     }
 
@@ -1012,13 +1025,13 @@ impl PortalTrustProfileBuilder {
 pub struct PortalTrustProfile {
     root_certificate_der: Arc<[u8]>,
     identity_certificate_der: Arc<[u8]>,
-    identity_certificate_digest: [u8; 32],
+    identity_certificate_digest: [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH],
     identity_signing_key: IdentitySigningKey,
     local_name: CanonicalName,
     discovery_private_key: DiscoveryDecryptionKey,
     discovery_signing_key: DiscoverySigningKey,
     peer_policies: BTreeMap<CanonicalName, PeerPolicy>,
-    operator_policies: BTreeMap<[u8; 32], OperatorPolicy>,
+    operator_policies: BTreeMap<[u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH], OperatorPolicy>,
     channel_grants: Vec<ChannelGrant>,
     parameters: LifecycleParameters,
     clock: Arc<dyn LocalClock>,
@@ -1167,7 +1180,7 @@ impl PortalTrustProfile {
         &self.identity_certificate_der
     }
 
-    pub const fn identity_certificate_digest(&self) -> &[u8; 32] {
+    pub const fn identity_certificate_digest(&self) -> &[u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
         &self.identity_certificate_digest
     }
 
@@ -1385,10 +1398,7 @@ fn validate_identity_chain(
         return Err(InvalidTrustProfile::KeyCertificateMismatch);
     }
 
-    let digest = Sha256::digest(identity_der);
-    let mut output = [0u8; 32];
-    output.copy_from_slice(&digest);
-    Ok(output)
+    Ok(identity_certificate_digest(identity_der))
 }
 
 fn parse_certificate<'a>(
@@ -1484,10 +1494,7 @@ mod tests {
     }
 
     fn valid_builder(chain: &ChainFixture) -> PortalTrustProfileBuilder {
-        let endpoint_digest: [u8; 32] = Sha256::digest(&chain.identity_der)
-            .as_slice()
-            .try_into()
-            .expect("digest width");
+        let endpoint_digest = identity_certificate_digest(&chain.identity_der);
         let operator_digest = [0x22; 32];
         let peer_decryption = DiscoveryDecryptionKey::from_bytes([0x02; 32]);
         let peer_signing = DiscoverySigningKey::from_bytes([0x03; 32]);
@@ -1595,10 +1602,7 @@ mod tests {
         ));
 
         let duplicate_peer = {
-            let endpoint_digest: [u8; 32] = Sha256::digest(&chain.identity_der)
-                .as_slice()
-                .try_into()
-                .expect("digest width");
+            let endpoint_digest = identity_certificate_digest(&chain.identity_der);
             let peer_decryption = DiscoveryDecryptionKey::from_bytes([0x12; 32]);
             let peer_signing = DiscoverySigningKey::from_bytes([0x13; 32]);
             PeerPolicy::new(
@@ -1634,10 +1638,7 @@ mod tests {
             Err(InvalidTrustProfile::DuplicateOperatorIdentity)
         ));
 
-        let endpoint_digest: [u8; 32] = Sha256::digest(&chain.identity_der)
-            .as_slice()
-            .try_into()
-            .expect("digest width");
+        let endpoint_digest = identity_certificate_digest(&chain.identity_der);
         let peer_key = DiscoveryDecryptionKey::from_bytes([0x16; 32]);
         let peer_signing = DiscoverySigningKey::from_bytes([0x17; 32]);
         let operator_key = DiscoveryDecryptionKey::from_bytes([0x18; 32]);

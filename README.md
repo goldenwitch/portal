@@ -149,9 +149,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-CI also runs the board/tunnel scenario and the board-server targets in
-separate jobs; those jobs provide focused diagnostics for checks covered by
-the workspace gate.
+CI also runs the board/tunnel scenario in a separate job with output
+captured, for focused diagnostics on a check the workspace gate already
+covers:
+
+```powershell
+cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
+```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
 [^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.

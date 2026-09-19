@@ -7,7 +7,8 @@ use rcgen::{
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 
 use super::{
-    DiscoveryDecryptionKey, DiscoverySigningKey, InvalidTrustProfile, PortalTrustProfileBuilder,
+    identity_certificate_digest, DiscoveryDecryptionKey, DiscoverySigningKey, InvalidTrustProfile,
+    PortalTrustProfileBuilder, IDENTITY_CERTIFICATE_DIGEST_LENGTH,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,13 +50,8 @@ impl MintedPortal {
         &self.identity_key_der
     }
 
-    pub fn identity_certificate_digest(&self) -> [u8; 32] {
-        use sha2::{Digest, Sha256};
-
-        Sha256::digest(&self.identity_certificate_der)
-            .as_slice()
-            .try_into()
-            .expect("SHA-256 digests are 32 bytes")
+    pub fn identity_certificate_digest(&self) -> [u8; IDENTITY_CERTIFICATE_DIGEST_LENGTH] {
+        identity_certificate_digest(&self.identity_certificate_der)
     }
 
     pub fn discovery_encryption_public_key(&self) -> [u8; 32] {

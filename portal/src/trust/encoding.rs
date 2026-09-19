@@ -16,6 +16,7 @@ pub enum EncodingError {
     Truncated { needed: usize, remaining: usize },
     TrailingBytes { remaining: usize },
     InvalidUtf8,
+    InvalidHex,
 }
 
 impl fmt::Display for EncodingError {
@@ -36,29 +37,30 @@ impl fmt::Display for EncodingError {
                 write!(formatter, "canonical input has {remaining} trailing bytes")
             }
             Self::InvalidUtf8 => formatter.write_str("canonical text is not valid UTF-8"),
+            Self::InvalidHex => formatter.write_str("hex value must contain lowercase pairs"),
         }
     }
 }
 
 impl std::error::Error for EncodingError {}
 
-pub fn encode_u8(value: u8) -> [u8; 1] {
+pub(crate) fn encode_u8(value: u8) -> [u8; 1] {
     [value]
 }
 
-pub fn encode_u16(value: u16) -> [u8; 2] {
+pub(crate) fn encode_u16(value: u16) -> [u8; 2] {
     value.to_be_bytes()
 }
 
-pub fn encode_u32(value: u32) -> [u8; 4] {
+pub(crate) fn encode_u32(value: u32) -> [u8; 4] {
     value.to_be_bytes()
 }
 
-pub fn encode_u64(value: u64) -> [u8; 8] {
+pub(crate) fn encode_u64(value: u64) -> [u8; 8] {
     value.to_be_bytes()
 }
 
-pub fn encode_i64(value: i64) -> [u8; 8] {
+pub(crate) fn encode_i64(value: i64) -> [u8; 8] {
     value.to_be_bytes()
 }
 
@@ -76,8 +78,47 @@ pub fn encode_v(bytes: &[u8]) -> Result<Vec<u8>, EncodingError> {
     Ok(encoded)
 }
 
-pub fn encode_text(text: &str) -> Result<Vec<u8>, EncodingError> {
+pub(crate) fn encode_text(text: &str) -> Result<Vec<u8>, EncodingError> {
     encode_v(text.as_bytes())
+}
+
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+pub fn decode_hex(value: &str) -> Result<Vec<u8>, EncodingError> {
+    if !value.len().is_multiple_of(2)
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    {
+        return Err(EncodingError::InvalidHex);
+    }
+    Ok(value
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let high = match pair[0] {
+                b'0'..=b'9' => pair[0] - b'0',
+                b'a'..=b'f' => pair[0] - b'a' + 10,
+                _ => unreachable!("hex input was validated"),
+            };
+            let low = match pair[1] {
+                b'0'..=b'9' => pair[1] - b'0',
+                b'a'..=b'f' => pair[1] - b'a' + 10,
+                _ => unreachable!("hex input was validated"),
+            };
+            (high << 4) | low
+        })
+        .collect())
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -91,23 +132,23 @@ impl Encoder {
     }
 
     pub fn push_u8(&mut self, value: u8) {
-        self.bytes.push(value);
+        self.bytes.extend_from_slice(&encode_u8(value));
     }
 
     pub fn push_u16(&mut self, value: u16) {
-        self.bytes.extend_from_slice(&value.to_be_bytes());
+        self.bytes.extend_from_slice(&encode_u16(value));
     }
 
     pub fn push_u32(&mut self, value: u32) {
-        self.bytes.extend_from_slice(&value.to_be_bytes());
+        self.bytes.extend_from_slice(&encode_u32(value));
     }
 
     pub fn push_u64(&mut self, value: u64) {
-        self.bytes.extend_from_slice(&value.to_be_bytes());
+        self.bytes.extend_from_slice(&encode_u64(value));
     }
 
     pub fn push_i64(&mut self, value: i64) {
-        self.bytes.extend_from_slice(&value.to_be_bytes());
+        self.bytes.extend_from_slice(&encode_i64(value));
     }
 
     pub fn push_bytes(&mut self, bytes: &[u8]) {
@@ -120,7 +161,8 @@ impl Encoder {
     }
 
     pub fn push_text(&mut self, text: &str) -> Result<(), EncodingError> {
-        self.push_v(text.as_bytes())
+        self.bytes.extend_from_slice(&encode_text(text)?);
+        Ok(())
     }
 
     pub fn finish(self) -> Vec<u8> {
@@ -187,16 +229,16 @@ impl<'a> Parser<'a> {
     }
 
     pub fn finish(self) -> Result<(), EncodingError> {
-        if self.offset == self.input.len() {
+        if self.remaining().is_empty() {
             Ok(())
         } else {
             Err(EncodingError::TrailingBytes {
-                remaining: self.input.len() - self.offset,
+                remaining: self.remaining().len(),
             })
         }
     }
 
-    pub fn remaining(&self) -> &'a [u8] {
+    pub(crate) fn remaining(&self) -> &'a [u8] {
         &self.input[self.offset..]
     }
 
@@ -409,18 +451,12 @@ mod tests {
 
     use super::*;
 
-    fn hex(value: &str) -> Vec<u8> {
-        value
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                let high = (pair[0] as char).to_digit(16).expect("hex") as u8;
-                let low = (pair[1] as char).to_digit(16).expect("hex") as u8;
-                (high << 4) | low
-            })
-            .collect()
+    #[test]
+    fn hex_helpers_require_lowercase_pairs() {
+        assert_eq!(encode_hex(&[0x00, 0xaf]), "00af");
+        assert_eq!(decode_hex("00af"), Ok(vec![0x00, 0xaf]));
+        assert_eq!(decode_hex("00AF"), Err(EncodingError::InvalidHex));
+        assert_eq!(decode_hex("0"), Err(EncodingError::InvalidHex));
     }
 
     #[test]
@@ -433,10 +469,12 @@ mod tests {
         .expect("bootstrap");
         let encoded = bootstrap.encode().expect("encoding");
         assert_eq!(encoded.len(), 60);
-        assert_eq!(encoded, hex("50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444"));
+        assert_eq!(encoded, decode_hex("50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444").expect("hex"));
         assert_eq!(
             bootstrap.sha256().expect("digest"),
-            hex("8a19cf8867afb89ce3ead5e2560d23a6137126e1da2c44ebf669f06e238f40b3").as_slice()
+            decode_hex("8a19cf8867afb89ce3ead5e2560d23a6137126e1da2c44ebf669f06e238f40b3")
+                .expect("hex")
+                .as_slice()
         );
     }
 

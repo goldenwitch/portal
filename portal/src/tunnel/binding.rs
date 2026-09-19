@@ -5,12 +5,13 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::{
-    trust::{build_tunnel_context, ChannelGrant, PortalTrustProfile, RendezvousBootstrap},
+    trust::{
+        build_tunnel_context, encode_hex, ChannelGrant, PortalTrustProfile, RendezvousBootstrap,
+    },
     PortalChannel, RendezvousContext,
 };
 
 use super::{
-    headers::hex_encode,
     verify::{local_path_interval, PeerCredential, ValidityInterval},
     TunnelError, TunnelFailure,
 };
@@ -100,7 +101,7 @@ impl TunnelBinding {
     }
 
     pub(crate) fn proof_hex(&self, stage: u8, fields: &[u8]) -> Result<String, TunnelError> {
-        Ok(hex_encode(&self.proof(stage, fields)?))
+        Ok(encode_hex(&self.proof(stage, fields)?))
     }
 
     pub(crate) fn verify_hex(

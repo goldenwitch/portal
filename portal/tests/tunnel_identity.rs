@@ -12,13 +12,14 @@ use h3::error::ConnectionError;
 use h3_quinn::{quinn, Connection as H3Connection, OpenStreams};
 use http::Request;
 use portal::{
-    build_tunnel_context, client_config, collect_client_body, stage1_fields, stage3_fields,
-    ActionValidity, ChannelGrant, ClockError, ClockSample, LocalClock, OperatorPolicy, PeerPolicy,
-    PortalChannel, PortalClientSession, PortalListener, PortalServerSession, PortalTrustProfile,
-    PublicationRegistry, RendezvousBootstrap, RendezvousContext, SystemClock, TunnelError,
-    TunnelFailure, WakeTimeAgreement, BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER,
-    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
-    TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    build_tunnel_context, client_config, collect_client_body, encode_hex, stage1_fields,
+    stage3_fields, ActionValidity, ChannelGrant, ClockError, ClockSample, LocalClock,
+    OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession, PortalListener,
+    PortalServerSession, PortalTrustProfile, PublicationRegistry, RendezvousBootstrap,
+    RendezvousContext, SystemClock, TunnelError, TunnelFailure, WakeTimeAgreement,
+    BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
+    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -244,13 +245,13 @@ async fn send_stage_one(
                 .uri(format!("https://{}{TIME_PATH}", rendezvous.server_name()))
                 .header(
                     SESSION_NONCE_HEADER,
-                    hex(&material.bootstrap.session_nonce()[..]),
+                    encode_hex(&material.bootstrap.session_nonce()[..]),
                 )
                 .header(
                     BOOTSTRAP_DIGEST_HEADER,
-                    hex(&material.bootstrap.sha256()?[..]),
+                    encode_hex(&material.bootstrap.sha256()?[..]),
                 )
-                .header(SESSION_PROOF_HEADER, hex(&stage_one))
+                .header(SESSION_PROOF_HEADER, encode_hex(&stage_one))
                 .header(
                     TIME_OPERATOR_SENT_HEADER,
                     material.operator_sent.to_string(),
@@ -299,13 +300,13 @@ async fn send_stage_one_without_response(
                 .uri(format!("https://{}{TIME_PATH}", rendezvous.server_name()))
                 .header(
                     SESSION_NONCE_HEADER,
-                    hex(&material.bootstrap.session_nonce()[..]),
+                    encode_hex(&material.bootstrap.session_nonce()[..]),
                 )
                 .header(
                     BOOTSTRAP_DIGEST_HEADER,
-                    hex(&material.bootstrap.sha256()?[..]),
+                    encode_hex(&material.bootstrap.sha256()?[..]),
                 )
-                .header(SESSION_PROOF_HEADER, hex(&stage_one))
+                .header(SESSION_PROOF_HEADER, encode_hex(&stage_one))
                 .header(
                     TIME_OPERATOR_SENT_HEADER,
                     material.operator_sent.to_string(),
@@ -608,9 +609,9 @@ async fn run_confirm_failure(
         ),
     )?;
     let proof = if changed_timestamp {
-        hex(&valid_proof)
+        encode_hex(&valid_proof)
     } else {
-        let mut invalid = hex(&valid_proof);
+        let mut invalid = encode_hex(&valid_proof);
         let last = invalid.pop().expect("proof hex");
         invalid.push(if last == '0' { '1' } else { '0' });
         invalid
@@ -721,7 +722,7 @@ async fn action_stream_opened_before_confirmation_is_rejected(
             Request::builder()
                 .method("POST")
                 .uri("https://endpoint.test/app")
-                .header(SESSION_PROOF_HEADER, hex(&action_proof))
+                .header(SESSION_PROOF_HEADER, encode_hex(&action_proof))
                 .header(portal::ACTION_ID_HEADER, action.action_id())
                 .header(
                     portal::ACTION_SEQUENCE_HEADER,
@@ -757,7 +758,7 @@ async fn action_stream_opened_before_confirmation_is_rejected(
         endpoint_sent,
         operator_received,
         material.operator_sent,
-        hex(&stage_three),
+        encode_hex(&stage_three),
     )
     .await?;
     let result = server_task.await.expect("server join");
@@ -1244,9 +1245,12 @@ async fn changed_initial_timestamp_at_confirmation_is_rejected(
             Request::builder()
                 .method("POST")
                 .uri(format!("https://{}{TIME_PATH}", rendezvous.server_name()))
-                .header(SESSION_NONCE_HEADER, hex(&bootstrap.session_nonce()[..]))
-                .header(BOOTSTRAP_DIGEST_HEADER, hex(&bootstrap.sha256()?))
-                .header(SESSION_PROOF_HEADER, hex(&stage_one))
+                .header(
+                    SESSION_NONCE_HEADER,
+                    encode_hex(&bootstrap.session_nonce()[..]),
+                )
+                .header(BOOTSTRAP_DIGEST_HEADER, encode_hex(&bootstrap.sha256()?))
+                .header(SESSION_PROOF_HEADER, encode_hex(&stage_one))
                 .header(TIME_OPERATOR_SENT_HEADER, operator_sent.to_string())
                 .body(())?,
         )
@@ -1292,7 +1296,7 @@ async fn changed_initial_timestamp_at_confirmation_is_rejected(
                     "https://{}{TIME_CONFIRM_PATH}",
                     rendezvous.server_name()
                 ))
-                .header(SESSION_PROOF_HEADER, hex(&stage_three))
+                .header(SESSION_PROOF_HEADER, encode_hex(&stage_three))
                 .header(TIME_OPERATOR_SENT_HEADER, changed_operator_sent.to_string())
                 .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
                 .header(TIME_ENDPOINT_SENT_HEADER, endpoint_sent.to_string())
@@ -1308,14 +1312,4 @@ async fn changed_initial_timestamp_at_confirmation_is_rejected(
     endpoint.wait_idle().await;
     assert!(server_task.await.expect("server join").is_err());
     Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(DIGITS[(byte >> 4) as usize] as char);
-        output.push(DIGITS[(byte & 0x0f) as usize] as char);
-    }
-    output
 }

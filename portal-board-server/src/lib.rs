@@ -10,9 +10,7 @@ use http::{
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, Request};
 use hyper_util::rt::TokioIo;
-use portal::{
-    Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket, MAX_PACKET_BYTES,
-};
+use portal::{encode_snapshot, Board, BoardEndpoint, BoardError, BoardPacket, MAX_PACKET_BYTES};
 use tokio::{net::TcpListener, sync::Mutex};
 
 const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
@@ -105,19 +103,6 @@ where
         }
         _ => Ok(response(StatusCode::METHOD_NOT_ALLOWED, None)),
     }
-}
-
-fn encode_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
-    let mut encoded = Vec::new();
-    encoded.push(snapshot.slots().len() as u8);
-    for slot in snapshot.slots() {
-        encoded.push(slot.slot() as u8);
-        encoded.extend_from_slice(&slot.revision().to_le_bytes());
-        let packet = slot.packet().as_bytes();
-        encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
-        encoded.extend_from_slice(packet);
-    }
-    encoded
 }
 
 fn response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> {

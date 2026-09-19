@@ -145,24 +145,8 @@ pub fn build_tunnel_context(
     Ok(encoder.finish())
 }
 
-pub fn build_context(
-    bootstrap: &RendezvousBootstrap,
-    channel_domain: &str,
-    channel_id: &str,
-    operator_identity_digest: &[u8],
-    endpoint_identity_digest: &[u8],
-) -> Result<Vec<u8>, ProofError> {
-    build_tunnel_context(
-        bootstrap,
-        channel_domain,
-        channel_id,
-        operator_identity_digest,
-        endpoint_identity_digest,
-    )
-}
-
 pub fn stage1_fields(operator_sent_millis: i64) -> [u8; 8] {
-    operator_sent_millis.to_be_bytes()
+    encode_stage_fields(&[operator_sent_millis])
 }
 
 pub fn stage2_fields(
@@ -170,11 +154,11 @@ pub fn stage2_fields(
     endpoint_received_millis: i64,
     endpoint_sent_millis: i64,
 ) -> [u8; 24] {
-    let mut fields = [0u8; 24];
-    fields[..8].copy_from_slice(&operator_sent_millis.to_be_bytes());
-    fields[8..16].copy_from_slice(&endpoint_received_millis.to_be_bytes());
-    fields[16..].copy_from_slice(&endpoint_sent_millis.to_be_bytes());
-    fields
+    encode_stage_fields(&[
+        operator_sent_millis,
+        endpoint_received_millis,
+        endpoint_sent_millis,
+    ])
 }
 
 pub fn stage3_fields(
@@ -183,12 +167,12 @@ pub fn stage3_fields(
     endpoint_sent_millis: i64,
     operator_received_millis: i64,
 ) -> [u8; 32] {
-    let mut fields = [0u8; 32];
-    fields[..8].copy_from_slice(&operator_sent_millis.to_be_bytes());
-    fields[8..16].copy_from_slice(&endpoint_received_millis.to_be_bytes());
-    fields[16..24].copy_from_slice(&endpoint_sent_millis.to_be_bytes());
-    fields[24..].copy_from_slice(&operator_received_millis.to_be_bytes());
-    fields
+    encode_stage_fields(&[
+        operator_sent_millis,
+        endpoint_received_millis,
+        endpoint_sent_millis,
+        operator_received_millis,
+    ])
 }
 
 pub fn stage4_fields(
@@ -228,6 +212,14 @@ pub fn stage5_fields(
     Ok(encoder.finish())
 }
 
+fn encode_stage_fields<const N: usize>(values: &[i64]) -> [u8; N] {
+    let mut encoder = Encoder::new();
+    for value in values {
+        encoder.push_i64(*value);
+    }
+    encoder.finish().try_into().expect("stage field width")
+}
+
 pub fn exporter_bound_proof(
     channel_key: impl AsRef<[u8]>,
     exporter: impl AsRef<[u8]>,
@@ -263,22 +255,8 @@ pub fn exporter_bound_proof(
     Ok(proof)
 }
 
-pub fn proof(
-    channel_key: impl AsRef<[u8]>,
-    exporter: impl AsRef<[u8]>,
-    context: &[u8],
-    stage: u8,
-    fields: &[u8],
-) -> Result<[u8; 32], ProofError> {
-    exporter_bound_proof(channel_key, exporter, context, stage, fields)
-}
-
 pub fn constant_time_proof_eq(expected: &[u8], actual: &[u8]) -> bool {
     expected.len() == actual.len() && expected.ct_eq(actual).into()
-}
-
-pub fn verify_proof(expected: &[u8], actual: &[u8]) -> bool {
-    constant_time_proof_eq(expected, actual)
 }
 
 fn validate_digest(digest: &[u8]) -> Result<(), ProofError> {
@@ -324,21 +302,9 @@ fn validate_stage5_fields(fields: &[u8]) -> Result<(), ProofError> {
 mod tests {
     use std::net::SocketAddr;
 
-    use super::*;
+    use crate::trust::decode_hex;
 
-    fn hex(value: &str) -> Vec<u8> {
-        value
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                let high = (pair[0] as char).to_digit(16).expect("hex") as u8;
-                let low = (pair[1] as char).to_digit(16).expect("hex") as u8;
-                (high << 4) | low
-            })
-            .collect()
-    }
+    use super::*;
 
     #[test]
     fn context_and_stage_one_match_the_contract_vector() {
@@ -354,16 +320,22 @@ mod tests {
         assert_eq!(context.len(), 221);
         assert_eq!(
             Sha256::digest(&context).as_slice(),
-            hex("eb79cbda90250bc1d55567b0c51311907183b9cf01bbc8f41c35bb2b2b02c5d4")
+            decode_hex("eb79cbda90250bc1d55567b0c51311907183b9cf01bbc8f41c35bb2b2b02c5d4")
+                .expect("hex")
         );
 
         let fields = stage1_fields(1_000);
-        assert_eq!(fields, hex("00000000000003e8").as_slice());
+        assert_eq!(
+            fields,
+            decode_hex("00000000000003e8").expect("hex").as_slice()
+        );
         let proof =
             exporter_bound_proof([0x11; 32], [0x55; 32], &context, 1, &fields).expect("proof");
         assert_eq!(
             proof,
-            hex("a5bb67e6fbe2b3a94ab1dac03a4bbd43b8fe9929d8d6fe2530a3027a5b0c48d7").as_slice()
+            decode_hex("a5bb67e6fbe2b3a94ab1dac03a4bbd43b8fe9929d8d6fe2530a3027a5b0c48d7")
+                .expect("hex")
+                .as_slice()
         );
     }
 

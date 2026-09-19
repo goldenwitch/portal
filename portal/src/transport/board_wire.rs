@@ -2,7 +2,20 @@ use crate::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord, 
 
 use super::BoardError;
 
-pub(super) fn decode_snapshot(
+pub fn encode_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    encoded.push(snapshot.slots().len() as u8);
+    for slot in snapshot.slots() {
+        encoded.push(slot.slot() as u8);
+        encoded.extend_from_slice(&slot.revision().to_le_bytes());
+        let packet = slot.packet().as_bytes();
+        encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        encoded.extend_from_slice(packet);
+    }
+    encoded
+}
+
+pub fn decode_snapshot(
     endpoint: BoardEndpoint,
     bytes: &[u8],
 ) -> Result<BoardEndpointSnapshot, BoardError> {

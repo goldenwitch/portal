@@ -5,12 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    BoardEndpoint, BoardPacket, BoardProfile, PortalChannel, ProtocolPayload, BOARD_ENDPOINT_COUNT,
-};
+use crate::{BoardProfile, BOARD_ENDPOINT_COUNT};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
 
 pub type BoardError = Box<dyn Error + Send + Sync>;
 
@@ -29,11 +26,16 @@ impl Error for BoardDiscoveryError {
     }
 }
 
-#[path = "board_wire.rs"]
+impl From<BoardError> for BoardDiscoveryError {
+    fn from(error: BoardError) -> Self {
+        Self(error)
+    }
+}
+
 mod board_wire;
-#[path = "rendezvous.rs"]
 mod rendezvous;
 
+pub use board_wire::{decode_snapshot, encode_snapshot};
 use rendezvous::transport_for_config;
 pub use rendezvous::BoardRendezvousProvider;
 
@@ -63,6 +65,14 @@ impl BoardServerTarget {
             return Err("board server address is empty".into());
         }
         Ok(Self { id, address })
+    }
+
+    fn node_identity(&self, endpoint: usize) -> BoardNodeIdentity {
+        BoardNodeIdentity {
+            endpoint,
+            id: self.id.clone(),
+            address: self.address.clone(),
+        }
     }
 }
 
@@ -110,6 +120,14 @@ pub struct BoardNodeIdentity {
     pub endpoint: usize,
     pub id: String,
     pub address: String,
+}
+
+pub(crate) fn wildcard_bind_for(address: SocketAddr) -> SocketAddr {
+    if address.is_ipv4() {
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    } else {
+        SocketAddr::from(([0; 8], 0))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,17 +418,24 @@ fn parse_source_bindings(contents: &str) -> Vec<Option<SocketAddr>> {
 
 #[cfg(test)]
 mod quorum_tests {
+    use crate::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord};
+
     use super::*;
 
     fn encoded_snapshot(records: &[(u8, u64, &[u8])]) -> Vec<u8> {
-        let mut encoded = vec![records.len() as u8];
-        for (slot, revision, packet) in records {
-            encoded.push(*slot);
-            encoded.extend_from_slice(&revision.to_le_bytes());
-            encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
-            encoded.extend_from_slice(packet);
-        }
-        encoded
+        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let slots = records
+            .iter()
+            .map(|(slot, revision, packet)| {
+                BoardSlotRecord::new(
+                    usize::from(*slot),
+                    *revision,
+                    BoardPacket::new(packet.to_vec()),
+                )
+                .unwrap()
+            })
+            .collect();
+        encode_snapshot(&BoardEndpointSnapshot::new(endpoint, slots).unwrap())
     }
 
     fn read_response(
@@ -419,7 +444,7 @@ mod quorum_tests {
     ) -> rendezvous::BoardRequestResponse {
         let snapshot = body
             .as_deref()
-            .map(|body| board_wire::decode_snapshot(endpoint, body).unwrap());
+            .map(|body| decode_snapshot(endpoint, body).unwrap());
         rendezvous::BoardRequestResponse {
             body,
             snapshot,

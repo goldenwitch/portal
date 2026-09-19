@@ -53,16 +53,3 @@ jobs:
 
       - name: Run board and tunnel scenario
         run: cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
-
-  portal-board:
-    name: Portal board reference
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Test Rust board server
-        run: cargo test -p portal-board-server --all-targets

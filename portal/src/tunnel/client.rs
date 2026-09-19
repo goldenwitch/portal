@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use h3::error::ConnectionError;
 use h3_quinn::{
@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 
 use crate::{
     trust::{
-        stage1_fields, stage2_fields, stage3_fields, stage4_fields, ChannelGrant,
+        encode_hex, stage1_fields, stage2_fields, stage3_fields, stage4_fields, ChannelGrant,
         PortalTrustProfile,
     },
     ActionValidity, PortalChannel, RendezvousContext, WakeTimeAgreement,
@@ -20,7 +20,7 @@ use super::{
     binding::{bootstrap_for, TunnelBinding},
     credentials::{issue_leaf, CredentialRole, IssuedCredential},
     headers::{
-        header_i64, header_text, hex_encode, require_exact_headers, BOOTSTRAP_DIGEST_HEADER,
+        header_i64, header_text, require_exact_headers, BOOTSTRAP_DIGEST_HEADER,
         DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS, DEFAULT_TIME_CLOCK_UNCERTAINTY_MILLIS,
         SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, STAGE_FOUR_HEADERS, STAGE_TWO_HEADERS,
         TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER,
@@ -120,11 +120,7 @@ impl PortalClientSession {
             CredentialRole::Operator,
             operator.canonical_name(),
         )?;
-        let local_bind = if bootstrap.address().is_ipv4() {
-            SocketAddr::from(([0, 0, 0, 0], 0))
-        } else {
-            SocketAddr::from(([0; 8], 0))
-        };
+        let local_bind = crate::transport::wildcard_bind_for(bootstrap.address());
         super::install_crypto_provider();
         let endpoint = quinn::Endpoint::client(local_bind)?;
         let config = client_tls_config(
@@ -162,12 +158,12 @@ impl PortalClientSession {
                 std::future::poll_fn(|context| driver.poll_close(context)).await,
             )
         })));
-        let operator_sent = trusted_millis(&profile)?;
+        let operator_sent = super::trusted_millis(&profile)?;
         let request = Request::builder()
             .method("POST")
             .uri(format!("https://{}{TIME_PATH}", bootstrap.server_name()))
-            .header(SESSION_NONCE_HEADER, hex_encode(bootstrap.session_nonce()))
-            .header(BOOTSTRAP_DIGEST_HEADER, hex_encode(&bootstrap.sha256()?))
+            .header(SESSION_NONCE_HEADER, encode_hex(bootstrap.session_nonce()))
+            .header(BOOTSTRAP_DIGEST_HEADER, encode_hex(&bootstrap.sha256()?))
             .header(
                 SESSION_PROOF_HEADER,
                 binding.proof_hex(1, &stage1_fields(operator_sent))?,
@@ -193,7 +189,7 @@ impl PortalClientSession {
             &stage2_fields(operator_sent, endpoint_received, endpoint_sent),
             &endpoint_proof,
         )?;
-        let operator_received = trusted_millis(&profile)?;
+        let operator_received = super::trusted_millis(&profile)?;
         let agreement = WakeTimeAgreement::negotiate(
             bootstrap.session_nonce(),
             operator_sent,
@@ -337,12 +333,4 @@ fn client_tls_config(
     Ok(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(tls_config)?,
     )))
-}
-
-fn trusted_millis(profile: &PortalTrustProfile) -> Result<i64, TunnelError> {
-    profile
-        .trusted_time()
-        .map_err(|_| TunnelFailure::ClockUnavailable)?
-        .checked_mul(1_000)
-        .ok_or(TunnelFailure::ClockUnavailable.into())
 }

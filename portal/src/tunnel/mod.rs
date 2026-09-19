@@ -13,6 +13,8 @@ use h3::error::{ConnectionError, StreamError};
 use h3_quinn::BidiStream;
 use tokio::task::JoinHandle;
 
+use crate::trust::PortalTrustProfile;
+
 pub use client::{client_config, PortalClientSession};
 pub use headers::{
     ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
@@ -27,6 +29,14 @@ pub use server::{PortalServerRequest, PortalServerSession};
 pub type ServerRequestStream = h3::server::RequestStream<BidiStream<Bytes>, Bytes>;
 pub type ClientRequestStream = h3::client::RequestStream<BidiStream<Bytes>, Bytes>;
 pub type TunnelError = Box<dyn Error + Send + Sync>;
+
+pub(super) fn trusted_millis(profile: &PortalTrustProfile) -> Result<i64, TunnelError> {
+    profile
+        .trusted_time()
+        .map_err(|_| TunnelFailure::ClockUnavailable)?
+        .checked_mul(1_000)
+        .ok_or(TunnelFailure::ClockUnavailable.into())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TunnelFailure {

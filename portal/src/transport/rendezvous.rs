@@ -1,11 +1,19 @@
-use std::{future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf, sync::Arc};
+use std::{
+    future::Future, net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf, sync::Arc,
+    time::Instant,
+};
 
-use super::board_wire::decode_snapshot;
-use super::*;
+use super::{
+    decode_snapshot, parse_source_bindings, wildcard_bind_for, BoardAddressAttempt,
+    BoardAddressFamily, BoardAddressOutcome, BoardConfig, BoardDiscoveryError, BoardError,
+    BoardNetworkRestriction, BoardNodeIdentity, BoardServerTarget, BOARD_REQUEST_TIMEOUT,
+    BOARD_ROUND_INTERVAL,
+};
 use crate::{
     quorum::{ContiguousBlock, QuorumAccumulator},
-    BoardEndpointSnapshot, ChannelGrant, DiscoveredRendezvous, PortalChannelCodec,
-    PortalTrustProfile, RendezvousContext,
+    BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardProfile, ChannelGrant,
+    DiscoveredRendezvous, PortalChannel, PortalChannelCodec, PortalTrustProfile, ProtocolPayload,
+    RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use bytes::Bytes;
 use futures::{
@@ -19,6 +27,9 @@ use hyper::client::conn::http1;
 use hyper::Request;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpSocket;
+#[cfg(test)]
+use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
@@ -381,7 +392,7 @@ impl crate::PeerDiscovery for BoardRendezvousProvider {
         Box::pin(async move {
             self.publish_once(profile, grant.clone(), channel, rendezvous)
                 .await
-                .map_err(BoardDiscoveryError)
+                .map_err(Into::into)
         })
     }
 
@@ -394,7 +405,7 @@ impl crate::PeerDiscovery for BoardRendezvousProvider {
         Box::pin(async move {
             self.resolve(profile, grant.clone(), channel)
                 .await
-                .map_err(BoardDiscoveryError)
+                .map_err(Into::into)
         })
     }
 }
@@ -426,11 +437,14 @@ mod queue_tests {
 
 #[cfg(test)]
 mod regression_tests {
-    use super::*;
+    use super::ReadDelay;
     use crate::{
+        encode_snapshot,
         mint::{mint_portal, mint_root},
-        BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy, PortalTrustProfile, SystemClock,
-        PORTAL_CHANNEL_KEY_LENGTH,
+        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardRendezvousProvider,
+        BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel,
+        PortalChannelCodec, PortalTrustProfile, RendezvousContext, SystemClock,
+        BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
     };
     use bytes::Bytes;
     use http::{header::CONTENT_TYPE, Method, Response, StatusCode};
@@ -709,19 +723,7 @@ mod regression_tests {
             .unwrap();
         let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
         let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
-        fixture_response(StatusCode::OK, Some(encode_fixture_snapshot(&snapshot)))
-    }
-
-    fn encode_fixture_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
-        let mut encoded = vec![snapshot.slots().len() as u8];
-        for slot in snapshot.slots() {
-            encoded.push(slot.slot() as u8);
-            encoded.extend_from_slice(&slot.revision().to_le_bytes());
-            let packet = slot.packet().as_bytes();
-            encoded.extend_from_slice(&(packet.len() as u32).to_le_bytes());
-            encoded.extend_from_slice(packet);
-        }
-        encoded
+        fixture_response(StatusCode::OK, Some(encode_snapshot(&snapshot)))
     }
 
     fn fixture_response(status: StatusCode, body: Option<Vec<u8>>) -> Response<Full<Bytes>> {
@@ -1017,11 +1019,7 @@ impl HttpBoardTransport {
             .servers
             .get(endpoint.index())
             .ok_or("board endpoint has no known server")?;
-        Ok(BoardNodeIdentity {
-            endpoint: endpoint.index(),
-            id: server.id.clone(),
-            address: server.address.clone(),
-        })
+        Ok(server.node_identity(endpoint.index()))
     }
 
     async fn post_from_source(
@@ -1123,20 +1121,20 @@ impl HttpBoardTransport {
         body: Option<Vec<u8>>,
         source_address: Option<SocketAddr>,
     ) -> Result<BoardRequestResponse, BoardRequestError> {
-        let node = self.node(endpoint).map_err(|error| BoardRequestError {
-            node: Box::new(BoardNodeIdentity {
-                endpoint: endpoint.index(),
-                id: format!("board-{index:02}", index = endpoint.index()),
-                address: String::new(),
-            }),
-            restriction: BoardNetworkRestriction::BoardResponse,
-            attempts: Vec::new(),
-            detail: error.to_string(),
-        })?;
         let server = self
             .servers
             .get(endpoint.index())
-            .expect("node lookup validated the board endpoint");
+            .ok_or_else(|| BoardRequestError {
+                node: Box::new(BoardNodeIdentity {
+                    endpoint: endpoint.index(),
+                    id: format!("board-{index:02}", index = endpoint.index()),
+                    address: String::new(),
+                }),
+                restriction: BoardNetworkRestriction::BoardResponse,
+                attempts: Vec::new(),
+                detail: "board endpoint has no known server".to_owned(),
+            })?;
+        let node = server.node_identity(endpoint.index());
         let mut addresses = match timeout(
             BOARD_REQUEST_TIMEOUT,
             tokio::net::lookup_host(&server.address),
@@ -1181,10 +1179,7 @@ impl HttpBoardTransport {
                 let local_address = match source_address {
                     Some(source) if address_family(source) != family => continue,
                     Some(source) => source,
-                    None => match family {
-                        BoardAddressFamily::Ipv4 => SocketAddr::from(([0, 0, 0, 0], 0)),
-                        BoardAddressFamily::Ipv6 => SocketAddr::from(([0; 8], 0)),
-                    },
+                    None => wildcard_bind_for(address),
                 };
                 let socket = match if address.is_ipv4() {
                     TcpSocket::new_v4()

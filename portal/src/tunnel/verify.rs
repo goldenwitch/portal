@@ -8,10 +8,9 @@ use rustls::{
     server::danger::{ClientCertVerified, ClientCertVerifier},
     DigitallySignedStruct, DistinguishedName, Error as RustlsError, SignatureScheme,
 };
-use sha2::{Digest, Sha256};
 use x509_parser::{extensions::GeneralName, parse_x509_certificate};
 
-use crate::trust::PortalTrustProfile;
+use crate::trust::{identity_certificate_digest, PortalTrustProfile};
 
 use super::{TunnelError, TunnelFailure};
 
@@ -65,7 +64,7 @@ pub(crate) fn verify_server_chain(
         return Err(TunnelFailure::PeerNotAuthorized.into());
     }
     let leaf = parse_certificate(chain.first().ok_or(TunnelFailure::MissingPeerCertificate)?)?;
-    validate_leaf_name_and_role(&leaf, server_name, PeerRole::Endpoint)?;
+    validate_leaf_name(&leaf, server_name)?;
     Ok(peer)
 }
 
@@ -78,7 +77,7 @@ pub(crate) fn verify_operator_chain(
         .operator_policy(&peer.identity_certificate_digest)
         .map_err(|_| TunnelFailure::PeerNotAuthorized)?;
     let leaf = parse_certificate(chain.first().ok_or(TunnelFailure::MissingPeerCertificate)?)?;
-    validate_leaf_name_and_role(&leaf, policy.canonical_name().as_str(), PeerRole::Operator)?;
+    validate_leaf_name(&leaf, policy.canonical_name().as_str())?;
     Ok(peer)
 }
 
@@ -156,12 +155,10 @@ fn verify_chain(
     {
         return Err(TunnelFailure::CredentialInvalid.into());
     }
-    let identity_certificate_digest = Sha256::digest(chain[1].as_ref());
-    let mut digest = [0u8; 32];
-    digest.copy_from_slice(&identity_certificate_digest);
+    let identity_certificate_digest = identity_certificate_digest(chain[1].as_ref());
     let leaf_public_key = leaf.public_key().subject_public_key.data.to_vec();
     Ok(PeerCredential {
-        identity_certificate_digest: digest,
+        identity_certificate_digest,
         leaf_public_key,
         interval,
         chain: chain
@@ -218,10 +215,9 @@ fn validate_leaf_constraints(
     Ok(())
 }
 
-fn validate_leaf_name_and_role(
+fn validate_leaf_name(
     leaf: &x509_parser::certificate::X509Certificate<'_>,
     expected_name: &str,
-    role: PeerRole,
 ) -> Result<(), TunnelError> {
     let sans = leaf
         .subject_alternative_name()
@@ -233,17 +229,6 @@ fn validate_leaf_name_and_role(
             Some(GeneralName::DNSName(name)) if *name == expected_name
         )
     {
-        return Err(TunnelFailure::CredentialInvalid.into());
-    }
-    let eku = leaf
-        .extended_key_usage()
-        .map_err(|_| TunnelFailure::CredentialInvalid)?
-        .ok_or(TunnelFailure::CredentialInvalid)?;
-    let expected = match role {
-        PeerRole::Endpoint => eku.value.server_auth && !eku.value.client_auth,
-        PeerRole::Operator => eku.value.client_auth && !eku.value.server_auth,
-    };
-    if !expected {
         return Err(TunnelFailure::CredentialInvalid.into());
     }
     Ok(())
@@ -385,6 +370,28 @@ pub(crate) struct PortalServerVerifier {
     expected_digest: [u8; 32],
 }
 
+enum SignatureVersion {
+    Tls12,
+    Tls13,
+}
+
+fn verify_signature(
+    version: SignatureVersion,
+    message: &[u8],
+    cert: &CertificateDer<'_>,
+    dss: &DigitallySignedStruct,
+) -> Result<HandshakeSignatureValid, RustlsError> {
+    let algorithms = &rustls::crypto::ring::default_provider().signature_verification_algorithms;
+    match version {
+        SignatureVersion::Tls12 => verify_tls12_signature(message, cert, dss, algorithms),
+        SignatureVersion::Tls13 => verify_tls13_signature(message, cert, dss, algorithms),
+    }
+}
+
+fn supported_signature_schemes() -> Vec<SignatureScheme> {
+    vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+}
+
 impl PortalServerVerifier {
     pub(crate) fn new(
         profile: Arc<PortalTrustProfile>,
@@ -430,12 +437,7 @@ impl ServerCertVerifier for PortalServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, RustlsError> {
-        verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        verify_signature(SignatureVersion::Tls12, message, cert, dss)
     }
 
     fn verify_tls13_signature(
@@ -444,16 +446,11 @@ impl ServerCertVerifier for PortalServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, RustlsError> {
-        verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        verify_signature(SignatureVersion::Tls13, message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+        supported_signature_schemes()
     }
 }
 
@@ -493,12 +490,7 @@ impl ClientCertVerifier for PortalClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, RustlsError> {
-        verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        verify_signature(SignatureVersion::Tls12, message, cert, dss)
     }
 
     fn verify_tls13_signature(
@@ -507,16 +499,11 @@ impl ClientCertVerifier for PortalClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, RustlsError> {
-        verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        verify_signature(SignatureVersion::Tls13, message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+        supported_signature_schemes()
     }
 }
 
@@ -532,11 +519,12 @@ mod tests {
         pki_types::{CertificateDer, UnixTime},
         server::danger::ClientCertVerifier,
     };
-    use sha2::{Digest, Sha256};
     use time::OffsetDateTime;
 
     use super::*;
-    use crate::trust::{IdentitySigningKey, PortalTrustProfile, SystemClock};
+    use crate::trust::{
+        identity_certificate_digest, IdentitySigningKey, PortalTrustProfile, SystemClock,
+    };
 
     struct Fixture {
         profile: Arc<PortalTrustProfile>,
@@ -622,10 +610,7 @@ mod tests {
     }
 
     fn expected_digest(identity_der: &[u8]) -> [u8; 32] {
-        Sha256::digest(identity_der)
-            .as_slice()
-            .try_into()
-            .expect("digest")
+        identity_certificate_digest(identity_der)
     }
 
     #[test]

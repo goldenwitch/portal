@@ -100,11 +100,10 @@ pub(crate) fn seal(
     let mut packet = Vec::with_capacity(4 + ENCAPSULATED_KEY_BYTES + 4 + ciphertext.len());
     packet.extend_from_slice(PDP_MAGIC);
     packet.extend_from_slice(&encapped_key.to_bytes());
-    packet.extend_from_slice(
-        &u32::try_from(ciphertext.len())
-            .map_err(|_| DiscoveryError::InvalidMessage)?
-            .to_be_bytes(),
-    );
+    let mut ciphertext_length = Encoder::new();
+    ciphertext_length
+        .push_u32(u32::try_from(ciphertext.len()).map_err(|_| DiscoveryError::InvalidMessage)?);
+    packet.extend_from_slice(&ciphertext_length.finish());
     packet.extend_from_slice(&ciphertext);
     // authentication.md §Discovery packet rejects packets over 457 bytes before HPKE open.
     if packet.len() > MAX_PACKET_BYTES {
@@ -363,80 +362,78 @@ impl hpke::rand_core::CryptoRng for FixedRng {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trust::decode_hex;
     use hpke::{kem::Kem, setup_receiver, setup_sender, OpModeR, OpModeS};
-
-    fn hex(value: &str) -> Vec<u8> {
-        value
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                let high = (pair[0] as char).to_digit(16).expect("hex") as u8;
-                let low = (pair[1] as char).to_digit(16).expect("hex") as u8;
-                (high << 4) | low
-            })
-            .collect()
-    }
 
     #[test]
     fn hpke_rfc_9180_appendix_a2_vector() {
-        let (sk_recipient, recipient) = <DiscoveryKem as Kem>::derive_keypair(&hex(
-            "1ac01f181fdf9f352797655161c58b75c656a6cc2716dcb66372da835542e1df",
-        ));
+        let (sk_recipient, recipient) = <DiscoveryKem as Kem>::derive_keypair(
+            &decode_hex("1ac01f181fdf9f352797655161c58b75c656a6cc2716dcb66372da835542e1df")
+                .expect("hex"),
+        );
         assert_eq!(
             recipient.to_bytes().as_slice(),
-            hex("4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a")
+            decode_hex("4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a")
+                .expect("hex")
         );
         let mut rng = FixedRng::new(
-            hex("909a9b35d3dc4713a5e72a4da274b55d3d3821a37e5d099e74a647db583a904b")
+            decode_hex("909a9b35d3dc4713a5e72a4da274b55d3d3821a37e5d099e74a647db583a904b")
+                .expect("hex")
                 .try_into()
                 .expect("ephemeral key"),
         );
         let (encapped, mut sender) = setup_sender::<DiscoveryAead, DiscoveryKdf, DiscoveryKem, _>(
             &OpModeS::Base,
             &recipient,
-            &hex("4f6465206f6e2061204772656369616e2055726e"),
+            &decode_hex("4f6465206f6e2061204772656369616e2055726e").expect("hex"),
             &mut rng,
         )
         .expect("sender setup");
         assert_eq!(
             encapped.to_bytes().as_slice(),
-            hex("1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a")
+            decode_hex("1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a")
+                .expect("hex")
         );
         let ciphertext = sender
             .seal(
-                &hex("4265617574792069732074727574682c20747275746820626561757479"),
-                &hex("436f756e742d30"),
+                &decode_hex("4265617574792069732074727574682c20747275746820626561757479")
+                    .expect("hex"),
+                &decode_hex("436f756e742d30").expect("hex"),
             )
             .expect("seal");
-        assert_eq!(ciphertext, hex("1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28"));
+        assert_eq!(
+            ciphertext,
+            decode_hex("1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28")
+                .expect("hex")
+        );
         let mut receiver = setup_receiver::<DiscoveryAead, DiscoveryKdf, DiscoveryKem>(
             &OpModeR::Base,
             &sk_recipient,
             &encapped,
-            &hex("4f6465206f6e2061204772656369616e2055726e"),
+            &decode_hex("4f6465206f6e2061204772656369616e2055726e").expect("hex"),
         )
         .expect("receiver setup");
         assert_eq!(
             receiver
-                .open(&ciphertext, &hex("436f756e742d30"))
+                .open(&ciphertext, &decode_hex("436f756e742d30").expect("hex"))
                 .expect("open"),
-            hex("4265617574792069732074727574682c20747275746820626561757479")
+            decode_hex("4265617574792069732074727574682c20747275746820626561757479").expect("hex")
         );
     }
 
     #[test]
     fn ed25519_rfc_8032_vector_1() {
         let signing = ed25519_dalek::SigningKey::from_bytes(
-            &hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+            &decode_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .expect("hex")
                 .try_into()
                 .expect("seed"),
         );
         let signature = ed25519_dalek::Signer::sign(&signing, b"");
         assert_eq!(
             signature.to_bytes().as_slice(),
-            hex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+            decode_hex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+                .expect("hex")
         );
         signing
             .verifying_key()
@@ -468,8 +465,8 @@ mod tests {
         .expect("message");
         let signature_input = signature_input(&context, &message).expect("signature input");
         let info = hpke_info(&context).expect("info");
-        let expected_context = hex("0000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e746573740000000561756469743333333333333333333333333333333333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222266666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777");
-        let expected_message = hex("030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444");
+        let expected_context = decode_hex("0000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e746573740000000561756469743333333333333333333333333333333333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222266666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777").expect("hex");
+        let expected_message = decode_hex("030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444").expect("hex");
         assert_eq!(context, expected_context);
         assert_eq!(message, expected_message);
         let mut expected_signature_input = Encoder::new();
@@ -486,7 +483,8 @@ mod tests {
         assert_eq!(signature_input.len(), 305);
         assert_eq!(
             info.as_slice(),
-            hex("898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56")
+            decode_hex("898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56")
+                .expect("hex")
         );
     }
 }

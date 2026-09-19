@@ -68,10 +68,6 @@ impl ContiguousBlock {
         &self.payload
     }
 
-    pub const fn endpoint_identity_digest(&self) -> &[u8; 32] {
-        &self.endpoint_identity_digest
-    }
-
     pub fn assignments(&self) -> &[RoundAssignment] {
         &self.assignments
     }

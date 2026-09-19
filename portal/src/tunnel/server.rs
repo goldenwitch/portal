@@ -5,10 +5,7 @@ use h3_quinn::{quinn, Connection as H3Connection};
 use http::{Request, Response, StatusCode};
 
 use crate::{
-    trust::{
-        stage1_fields, stage2_fields, stage3_fields, stage4_fields, stage5_fields,
-        PortalTrustProfile,
-    },
+    trust::{stage1_fields, stage2_fields, stage3_fields, stage4_fields, stage5_fields},
     ActionValidity, ClockRole, PortalChannel, PublicationRegistry, TimeAgreementError,
     WakeTimeAgreement,
 };
@@ -163,8 +160,8 @@ impl PortalServerSession {
         let operator_sent = header_i64(request.headers(), TIME_OPERATOR_SENT_HEADER)?;
         let operator_proof = header_text(request.headers(), SESSION_PROOF_HEADER)?;
         binding.verify_hex(1, &stage1_fields(operator_sent), &operator_proof)?;
-        let endpoint_received = trusted_millis(&profile)?;
-        let endpoint_sent = trusted_millis(&profile)?;
+        let endpoint_received = super::trusted_millis(&profile)?;
+        let endpoint_sent = super::trusted_millis(&profile)?;
         let response = Response::builder()
             .status(StatusCode::OK)
             .header(TIME_ENDPOINT_RECEIVED_HEADER, endpoint_received.to_string())
@@ -323,7 +320,7 @@ impl PortalServerSession {
             &fields,
             &header_text(request.headers(), SESSION_PROOF_HEADER)?,
         )?;
-        let now = match trusted_millis(self.binding.profile()) {
+        let now = match super::trusted_millis(self.binding.profile()) {
             Ok(now) => now,
             Err(error) => {
                 close_negotiation(&self.transport);
@@ -351,14 +348,6 @@ fn binding_verify_action(
     supplied: &str,
 ) -> Result<(), TunnelError> {
     binding.verify_hex(5, fields, supplied)
-}
-
-fn trusted_millis(profile: &PortalTrustProfile) -> Result<i64, TunnelError> {
-    profile
-        .trusted_time()
-        .map_err(|_| TunnelFailure::ClockUnavailable)?
-        .checked_mul(1_000)
-        .ok_or(TunnelFailure::ClockUnavailable.into())
 }
 
 fn format_action_error(
