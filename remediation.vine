@@ -12,6 +12,7 @@ Decisions: Questions and candidate shapes below are unresolved, not approved sol
 Acceptance: Each observation has an evidence-backed disposition, implementation and documentation agree on approved behavior, and the repository acceptance gates pass. An explicitly approved limitation is a possible disposition; silently dropping a finding is not.
 Test discipline: Async tests coordinate through explicit readiness, completion, or failure signals and assert verifiable state-machine transitions. Deadline behavior uses deterministic control of time or transport state; a separate test watchdog may supervise a stalled explicit state while signals establish success.
 -> integration
+@guidance text/markdown ./AGENTS.md
 @guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
 ---
 [integration] Verify the reconciled public behavior (notstarted)
@@ -20,6 +21,7 @@ Do: Review completed dispositions and run the documented workspace gates. Extend
 Observed baseline: The existing board-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
 Accept: All adopted contracts have focused tests and necessary composition coverage; no finding is marked resolved solely because the pre-existing suite passes. Root completion requires owner review of any accepted limitations.
 -> action-auth-boundary
+-> agreement-lifetime
 -> anonymity-language
 -> board-deadline
 -> board-transport-h3
@@ -29,6 +31,7 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> continuity
 -> discovery-authentication
 -> discovery-refresh
+-> fixed-packet-size
 -> grant-binding
 -> handle-ownership
 -> host-validation
@@ -36,6 +39,7 @@ Accept: All adopted contracts have focused tests and necessary composition cover
 -> nonce-ownership
 -> path-validation-time
 -> platform-capabilities
+-> portal-hash
 -> probe-round
 -> product-facade
 -> publication-outcome
@@ -514,6 +518,7 @@ Accept: The trust contract names only capabilities actually supplied by this rep
 Gap size: Large.
 -> audit-baseline
 -> runtime-trust-profile
+> Decision 2026-09-19: narrow the specification. spec/trust.md states that this repository ships hosted adapters (Tokio, quinn, OS sockets, system entropy) today and that the clock is the only capability trait; further capability boundaries are designed when the rescue kernel states what it can supply. No trait work in this repository now.
 @guidance text/markdown ./spec/trust.md
 @file text/plain ./portal/src/trust/clock.rs
 @file text/plain ./portal/src/transport/mod.rs
@@ -562,6 +567,7 @@ Gap size: L.
 -> audit-baseline
 -> discovery-authentication
 -> discovery-refresh
+-> fixed-packet-size
 -> publication-outcome
 -> runtime-trust-profile
 -> session-graph
@@ -596,6 +602,48 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @guidance text/markdown ./portal-board-server/README.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal-board-server/src/lib.rs
+---
+[fixed-packet-size] Make every board packet exactly the slot size (notstarted)
+Scope: portal/src/discovery/packet.rs PDP2 framing and padding, portal/src/board.rs packet acceptance, portal-board-server body handling, spec/authentication.md discovery packet sizes and fixture, spec/board.md packet limit text.
+Evidence: Source-only. AGENTS.md hard invariant: boards write "a provided single fixed size packet". board.rs accepts any length up to MAX_PACKET_BYTES (64 KiB) and PDP2 packets are at most 457 bytes, so the board observes variable packet sizes and the contract is not fixed-size.
+Do: Define BOARD_PACKET_BYTES = 64 * 1024 as the exact packet size. The board (InMemoryBoard, BoardSlotRecord, snapshot decoder, server body handling) rejects any packet whose length is not exactly BOARD_PACKET_BYTES with a typed error; the 413 response covers oversize and a 400 covers undersize. PDP2 pads inside the HPKE plaintext: P = V(M) || S || zero padding to a fixed plaintext length such that the sealed packet is exactly BOARD_PACKET_BYTES; the parser reads V(M) and S, then requires the remainder to be all zero. Update the size constants, the spec's size bounds and fixture, and every test fixture that posts arbitrary short packets (use a helper that pads test packets).
+Accept: A post of any length other than BOARD_PACKET_BYTES is rejected by the board model, the snapshot decoder, and the server; every PDP2 packet is exactly BOARD_PACKET_BYTES regardless of bootstrap length; nonzero padding fails authentication as InvalidMessage; the e2e scenario and refresh regressions pass; the spec fixture records the new sizes.
+Gap size: Medium.
+-> audit-baseline
+-> slot-asymmetry
+-> discovery-authentication
+> Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the board observes only uniform packets.
+@guidance text/markdown ./AGENTS.md
+@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/authentication.md
+@file text/plain ./portal/src/discovery/packet.rs
+@file text/plain ./portal/src/board.rs
+---
+[agreement-lifetime] Keep the negotiated clock offset for the tunnel's life (notstarted)
+Scope: WakeTimeAgreement lifetime selection in portal/src/tunnel/{client,server}.rs, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS in portal/src/tunnel/headers.rs, spec/tunnel.md time negotiation text.
+Evidence: Source-only. AGENTS.md hard invariant: the mutual offset "SHOULD be valid for the rest of the tunnel's life". Both roles negotiate with a fixed 30-second lifetime (DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS), so actions are refused after 30 seconds even though the connection deadline may be far later.
+Do: Derive the agreement lifetime from the connection deadline computed in TunnelBinding (the earlier of max_connection_seconds and the credential upper bound) so valid_until_shared_millis coincides with the connection's end; remove the 30-second default or keep it only as a floor for test fixtures with an explicit name; both peers must compute the same value from the exchanged timestamps and their own deadline, so send the endpoint's chosen lifetime in the stage-2 response and have the operator take the minimum of its own and the endpoint's, then confirm it in stage 3 so both agree. Update spec/tunnel.md.
+Accept: A tunnel whose connection deadline is minutes away accepts an action after 30 seconds; the agreement expiry equals the connection deadline on both peers; tests use paused tokio time and a controlled clock.
+Gap size: Small.
+-> audit-baseline
+-> time-handshake
+-> tunnel-identity
+> Decision 2026-09-19: the clock agreement is negotiated once as an offset and stays valid until the connection deadline; no separate agreement lifetime exists.
+@guidance text/markdown ./AGENTS.md
+@guidance text/markdown ./spec/tunnel.md
+@file text/plain ./portal/src/tunnel/headers.rs
+---
+[portal-hash] Name the verifiable portal hash (notstarted)
+Scope: spec/vocabulary.md, spec/trust.md provisioning table, spec/authentication.md certificate profile wording.
+Evidence: Source-only. AGENTS.md hard invariant: "Each portal MUST have a verifiable hash". The implementation already uses the SHA-256 digest of the identity certificate DER as the exact peer selector (identity_certificate_digest in trust/profile.rs and tunnel/verify.rs), but no contract names it as the portal's hash.
+Do: Define "portal hash" in vocabulary.md as SHA-256 over the exact provisioned identity certificate DER, state in trust.md that peer policy selects portals by hash and that the TLS handshake proves possession of the matching key, and reference it from authentication.md where identity digests appear.
+Accept: The term appears once in vocabulary.md and the contracts use it consistently; no code change.
+Gap size: Small.
+-> audit-baseline
+-> runtime-trust-profile
+@guidance text/markdown ./AGENTS.md
+@guidance text/markdown ./spec/vocabulary.md
+@guidance text/markdown ./spec/trust.md
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
 Revision: 2d6caad051659690bbea12b9e8e8799dc5845ea4. Working tree was clean before and after the audit. Environment: Windows, PowerShell, workspace D:\git\portal. No production code or spec changes were made by that audit.
