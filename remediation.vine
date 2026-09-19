@@ -250,7 +250,7 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/transport/mod.rs
 @file text/plain ./portal/src/transport/board_wire.rs
 ---
-[board-deadline] Define the scope of the board request timeout (notstarted)
+[board-deadline] Define the scope of the board request timeout (reviewing)
 Scope: HttpBoardTransport::request_detailed/request_detailed_once timeout budgeting and spec/board.md request-timeout text.
 Evidence: Source-only. The spec says a five-second request timeout. Reads have independent BOARD_REQUEST_TIMEOUT budgets for DNS lookup, each sequential TCP connect attempt, HTTP setup, and response/body collection. Source binding attempts are also sequential. publish_window additionally wraps each post_from_source call in a five-second timeout; this outer deadline was not found around reads.
 Limit: No experiment measured a total read duration above five seconds. The discrepancy is in deadline scope, not evidence that any particular deployed request timed out incorrectly.
@@ -264,10 +264,13 @@ Accept: Deterministic tests cover delayed phases and multiple attempts under the
 > Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
 > Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
 Note: The H3 transport uses DNS, QUIC connect, and HTTP/3 request/response phase boundaries, with each source binding receiving a fresh logical deadline.
+Fix: `HttpBoardTransport::request_detailed_once` uses one Tokio deadline across direct IP resolution or DNS, sequential QUIC handshakes, HTTP/3 setup, and response collection; IP targets bypass DNS, publish has no duplicate outer timeout, and each source post starts a fresh budget. Deadline details identify DNS, QUIC handshake, or HTTP/3 request/response expiry.
+Evidence: `stalled_quic_handshake_expires_with_a_handshake_phase`, `slow_h3_response_expires_with_a_request_response_phase`, and `source_bindings_receive_independent_logical_request_budgets` use paused Tokio time and signal-gated loopback transport. Existing H3 certificate and ALPN tests remain in the same fixture.
+Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::stalled_quic_handshake_expires_with_a_handshake_phase -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::slow_h3_response_expires_with_a_request_response_phase -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::source_bindings_receive_independent_logical_request_budgets -- --nocapture`
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
-[host-validation] Define the accepted well-known host syntax (notstarted)
+[host-validation] Define the accepted well-known host syntax (reviewing)
 Scope: BoardConfig::well_known_host/well_known_host_at validation and its contract/tests.
 Evidence: Reproduced successful construction with hosts " ", "bad host", "host?query", and "host#fragment". Source only rejects empty hosts and hosts containing '/' or ':'. The spec says a nonempty DNS host without scheme or port. The existing end-to-end test intentionally supplies the IPv4 literal "127.0.0.1".
 Limit: Successful construction does not mean those inputs resolve or produce valid requests. No request-injection exploit was demonstrated.
@@ -281,6 +284,9 @@ Accept: Tests distinguish supported DNS and local address forms from whitespace,
 > Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
 > Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
 Note: The validated host feeds the QUIC SNI; IP literals use their rustls-accepted form and otherwise use the fixed fallback name.
+Fix: `BoardConfig::well_known_host` and `_at` now validate canonical lowercase DNS names with `CanonicalName`, accept dotted IPv4 and bracketed IPv6, reject each disallowed host component with a typed `BoardConfigError`, connect IP literals directly, and use fixed SNI `board.invalid` for IP targets while DNS names remain SNI.
+Evidence: `well_known_host_rejections_keep_typed_reasons` covers empty, whitespace, scheme, userinfo, port, path, query, fragment, trailing dot, and uppercase inputs; supported DNS/IPv4/bracketed-IPv6 forms and the existing 127.0.0.1 loopback path remain covered. `ip_literals_use_the_fixed_unverified_board_sni` and `dns_names_are_used_as_the_board_sni` record the SNI split.
+Verification: `cargo test -p portal --lib transport::quorum_tests::well_known_host_rejections_keep_typed_reasons -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::host_tests -- --nocapture`; `cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture`
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
@@ -349,7 +355,7 @@ Note: PDP2 uses length-prefixed Text/V fields for channel context, signature inp
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
-[selection-history] Define discovery selection and retained history (notstarted)
+[selection-history] Define discovery selection and retained history (reviewing)
 Scope: BoardRendezvousProvider::resolve/read_round completion decision, QuorumAccumulator lifetime, select_contiguous_block/allowed_start ordering semantics, and board selection contract.
 Evidence: Reproduced with width 1. Endpoint 0 served a valid generation-1 rendezvous immediately; other endpoints served generation 99 after a 100ms response delay. resolve returned generation 1. Calling resolve again on the same provider returned the same generation-1 rendezvous again. Each resolve constructs a new accumulator, and read_round returns its first qualifying block.
 Source context: select_contiguous_block ranks blocks within the candidates it has received by numeric generation and then start round, and applies prior-commit filtering within that accumulator. Publishers choose random u64 generations. A larger random number does not establish chronological recency.
@@ -363,6 +369,9 @@ Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy co
 Note: Redundancy review #2: "Highest-generation/start-round selection is a non-obvious contract rule with no comment" (./portal/src/quorum.rs:251).
 -> audit-baseline
 > Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the board reader.
+Fix: `select_contiguous_block` now carries the board.md rationale at the ranking point; provider fixtures cover delayed higher-generation evidence, simultaneously buffered competing generations, and a fresh accumulator on repeated resolve of the same active publication.
+Evidence: `staggered_generations_return_the_first_satisfactory_block` resolves generation 1 before delayed generation 99; `competing_buffered_generations_choose_the_highest_generation` and `competing_starts_in_one_generation_choose_the_highest_start_round` cover buffered ranking; `repeated_resolve_allows_the_same_active_publication` returns the same generation/round/bootstrap twice.
+Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::staggered_generations_return_the_first_satisfactory_block -- --nocapture`; `cargo test -p portal --lib quorum::tests::competing_buffered_generations_choose_the_highest_generation -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::repeated_resolve_allows_the_same_active_publication -- --nocapture`
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
@@ -389,7 +398,7 @@ Verification: cargo test -p portal --test tunnel_identity action_proof_replay_on
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/tunnel/mod.rs
 ---
-[candidate-retention] Bound incomplete-quorum work according to an approved policy (notstarted)
+[candidate-retention] Bound incomplete-quorum work according to an approved policy (reviewing)
 Scope: QuorumAccumulator::inspect_snapshot/take_continuity_block candidate storage and the all-authenticated/no-block retry cadence in read_round; retention contract and load tests.
 Evidence: Source-only. Every successfully decoded packet is appended to candidates, including repeats. Selected assignments are removed, reject clears all candidates, but no deduplication, age limit, or capacity limit is applied to an unresolved set. If all reads finish with authenticated data and no block, reads.is_empty triggers enqueue_all(false), with no round-interval delay on that path.
 Limit: The audit did not measure memory growth, CPU load, request rate, or production denial of service. Retaining authenticated candidates across reads is explicitly part of the board contract, so arbitrary eviction could change correctness.
@@ -401,6 +410,10 @@ Accept: Record n, snapshot shape, iterations, request count, retained entries, a
 Note: PDP2 deduplicates identical authenticated (endpoint, generation, round, B) tuples while buffered and enforces the profile's max-buffered-candidate cap, so randomized packets for one plaintext no longer add duplicate evidence; broader retention/cadence policy remains owner-scoped.
 -> audit-baseline
 > Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after BOARD_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
+Fix: Candidate retention keeps the approved tuple deduplication, enforces the profile cap with `CapacityExceeded` and no eviction, and exercises delayed re-enqueue on the all-authenticated no-block path. A test-only bounded measurement records the retained set and request shape.
+Evidence: `candidate_cap_preserves_cross_read_matches_before_exhaustion` proves a permitted cross-read block survives below a cap and that the next distinct candidate returns `CapacityExceeded`; `all_authenticated_no_block_refresh_waits_for_round_interval` proves the one-second delay; `bounded_candidate_retention_measurement_is_reported_by_the_test` records the bounded fixture measurement.
+Measurement: the bounded test fixture is `n_endpoints=16`, `snapshot_slots=1`, `iterations=2`, `request_count=32`, and `retained_entries=16`; it prints the measured `elapsed_ms` from the test-only sample once the shared workspace compiles.
+Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::candidate_cap_preserves_cross_read_matches_before_exhaustion -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::all_authenticated_no_block_refresh_waits_for_round_interval -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::bounded_candidate_retention_measurement_is_reported_by_the_test -- --nocapture`
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs

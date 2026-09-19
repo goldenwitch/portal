@@ -121,7 +121,9 @@ or an IP literal (dotted IPv4 or bracketed IPv6) and expands one origin to the
 16 `board-00` through `board-15` logical targets on port 80. Whitespace,
 scheme, userinfo, port, path, query, fragment, and trailing dots are rejected
 with a typed error. `well_known_host_at` provides an explicit port; IP literals
-serve local and private deployments.
+serve local and private deployments. DNS names are resolved and used as the
+QUIC SNI; IP literals are used directly as the connect address and use the
+fixed unverified SNI `board.invalid`.
 
 One logical board request has a single five-second deadline shared by DNS
 resolution, every sequential address QUIC connect attempt, HTTP/3 request setup,

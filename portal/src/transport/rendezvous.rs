@@ -1,11 +1,11 @@
 use std::{
     collections::HashMap,
     future::Future,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     panic::AssertUnwindSafe,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant as StdInstant},
 };
 
 use super::{
@@ -40,7 +40,7 @@ use rustls::{
 };
 #[cfg(test)]
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{timeout, Instant};
 
 const BOARD_ALPN: &[u8] = b"h3";
 
@@ -456,15 +456,35 @@ mod queue_tests {
 }
 
 #[cfg(test)]
+mod host_tests {
+    use super::{server_name_for_address, BOARD_IP_SNI};
+
+    #[test]
+    fn ip_literals_use_the_fixed_unverified_board_sni() {
+        assert_eq!(server_name_for_address("127.0.0.1:443"), BOARD_IP_SNI);
+        assert_eq!(server_name_for_address("[::1]:443"), BOARD_IP_SNI);
+    }
+
+    #[test]
+    fn dns_names_are_used_as_the_board_sni() {
+        assert_eq!(
+            server_name_for_address("boards.example.test:443"),
+            "boards.example.test"
+        );
+    }
+}
+
+#[cfg(test)]
 mod regression_tests {
-    use super::ReadDelay;
+    use super::{ReadDelay, BOARD_REQUEST_TIMEOUT, BOARD_ROUND_INTERVAL};
     use crate::{
         encode_snapshot,
         mint::{mint_portal, mint_root},
-        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardNetworkRestriction, BoardReadState,
-        BoardRendezvousProvider, BoardSlotRecord, ChannelGrant, OperatorPolicy, PeerPolicy,
-        PortalChannel, PortalChannelCodec, PortalTelemetry, PortalTrustProfile, RendezvousContext,
-        SystemClock, BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
+        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardNetworkRestriction, BoardPacket,
+        BoardReadState, BoardRendezvousProvider, BoardServerTarget, BoardSlotRecord, ChannelGrant,
+        LifecycleParameters, OperatorPolicy, PeerPolicy, PortalChannel, PortalChannelCodec,
+        PortalTelemetry, PortalTrustProfile, QuorumAccumulator, RendezvousContext, SystemClock,
+        BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
     };
     use bytes::Bytes;
     use h3_quinn::{
@@ -474,7 +494,11 @@ mod regression_tests {
     use http::{header::CONTENT_TYPE, Method, Request, Response, StatusCode};
     use rcgen::generate_simple_self_signed;
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-    use std::{collections::HashSet, sync::Arc, time::Duration};
+    use std::{
+        collections::HashSet,
+        sync::Arc,
+        time::{Duration, Instant as StdInstant},
+    };
     use tokio::{
         sync::{mpsc, watch, Mutex, Semaphore},
         task::JoinHandle,
@@ -484,8 +508,13 @@ mod regression_tests {
     #[derive(Clone, Copy)]
     enum FixtureScenario {
         EmptyEndpoint,
+        AllAuthenticated,
         FailedEndpoint,
         PendingAfterFirst,
+        RepeatablePublication,
+        SlowPost,
+        SlowResponse,
+        StaggeredGenerations,
     }
 
     struct FixtureState {
@@ -497,6 +526,7 @@ mod regression_tests {
         attempts: Mutex<[usize; BOARD_ENDPOINT_COUNT]>,
         initial_requests: mpsc::UnboundedSender<usize>,
         refresh_requests: mpsc::UnboundedSender<usize>,
+        post_requests: mpsc::UnboundedSender<usize>,
         refresh_release: watch::Receiver<bool>,
         winner_release: watch::Receiver<bool>,
         cancellations: mpsc::UnboundedSender<usize>,
@@ -522,6 +552,7 @@ mod regression_tests {
         grant: ChannelGrant,
         initial_requests: mpsc::UnboundedReceiver<usize>,
         refresh_requests: mpsc::UnboundedReceiver<usize>,
+        post_requests: mpsc::UnboundedReceiver<usize>,
         cancellations: mpsc::UnboundedReceiver<usize>,
         refresh_release: watch::Sender<bool>,
         winner_release: watch::Sender<bool>,
@@ -535,6 +566,13 @@ mod regression_tests {
     }
 
     async fn start_fixture(scenario: FixtureScenario) -> ReadFixture {
+        start_fixture_with_parameters(scenario, LifecycleParameters::default()).await
+    }
+
+    async fn start_fixture_with_parameters(
+        scenario: FixtureScenario,
+        parameters: LifecycleParameters,
+    ) -> ReadFixture {
         let board_endpoint =
             Endpoint::server(fixture_server_config(), "127.0.0.1:0".parse().unwrap()).unwrap();
         let address = board_endpoint.local_addr().unwrap();
@@ -586,6 +624,7 @@ mod regression_tests {
             .peer_policy(peer)
             .operator_policy(operator_policy)
             .channel_grant(grant.clone())
+            .parameters(parameters)
             .build()
             .unwrap();
         let operator_profile = operator
@@ -613,10 +652,12 @@ mod regression_tests {
                 .unwrap(),
             )
             .channel_grant(grant.clone())
+            .parameters(parameters)
             .build()
             .unwrap();
         let (initial_sender, initial_requests) = mpsc::unbounded_channel();
         let (refresh_sender, refresh_requests) = mpsc::unbounded_channel();
+        let (post_sender, post_requests) = mpsc::unbounded_channel();
         let (cancellation_sender, cancellations) = mpsc::unbounded_channel();
         let (refresh_release, refresh_receiver) = watch::channel(false);
         let (winner_release, winner_receiver) = watch::channel(false);
@@ -629,6 +670,7 @@ mod regression_tests {
             attempts: Mutex::new([0; BOARD_ENDPOINT_COUNT]),
             initial_requests: initial_sender,
             refresh_requests: refresh_sender,
+            post_requests: post_sender,
             refresh_release: refresh_receiver,
             winner_release: winner_receiver,
             cancellations: cancellation_sender,
@@ -659,6 +701,7 @@ mod regression_tests {
             grant: fixture_grant,
             initial_requests,
             refresh_requests,
+            post_requests,
             cancellations,
             refresh_release,
             winner_release,
@@ -752,6 +795,13 @@ mod regression_tests {
         }
         if operation == "post" {
             while stream.recv_data().await.is_ok_and(|chunk| chunk.is_some()) {}
+            let _ = state.post_requests.send(endpoint_index);
+            if matches!(state.scenario, FixtureScenario::SlowPost) {
+                let mut release = state.refresh_release.clone();
+                while !*release.borrow() {
+                    release.changed().await.unwrap();
+                }
+            }
             return (StatusCode::NO_CONTENT, None);
         }
         if operation != "read" {
@@ -769,6 +819,32 @@ mod regression_tests {
             let _ = state.refresh_requests.send(endpoint_index);
         }
 
+        if matches!(state.scenario, FixtureScenario::RepeatablePublication) {
+            return (
+                StatusCode::OK,
+                Some(fixture_snapshot_body_with_rounds(
+                    &state,
+                    endpoint_index,
+                    &[(1, 0), (1, 1)],
+                )),
+            );
+        }
+
+        if matches!(state.scenario, FixtureScenario::AllAuthenticated) {
+            if attempt > 0 {
+                let mut release = state.refresh_release.clone();
+                while !*release.borrow() {
+                    release.changed().await.unwrap();
+                }
+                let _ = state.refresh_requests.send(endpoint_index);
+            }
+            let round = if attempt > 0 { 1 } else { 0 };
+            return (
+                StatusCode::OK,
+                Some(fixture_snapshot_body(&state, endpoint_index, round)),
+            );
+        }
+
         if endpoint_index == BOARD_ENDPOINT_COUNT - 1 {
             if attempt > 0 {
                 let mut release = state.refresh_release.clone();
@@ -779,16 +855,53 @@ mod regression_tests {
             }
             let status = match state.scenario {
                 FixtureScenario::FailedEndpoint => StatusCode::SERVICE_UNAVAILABLE,
-                FixtureScenario::EmptyEndpoint | FixtureScenario::PendingAfterFirst => {
-                    StatusCode::NO_CONTENT
-                }
+                FixtureScenario::EmptyEndpoint
+                | FixtureScenario::AllAuthenticated
+                | FixtureScenario::PendingAfterFirst
+                | FixtureScenario::RepeatablePublication
+                | FixtureScenario::SlowPost
+                | FixtureScenario::SlowResponse
+                | FixtureScenario::StaggeredGenerations => StatusCode::NO_CONTENT,
             };
             return (status, None);
         }
         if attempt == 0 {
+            if matches!(state.scenario, FixtureScenario::SlowResponse) && endpoint_index == 0 {
+                let mut release = state.refresh_release.clone();
+                while !*release.borrow() {
+                    release.changed().await.unwrap();
+                }
+            }
+            if matches!(state.scenario, FixtureScenario::StaggeredGenerations)
+                && (2..=3).contains(&endpoint_index)
+            {
+                let mut release = state.refresh_release.clone();
+                while !*release.borrow() {
+                    release.changed().await.unwrap();
+                }
+            }
+            let (generation, round) =
+                if matches!(state.scenario, FixtureScenario::StaggeredGenerations) {
+                    if endpoint_index == 1 {
+                        (1, 1)
+                    } else if endpoint_index == 3 {
+                        (99, 1)
+                    } else if endpoint_index == 2 {
+                        (99, 0)
+                    } else {
+                        (1, 0)
+                    }
+                } else {
+                    (state.channel.generation(), 0)
+                };
             return (
                 StatusCode::OK,
-                Some(fixture_snapshot_body(&state, endpoint_index, 0)),
+                Some(fixture_snapshot_body_at(
+                    &state,
+                    endpoint_index,
+                    generation,
+                    round,
+                )),
             );
         }
 
@@ -808,8 +921,13 @@ mod regression_tests {
                 state.winner_release.clone()
             }
             FixtureScenario::EmptyEndpoint
+            | FixtureScenario::AllAuthenticated
             | FixtureScenario::FailedEndpoint
-            | FixtureScenario::PendingAfterFirst => state.refresh_release.clone(),
+            | FixtureScenario::PendingAfterFirst
+            | FixtureScenario::RepeatablePublication
+            | FixtureScenario::SlowPost
+            | FixtureScenario::SlowResponse
+            | FixtureScenario::StaggeredGenerations => state.refresh_release.clone(),
         };
         while !*release.borrow() {
             release.changed().await.unwrap();
@@ -821,19 +939,48 @@ mod regression_tests {
     }
 
     fn fixture_snapshot_body(state: &FixtureState, endpoint_index: usize, round: u64) -> Vec<u8> {
+        fixture_snapshot_body_at(state, endpoint_index, state.channel.generation(), round)
+    }
+
+    fn fixture_snapshot_body_at(
+        state: &FixtureState,
+        endpoint_index: usize,
+        generation: u64,
+        round: u64,
+    ) -> Vec<u8> {
         let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
         let packet = PortalChannelCodec::for_endpoint(state.profile.clone(), state.grant.clone())
             .unwrap()
-            .seal(
-                endpoint,
-                state.channel.generation(),
-                round,
-                &state.rendezvous,
-            )
+            .seal(endpoint, generation, round, &state.rendezvous)
             .unwrap();
         let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
         let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
         encode_snapshot(&snapshot)
+    }
+
+    fn fixture_snapshot_body_with_rounds(
+        state: &FixtureState,
+        endpoint_index: usize,
+        positions: &[(u64, u64)],
+    ) -> Vec<u8> {
+        let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+        let codec =
+            PortalChannelCodec::for_endpoint(state.profile.clone(), state.grant.clone()).unwrap();
+        let slots = positions
+            .iter()
+            .enumerate()
+            .map(|(slot, (generation, round))| {
+                BoardSlotRecord::new(
+                    slot,
+                    round + 1,
+                    codec
+                        .seal(endpoint, *generation, *round, &state.rendezvous)
+                        .unwrap(),
+                )
+                .unwrap()
+            })
+            .collect();
+        encode_snapshot(&BoardEndpointSnapshot::new(endpoint, slots).unwrap())
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -956,6 +1103,284 @@ mod regression_tests {
         assert!(!display.contains("127.0.0.1"));
         assert!(!display.contains("attempts="));
         accept_task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_quic_handshake_expires_with_a_handshake_phase() {
+        let stalled_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let stalled_address = stalled_socket.local_addr().unwrap();
+        let servers = (0..BOARD_ENDPOINT_COUNT)
+            .map(|index| {
+                BoardServerTarget::new(format!("board-{index:02}"), stalled_address.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let transport = super::HttpBoardTransport::new(servers);
+        let request = tokio::spawn(async move {
+            transport
+                .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+                .await
+        });
+
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+
+        let error = request.await.unwrap().unwrap_err();
+        assert_eq!(error.restriction, BoardNetworkRestriction::QuicTimeout);
+        assert!(error.detail.contains("QUIC handshake deadline expired"));
+        assert!(!error.to_string().contains(&stalled_address.to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_h3_response_expires_with_a_request_response_phase() {
+        let mut fixture = start_fixture(FixtureScenario::SlowResponse).await;
+        let transport = super::HttpBoardTransport::new(fixture.config.servers.clone());
+        let request = tokio::spawn(async move {
+            transport
+                .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+                .await
+        });
+
+        assert_eq!(fixture.initial_requests.recv().await, Some(0));
+        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+
+        let error = request.await.unwrap().unwrap_err();
+        assert_eq!(error.restriction, BoardNetworkRestriction::Request);
+        assert!(error
+            .detail
+            .contains("HTTP/3 request/response deadline expired"));
+        fixture.refresh_release.send(true).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn source_bindings_receive_independent_logical_request_budgets() {
+        let mut fixture = start_fixture(FixtureScenario::SlowPost).await;
+        let bindings_path = std::env::temp_dir().join(format!(
+            "portal-board-source-bindings-{}",
+            std::process::id()
+        ));
+        std::fs::write(&bindings_path, "127.0.0.1\n127.0.0.2\n").unwrap();
+        let mut transport = super::HttpBoardTransport::new(fixture.config.servers.clone());
+        transport.source_file = Some(bindings_path.clone());
+        let bindings = transport.source_bindings();
+        assert_eq!(bindings.len(), 2);
+        let first_binding = bindings[0];
+        let second_binding = bindings[1];
+        let first_transport = transport.clone();
+        let first = tokio::spawn(async move {
+            first_transport
+                .post_from_source(
+                    BoardEndpoint::from_index(0).unwrap(),
+                    BoardPacket::new(vec![0; 1]),
+                    first_binding,
+                )
+                .await
+        });
+        assert_eq!(fixture.post_requests.recv().await, Some(0));
+        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        let first_error = first.await.unwrap().unwrap_err();
+        assert!(first_error
+            .to_string()
+            .contains("HTTP/3 request/response deadline expired"));
+
+        let second_transport = transport.clone();
+        let second = tokio::spawn(async move {
+            second_transport
+                .post_from_source(
+                    BoardEndpoint::from_index(0).unwrap(),
+                    BoardPacket::new(vec![0; 1]),
+                    second_binding,
+                )
+                .await
+        });
+        assert_eq!(fixture.post_requests.recv().await, Some(0));
+        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        let second_error = second.await.unwrap().unwrap_err();
+        assert!(second_error
+            .to_string()
+            .contains("HTTP/3 request/response deadline expired"));
+        fixture.refresh_release.send(true).unwrap();
+        let _ = std::fs::remove_file(bindings_path);
+    }
+
+    fn discovery_codecs(fixture: &ReadFixture) -> (QuorumAccumulator, PortalChannelCodec) {
+        let peer_policy = fixture
+            .profile
+            .peer_policy_by_identity_digest(fixture.grant.endpoint_identity_digest())
+            .unwrap()
+            .clone();
+        let reader = PortalChannelCodec::for_operator(
+            fixture.profile.clone(),
+            fixture.grant.clone(),
+            peer_policy,
+        )
+        .unwrap();
+        let quorum = QuorumAccumulator::new(fixture.channel.clone(), reader).unwrap();
+        let publisher = PortalChannelCodec::for_endpoint(
+            fixture.publication_profile.clone(),
+            fixture.grant.clone(),
+        )
+        .unwrap();
+        (quorum, publisher)
+    }
+
+    #[tokio::test]
+    async fn candidate_cap_preserves_cross_read_matches_before_exhaustion() {
+        let parameters =
+            LifecycleParameters::new(3_600, 86_400, 3_600, 30, 3_600, 30, 64, 64, 3, 256).unwrap();
+        let fixture =
+            start_fixture_with_parameters(FixtureScenario::EmptyEndpoint, parameters).await;
+        let (mut quorum, publisher) = discovery_codecs(&fixture);
+        let endpoint_zero = BoardEndpoint::from_index(0).unwrap();
+        let endpoint_one = BoardEndpoint::from_index(1).unwrap();
+        let first = publisher
+            .seal(endpoint_zero, 1, 0, &fixture.rendezvous)
+            .unwrap();
+        let second = publisher
+            .seal(endpoint_one, 1, 1, &fixture.rendezvous)
+            .unwrap();
+        assert!(quorum
+            .inspect_snapshot(endpoint_zero, [first])
+            .unwrap()
+            .block()
+            .is_none());
+        let block = quorum
+            .inspect_snapshot(endpoint_one, [second])
+            .unwrap()
+            .into_block()
+            .expect("cross-read quorum remains available below the cap");
+        assert_eq!(block.generation(), 1);
+        assert_eq!(block.start_round(), 0);
+
+        let (mut capped, publisher) = discovery_codecs(&fixture);
+        for endpoint_index in 0..3 {
+            let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+            let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
+            capped.inspect_snapshot(endpoint, [packet]).unwrap();
+        }
+        let endpoint = BoardEndpoint::from_index(3).unwrap();
+        let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
+        assert_eq!(
+            capped.inspect_snapshot(endpoint, [packet]).unwrap_err(),
+            crate::DiscoveryError::CapacityExceeded
+        );
+        assert_eq!(capped.buffered_candidate_count(), 3);
+    }
+
+    #[tokio::test]
+    async fn bounded_candidate_retention_measurement_is_reported_by_the_test() {
+        let fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
+        let (mut quorum, publisher) = discovery_codecs(&fixture);
+        let started = StdInstant::now();
+        let mut requests = 0;
+        for _ in 0..2 {
+            for endpoint_index in 0..BOARD_ENDPOINT_COUNT {
+                let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+                let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
+                quorum.inspect_snapshot(endpoint, [packet]).unwrap();
+                requests += 1;
+            }
+        }
+        let retained = quorum.buffered_candidate_count();
+        assert_eq!(retained, BOARD_ENDPOINT_COUNT);
+        println!(
+            "candidate-retention measurement: n_endpoints={} snapshot_slots=1 iterations=2 requests={} retained_entries={} elapsed_ms={}",
+            BOARD_ENDPOINT_COUNT,
+            requests,
+            retained,
+            started.elapsed().as_millis()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_authenticated_no_block_refresh_waits_for_round_interval() {
+        let mut fixture = start_fixture(FixtureScenario::AllAuthenticated).await;
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let channel = fixture.channel.clone();
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
+
+        let initial = collect_endpoints(
+            &mut fixture.initial_requests,
+            BOARD_ENDPOINT_COUNT,
+            "all-authenticated initial read",
+        )
+        .await;
+        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        assert!(fixture.refresh_requests.try_recv().is_err());
+
+        tokio::time::advance(BOARD_ROUND_INTERVAL - Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(fixture.refresh_requests.try_recv().is_err());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(fixture.refresh_requests.recv().await.is_some());
+        resolve_task.abort();
+        fixture.refresh_release.send(true).unwrap();
+    }
+
+    #[tokio::test]
+    async fn staggered_generations_return_the_first_satisfactory_block() {
+        let mut fixture = start_fixture(FixtureScenario::StaggeredGenerations).await;
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let channel = fixture.channel.clone();
+        let profile = fixture.profile.clone();
+        let grant = fixture.grant.clone();
+        let resolve_task =
+            tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
+
+        let mut ready = HashSet::new();
+        while !ready.contains(&0) || !ready.contains(&1) {
+            ready
+                .insert(next_signal(&mut fixture.initial_requests, "staggered initial read").await);
+        }
+        let discovered = timeout(Duration::from_secs(5), resolve_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovered.generation(), 1);
+        assert_eq!(discovered.round(), 0);
+        fixture.refresh_release.send(true).unwrap();
+    }
+
+    #[tokio::test]
+    async fn repeated_resolve_allows_the_same_active_publication() {
+        let fixture = start_fixture(FixtureScenario::RepeatablePublication).await;
+        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let first = timeout(
+            Duration::from_secs(5),
+            provider.resolve(
+                fixture.profile.clone(),
+                fixture.grant.clone(),
+                &fixture.channel,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let second = timeout(
+            Duration::from_secs(5),
+            provider.resolve(
+                fixture.profile.clone(),
+                fixture.grant.clone(),
+                &fixture.channel,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(first.generation(), second.generation());
+        assert_eq!(first.round(), second.round());
+        assert_eq!(first.rendezvous(), second.rendezvous());
     }
 
     #[tokio::test]
@@ -1422,34 +1847,38 @@ impl HttpBoardTransport {
                 detail: "board endpoint has no known server".to_owned(),
             })?;
         let node = server.node_identity(endpoint.index());
-        let mut addresses = match remaining_timeout(deadline) {
-            Some(remaining) => {
-                match timeout(remaining, tokio::net::lookup_host(&server.address)).await {
-                    Ok(result) => result
-                        .map_err(|_| BoardRequestError {
-                            node: Box::new(node.clone()),
-                            restriction: BoardNetworkRestriction::DnsResolution,
-                            attempts: Vec::new(),
-                            detail: "board DNS resolution failed".to_owned(),
-                        })?
-                        .collect::<Vec<_>>(),
-                    Err(_) => {
-                        return Err(BoardRequestError {
-                            node: Box::new(node.clone()),
-                            restriction: BoardNetworkRestriction::DnsResolution,
-                            attempts: Vec::new(),
-                            detail: "board DNS resolution deadline expired".to_owned(),
-                        })
+        let mut addresses = if let Ok(address) = server.address.parse::<SocketAddr>() {
+            vec![address]
+        } else {
+            match remaining_timeout(deadline) {
+                Some(remaining) => {
+                    match timeout(remaining, tokio::net::lookup_host(&server.address)).await {
+                        Ok(result) => result
+                            .map_err(|_| BoardRequestError {
+                                node: Box::new(node.clone()),
+                                restriction: BoardNetworkRestriction::DnsResolution,
+                                attempts: Vec::new(),
+                                detail: "board DNS resolution failed".to_owned(),
+                            })?
+                            .collect::<Vec<_>>(),
+                        Err(_) => {
+                            return Err(BoardRequestError {
+                                node: Box::new(node.clone()),
+                                restriction: BoardNetworkRestriction::DnsResolution,
+                                attempts: Vec::new(),
+                                detail: "board DNS resolution deadline expired".to_owned(),
+                            })
+                        }
                     }
                 }
-            }
-            None => {
-                return Err(BoardRequestError {
-                    node: Box::new(node.clone()),
-                    restriction: BoardNetworkRestriction::DnsResolution,
-                    attempts: Vec::new(),
-                    detail: "board DNS resolution deadline expired".to_owned(),
-                })
+                None => {
+                    return Err(BoardRequestError {
+                        node: Box::new(node.clone()),
+                        restriction: BoardNetworkRestriction::DnsResolution,
+                        attempts: Vec::new(),
+                        detail: "board DNS resolution deadline expired".to_owned(),
+                    })
+                }
             }
         };
         if addresses.is_empty() {
@@ -1464,7 +1893,7 @@ impl HttpBoardTransport {
         let mut attempts = Vec::new();
         let quic_connection = 'connect: {
             for address in addresses {
-                let started = Instant::now();
+                let started = StdInstant::now();
                 let family = address_family(address);
                 let local_address = match source_address {
                     Some(source) if address_family(source) != family => continue,
@@ -1494,6 +1923,20 @@ impl HttpBoardTransport {
                         });
                     }
                 };
+                if remaining_timeout(deadline).is_none() {
+                    attempts.push(BoardAddressAttempt {
+                        address: address.to_string(),
+                        family,
+                        elapsed_millis: started.elapsed().as_millis(),
+                        outcome: BoardAddressOutcome::TimedOut,
+                    });
+                    return Err(BoardRequestError {
+                        node: Box::new(node.clone()),
+                        restriction: BoardNetworkRestriction::QuicTimeout,
+                        attempts,
+                        detail: "board QUIC handshake deadline expired".to_owned(),
+                    });
+                }
                 let server_name = server_name_for_address(&server.address);
                 let connecting = match endpoint_handle.connect_with(config, address, &server_name) {
                     Ok(connecting) => connecting,
@@ -1522,7 +1965,12 @@ impl HttpBoardTransport {
                         elapsed_millis: started.elapsed().as_millis(),
                         outcome: BoardAddressOutcome::TimedOut,
                     });
-                    break;
+                    return Err(BoardRequestError {
+                        node: Box::new(node.clone()),
+                        restriction: BoardNetworkRestriction::QuicTimeout,
+                        attempts,
+                        detail: "board QUIC handshake deadline expired".to_owned(),
+                    });
                 };
                 let connection = match timeout(remaining, connecting).await {
                     Ok(Ok(connection)) => connection,
@@ -1548,7 +1996,12 @@ impl HttpBoardTransport {
                             elapsed_millis: started.elapsed().as_millis(),
                             outcome: BoardAddressOutcome::TimedOut,
                         });
-                        break;
+                        return Err(BoardRequestError {
+                            node: Box::new(node.clone()),
+                            restriction: BoardNetworkRestriction::QuicTimeout,
+                            attempts,
+                            detail: "board QUIC handshake deadline expired".to_owned(),
+                        });
                     }
                 };
                 attempts.push(BoardAddressAttempt {
@@ -1573,7 +2026,7 @@ impl HttpBoardTransport {
                 node: Box::new(node),
                 restriction: BoardNetworkRestriction::Request,
                 attempts,
-                detail: "board HTTP/3 request deadline expired".to_owned(),
+                detail: "board HTTP/3 request/response deadline expired".to_owned(),
             });
         };
         let response_result = timeout(
@@ -1596,7 +2049,7 @@ impl HttpBoardTransport {
                     node: Box::new(node),
                     restriction: BoardNetworkRestriction::Request,
                     attempts,
-                    detail: "board HTTP/3 request deadline expired".to_owned(),
+                    detail: "board HTTP/3 request/response deadline expired".to_owned(),
                 })
             }
         };
@@ -1682,12 +2135,17 @@ fn configured_host(address: &str) -> String {
 
 fn server_name_for_address(address: &str) -> String {
     let host = configured_host(address);
+    if host.parse::<IpAddr>().is_ok() {
+        return BOARD_IP_SNI.to_owned();
+    }
     if ServerName::try_from(host.clone()).is_ok() {
         host
     } else {
-        "board.invalid".to_owned()
+        BOARD_IP_SNI.to_owned()
     }
 }
+
+const BOARD_IP_SNI: &str = "board.invalid";
 
 #[derive(Debug)]
 struct BoardServerVerifier;

@@ -14,14 +14,36 @@ pub type BoardError = Box<dyn Error + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardConfigError {
+    EmptyWellKnownHost,
     InvalidWellKnownHost,
+    UppercaseInWellKnownHost,
+    WhitespaceInWellKnownHost,
+    SchemeInWellKnownHost,
+    UserinfoInWellKnownHost,
+    PortInWellKnownHost,
+    PathInWellKnownHost,
+    QueryInWellKnownHost,
+    FragmentInWellKnownHost,
+    TrailingDotInWellKnownHost,
     ZeroPort,
 }
 
 impl std::fmt::Display for BoardConfigError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::EmptyWellKnownHost => "well-known board host is empty",
             Self::InvalidWellKnownHost => "well-known board host is invalid",
+            Self::UppercaseInWellKnownHost => "well-known board host must be lowercase",
+            Self::WhitespaceInWellKnownHost => "well-known board host contains whitespace",
+            Self::SchemeInWellKnownHost => "well-known board host must not contain a scheme",
+            Self::UserinfoInWellKnownHost => "well-known board host must not contain userinfo",
+            Self::PortInWellKnownHost => "well-known board host must not contain a port",
+            Self::PathInWellKnownHost => "well-known board host must not contain a path",
+            Self::QueryInWellKnownHost => "well-known board host must not contain a query",
+            Self::FragmentInWellKnownHost => "well-known board host must not contain a fragment",
+            Self::TrailingDotInWellKnownHost => {
+                "well-known board host must not have a trailing dot"
+            }
             Self::ZeroPort => "well-known board port must not be zero",
         })
     }
@@ -132,8 +154,32 @@ impl BoardConfig {
 }
 
 fn validate_well_known_host(host: &str) -> Result<(), BoardConfigError> {
-    if host.is_empty() || host.chars().any(char::is_whitespace) {
-        return Err(BoardConfigError::InvalidWellKnownHost);
+    if host.is_empty() {
+        return Err(BoardConfigError::EmptyWellKnownHost);
+    }
+    if host.chars().any(char::is_whitespace) {
+        return Err(BoardConfigError::WhitespaceInWellKnownHost);
+    }
+    if host.contains("://") {
+        return Err(BoardConfigError::SchemeInWellKnownHost);
+    }
+    if host.contains('@') {
+        return Err(BoardConfigError::UserinfoInWellKnownHost);
+    }
+    if host.contains('?') {
+        return Err(BoardConfigError::QueryInWellKnownHost);
+    }
+    if host.contains('#') {
+        return Err(BoardConfigError::FragmentInWellKnownHost);
+    }
+    if host.contains('/') {
+        return Err(BoardConfigError::PathInWellKnownHost);
+    }
+    if host.ends_with('.') {
+        return Err(BoardConfigError::TrailingDotInWellKnownHost);
+    }
+    if host.chars().any(|character| character.is_ascii_uppercase()) {
+        return Err(BoardConfigError::UppercaseInWellKnownHost);
     }
     if let Ok(address) = host.parse::<IpAddr>() {
         if address.is_ipv4() {
@@ -146,6 +192,9 @@ fn validate_well_known_host(host: &str) -> Result<(), BoardConfigError> {
             .strip_prefix('[')
             .and_then(|value| value.strip_suffix(']'))
         else {
+            if host.contains(']') {
+                return Err(BoardConfigError::PortInWellKnownHost);
+            }
             return Err(BoardConfigError::InvalidWellKnownHost);
         };
         if ipv6.parse::<std::net::Ipv6Addr>().is_ok() {
@@ -154,7 +203,7 @@ fn validate_well_known_host(host: &str) -> Result<(), BoardConfigError> {
         return Err(BoardConfigError::InvalidWellKnownHost);
     }
     if host.contains(':') {
-        return Err(BoardConfigError::InvalidWellKnownHost);
+        return Err(BoardConfigError::PortInWellKnownHost);
     }
     CanonicalName::parse(host)
         .map(|_| ())
@@ -476,7 +525,7 @@ mod quorum_tests {
                 BoardSlotRecord::new(
                     usize::from(*slot),
                     *revision,
-                    BoardPacket::new(packet.to_vec()),
+                    BoardPacket::padded(packet).unwrap(),
                 )
                 .unwrap()
             })
@@ -640,6 +689,37 @@ mod quorum_tests {
             assert!(BoardConfig::well_known_host(host).is_err(), "{host}");
         }
         assert!(BoardConfig::well_known_host_at("boards.example.test", 0).is_err());
+    }
+
+    #[test]
+    fn well_known_host_rejections_keep_typed_reasons() {
+        let cases = [
+            ("", BoardConfigError::EmptyWellKnownHost),
+            ("bad host", BoardConfigError::WhitespaceInWellKnownHost),
+            ("https://host", BoardConfigError::SchemeInWellKnownHost),
+            ("user@host", BoardConfigError::UserinfoInWellKnownHost),
+            ("host:8080", BoardConfigError::PortInWellKnownHost),
+            ("host/path", BoardConfigError::PathInWellKnownHost),
+            ("host?query", BoardConfigError::QueryInWellKnownHost),
+            ("host#fragment", BoardConfigError::FragmentInWellKnownHost),
+            ("host.", BoardConfigError::TrailingDotInWellKnownHost),
+            ("Host.test", BoardConfigError::UppercaseInWellKnownHost),
+        ];
+        for (host, expected) in cases {
+            let error = BoardConfig::well_known_host(host).err().unwrap();
+            assert_eq!(
+                error.downcast_ref::<BoardConfigError>(),
+                Some(&expected),
+                "{host}"
+            );
+        }
+        let error = BoardConfig::well_known_host_at("boards.example.test", 0)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.downcast_ref::<BoardConfigError>(),
+            Some(&BoardConfigError::ZeroPort)
+        );
     }
 
     #[tokio::test]

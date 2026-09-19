@@ -173,6 +173,11 @@ impl QuorumAccumulator {
         self.candidates.clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn buffered_candidate_count(&self) -> usize {
+        self.candidates.len()
+    }
+
     fn take_continuity_block(&mut self) -> Option<ContiguousBlock> {
         let block = select_contiguous_block(
             &self.candidates,
@@ -280,7 +285,7 @@ pub fn select_contiguous_block(
         }
     }
 
-    // board.md §Authenticated rendezvous selects the highest generation, then the highest start round.
+    // board.md §Authenticated rendezvous: among buffered blocks, choose highest generation then start round; generation is a random tiebreak.
     let best_generation = blocks.iter().map(|block| block.generation).max()?;
     let best_start = blocks
         .iter()
@@ -359,9 +364,18 @@ mod tests {
     use super::*;
 
     fn candidate(endpoint: usize, round: u64, payload: &[u8]) -> RoundCandidate {
+        candidate_with_generation(1, endpoint, round, payload)
+    }
+
+    fn candidate_with_generation(
+        generation: u64,
+        endpoint: usize,
+        round: u64,
+        payload: &[u8],
+    ) -> RoundCandidate {
         RoundCandidate {
             endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
-            generation: 1,
+            generation,
             round,
             payload: ProtocolPayload::new(payload.to_vec()),
             endpoint_identity_digest: [0x11; 32],
@@ -441,6 +455,37 @@ mod tests {
         let mut candidates = vec![candidate(0, 10, b"wake"), candidate(1, 11, b"wake")];
         candidates[1].endpoint_identity_digest = [0x22; 32];
         assert!(select_contiguous_block(&candidates, 2, None).is_none());
+    }
+
+    #[test]
+    fn competing_buffered_generations_choose_the_highest_generation() {
+        let candidates = vec![
+            candidate_with_generation(3, 0, 10, b"older"),
+            candidate_with_generation(3, 1, 11, b"older"),
+            candidate_with_generation(99, 2, 40, b"newer"),
+            candidate_with_generation(99, 3, 41, b"newer"),
+        ];
+
+        let block = select_contiguous_block(&candidates, 2, None).unwrap();
+
+        assert_eq!(block.generation(), 99);
+        assert_eq!(block.start_round(), 40);
+        assert_eq!(block.payload(), &ProtocolPayload::new(b"newer".to_vec()));
+    }
+
+    #[test]
+    fn competing_starts_in_one_generation_choose_the_highest_start_round() {
+        let candidates = vec![
+            candidate_with_generation(7, 0, 10, b"same"),
+            candidate_with_generation(7, 1, 11, b"same"),
+            candidate_with_generation(7, 2, 20, b"same"),
+            candidate_with_generation(7, 3, 21, b"same"),
+        ];
+
+        let block = select_contiguous_block(&candidates, 2, None).unwrap();
+
+        assert_eq!(block.generation(), 7);
+        assert_eq!(block.start_round(), 20);
     }
 
     #[test]
