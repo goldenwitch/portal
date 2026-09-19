@@ -72,7 +72,13 @@ lifetime, reversed timestamp pairs, negative calculated network delay,
 uncertainty overflow, and arithmetic overflow.
 
 The agreement stores symmetric operator/endpoint offsets, uncertainty, the
-shared establishment time, and the shared expiration time. An action is valid
+shared establishment time, and the shared expiration time. Shared time
+promises containment: for either role, the window derived from a local sample
+contains the true shared instant. Offsets stay symmetric integers; every
+remainder discarded by integer halving (odd offset numerator, odd offset, odd
+operator midpoint, odd network delay) adds one millisecond to the reported
+uncertainty, so a zero configured uncertainty still reports the rounding it
+absorbed. An action is valid
 only when its nonce matches the agreement, its expiration does not exceed the
 agreement expiration, and the local clock's uncertainty window is contained by
 the action's validity window.
@@ -93,6 +99,16 @@ portal-action-expires-ms
 expiration earlier than `not-before`. The server checks the action against the
 endpoint clock role and the negotiated agreement before returning a
 `PortalServerRequest`.
+
+The tunnel owns connection binding; the application owns execution
+multiplicity. The stage-5 proof binds an action to one authenticated
+connection, its channel grant, and both identity digests, so a proof cannot be
+replayed on another connection. Within a connection the tunnel releases each
+verified request once and keeps no seen-id or sequence history: a repeated
+action is the authenticated operator repeating itself. `portal-action-sequence`
+is an opaque application-defined value with no monotonicity requirement.
+Idempotency, deduplication, and their retained-state lifetime belong to the
+consuming application.
 
 Proof verification and action release also enforce the credential and monotonic
 deadlines in the [lifecycle policy](authentication.md#lifecycle-policy).

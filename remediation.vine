@@ -81,30 +81,34 @@ Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
 ---
-[quorum-width] Reconcile accepted round widths with endpoint capacity (blocked) @hitl(owner)
+[quorum-width] Reconcile accepted round widths with endpoint capacity (notstarted)
 Scope: Board quorum configuration boundary, QuorumAccumulator::new and select_contiguous_block width validation; channel required_rounds validation only if the approved boundary belongs there.
 Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the board has 16 endpoint identities and matching assigns a distinct endpoint to every round. A 17-round block therefore cannot be assigned. No runtime benchmark of a dense impossible matching search was performed.
 Contract comparison: spec/portal.md requires at least one round with no upper bound; spec/board.md requires distinct endpoints per round. These requirements admit configurations that cannot complete on this board.
 Question: Should the board-specific boundary reject widths above 16, should channel construction impose this board limit, or is a different quorum model intended?
-Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. Neither is selected.
+Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. The decision line below selects one.
 Gap size: Small if validation is board-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
+Do: Enforce 1..=16 in PortalChannel::new (matching ChannelGrant::new); add tests for 0, 1, 16, 17 at both constructors; align spec/portal.md channel requirements.
 Accept: Tests cover zero, one, 16, and 17 at the approved boundary without an unbounded search; all documented valid widths have a feasible assignment model.
 Note: Spec review #6: "ChannelGrant::new does enforce 1..=16, while PortalChannel::new only checks ... width greater than zero" (./portal/src/trust/profile.rs:333; ./portal/src/lib.rs:707). The upper-bound boundary remains this owner's decision.
 -> audit-baseline
+> Decision 2026-09-19: the standard board has exactly 16 endpoint identities and every round needs a distinct one, so the quorum width bound is 1..=16 at every construction boundary. PortalChannel::new and ChannelGrant::new both reject 0 and widths above 16 with a typed error; QuorumAccumulator::new trusts the validated channel. No alternative quorum model is intended.
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs
 ---
-[continuity] Reconcile continuity prediction and mutation (blocked) @hitl(owner)
+[continuity] Reconcile continuity prediction and mutation (notstarted)
 Scope: portal/src/lib.rs, ContinuousDecryption API and tests; continuous-decryption contract section.
 Evidence: Reproduced with required_rounds=2. Accept generation/round (10,20) and (10,21), then ask accepts_generation_round(9,0): false. Calling accept_generation_round(9,0,true) followed by (9,1,true) nevertheless completes, with last_generation_round=(9,1).
 Contract comparison: spec/portal.md says positions advance contiguously within a generation or begin a newer generation. The mutator resets its streak to one for other authenticated positions rather than rejecting them. The existing skipped-round test also intentionally starts a new streak at the skipped position.
 Limit: This reproduces the public continuity object, not a demonstrated rollback through ordinary board discovery. select_contiguous_block applies a separate allowed_start filter.
 Question: Should disallowed positions leave state unchanged, break/reset continuity, or start a new run? What should the predicate predict? Is accept(bool) an intentionally weaker independent API?
-Candidate shapes: Enforce the current prose in mutation; document and name restart semantics explicitly. Neither is selected.
+Candidate shapes: Enforce the current prose in mutation; document and name restart semantics explicitly. The decision line below selects one.
 Gap size: Local API behavior and tests, with public compatibility implications. Binds when callers use the predicate or retain continuity across observations. Current cost: prediction and mutation disagree. Entry trigger: owner selects position/restart semantics.
+Do: Make mutation follow the predicate, narrow accept(bool) to pub(crate), replace the skipped-round test with a transition table over duplicate, skipped, backward, newer-generation, unauthenticated, and u64 boundary positions, and align the spec prose.
 Accept: A transition table covers duplicate, skipped, backward, newer-generation, unauthenticated, and u64 boundary positions; predicate, mutation, return values, and prose agree.
 -> audit-baseline
+> Decision 2026-09-19: the predicate is authoritative. accept_generation_round applies a position only when accepts_generation_round would return true; a disallowed position (skipped or backward round within the generation, or an older generation) leaves streak and last position unchanged and returns the current completion state. A newer generation starts a streak of one. A duplicate of the last position changes nothing. An unauthenticated value resets streak and position. accept(bool) is a crate-private reset/advance primitive for QuorumAccumulator, not public API.
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
@@ -188,15 +192,17 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/vocabulary.md
 ---
-[clock-rounding] Account for integer rounding in the shared clock model (blocked) @hitl(owner)
+[clock-rounding] Account for integer rounding in the shared clock model (notstarted)
 Scope: portal/src/lib.rs, WakeTimeAgreement::negotiate/shared_window arithmetic and time agreement tests; time-basis contract.
 Evidence: Reproduced negotiate([1;32], 1000,1001,1001,1000, 0,1000). Reported uncertainty was 0. shared_window(Operator,1000) was [1000,1000], while shared_window(Endpoint,1001) was [1001,1001]. Integer offset halving produced symmetric zero offsets for a one-millisecond clock difference.
 Limit: The public arithmetic API accepted zero uncertainty; the transport defaults to 250ms. The probe does not show a production-default action rejection or quantify real clock error.
 Question: How should sub-millisecond midpoint/offset rounding be represented or bounded, and must symmetric integer offsets be preserved? What overlap or containment guarantee does shared time promise?
-Candidate shapes: Include rounding in uncertainty; use a finer internal representation with defined conversion. Neither is selected.
+Candidate shapes: Include rounding in uncertainty; use a finer internal representation with defined conversion. The decision line below selects one.
 Gap size: Local arithmetic and property tests, potentially a public precision contract change. Binds when a caller relies on the declared uncertainty bound. Current cost: the zero-uncertainty example has disjoint windows. Entry trigger: owner approves the precision/uncertainty guarantee.
+Do: Fold rounding into uncertainty in WakeTimeAgreement::negotiate, keep overflow errors, and prove containment with property-style tests over positive/negative odd offsets, odd delays, zero uncertainty, and arithmetic boundaries; record the guarantee in spec/tunnel.md.
 Accept: Approved guarantees hold for positive/negative odd offsets, odd network delays, zero uncertainty, and arithmetic boundaries; retain symmetric/even cases and explicit overflow errors.
 -> audit-baseline
+> Decision 2026-09-19: shared time promises containment: for both roles the shared window derived from a local sample contains the true shared instant. Integer arithmetic keeps symmetric i64 offsets; every discarded remainder (odd offset numerator, odd offset halving, odd operator midpoint, odd network delay) adds one millisecond to the reported uncertainty. Zero configured uncertainty therefore yields a nonzero reported uncertainty whenever rounding occurred, and the audit's one-millisecond example produces overlapping windows.
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 ---
@@ -228,39 +234,45 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/transport/mod.rs
 @file text/plain ./portal/src/transport/board_wire.rs
 ---
-[board-deadline] Define the scope of the board request timeout (blocked) @hitl(owner)
+[board-deadline] Define the scope of the board request timeout (notstarted)
 Scope: HttpBoardTransport::request_detailed/request_detailed_once timeout budgeting and spec/board.md request-timeout text.
 Evidence: Source-only. The spec says a five-second request timeout. Reads have independent BOARD_REQUEST_TIMEOUT budgets for DNS lookup, each sequential TCP connect attempt, HTTP setup, and response/body collection. Source binding attempts are also sequential. publish_window additionally wraps each post_from_source call in a five-second timeout; this outer deadline was not found around reads.
 Limit: No experiment measured a total read duration above five seconds. The discrepancy is in deadline scope, not evidence that any particular deployed request timed out incorrectly.
 Question: Does five seconds bound an entire logical request, each source attempt, each network phase, or only response collection? How should multiple addresses and source bindings consume that budget?
-Candidate shapes: Shared deadline propagation; explicit per-phase/per-attempt documentation. Neither is selected.
+Candidate shapes: Shared deadline propagation; explicit per-phase/per-attempt documentation. The decision line below selects one.
 Gap size: Local transport timing policy and controlled-network tests. Binds when a caller budgets discovery/probe latency. Current cost: the prose does not specify the actual additive budgets. Entry trigger: owner selects deadline scope.
+Do: Propagate one deadline through request_detailed_once, drop the per-phase timeouts and the outer publish wrapper that duplicates it, and add deterministic paused-time tests for a slow phase, multiple addresses, and multiple source bindings; align spec/board.md.
 Accept: Deterministic tests cover delayed phases and multiple attempts under the approved scope without requiring public network access; error observations identify the applicable timeout.
 -> audit-baseline
+> Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
-[host-validation] Define the accepted well-known host syntax (blocked) @hitl(owner)
+[host-validation] Define the accepted well-known host syntax (notstarted)
 Scope: BoardConfig::well_known_host/well_known_host_at validation and its contract/tests.
 Evidence: Reproduced successful construction with hosts " ", "bad host", "host?query", and "host#fragment". Source only rejects empty hosts and hosts containing '/' or ':'. The spec says a nonempty DNS host without scheme or port. The existing end-to-end test intentionally supplies the IPv4 literal "127.0.0.1".
 Limit: Successful construction does not mean those inputs resolve or produce valid requests. No request-injection exploit was demonstrated.
 Question: Are DNS names and IP literals both supported, and which normalization/validation rules are intended? Should local deployment syntax differ?
-Candidate shapes: Explicit hostname-or-IP validation; narrower DNS-only contract with a separate local constructor. Neither is selected.
+Candidate shapes: Explicit hostname-or-IP validation; narrower DNS-only contract with a separate local constructor. The decision line below selects one.
 Gap size: Local validation and documentation, with compatibility effects for current local tests. Binds when configuration is accepted. Current cost: unusable or misinterpreted host strings pass the boundary. Entry trigger: owner defines supported syntax.
+Do: Implement the validator using trust::names::CanonicalName plus std IP parsing, add tests for the reproduced inputs and the supported forms, and align spec/board.md.
 Accept: Tests distinguish supported DNS and local address forms from whitespace, scheme, port, path, query, and fragment inputs; preserve or deliberately migrate the tested local deployment path.
 -> audit-baseline
+> Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
-[stream-termination] Reconcile accepted remote stream finish codes (blocked) @hitl(owner)
+[stream-termination] Reconcile accepted remote stream finish codes (notstarted)
 Scope: portal/src/tunnel/mod.rs, finish_server_stream and its documented error normalization.
 Evidence: Source-only. The helper treats RemoteTerminate as success when code==H3_NO_ERROR OR code.value()==0. spec/tunnel.md mentions only H3_NO_ERROR and says other stream errors are returned. HTTP/3 H3_NO_ERROR is 0x100, distinct from zero.
 Limit: No runtime probe induced either remote termination code. The audit did not determine whether code zero is a deliberate adaptation for an underlying QUIC shutdown path.
 Question: Is zero intentionally normalized as success, and under what transport conditions? Preserve that question until the h3/quinn mapping is checked.
-Candidate shapes: Document and test both successful cases; restrict success to the documented H3 code after verifying compatibility. Neither is selected.
+Candidate shapes: Document and test both successful cases; restrict success to the documented H3 code after verifying compatibility. The decision line below selects one.
 Gap size: Small helper and tests, plus a dependency-behavior check. Binds on stream termination handling. Current cost: docs and implementation enumerate different success codes. Entry trigger: owner confirms intended normalization with transport evidence.
+Do: Probe the h3/quinn mapping with a loopback test, then either remove the code-zero branch or name it and keep the test; add tests for normal finish, H3_NO_ERROR, and another code; align spec/tunnel.md.
 Accept: Tests establish normal finish, H3_NO_ERROR, numeric zero, and another error under the approved contract, with real mapping evidence where a synthetic error is insufficient.
 -> audit-baseline
+> Decision 2026-09-19: success means a normal local finish or a remote termination with H3_NO_ERROR (0x100). Numeric zero is accepted only if a loopback test over real h3/quinn shows that a normal client finish or close surfaces as RemoteTerminate code 0; in that case the acceptance is recorded as a named transport adaptation with that test as evidence. Absent that evidence, zero is an error like any other code.
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel/mod.rs
 ---
@@ -275,76 +287,86 @@ Verification: cargo test -p portal --lib preconnection_handoffs_remain_independe
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/session.rs
 ---
-[nonce-ownership] Establish ownership of packet nonce uniqueness (blocked) @hitl(owner)
+[nonce-ownership] Establish ownership of packet nonce uniqueness (notstarted)
 Scope: PortalChannel::codec, PortalChannelCodec::encode, generation defaults/setters, and packet-codec usage contract.
 Evidence: Reproduced two encryptions through channel.codec(0) at endpoint 0 with one newly constructed channel, fixed key [1;32], and distinct equal-length payloads "first message" and "other message". Both packets had the same first 24 bytes. XOR of the ciphertext payload portions equaled XOR of the plaintexts.
 Source context: The nonce is deterministic round/generation/endpoint, generation defaults to zero, channels are cloneable, and encoding is repeatable through an immutable codec. The built-in publication methods use random generations; no collision in that publisher was observed.
 Limit: This demonstrates nonce/keystream reuse through valid public API calls, not an observed production attack. Current specs describe the nonce layout but do not assign uniqueness ownership. Repeating an identical plaintext is not the distinct-plaintext experiment performed here.
 Question: Must the codec enforce nonce uniqueness, must a publication/session object own issuance, or is uniqueness an explicit caller obligation? How are restarts and cloned channels handled?
-Candidate shapes: Stateful issuance boundary; documented constrained low-level codec plus a guarded public publication API; a reviewed wire change. None is selected.
+Candidate shapes: Stateful issuance boundary; documented constrained low-level codec plus a guarded public publication API; a reviewed wire change. The decision line below selects one.
 Gap size: Documentation-only through public API/wire redesign, depending on ownership. Binds when a key/nonce tuple encrypts different content. Current cost: the measured confidentiality relation is exposed by ordinary calls. Entry trigger: owner selects the uniqueness boundary and compatibility requirements.
+Do: Add one regression test that two seals of the same plaintext at the same endpoint, generation, and round produce distinct packets whose ciphertexts do not cancel under XOR, then mark complete.
 Accept: Tests cover distinct payloads, clones, restarts, and round exhaustion under the approved ownership model; retain known wire vectors where compatibility is promised.
 Note: PDP2 replaces the deterministic shared-key nonce with a fresh HPKE encapsulation per endpoint/round, so the v1 nonce/keystream-reuse evidence no longer describes the adopted wire path; publication generation and registry ownership remain separate evidence.
 -> audit-baseline
+> Decision 2026-09-19: superseded by the v2 cutover. Each PDP2 packet is a fresh HPKE encapsulation, so nonce uniqueness is owned by the HPKE sender context and no caller obligation remains. The v1 evidence is historical.
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
-[channel-framing] Disambiguate channel identity encoding (blocked) @hitl(owner)
+[channel-framing] Disambiguate channel identity encoding (notstarted)
 Scope: PortalChannel::from_entropy_with_context and PortalChannelCodec::aad identity framing; allowed id/domain syntax and derivation/packet compatibility text.
 Evidence: Reproduced from_entropy with entropy [1;32], width 1, (domain="a", id="b\0c") versus (domain="a\0b", id="c"), where \0 denotes an embedded zero byte. Both channels constructed successfully, had distinct stored fields, derived identical keys, and decoded each other's endpoint-0 packet. Both derivation info and AAD use zero separators without rejecting zero bytes in fields.
 Limit: This is an input-encoding collision, not a break of HKDF or AEAD. No ordinary zero-free identity pair was shown to collide. Existing specs require nonempty fields and describe the separator encoding; changing accepted inputs or wire framing is a contract decision.
 Question: Should identity fields exclude the delimiter, or should derivation/AAD use an unambiguous versioned encoding? What is the compatibility policy for existing channels and contract-derived keys?
-Candidate shapes: Validate the current delimiter-based format; version a length-prefixed/structured format. Neither is selected.
+Candidate shapes: Validate the current delimiter-based format; version a length-prefixed/structured format. The decision line below selects one.
 Gap size: Small validation change or wire/key migration. Binds at identity construction and cross-peer interoperability. Current cost: the measured distinct identities are cryptographically indistinguishable. Entry trigger: owner selects syntax/framing and migration behavior.
+Do: Add one regression test that (domain a, id b\0c) and (domain a\0b, id c) produce distinct D and cannot decode each other's packets, then mark complete.
 Accept: Regression vectors cover the reproduced pair, zero-free identities, and contract context framing; peers agree on any version boundary and legacy behavior is explicit.
 Note: PDP2 uses length-prefixed Text/V fields for channel context, signature input, info, and bootstrap fields, so the v1 zero-delimiter identity collision is not evidence about the adopted encoding.
 -> audit-baseline
+> Decision 2026-09-19: superseded by the v2 cutover. Channel identity enters D, the signature input, the HPKE info, and C only through length-prefixed Text fields, so embedded zero bytes cannot realign fields. Channel id and domain remain arbitrary nonempty UTF-8 of at most 255 bytes; no delimiter exclusion is added. There is no legacy compatibility policy because v2 is a strict cutover.
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 ---
-[selection-history] Define discovery selection and retained history (blocked) @hitl(owner)
+[selection-history] Define discovery selection and retained history (notstarted)
 Scope: BoardRendezvousProvider::resolve/read_round completion decision, QuorumAccumulator lifetime, select_contiguous_block/allowed_start ordering semantics, and board selection contract.
 Evidence: Reproduced with width 1. Endpoint 0 served a valid generation-1 rendezvous immediately; other endpoints served generation 99 after a 100ms response delay. resolve returned generation 1. Calling resolve again on the same provider returned the same generation-1 rendezvous again. Each resolve constructs a new accumulator, and read_round returns its first qualifying block.
 Source context: select_contiguous_block ranks blocks within the candidates it has received by numeric generation and then start round, and applies prior-commit filtering within that accumulator. Publishers choose random u64 generations. A larger random number does not establish chronological recency.
 Limit: The experiment does not contradict highest-among-buffered selection. The phrase "highest available" does not specify whether it means buffered candidates or the full board, and the contract does not clearly specify history across separate resolve calls. No real restart/replay incident was measured.
 Question: What is the observation horizon for selection, what does generation ordering mean, and how long should committed history survive? Is re-resolving the same published rendezvous allowed?
-Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collection horizon; retained per-channel history with an approved epoch/freshness model. None is selected.
+Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collection horizon; retained per-channel history with an approved epoch/freshness model. The decision line below selects one.
 Gap size: Wording/local state through protocol epoch redesign. Binds at discovery completion, repeated calls, and publisher restarts. Current cost: global newest/freshness interpretations are not supported by the measured behavior. Entry trigger: owner chooses the selection and history contract.
+Do: Replace the phrase highest available with the buffered-evidence rule in spec/board.md, add the highest-generation comment at select_contiguous_block, and add tests for staggered responses, competing generations, and repeated resolves.
 Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
 Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy context before grouping, while HPKE randomness makes ciphertext ordering and repeated active-publication observations unsuitable as freshness evidence; the v1 selection-history question remains otherwise owner-scoped.
 Note: Redundancy review #2: "Highest-generation/start-round selection is a non-obvious contract rule with no comment" (./portal/src/quorum.rs:251).
 -> audit-baseline
+> Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the board reader.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
 ---
-[action-auth-boundary] Specify action replay ownership (blocked) @hitl(owner)
+[action-auth-boundary] Specify action replay ownership (notstarted)
 Scope: PortalServerSession::next_request, ActionValidity action-id/sequence enforcement, and authenticated-action replay/idempotency policy. Identity and connection authentication follow spec/trust.md.
 Evidence A: Reproduced two PortalChannel::new channels with (id,domain)=("first","first") and ("second","second"), equal raw key [1;32], and equal nonce [2;32]. Their operator session proofs were equal. The HMAC input is literal context, nonce, separator, and role, not channel id/domain. Entropy-derived identities were not used in this probe.
 Evidence B: Source-only. next_request parses action id/sequence but keeps no seen-id or sequence history. It constructs the action nonce from the session and checks the agreement/time window. Duplicate action delivery and cross-connection replay were not exercised over QUIC in the audit.
 Contract comparison: These observations follow the currently specified proof formula and action checks. The audit did not find an explicit at-most-once, sequence-monotonicity, or raw-key identity-isolation promise.
 Disposition: Evidence A remains historical evidence about the shared-key proof. The trust contract supplies the identity requirements; this task retains ownership of action execution multiplicity and replay state.
 Question: Is action replay/idempotency enforcement owned by the tunnel, the protocol profile, or the application, and what is its lifetime across connections?
-Candidate shapes: Explicit application responsibility; protocol-owned action replay policy. Neither is selected. Do not infer that sequence must increase strictly merely because the field exists.
+Candidate shapes: Explicit application responsibility; protocol-owned action replay policy. The decision line below selects one. Do not infer that sequence must increase strictly merely because the field exists.
 Gap size: Documentation through action-state compatibility change. Binds when applications execute non-idempotent actions. Current cost: action replay/idempotency guarantees are not supplied by the inspected checks. Entry trigger: owner selects action replay ownership.
+Do: Add a cross-connection replay test over real QUIC, a same-connection duplicate delivery test showing both requests release, and state the ownership split in spec/tunnel.md.
 Accept: Tests establish the approved duplicate-action, sequence-ordering, and cross-connection execution policy, with explicit retained-state lifetime.
 -> audit-baseline
+> Decision 2026-09-19: the tunnel owns connection binding and the application owns execution multiplicity. The stage-5 proof binds an action to one authenticated connection, its channel grant, and both identity digests, so cross-connection replay is impossible by construction. Within a connection, a repeated action is the authenticated operator repeating itself; the tunnel releases each verified request once and keeps no seen-id or sequence history. portal-action-sequence is an opaque application-defined field with no monotonicity requirement. Idempotency, deduplication, and their lifetime are the consuming application's responsibility. Evidence A is historical: v2 proofs include channel id, domain, and identity digests.
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/tunnel/mod.rs
 ---
-[candidate-retention] Bound incomplete-quorum work according to an approved policy (blocked) @hitl(owner)
+[candidate-retention] Bound incomplete-quorum work according to an approved policy (notstarted)
 Scope: QuorumAccumulator::inspect_snapshot/take_continuity_block candidate storage and the all-authenticated/no-block retry cadence in read_round; retention contract and load tests.
 Evidence: Source-only. Every successfully decoded packet is appended to candidates, including repeats. Selected assignments are removed, reject clears all candidates, but no deduplication, age limit, or capacity limit is applied to an unresolved set. If all reads finish with authenticated data and no block, reads.is_empty triggers enqueue_all(false), with no round-interval delay on that path.
 Limit: The audit did not measure memory growth, CPU load, request rate, or production denial of service. Retaining authenticated candidates across reads is explicitly part of the board contract, so arbitrary eviction could change correctness.
 Question: What retained evidence and retry cadence are required, and what resource budget can be enforced without invalidating the intended quorum semantics?
-Candidate shapes: Deduplicate identical authenticated tuples, prune positions known unusable under the approved model, and select explicit capacity/backoff behavior. These are candidates, not approved limits.
+Candidate shapes: Deduplicate identical authenticated tuples, prune positions known unusable under the approved model, and select explicit capacity/backoff behavior. The decision line below selects one.
 Gap size: Local buffering/cadence work plus correctness and resource measurements. Binds during repeated incomplete authenticated snapshots. Current cost: no finite storage bound or pause is visible in that path. Entry trigger: owner approves retained-evidence and overload semantics after a bounded measurement.
+Do: Verify the all-authenticated no-block path no longer re-enqueues without delay, record one bounded measurement (n, snapshot shape, iterations, requests, retained entries, time), and add a cap test that shows CapacityExceeded without losing a permitted cross-read match.
 Accept: Record n, snapshot shape, iterations, request count, retained entries, and timing for a bounded fixture. Tests establish the approved resource bounds without losing permitted cross-read matches; no arbitrary capacity is presented as a protocol constant.
 Note: PDP2 deduplicates identical authenticated (endpoint, generation, round, B) tuples while buffered and enforces the profile's max-buffered-candidate cap, so randomized packets for one plaintext no longer add duplicate evidence; broader retention/cadence policy remains owner-scoped.
 -> audit-baseline
+> Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after BOARD_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -464,15 +486,17 @@ Gap size: Large.
 @file text/plain ./portal/src/transport/mod.rs
 @file text/plain ./portal/src/tunnel/client.rs
 ---
-[slot-selector-scope] Define the public scope of deterministic slot selection (notstarted)
+[slot-selector-scope] Define the public scope of deterministic slot selection (complete)
 Scope: InMemoryBoard::with_selector, SlotSelector visibility, and the board flood-asymmetry guarantee.
 Evidence: Source-only. Spec review #29: "Every implementation must preserve unpredictable server-side slot assignment" while "public InMemoryBoard::with_selector accepts arbitrary selectors" (spec/board.md:33; portal/src/board.rs:224).
 Question: Should deterministic selectors remain public with the flood guarantee qualified to production selectors/adapters, or should deterministic selectors be test-only/private while production implementations enforce unpredictability?
 Do: Choose one boundary and make the board contract, visibility, constructor behavior, and tests describe the same production/test distinction.
+Evidence: spec/board.md now qualifies the guarantee to production selectors and names deterministic selectors as test fixtures; with_selector remains public; portal-board-reference constructs InMemoryBoard::new; FixedSlotSelector exists only under cfg(test) in portal/src/board.rs.
 Accept: Production slot assignment is demonstrably server-side and unpredictable under the selected public API; deterministic fixtures remain available only under the approved test or explicitly qualified boundary.
 Gap size: Small.
 -> audit-baseline
 -> slot-asymmetry
+> Decision 2026-09-19: SlotSelector and InMemoryBoard::with_selector stay public so adapters can supply their own entropy source; the flood-asymmetry guarantee applies to production selectors, which must draw from entropy callers cannot observe or influence. Deterministic selectors are test fixtures. portal-board-reference constructs only InMemoryBoard::new.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/board.rs
 ---

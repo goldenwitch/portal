@@ -39,7 +39,10 @@ must overwrite every slot of every endpoint faster than the reader polls. If
 slot choice were deterministic, caller-supplied, or predictable from request
 contents, one adversarial post per honest post would suffice and the asymmetry
 would vanish. Every `Board` implementation and adapter must preserve
-server-side unpredictable slot selection.
+server-side unpredictable slot selection in production. `SlotSelector` and
+`InMemoryBoard::with_selector` stay public so adapters can supply their own
+entropy source; deterministic selectors are test fixtures, and the reference
+composition constructs only `InMemoryBoard::new`.
 
 Random assignment also means a publisher may overwrite its own earlier packet
 on the same endpoint. Redundancy across endpoints and rounds, not slot
@@ -81,12 +84,18 @@ HTTP/3.
 
 `BoardServerTarget::new` rejects an empty id or address. `BoardConfig::new`
 requires exactly 16 servers and rejects duplicate server ids.
-`well_known_host` accepts only a non-empty DNS host without a scheme or port
-and expands one public origin to the 16 `board-00` through `board-15` logical
-targets on port 80. `well_known_host_at` provides an explicit port for local
-or private deployments.
+`well_known_host` accepts either a canonical DNS name (the
+[provisioning grammar](authentication.md#provisioned-profile), lowercase only)
+or an IP literal (dotted IPv4 or bracketed IPv6) and expands one origin to the
+16 `board-00` through `board-15` logical targets on port 80. Whitespace,
+scheme, userinfo, port, path, query, fragment, and trailing dots are rejected
+with a typed error. `well_known_host_at` provides an explicit port; IP literals
+serve local and private deployments.
 
-Board requests use a five-second request timeout over TCP and HTTP/1.1. The
+One logical board request has a single five-second deadline shared by DNS
+resolution, every sequential address connect attempt, HTTP setup, and response
+collection. Each source binding in a fanout is an independent logical request
+with its own budget. A deadline error names the phase in which it expired. The
 board only provides peer discovery storage; tunnel certificate validation and
 QUIC/HTTP/3 authentication belong to the direct Portal tunnel.
 
@@ -109,7 +118,15 @@ these properties:
 - the channel's required number of contiguous rounds;
 - a distinct endpoint identity assigned to every round;
 - a generation/round position allowed by the previous committed block;
-- the highest available generation, then the highest available start round.
+- among the blocks buffered at that moment, the highest generation, then the
+  highest start round.
+
+Selection is first-satisfactory over buffered evidence: `resolve` returns the
+first block that satisfies these properties. Generation is a per-publication
+random tiebreak, not chronology. Committed history lives for one `resolve`
+call; a new call starts with an empty accumulator. Re-resolving the same
+active publication is allowed and expected for reconnect; freshness is
+enforced by the tunnel's active-publication authorization, not by the reader.
 
 A block is committed only after its payload decodes as a valid
 `RendezvousContext`. Commit advances continuous decryption. Payload decode

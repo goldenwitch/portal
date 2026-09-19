@@ -149,7 +149,10 @@ follow the [discovery packet profile](authentication.md#discovery-packet).
 
 - a nonempty channel id and domain, each at most 255 UTF-8 bytes;
 - a 32-byte key;
-- a required decryption width in `1..=16` for the standard board.
+- a required decryption width in `1..=16`. The standard board has exactly 16
+  endpoint identities and every round needs a distinct one, so wider blocks
+  cannot be assigned; `PortalChannel::new` and `ChannelGrant::new` both reject
+  `0` and widths above `16`.
 
 The constructors provide two key boundaries:
 
@@ -186,9 +189,14 @@ configuration/resource errors remain explicit failures.
 
 `ContinuousDecryption` accepts only authenticated generation/round values that
 advance contiguously within a generation, or begin a newer generation.
-Duplicate rounds do not increase the streak. An unauthenticated value resets
-the streak and last accepted position. `complete()` becomes true when the
-streak reaches `required_rounds`.
+`accepts_generation_round` is the authoritative predicate; the mutator applies
+a position only when the predicate accepts it. A disallowed position (a
+skipped or backward round within the generation, or an older generation)
+leaves the streak and last position unchanged and returns the current
+completion state. A newer generation starts a streak of one. A duplicate of
+the last position changes nothing. An unauthenticated value resets the streak
+and last accepted position. `complete()` becomes true when the streak reaches
+`required_rounds`.
 
 The executable proof for this contract is in the unit tests in
 `portal/src/lib.rs` and `portal/tests/public_surface.rs`.
