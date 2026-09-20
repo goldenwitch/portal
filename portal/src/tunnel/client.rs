@@ -368,11 +368,13 @@ fn client_tls_config(
     let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(super::verify::PortalServerVerifier::new(
-            profile,
-            server_name.to_owned(),
-            expected_digest,
-        )))
+        .with_custom_certificate_verifier(Arc::new(
+            super::rustls_verifiers::PortalServerVerifier::new(
+                profile,
+                server_name.to_owned(),
+                expected_digest,
+            ),
+        ))
         .with_client_auth_cert(credential.chain, credential.key)?;
     // authentication.md §Certificate profile disables early data and resumption; tunnel.md §Transport fixes ALPN to h3.
     tls_config.alpn_protocols = vec![ALPN.to_vec()];

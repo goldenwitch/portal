@@ -151,13 +151,13 @@ Do: Implement the reviewed authentication profile's credential construction, exa
 Migration evidence: At the audit revision, the protobuf certificate field was tag 3 and nonce was tag 4; old constructors rejected missing certificate bytes. Existing accept received an established QUIC connection. Existing nonce/role HMACs contained no TLS connection-specific input. These are historical implementation constraints, not policy choices.
 Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
 Order: Implement tunnel identity before discovery-authentication. Moving tunnel trust onto the provisioned profile makes the certificate currently carried in the board payload unused by the tunnel, allowing discovery-authentication to remove it and introduce PDP2/HPKE without changing the board codec here.
--> audit-baseline
--> runtime-trust-profile
-> Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
 Fix: Split portal/src/tunnel.rs into tunnel/{credentials,verify,binding,headers,client,server,listener}. Use x509-parser for local X.509 path, extension, role, digest, and validity policy; use rustls ring provider helpers for TLS signatures. Added the direct time dependency already present transitively, a PKCS#8 identity capability, SystemClock, and the minimal trust::mint helpers; no new cryptographic crate was added.
 Evidence: Acceptance rows for fresh sequential/concurrent credentials, wrong peer under a common root, wrong channel binding, cross-connection proof replay, wrong method/order, changed confirmation timestamp, duplicate/missing/malformed opening headers, and certificate signature/EKU/delegation/validity/client-auth failures are covered by portal/tests/tunnel_identity.rs and tunnel::verify tests. The authority-independent happy path and action round trip are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test tunnel_identity -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
 Note: The former single retained-nonce admission shortcut is now backed by the active publication registry lookup in PortalSession and PortalServerSession::accept.
+-> audit-baseline
+-> runtime-trust-profile
+> Implement the tunnel credential and verification-transition requirements in spec/trust.md using mint-time provisioned local credentials and peer policy.
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
@@ -259,14 +259,14 @@ Candidate shapes: Shared deadline propagation; explicit per-phase/per-attempt do
 Gap size: Local transport timing policy and controlled-network tests. Binds when a caller budgets discovery/probe latency. Current cost: the prose does not specify the actual additive budgets. Entry trigger: owner selects deadline scope.
 Do: Propagate one deadline through request_detailed_once, drop the per-phase timeouts and the outer publish wrapper that duplicates it, and add deterministic paused-time tests for a slow phase, multiple addresses, and multiple source bindings; align spec/board.md.
 Accept: Deterministic tests cover delayed phases and multiple attempts under the approved scope without requiring public network access; error observations identify the applicable timeout.
--> audit-baseline
--> board-transport-h3
-> Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
-> Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
 Note: The H3 transport uses DNS, QUIC connect, and HTTP/3 request/response phase boundaries, with each source binding receiving a fresh logical deadline.
 Fix: `HttpBoardTransport::request_detailed_once` uses one Tokio deadline across direct IP resolution or DNS, sequential QUIC handshakes, HTTP/3 setup, and response collection; IP targets bypass DNS, publish has no duplicate outer timeout, and each source post starts a fresh budget. Deadline details identify DNS, QUIC handshake, or HTTP/3 request/response expiry.
 Evidence: `stalled_quic_handshake_expires_with_a_handshake_phase`, `slow_h3_response_expires_with_a_request_response_phase`, and `source_bindings_receive_independent_logical_request_budgets` use paused Tokio time and signal-gated loopback transport. Existing H3 certificate and ALPN tests remain in the same fixture.
 Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::stalled_quic_handshake_expires_with_a_handshake_phase -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::slow_h3_response_expires_with_a_request_response_phase -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::source_bindings_receive_independent_logical_request_budgets -- --nocapture`
+-> audit-baseline
+-> board-transport-h3
+> Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
+> Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
@@ -279,14 +279,14 @@ Candidate shapes: Explicit hostname-or-IP validation; narrower DNS-only contract
 Gap size: Local validation and documentation, with compatibility effects for current local tests. Binds when configuration is accepted. Current cost: unusable or misinterpreted host strings pass the boundary. Entry trigger: owner defines supported syntax.
 Do: Implement the validator using trust::names::CanonicalName plus std IP parsing, add tests for the reproduced inputs and the supported forms, and align spec/board.md.
 Accept: Tests distinguish supported DNS and local address forms from whitespace, scheme, port, path, query, and fragment inputs; preserve or deliberately migrate the tested local deployment path.
--> audit-baseline
--> board-transport-h3
-> Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
-> Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
 Note: The validated host feeds the QUIC SNI; IP literals use their rustls-accepted form and otherwise use the fixed fallback name.
 Fix: `BoardConfig::well_known_host` and `_at` now validate canonical lowercase DNS names with `CanonicalName`, accept dotted IPv4 and bracketed IPv6, reject each disallowed host component with a typed `BoardConfigError`, connect IP literals directly, and use fixed SNI `board.invalid` for IP targets while DNS names remain SNI.
 Evidence: `well_known_host_rejections_keep_typed_reasons` covers empty, whitespace, scheme, userinfo, port, path, query, fragment, trailing dot, and uppercase inputs; supported DNS/IPv4/bracketed-IPv6 forms and the existing 127.0.0.1 loopback path remain covered. `ip_literals_use_the_fixed_unverified_board_sni` and `dns_names_are_used_as_the_board_sni` record the SNI split.
 Verification: `cargo test -p portal --lib transport::quorum_tests::well_known_host_rejections_keep_typed_reasons -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::host_tests -- --nocapture`; `cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture`
+-> audit-baseline
+-> board-transport-h3
+> Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
+> Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
@@ -367,11 +367,11 @@ Do: Replace the phrase highest available with the buffered-evidence rule in spec
 Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
 Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy context before grouping, while HPKE randomness makes ciphertext ordering and repeated active-publication observations unsuitable as freshness evidence; the v1 selection-history question remains otherwise owner-scoped.
 Note: Redundancy review #2: "Highest-generation/start-round selection is a non-obvious contract rule with no comment" (./portal/src/quorum.rs:251).
--> audit-baseline
-> Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the board reader.
 Fix: `select_contiguous_block` now carries the board.md rationale at the ranking point; provider fixtures cover delayed higher-generation evidence, simultaneously buffered competing generations, and a fresh accumulator on repeated resolve of the same active publication.
 Evidence: `staggered_generations_return_the_first_satisfactory_block` resolves generation 1 before delayed generation 99; `competing_buffered_generations_choose_the_highest_generation` and `competing_starts_in_one_generation_choose_the_highest_start_round` cover buffered ranking; `repeated_resolve_allows_the_same_active_publication` returns the same generation/round/bootstrap twice.
 Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::staggered_generations_return_the_first_satisfactory_block -- --nocapture`; `cargo test -p portal --lib quorum::tests::competing_buffered_generations_choose_the_highest_generation -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::repeated_resolve_allows_the_same_active_publication -- --nocapture`
+-> audit-baseline
+> Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the board reader.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
@@ -408,12 +408,12 @@ Gap size: Local buffering/cadence work plus correctness and resource measurement
 Do: Verify the all-authenticated no-block path no longer re-enqueues without delay, record one bounded measurement (n, snapshot shape, iterations, requests, retained entries, time), and add a cap test that shows CapacityExceeded without losing a permitted cross-read match.
 Accept: Record n, snapshot shape, iterations, request count, retained entries, and timing for a bounded fixture. Tests establish the approved resource bounds without losing permitted cross-read matches; no arbitrary capacity is presented as a protocol constant.
 Note: PDP2 deduplicates identical authenticated (endpoint, generation, round, B) tuples while buffered and enforces the profile's max-buffered-candidate cap, so randomized packets for one plaintext no longer add duplicate evidence; broader retention/cadence policy remains owner-scoped.
--> audit-baseline
-> Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after BOARD_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
 Fix: Candidate retention keeps the approved tuple deduplication, enforces the profile cap with `CapacityExceeded` and no eviction, and exercises delayed re-enqueue on the all-authenticated no-block path. A test-only bounded measurement records the retained set and request shape.
 Evidence: `candidate_cap_preserves_cross_read_matches_before_exhaustion` proves a permitted cross-read block survives below a cap and that the next distinct candidate returns `CapacityExceeded`; `all_authenticated_no_block_refresh_waits_for_round_interval` proves the one-second delay; `bounded_candidate_retention_measurement_is_reported_by_the_test` records the bounded fixture measurement.
 Measurement: the bounded test fixture is `n_endpoints=16`, `snapshot_slots=1`, `iterations=2`, `request_count=32`, and `retained_entries=16`; it prints the measured `elapsed_ms` from the test-only sample once the shared workspace compiles.
 Verification: `cargo test -p portal --lib transport::rendezvous::regression_tests::candidate_cap_preserves_cross_read_matches_before_exhaustion -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::all_authenticated_no_block_refresh_waits_for_round_interval -- --nocapture`; `cargo test -p portal --lib transport::rendezvous::regression_tests::bounded_candidate_retention_measurement_is_reported_by_the_test -- --nocapture`
+-> audit-baseline
+> Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after BOARD_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -542,12 +542,12 @@ Question: Should the trust specification be narrowed to the currently hosted ada
 Do: Record the owner's choice, then align the platform boundary, adapter interfaces, deployment claims, and acceptance evidence without expanding this node into rescue-kernel implementation.
 Accept: The trust contract names only capabilities actually supplied by this repository, or each promised capability has an explicit trait boundary, adapter, and test; hosted and bare-metal claims no longer contradict the source.
 Gap size: Large.
--> audit-baseline
--> runtime-trust-profile
-> Decision 2026-09-19: narrow the specification. spec/trust.md states that this repository ships hosted adapters (Tokio, quinn, OS sockets, system entropy) today and that the clock is the only capability trait; further capability boundaries are designed when the rescue kernel states what it can supply. No trait work in this repository now.
 Fix: Rewrote spec/trust.md's platform boundary around the hosted Tokio/quinn/OS-socket/system-entropy adapters and the clock-only capability trait; retained protocol/verification ownership here and boot/drivers/scheduling ownership downstream.
 Evidence: Source review confirms the shipped transport uses Tokio, quinn, OS sockets, and system entropy, while the clock is the only capability trait; no bare-metal adapter was added.
 Verification: Source review of spec/trust.md and portal/src/trust/clock.rs; workspace gates remain pending the concurrent session/tunnel/transport migration build fixes.
+-> audit-baseline
+-> runtime-trust-profile
+> Decision 2026-09-19: narrow the specification. spec/trust.md states that this repository ships hosted adapters (Tokio, quinn, OS sockets, system entropy) today and that the clock is the only capability trait; further capability boundaries are designed when the rescue kernel states what it can supply. No trait work in this repository now.
 @guidance text/markdown ./spec/trust.md
 @file text/plain ./portal/src/trust/clock.rs
 @file text/plain ./portal/src/transport/mod.rs
@@ -573,26 +573,29 @@ Evidence: Source-only. Comments review #47: "library code should route" direct p
 Do: Remove every println!/eprintln! from portal-board-server and portal-board-reference; add a small PortalTelemetry trait (publication outcome, read outcome, resolve commit) with a no-op default, injected at BoardRendezvousProvider construction; move existing library prints behind it; tests assert the board server produces no output and that library events carry only endpoint index and outcome, never bootstrap content.
 Accept: No production library path writes directly to stdout/stderr; telemetry tests receive structured redacted events without generation/round/address leakage beyond the approved observer contract.
 Gap size: Medium.
--> audit-baseline
--> board-transport-h3
--> anonymity-language
-> Decision 2026-09-19: the board side emits nothing. portal-board-server and portal-board-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
 Fix: Added PortalTelemetry and NoTelemetry, routed publication/read/commit observations through the injected hook, redacted BoardRequestError display, and added silent board-source and loopback telemetry tests.
 Evidence: Board-server output guard, arbitrary self-signed H3 client, ALPN rejection, oversize rejection, discovery-refresh, and redacted loopback publish/resolve telemetry tests pass; production transport sources contain no direct output macros.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
+-> anonymity-language
+-> audit-baseline
+-> board-transport-h3
+> Decision 2026-09-19: the board side emits nothing. portal-board-server and portal-board-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./portal-board-server/README.md
 @guidance text/markdown ./spec/board.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal-board-server/src/lib.rs
 ---
-[module-structure] Split oversized runtime modules and shared fixtures (complete)
+[module-structure] Split oversized runtime modules and shared fixtures (reviewing)
 Scope: Module boundaries and test-fixture ownership across lib.rs, trust/profile.rs, transport/rendezvous.rs, tunnel/verify.rs, and portal integration tests.
-Evidence: Source-only. Redundancy review #36-39: "Oversized files are lib.rs ... trust/profile.rs ... transport/rendezvous.rs ... tunnel/verify.rs" and each mixes multiple concerns (portal/src/lib.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal/src/tunnel/verify.rs:1). Review #41-42 identifies mixed certificate adapters/fixtures and integration-style tests (portal/src/tunnel/verify.rs:1; portal/src/session.rs:1; portal/src/trust/profile.rs:1; portal/src/transport/rendezvous.rs:1; portal-board-server/src/lib.rs:1). Review #48-52 identifies repeated profile, board, tunnel, packet, and header fixtures (portal/src/session.rs:365; portal/tests/tunnel_identity.rs:138; portal/tests/discovery_authentication.rs:19; portal-board-server/src/lib.rs:220).
-Do: Preserve public behavior while staging the proposed layout: leave lib.rs as core declarations/re-exports and move rendezvous, time, channel, and facade concerns; split trust profile certificate validation from policy/key modules; split provider, HTTP transport, and regression tests; separate tunnel trust validation from rustls adapters and fixtures; and centralize shared minting, board, tunnel, packet, and header builders under approved test support.
-Target layout: lib.rs plus rendezvous/time/channel/facade modules; trust profile/policy/key/certificate modules; transport provider/http/tests modules; tunnel verification/adapters/tests modules; shared portal testing or tests/common helpers with integration-style loopback scenarios in integration targets.
+Evidence: Source-only. Redundancy review #36-39: oversized runtime modules mixed multiple concerns.
+Do: Preserve public behavior while staging the proposed layout and centralize approved test support.
+Target layout: lib.rs plus rendezvous/time/channel modules; trust profile/policy/key/certificate modules; transport provider/H3/tests modules; tunnel verification/rustls adapters/test support; shared portal testing and tests/common helpers.
 Accept: Each moved concern has one owner, shared fixtures are reused without exposing secrets, public-surface and end-to-end tests remain green, and module extraction introduces no contract or behavior change.
-Gap size: L.
+Progress: Phase 1 lib.rs complete; Phase 2 trust/profile.rs complete; Phase 3 transport/rendezvous.rs complete; Phase 4 tunnel/verify.rs complete; Phase 5 shared test fixtures complete.
+Fix: Final layout line counts: portal/src/lib.rs 58; rendezvous.rs 194; time.rs 444; channel.rs 423; trust/profile.rs 866; trust/keys.rs 268; trust/policy.rs 382; trust/parameters.rs 206; trust/certificate.rs 102; transport/mod.rs 739; transport/provider.rs 431; transport/h3.rs 639; transport/tests.rs 1239; tunnel/verify.rs 374; tunnel/rustls_verifiers.rs 157; tunnel/test_support.rs 319; testing.rs 96; tests/common/mod.rs 936; discovery_authentication.rs 296; public_surface.rs 103; tunnel_identity.rs 1556. The old transport/rendezvous.rs was removed. Public root/trust re-exports preserve existing portal::X paths.
+Evidence: Baseline cargo test --workspace --all-targets summaries were 83, 9, 3, 25, 0, and 8 passed tests (all zero failures); final summaries are identical: 83, 9, 3, 25, 0, and 8 passed (all zero failures).
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets all passed.
 -> audit-baseline
 -> discovery-authentication
 -> discovery-refresh
@@ -621,13 +624,13 @@ Evidence: Source-only. The board client and server speak HTTP/1.1 over TCP (hype
 Do: Replace the HTTP/1.1 client and server with QUIC/HTTP/3 using the crate's existing quinn/h3 stack. The board listener presents a self-signed certificate generated at startup; the client installs a verifier that accepts any board certificate (the board is hostile storage by contract) while still requiring TLS 1.3 and ALPN h3. Keep POST /board/v1/endpoint/{n}/post|read, the 204/200/413/400/405 responses, and the binary snapshot framing. Remove hyper, hyper-util, and http-body-util from portal and portal-board-server if nothing else uses them. Keep the board server free of any output per telemetry-hook. Preserve the discovery-refresh regression fixtures by porting their loopback board to the new transport.
 Accept: The board e2e scenario, announcement outcome test, and refresh regression tests pass over QUIC/HTTP/3; a test shows the client connects to a board presenting an arbitrary self-signed certificate and rejects a non-h3 ALPN; cargo tree shows no HTTP/1.1 client or server crates remain unless justified.
 Gap size: Medium.
+Fix: Replaced the board TCP/HTTP/1.1 client and server with reusable QUIC endpoints and H3 request handling, TLS 1.3 with h3 ALPN, startup self-signed certificates, shared request deadlines, validated DNS/IP hosts, and bounded packet collection; ported all loopback fixtures and board tests.
+Evidence: The client accepts arbitrary self-signed certificates while verifying handshake signatures, rejects non-h3 ALPN, preserves source bindings and snapshot framing, and the server preserves routing/status behavior without output; the board-to-tunnel, announcement, refresh, and oversize tests pass.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
 -> audit-baseline
 -> slot-asymmetry
 -> tunnel-identity
 > Decision 2026-09-19: boards offer their simple contract and nothing else, over the same network stack as the tunnel: QUIC/HTTP/3 natively. Callers do not verify the board certificate. It is accepted that traffic to the board is not fully opaque.
-Fix: Replaced the board TCP/HTTP/1.1 client and server with reusable QUIC endpoints and H3 request handling, TLS 1.3 with h3 ALPN, startup self-signed certificates, shared request deadlines, validated DNS/IP hosts, and bounded packet collection; ported all loopback fixtures and board tests.
-Evidence: The client accepts arbitrary self-signed certificates while verifying handshake signatures, rejects non-h3 ALPN, preserves source bindings and snapshot framing, and the server preserves routing/status behavior without output; the board-to-tunnel, announcement, refresh, and oversize tests pass.
-Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::rendezvous::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./portal-board-server/README.md
 @file text/plain ./portal/src/transport/rendezvous.rs
@@ -639,14 +642,14 @@ Evidence: Source-only. AGENTS.md hard invariant: boards write "a provided single
 Do: Define BOARD_PACKET_BYTES = 64 * 1024 as the exact packet size. The board (InMemoryBoard, BoardSlotRecord, snapshot decoder, server body handling) rejects any packet whose length is not exactly BOARD_PACKET_BYTES with a typed error; the 413 response covers oversize and a 400 covers undersize. PDP2 pads inside the HPKE plaintext: P = V(M) || S || zero padding to a fixed plaintext length such that the sealed packet is exactly BOARD_PACKET_BYTES; the parser reads V(M) and S, then requires the remainder to be all zero. Update the size constants, the spec's size bounds and fixture, and every test fixture that posts arbitrary short packets (use a helper that pads test packets).
 Accept: A post of any length other than BOARD_PACKET_BYTES is rejected by the board model, the snapshot decoder, and the server; every PDP2 packet is exactly BOARD_PACKET_BYTES regardless of bootstrap length; nonzero padding fails authentication as InvalidMessage; the e2e scenario and refresh regressions pass; the spec fixture records the new sizes.
 Gap size: Medium.
--> audit-baseline
--> slot-asymmetry
--> discovery-authentication
-> Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the board observes only uniform packets.
-> Decision 2026-09-19: fixed-size packets are load-bearing for the opaque board kernel and are not a convenience limit. The size itself, with endpoint and slot counts, is a scale parameter the owner will tune to the point where the defensive asymmetry blocks flooding while serving as many real users as possible; contract shape stays fixed while scale moves.
 Fix: Added BOARD_PACKET_BYTES = 65536 and BoardError::WrongPacketSize enforcement to the board model and snapshot decoder; bounded HTTP/3 posts return 413 for oversize and 400 for undersize; PDP2 seals fixed-length plaintext with authenticated zero padding and rejects nonzero padding or non-exact packet lengths.
 Evidence: Board unit tests cover both wrong-size directions; board-wire tests reject a short record; portal-board-server tests cover exact round-trip, 413, 400, and the discovery/tunnel scenario; discovery tests cover short IPv4 and maximum-name IPv6 packet lengths and authenticated nonzero padding.
 Verification: Recorded focused runs passed board::tests (4), transport::board_wire (3), portal-board-server (8), and discovery_authentication (9); workspace fmt/check/clippy/test gates are currently blocked by unrelated concurrent session/tunnel/transport migration errors.
+-> audit-baseline
+-> discovery-authentication
+-> slot-asymmetry
+> Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the board observes only uniform packets.
+> Decision 2026-09-19: fixed-size packets are load-bearing for the opaque board kernel and are not a convenience limit. The size itself, with endpoint and slot counts, is a scale parameter the owner will tune to the point where the defensive asymmetry blocks flooding while serving as many real users as possible; contract shape stays fixed while scale moves.
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./spec/authentication.md
@@ -659,13 +662,13 @@ Evidence: Source-only. AGENTS.md hard invariant: the mutual offset "SHOULD be va
 Do: Derive the agreement lifetime from the connection deadline computed in TunnelBinding (the earlier of max_connection_seconds and the credential upper bound) so valid_until_shared_millis coincides with the connection's end; remove the 30-second default or keep it only as a floor for test fixtures with an explicit name; both peers must compute the same value from the exchanged timestamps and their own deadline, so send the endpoint's chosen lifetime in the stage-2 response and have the operator take the minimum of its own and the endpoint's, then confirm it in stage 3 so both agree. Update spec/tunnel.md.
 Accept: A tunnel whose connection deadline is minutes away accepts an action after 30 seconds; the agreement expiry equals the connection deadline on both peers; tests use paused tokio time and a controlled clock.
 Gap size: Small.
+Fix: Removed the fixed production lifetime. The endpoint derives a positive remaining-millisecond offer from its TunnelBinding deadline, the operator chooses the minimum of its own remaining deadline and that offer, and stages 2, 3, and 4 authenticate and echo the lifetime as a shortest-form signed decimal i64 header and appended proof field.
+Evidence: Stage-2, stage-3, and stage-4 proof validation now requires 32, 40, and 40 field bytes respectively while the stage-1 framing remains unchanged. The paused controlled-clock 10-minute tunnel accepts an action after 31 seconds and both peers report the same valid_until_shared_millis; a chosen lifetime above the endpoint offer is rejected.
+Verification: cargo test -p portal --test tunnel_identity negotiated_lifetime_keeps_a_ten_minute_tunnel_live_after_thirty_seconds -- --nocapture; cargo test -p portal --test tunnel_identity confirmation_lifetime_above_endpoint_offer_is_rejected -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused lifetime tests passed; full tunnel slice 21 passed; workspace total 122 passed).
 -> audit-baseline
 -> time-handshake
 -> tunnel-identity
 > Decision 2026-09-19: the clock agreement is negotiated once as an offset and stays valid until the connection deadline; no separate agreement lifetime exists.
-Fix: Removed the fixed production lifetime. The endpoint derives a positive remaining-millisecond offer from its TunnelBinding deadline, the operator chooses the minimum of its own remaining deadline and that offer, and stages 2, 3, and 4 authenticate and echo the lifetime as a shortest-form signed decimal i64 header and appended proof field.
-Evidence: Stage-2, stage-3, and stage-4 proof validation now requires 32, 40, and 40 field bytes respectively while the stage-1 framing remains unchanged. The paused controlled-clock 10-minute tunnel accepts an action after 31 seconds and both peers report the same valid_until_shared_millis; a chosen lifetime above the endpoint offer is rejected.
-Verification: cargo test -p portal --test tunnel_identity negotiated_lifetime_keeps_a_ten_minute_tunnel_live_after_thirty_seconds -- --nocapture; cargo test -p portal --test tunnel_identity confirmation_lifetime_above_endpoint_offer_is_rejected -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused lifetime tests passed; full tunnel slice 21 passed; workspace total 122 passed).
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/tunnel/headers.rs
@@ -676,11 +679,11 @@ Evidence: Source-only. AGENTS.md hard invariant: "Each portal MUST have a verifi
 Do: Define "portal hash" in vocabulary.md as SHA-256 over the exact provisioned identity certificate DER, state in trust.md that peer policy selects portals by hash and that the TLS handshake proves possession of the matching key, and reference it from authentication.md where identity digests appear.
 Accept: The term appears once in vocabulary.md and the contracts use it consistently; no code change.
 Gap size: Small.
--> audit-baseline
--> runtime-trust-profile
 Fix: Defined portal hash as SHA-256 over the exact provisioned identity certificate DER, named hash-based peer selection and matching-key proof in spec/trust.md, and referenced the term from spec/authentication.md; no code change.
 Evidence: The existing identity_certificate_digest implementation already computes this exact digest and peer policy already uses it as the identity selector.
 Verification: Source review of spec/vocabulary.md, spec/trust.md, spec/authentication.md, and portal/src/trust/profile.rs.
+-> audit-baseline
+-> runtime-trust-profile
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/vocabulary.md
 @guidance text/markdown ./spec/trust.md
@@ -691,13 +694,13 @@ Evidence: Source-only. AGENTS.md hard invariant added 2026-09-19: "Portals MUST 
 Do: Define MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 in the board module and use it in every width validation (PortalChannel::new, ChannelGrant::new, profile construction); replace the quorum-width tests' 16/17 boundary with 4/5; update spec/portal.md, spec/authentication.md ("quorum width in 1..=16"), and the derivation sentence in spec/board.md §Scale. Keep the endpoint-count feasibility argument as a second, weaker bound in the comment.
 Accept: Widths 0 and 5 are rejected and 1 and 4 accepted at every constructor; all existing fixtures use widths <= 4; the constant is derived from BOARD_SLOT_COUNT, not hard-coded.
 Gap size: Small.
+Fix: Added the public MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 constant and used it at PortalChannel and ChannelGrant construction boundaries, with the profile compatibility value derived from the same board constant. Updated public boundary coverage and all valid fixtures to stay at or below 4; 0 and 5 are rejected while 1 and 4 are accepted.
+Evidence: The PortalChannel unit test, ChannelGrant/profile unit test, and public_surface boundary test pass. The portal and authentication contracts now state the quarter-slot bound and retain the distinct-endpoint feasibility requirement.
+Verification: cargo test -p portal --lib tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::profile::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused tests passed 1, 1, and 2 respectively; workspace total 122 passed).
 -> audit-baseline
 -> quorum-width
 -> slot-asymmetry
 > Decision 2026-09-19: the quorum width bound is BOARD_SLOT_COUNT / 4. The board scale (endpoints, slots, packet size) is tunable; the ratio is the invariant.
-Fix: Added the public MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 constant and used it at PortalChannel and ChannelGrant construction boundaries, with the profile compatibility value derived from the same board constant. Updated public boundary coverage and all valid fixtures to stay at or below 4; 0 and 5 are rejected while 1 and 4 are accepted.
-Evidence: The PortalChannel unit test, ChannelGrant/profile unit test, and public_surface boundary test pass. The portal and authentication contracts now state the quarter-slot bound and retain the distinct-endpoint feasibility requirement.
-Verification: cargo test -p portal --lib tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::profile::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused tests passed 1, 1, and 2 respectively; workspace total 122 passed).
 @guidance text/markdown ./AGENTS.md
 @guidance text/markdown ./spec/board.md
 @guidance text/markdown ./spec/portal.md

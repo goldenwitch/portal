@@ -1,120 +1,11 @@
-use std::sync::Arc;
+mod common;
 
 use portal::{
     ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelError,
-    ChannelGrant, ClockRole, PeerPolicy, PortalChannel, PortalChannelCodec, PortalClientSession,
-    PortalServerRequest, PortalServerSession, QuorumAccumulator, RendezvousContext,
-    WakeTimeAgreement, BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
+    ClockRole, PortalChannel, PortalChannelCodec, PortalClientSession, PortalServerRequest,
+    PortalServerSession, QuorumAccumulator, RendezvousContext, WakeTimeAgreement,
+    BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
 };
-
-fn tunnel_profile() -> (Arc<portal::PortalTrustProfile>, portal::GrantSelector) {
-    let root = portal::mint::mint_root().unwrap();
-    let minted = portal::mint::mint_portal(&root).unwrap();
-    let operator_digest = [0x22; 32];
-    let operator_decryption = portal::DiscoveryDecryptionKey::from_bytes([0x24; 32]);
-    let operator_signing = portal::DiscoverySigningKey::from_bytes([0x25; 32]);
-    let peer_decryption = portal::DiscoveryDecryptionKey::from_bytes([0x26; 32]);
-    let peer_signing = portal::DiscoverySigningKey::from_bytes([0x27; 32]);
-    let grant = portal::ChannelGrant::new(
-        "target-a",
-        "portal.wake.v1",
-        [0x11; 32],
-        3,
-        operator_digest,
-        minted.identity_certificate_digest(),
-    )
-    .unwrap();
-    let selector = grant.selector_for_policy();
-    let peer = portal::PeerPolicy::new(
-        "localhost",
-        minted.identity_certificate_digest(),
-        peer_decryption.public_key(),
-        peer_signing.verifying_key().to_bytes(),
-        vec![selector.clone()],
-    )
-    .unwrap();
-    let operator = portal::OperatorPolicy::new(
-        operator_digest,
-        "operator.test",
-        operator_decryption.public_key(),
-        operator_signing.verifying_key().to_bytes(),
-        vec![selector.clone()],
-    )
-    .unwrap();
-    let profile = minted
-        .profile_builder("local.test")
-        .unwrap()
-        .clock(Arc::new(portal::SystemClock))
-        .peer_policy(peer)
-        .operator_policy(operator)
-        .channel_grant(grant)
-        .build()
-        .unwrap();
-    (profile, selector)
-}
-
-fn discovery_fixture() -> (
-    PortalChannel,
-    Arc<portal::PortalTrustProfile>,
-    Arc<portal::PortalTrustProfile>,
-    ChannelGrant,
-    PeerPolicy,
-) {
-    let root = portal::mint::mint_root().unwrap();
-    let endpoint = portal::mint::mint_portal(&root).unwrap();
-    let operator = portal::mint::mint_portal(&root).unwrap();
-    let grant = ChannelGrant::new(
-        "target-a",
-        "portal.wake.v2",
-        [0x11; 32],
-        1,
-        operator.identity_certificate_digest(),
-        endpoint.identity_certificate_digest(),
-    )
-    .unwrap();
-    let selector = grant.selector_for_policy();
-    let peer = PeerPolicy::new(
-        "endpoint.test",
-        endpoint.identity_certificate_digest(),
-        endpoint.discovery_encryption_public_key(),
-        endpoint.discovery_verification_public_key(),
-        vec![selector.clone()],
-    )
-    .unwrap();
-    let operator_policy = portal::OperatorPolicy::new(
-        operator.identity_certificate_digest(),
-        "operator.test",
-        operator.discovery_encryption_public_key(),
-        operator.discovery_verification_public_key(),
-        vec![selector.clone()],
-    )
-    .unwrap();
-    let endpoint_profile = endpoint
-        .profile_builder("endpoint.test")
-        .unwrap()
-        .clock(Arc::new(portal::SystemClock))
-        .peer_policy(peer.clone())
-        .operator_policy(operator_policy.clone())
-        .channel_grant(grant.clone())
-        .build()
-        .unwrap();
-    let operator_profile = operator
-        .profile_builder("operator.test")
-        .unwrap()
-        .clock(Arc::new(portal::SystemClock))
-        .peer_policy(peer.clone())
-        .operator_policy(operator_policy)
-        .channel_grant(grant.clone())
-        .build()
-        .unwrap();
-    (
-        PortalChannel::from_grant(&grant),
-        endpoint_profile,
-        operator_profile,
-        grant,
-        peer,
-    )
-}
 
 #[test]
 fn stable_surface_constructs_the_shared_portal_path() {
@@ -123,7 +14,8 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let board = BoardConfig::new(servers).unwrap();
-    let (channel, endpoint_profile, operator_profile, grant, peer) = discovery_fixture();
+    let (channel, endpoint_profile, operator_profile, grant, peer) =
+        common::public_surface_fixture();
     let endpoint = portal::BoardProfile::standard().endpoint(0).unwrap();
     let rendezvous =
         RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32]).unwrap();
@@ -166,7 +58,7 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .accepts_action(&action, ClockRole::Operator, 1_005)
         .unwrap();
 
-    let (profile, selector) = tunnel_profile();
+    let (profile, selector) = common::public_tunnel_profile();
     let provider = BoardRendezvousProvider::from_config(&board, profile.clone()).unwrap();
     let session_channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
     let session = portal::PortalSession::new(provider, session_channel, profile, selector).unwrap();
@@ -194,7 +86,7 @@ fn session_rejects_a_provider_with_a_different_profile_arc() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let board = BoardConfig::new(servers).unwrap();
-    let (channel, endpoint_profile, operator_profile, grant, _) = discovery_fixture();
+    let (channel, endpoint_profile, operator_profile, grant, _) = common::public_surface_fixture();
     let provider = BoardRendezvousProvider::from_config(&board, endpoint_profile).unwrap();
 
     let result = portal::PortalSession::new(

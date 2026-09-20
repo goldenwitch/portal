@@ -73,11 +73,14 @@ impl From<BoardError> for BoardDiscoveryError {
 }
 
 mod board_wire;
-mod rendezvous;
+mod h3;
+mod provider;
+#[cfg(test)]
+mod tests;
 
 pub use board_wire::{decode_snapshot, encode_snapshot};
-use rendezvous::transport_for_config;
-pub use rendezvous::{BoardRendezvousProvider, NoTelemetry, PortalTelemetry};
+use provider::transport_for_config;
+pub use provider::{BoardRendezvousProvider, NoTelemetry, PortalTelemetry};
 
 // board.md §Board configuration fixes five-second requests and one-second publication windows.
 pub(crate) const BOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -364,7 +367,7 @@ fn opaque_digest(bytes: &[u8]) -> String {
 fn observe_board_read(
     node: BoardNodeIdentity,
     elapsed_millis: u128,
-    result: Result<rendezvous::BoardRequestResponse, rendezvous::BoardRequestError>,
+    result: Result<h3::BoardRequestResponse, h3::BoardRequestError>,
 ) -> BoardReadObservation {
     match result {
         Ok(response) => {
@@ -533,14 +536,11 @@ mod quorum_tests {
         encode_snapshot(&BoardEndpointSnapshot::new(endpoint, slots).unwrap())
     }
 
-    fn read_response(
-        endpoint: BoardEndpoint,
-        body: Option<Vec<u8>>,
-    ) -> rendezvous::BoardRequestResponse {
+    fn read_response(endpoint: BoardEndpoint, body: Option<Vec<u8>>) -> h3::BoardRequestResponse {
         let snapshot = body
             .as_deref()
             .map(|body| decode_snapshot(endpoint, body).unwrap());
-        rendezvous::BoardRequestResponse {
+        h3::BoardRequestResponse {
             body,
             snapshot,
             attempts: Vec::new(),
@@ -733,7 +733,7 @@ mod quorum_tests {
         });
 
         let _ = tasks.join_next().await;
-        rendezvous::cancel_pending_reads(&mut tasks).await;
+        provider::cancel_pending_reads(&mut tasks).await;
         assert!(tasks.is_empty());
     }
 }

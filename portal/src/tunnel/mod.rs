@@ -3,7 +3,10 @@ mod client;
 mod credentials;
 mod headers;
 mod listener;
+mod rustls_verifiers;
 mod server;
+#[cfg(test)]
+mod test_support;
 mod verify;
 
 use std::{error::Error, fmt};

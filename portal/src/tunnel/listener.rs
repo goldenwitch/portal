@@ -12,7 +12,8 @@ use crate::trust::{CanonicalName, OperatorPolicy, PortalTrustProfile};
 
 use super::{
     credentials::{issue_leaf, CredentialRole},
-    verify::{extract_peer_chain, verify_operator_chain, PeerCredential, PortalClientVerifier},
+    rustls_verifiers::PortalClientVerifier,
+    verify::{extract_peer_chain, verify_operator_chain, PeerCredential},
     TunnelError, TunnelFailure,
 };
 
