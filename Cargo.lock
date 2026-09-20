@@ -1375,9 +1375,15 @@ dependencies = [
 name = "portal-board-reference"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "clap",
+ "criterion",
+ "h3",
+ "http",
  "portal",
  "portal-board-server",
+ "rcgen",
+ "rustls",
  "tokio",
 ]
 

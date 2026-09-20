@@ -4,6 +4,8 @@ mod discovery;
 mod fixture;
 #[path = "protocol/quorum.rs"]
 mod quorum;
+#[path = "protocol/scale.rs"]
+mod scale;
 #[path = "protocol/snapshot.rs"]
 mod snapshot;
 #[path = "protocol/trust.rs"]
@@ -14,6 +16,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 fn register(criterion: &mut Criterion) {
     discovery::register(criterion);
     quorum::register(criterion);
+    scale::register(criterion);
     snapshot::register(criterion);
     trust::register(criterion);
 }

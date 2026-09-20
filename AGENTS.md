@@ -14,3 +14,4 @@ Portal is a library that enables point to point peer tunneling without needing t
 - Each portal MUST have a verifiable hash.
 - Portals MUST require a quorum of less than or equal to 1/4th of the slots that boards have.
 - Boards MUST have >= 16 slots.
+- Portals MUST attempt quorum with >= 16 boards.

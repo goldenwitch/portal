@@ -9,6 +9,24 @@ Run the suite:
 cargo bench -p portal --bench protocol -- --output-format bencher
 ```
 
+Generate the scale ledger and swimlane:
+
+```powershell
+cargo bench -p portal --bench protocol -- scale_validation --output-format bencher
+```
+
+The run writes `target/portal-benchmark-scale.json` and
+`target/portal-benchmark-swimlane.svg`.
+
+Measure the loopback board-to-tunnel journey:
+
+```powershell
+cargo bench -p portal-board-reference --bench journey -- board_to_tunnel_journey --output-format bencher
+```
+
+That run writes `target/portal-e2e-timing.json` and
+`target/portal-e2e-swimlane.svg`.
+
 Journey placement:
 
 ```text
@@ -112,3 +130,28 @@ E2E position: `PortalClientSession::action_proof_hex` -> authenticated
 application request -> `PortalServerSession::next_request`, with connection
 binding and action behavior covered by
 [`tunnel_identity.rs`](../tests/tunnel_identity.rs).
+
+### `scale_validation`
+
+Measures 256 repeated four-endpoint protocol chains and records the mean for
+each independently measured stage, the composed-chain mean, their arithmetic
+difference, and the sample count.
+
+Implementation: [`protocol/scale.rs`](protocol/scale.rs).
+
+E2E position: publication packet -> endpoint snapshots -> discovery candidates
+-> quorum selection -> time agreement -> action proof. The chain follows the
+stages exercised by
+[`portal_discovers_and_tunnels_through_the_well_known_board`](../../portal-board-server/src/lib.rs).
+
+### `board_to_tunnel_journey`
+
+Measures repeated board publication, board reads, authenticated discovery,
+direct QUIC/HTTP/3 connection setup, time agreement, action proof, request,
+and response handling.
+
+Implementation: [`portal-board-server/benches/journey.rs`](../../portal-board-server/benches/journey.rs).
+
+E2E position: the complete endpoint `announce` -> operator `discover` ->
+operator `connect` -> authenticated application request path, using the native
+board server and an in-process Portal listener.

@@ -115,6 +115,14 @@ is that it learns no identity, channel, or bootstrap content.
 
 `BoardServerTarget::new` rejects an empty id or address. `BoardConfig::new`
 requires exactly 16 servers and rejects duplicate server ids.
+Each configured server target is one Board fleet member and one independent
+fault domain in the CI composition: it owns its listener and storage state.
+The reference composition may co-host targets in one process; the CI fleet
+starts one native listener and one in-memory board instance per target.
+Production board exposure uses `portal-board-reference` processes. The public
+`portal-board-server::run` entrypoint owns the fixed reference storage and
+accepts only a listen address; board storage injection belongs to internal
+transport tests.
 `well_known_host` accepts either a canonical DNS name (the
 [provisioning grammar](authentication.md#provisioned-profile), lowercase only)
 or an IP literal (dotted IPv4 or bracketed IPv6) and expands one origin to the

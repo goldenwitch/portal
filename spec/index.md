@@ -4,8 +4,8 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
 
 ## Vocabulary
 
-- [Portal vocabulary](vocabulary.md) defines the three lifecycle handoffs and
-  the announcement, credential, and trust terms.
+- [Portal vocabulary](vocabulary.md) defines the Portal, Board, endpoint, and
+  slot objects together with lifecycle handoffs and trust terms.
 
 ## Contracts
 

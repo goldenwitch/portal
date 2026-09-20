@@ -3,7 +3,6 @@
 use std::{error::Error, net::SocketAddr};
 
 use clap::Parser;
-use portal::InMemoryBoard;
 
 #[derive(Debug, Parser)]
 #[command(name = "portal-board-reference")]
@@ -15,5 +14,5 @@ struct Arguments {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = Arguments::parse();
-    portal_board_server::run(arguments.listen, InMemoryBoard::new()).await
+    portal_board_server::run(arguments.listen).await
 }

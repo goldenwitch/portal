@@ -12,7 +12,10 @@ use http::{
     header::{HeaderValue, CONTENT_TYPE},
     Method, Request, Response, StatusCode,
 };
-use portal::{encode_snapshot, Board, BoardEndpoint, BoardError, BoardPacket, BOARD_PACKET_BYTES};
+use portal::{
+    encode_snapshot, Board, BoardEndpoint, BoardError, BoardPacket, InMemoryBoard,
+    BOARD_PACKET_BYTES,
+};
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::sync::Mutex;
@@ -22,12 +25,9 @@ const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
 
 pub type ServerError = Box<dyn Error + Send + Sync>;
 
-pub async fn run<B>(listen: SocketAddr, board: B) -> Result<(), ServerError>
-where
-    B: Board,
-{
+pub async fn run(listen: SocketAddr) -> Result<(), ServerError> {
     let endpoint = Endpoint::server(server_config()?, listen)?;
-    serve(endpoint, board).await
+    serve(endpoint, InMemoryBoard::new()).await
 }
 
 async fn serve<B>(endpoint: Endpoint, board: B) -> Result<(), ServerError>
@@ -231,7 +231,7 @@ mod tests {
         pki_types::{CertificateDer, ServerName, UnixTime},
         DigitallySignedStruct, Error as RustlsError, SignatureScheme,
     };
-    use tokio::{sync::mpsc, task::JoinHandle};
+    use tokio::{net::UdpSocket, sync::mpsc, task::JoinHandle};
 
     struct TestClient {
         _endpoint: Endpoint,
@@ -390,6 +390,34 @@ mod tests {
         let address = endpoint.local_addr().unwrap();
         let server = tokio::spawn(serve(endpoint, board));
         (address, server)
+    }
+
+    async fn spawn_board_fleet<B, F>(
+        mut board_factory: F,
+    ) -> (
+        portal::BoardConfig,
+        Vec<JoinHandle<Result<(), ServerError>>>,
+    )
+    where
+        B: Board,
+        F: FnMut(usize) -> B,
+    {
+        let mut targets = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
+        let mut servers = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
+        for index in 0..portal::BOARD_ENDPOINT_COUNT {
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let address = socket.local_addr().unwrap();
+            drop(socket);
+            let endpoint =
+                Endpoint::server(test_server_config(BOARD_ALPN).unwrap(), address).unwrap();
+            targets.push(
+                portal::BoardServerTarget::new(format!("board-{index:02}"), address.to_string())
+                    .unwrap(),
+            );
+            servers.push(tokio::spawn(serve(endpoint, board_factory(index))));
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        (portal::BoardConfig::new(targets).unwrap(), servers)
     }
 
     struct ObservingBoard {
@@ -865,13 +893,15 @@ mod tests {
     async fn portal_discovers_and_tunnels_through_the_well_known_board() {
         let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
         let observed_packets = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (board_address, board_server) = spawn_board_server(ObservingBoard::with_packets(
-            0..portal::BOARD_ENDPOINT_COUNT,
-            outcome_sender,
-            observed_packets.clone(),
-        ));
-        let board_config =
-            portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
+        let observed_packets_for_fleet = observed_packets.clone();
+        let (board_config, board_servers) = spawn_board_fleet(move |_| {
+            ObservingBoard::with_packets(
+                0..portal::BOARD_ENDPOINT_COUNT,
+                outcome_sender.clone(),
+                observed_packets_for_fleet.clone(),
+            )
+        })
+        .await;
         let channel = portal::PortalChannel::new(
             "portal-e2e",
             "portal.e2e.v1",
@@ -1029,7 +1059,56 @@ mod tests {
         let body = server_task.await.unwrap().unwrap();
         assert_eq!(body, b"portal-e2e-payload");
         client_session.close().await.unwrap();
-        board_server.abort();
+        for board_server in board_servers {
+            board_server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn independent_board_fault_domain_preserves_discovery() {
+        let (board_config, mut board_servers) = spawn_board_fleet(|_| InMemoryBoard::new()).await;
+        board_servers.pop().expect("sixteenth board server").abort();
+
+        let (endpoint_profile, operator_profile, selector) = tunnel_profiles();
+        let channel = portal::PortalChannel::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+        )
+        .unwrap();
+        let rendezvous = portal::RendezvousContext::new_with_nonce(
+            "127.0.0.1:4545",
+            "endpoint.test",
+            [0x77; 32],
+        )
+        .unwrap();
+        let mut endpoint_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, endpoint_profile.clone())
+                .unwrap(),
+            channel.clone(),
+            endpoint_profile,
+            selector.clone(),
+        )
+        .unwrap();
+        let mut operator_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, operator_profile.clone())
+                .unwrap(),
+            channel,
+            operator_profile,
+            selector,
+        )
+        .unwrap();
+
+        endpoint_session.announce(rendezvous.clone()).await.unwrap();
+        let discovered = operator_session.discover().await.unwrap();
+        assert_eq!(discovered.rendezvous(), &rendezvous);
+
+        operator_session.close().await.unwrap();
+        endpoint_session.close().await.unwrap();
+        for board_server in board_servers {
+            board_server.abort();
+        }
     }
 
     #[tokio::test]

@@ -3,6 +3,42 @@
 This is the canonical vocabulary for Portal lifecycle and board announcement
 contracts.
 
+## Objects
+
+- **Portal**: a software participant that owns a provisioned identity, trust
+  profile, channel grants, publications, and direct tunnels. A Portal is a
+  peer in the Portal protocol.
+- **Board**: rendezvous storage and delivery infrastructure. A Board accepts
+  opaque fixed-size packet writes and returns endpoint snapshots. It is not a
+  Portal and does not authenticate, decrypt, or authorize Portal peers.
+- **Board endpoint**: one numbered logical read/write namespace within a
+  Board, represented by `BoardEndpoint`. The standard Board has endpoints
+  `0..15`; each endpoint owns its own slots and discovery addresses endpoints
+  independently. The endpoint index is Board-local routing identity; Portal
+  identity uses Portal trust credentials and the Portal hash.
+- **Board server target**: the transport configuration entry mapped to one
+  logical Board endpoint. Its address identifies the service that carries that
+  endpoint's requests. Each target is one member of the Board fleet and one
+  Board fault domain in the CI composition. A deployment may serve multiple
+  endpoints from one process or service, and several targets may share an
+  address when the deployment chooses to co-host them.
+- **Board fleet**: the configured collection of Board server targets used by
+  discovery. The standard fleet has 16 targets.
+- **Board fault domain**: one Board server target, its listener, and its
+  storage state. A fault-domain failure removes that target while the other
+  fleet members remain available.
+- **Board slot**: one replaceable storage position owned by a Board endpoint.
+  The standard Board has 16 slots per endpoint. A write selects one slot at
+  random on the Board side; a read returns all occupied slots for that
+  endpoint.
+- **Board packet**: one opaque fixed-size value stored in a Board slot. The
+  standard packet size is 64 KiB.
+- **Board snapshot**: the complete set of occupied Board slots returned for
+  one Board endpoint.
+- **Quorum**: the authenticated set of contiguous discovery rounds whose
+  observations use distinct Board endpoints and agree on the protected
+  rendezvous payload.
+
 ## Handoffs
 
 - **Local publication handoff**: `announce` registers and returns a

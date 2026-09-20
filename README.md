@@ -158,12 +158,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-CI also runs the board/tunnel scenario in a separate job with output
-captured, for focused diagnostics on a check the workspace gate already
-covers:
+CI also runs the board/tunnel scenarios through 16 standalone reference
+processes in a separate job:
 
 ```powershell
-cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
+cargo test -p portal-board-reference --test fleet_e2e -- --nocapture
 ```
 
 The protocol benchmark command reports measured timings for discovery
@@ -172,6 +171,13 @@ construction:
 
 ```powershell
 cargo bench -p portal --bench protocol -- --output-format bencher
+```
+
+The loopback board-to-tunnel journey reports its measured timing and writes the
+E2E swimlane artifacts:
+
+```powershell
+cargo bench -p portal-board-reference --bench journey -- board_to_tunnel_journey --output-format bencher
 ```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
