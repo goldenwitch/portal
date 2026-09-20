@@ -221,7 +221,8 @@ mod tests {
     };
     use portal::{
         ActionValidity, Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket,
-        ChannelGrant, InMemoryBoard, OperatorPolicy, PeerPolicy, PortalSessionState,
+        BoardSlotRecord, ChannelGrant, InMemoryBoard, OperatorPolicy, PeerPolicy,
+        PortalChannelCodec, PortalSessionState,
     };
     use rcgen::generate_simple_self_signed;
     use rustls::{
@@ -270,8 +271,17 @@ mod tests {
             path: &str,
             body: Bytes,
         ) -> Result<(StatusCode, Vec<u8>), ServerError> {
+            self.request_with_method(Method::POST, path, body).await
+        }
+
+        async fn request_with_method(
+            &mut self,
+            method: Method,
+            path: &str,
+            body: Bytes,
+        ) -> Result<(StatusCode, Vec<u8>), ServerError> {
             let request = Request::builder()
-                .method(Method::POST)
+                .method(method)
                 .uri(format!("https://board.invalid{path}"))
                 .body(())?;
             let mut stream = self.send_request.send_request(request).await?;
@@ -443,12 +453,104 @@ mod tests {
         }
     }
 
+    struct RoundRecoveryBoard {
+        packets: [Vec<BoardPacket>; portal::BOARD_ENDPOINT_COUNT],
+        reads: Arc<std::sync::Mutex<[usize; portal::BOARD_ENDPOINT_COUNT]>>,
+        decoder: PortalChannelCodec,
+        outcomes: mpsc::UnboundedSender<(usize, bool)>,
+        post_rounds: mpsc::UnboundedSender<(usize, u64)>,
+        round_one_seen: mpsc::UnboundedSender<()>,
+    }
+
+    impl RoundRecoveryBoard {
+        fn new(
+            decoder: PortalChannelCodec,
+            outcomes: mpsc::UnboundedSender<(usize, bool)>,
+            post_rounds: mpsc::UnboundedSender<(usize, u64)>,
+            round_one_seen: mpsc::UnboundedSender<()>,
+        ) -> (
+            Self,
+            Arc<std::sync::Mutex<[usize; portal::BOARD_ENDPOINT_COUNT]>>,
+        ) {
+            let reads = Arc::new(std::sync::Mutex::new([0; portal::BOARD_ENDPOINT_COUNT]));
+            (
+                Self {
+                    packets: std::array::from_fn(|_| Vec::new()),
+                    reads: reads.clone(),
+                    decoder,
+                    outcomes,
+                    post_rounds,
+                    round_one_seen,
+                },
+                reads,
+            )
+        }
+    }
+
+    impl Board for RoundRecoveryBoard {
+        fn post(
+            &mut self,
+            endpoint: BoardEndpoint,
+            packet: BoardPacket,
+        ) -> Result<usize, BoardError> {
+            if endpoint.index() == portal::BOARD_ENDPOINT_COUNT - 1 {
+                let _ = self.outcomes.send((endpoint.index(), false));
+                return Err(BoardError::RandomnessUnavailable);
+            }
+            if let Ok(Some(candidate)) = self.decoder.decode_with_generation(endpoint, &packet) {
+                let _ = self.post_rounds.send((endpoint.index(), candidate.round()));
+            }
+            let packets = &mut self.packets[endpoint.index()];
+            packets.push(packet);
+            let _ = self.outcomes.send((endpoint.index(), true));
+            Ok(packets.len() - 1)
+        }
+
+        fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
+            let attempt = {
+                let mut reads = self.reads.lock().expect("read counter lock");
+                let attempt = reads[endpoint.index()];
+                reads[endpoint.index()] += 1;
+                attempt
+            };
+            let round = match (endpoint.index(), attempt) {
+                (0, 0) => Some(0),
+                (1, 1) => Some(1),
+                _ => None,
+            };
+            if round == Some(1) {
+                let _ = self.round_one_seen.send(());
+            }
+            let packet = round.and_then(|round| {
+                self.packets[endpoint.index()].iter().find_map(|packet| {
+                    self.decoder
+                        .decode_with_generation(endpoint, packet)
+                        .ok()
+                        .flatten()
+                        .filter(|candidate| candidate.round() == round)
+                        .map(|_| packet.clone())
+                })
+            });
+            let slots = packet
+                .map(|packet| vec![BoardSlotRecord::new(0, attempt as u64 + 1, packet).unwrap()])
+                .unwrap_or_default();
+            BoardEndpointSnapshot::new(endpoint, slots).unwrap()
+        }
+    }
+
     async fn collect_publication_outcomes(
         outcome_receiver: &mut mpsc::UnboundedReceiver<(usize, bool)>,
     ) -> Vec<(usize, bool)> {
+        collect_publication_outcomes_count(outcome_receiver, portal::BOARD_ENDPOINT_COUNT).await
+    }
+
+    async fn collect_publication_outcomes_count(
+        outcome_receiver: &mut mpsc::UnboundedReceiver<(usize, bool)>,
+        count: usize,
+    ) -> Vec<(usize, bool)> {
         tokio::time::timeout(Duration::from_secs(5), async {
-            let mut outcomes = Vec::with_capacity(portal::BOARD_ENDPOINT_COUNT);
-            for _ in 0..portal::BOARD_ENDPOINT_COUNT {
+            let mut outcomes = Vec::with_capacity(count);
+            for _ in 0..count {
                 outcomes.push(
                     outcome_receiver
                         .recv()
@@ -628,6 +730,31 @@ mod tests {
         server.abort();
     }
 
+    #[tokio::test]
+    async fn board_rejects_other_paths_and_methods() {
+        let (address, server) = spawn_board_server(InMemoryBoard::new());
+        let mut client = TestClient::connect(address).await.unwrap();
+
+        let (status, _) = client
+            .request_with_method(Method::GET, "/board/v1/endpoint/00/read", Bytes::new())
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+        let (status, _) = client
+            .request("/board/v1/endpoint/00/delete", Bytes::new())
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+        let (status, _) = client
+            .request("/not-a-board-path", Bytes::new())
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        server.abort();
+    }
+
     #[test]
     fn board_sources_have_no_production_output_macros() {
         let server_source =
@@ -654,6 +781,18 @@ mod tests {
         Arc<portal::PortalTrustProfile>,
         portal::GrantSelector,
     ) {
+        let (endpoint, operator, selector, _) = tunnel_profiles_with_width(1);
+        (endpoint, operator, selector)
+    }
+
+    fn tunnel_profiles_with_width(
+        required_rounds: u8,
+    ) -> (
+        Arc<portal::PortalTrustProfile>,
+        Arc<portal::PortalTrustProfile>,
+        portal::GrantSelector,
+        ChannelGrant,
+    ) {
         let root = portal::mint::mint_root().unwrap();
         let endpoint = portal::mint::mint_portal(&root).unwrap();
         let operator = portal::mint::mint_portal(&root).unwrap();
@@ -663,7 +802,7 @@ mod tests {
             "portal-e2e",
             "portal.e2e.v1",
             [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
-            1,
+            required_rounds,
             operator_digest,
             endpoint_digest,
         )
@@ -716,10 +855,10 @@ mod tests {
             .clock(Arc::new(portal::SystemClock))
             .peer_policy(operator_peer)
             .operator_policy(operator_operator)
-            .channel_grant(grant)
+            .channel_grant(grant.clone())
             .build()
             .unwrap();
-        (endpoint_profile, operator_profile, selector)
+        (endpoint_profile, operator_profile, selector, grant)
     }
 
     #[tokio::test]
@@ -782,6 +921,7 @@ mod tests {
                     .any(|window| window == endpoint_der.as_slice())
         }));
 
+        let (response_read_sender, response_read_receiver) = tokio::sync::oneshot::channel();
         let server_task = tokio::spawn(async move {
             let incoming = endpoint
                 .accept()
@@ -801,6 +941,29 @@ mod tests {
             let body = portal::collect_server_body(&mut request.stream)
                 .await
                 .map_err(|error| format!("action body failed: {error:?}"))?;
+            request
+                .stream
+                .send_response(
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .body(())
+                        .map_err(|error| error.to_string())?,
+                )
+                .await
+                .map_err(|error| format!("response headers failed: {error:?}"))?;
+            request
+                .stream
+                .send_data(Bytes::from_static(b"portal-e2e-response"))
+                .await
+                .map_err(|error| format!("response body failed: {error:?}"))?;
+            request
+                .stream
+                .finish()
+                .await
+                .map_err(|error| format!("response finish failed: {error:?}"))?;
+            response_read_receiver
+                .await
+                .map_err(|_| "response read signal sender dropped".to_owned())?;
             server_session
                 .close()
                 .await
@@ -857,8 +1020,234 @@ mod tests {
             .unwrap();
         stream.finish().await.unwrap();
 
+        let response = stream.recv_response().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = portal::collect_client_body(&mut stream).await.unwrap();
+        assert_eq!(response_body, b"portal-e2e-response");
+        response_read_sender.send(()).unwrap();
+
         let body = server_task.await.unwrap().unwrap();
         assert_eq!(body, b"portal-e2e-payload");
+        client_session.close().await.unwrap();
+        board_server.abort();
+    }
+
+    #[tokio::test]
+    async fn board_e2e_recovers_a_two_round_publication_with_an_empty_endpoint() {
+        let (endpoint_profile, operator_profile, selector, grant) = tunnel_profiles_with_width(2);
+        let decoder = PortalChannelCodec::for_operator(
+            operator_profile.clone(),
+            grant.clone(),
+            operator_profile
+                .peer_policy("endpoint.test")
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let (post_round_sender, mut post_round_receiver) = mpsc::unbounded_channel();
+        let (round_one_sender, mut round_one_receiver) = mpsc::unbounded_channel();
+        let (board, read_counts) =
+            RoundRecoveryBoard::new(decoder, outcome_sender, post_round_sender, round_one_sender);
+        let (board_address, board_server) = spawn_board_server(board);
+        let board_config =
+            portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
+        let channel = portal::PortalChannel::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            2,
+        )
+        .unwrap();
+        let endpoint = portal::PortalListener::bind(
+            endpoint_profile.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        let rendezvous = portal::RendezvousContext::new_with_nonce(
+            endpoint.local_addr().unwrap().to_string(),
+            "endpoint.test",
+            [0x44; 32],
+        )
+        .unwrap();
+        let mut server_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, endpoint_profile.clone())
+                .unwrap(),
+            channel.clone(),
+            endpoint_profile,
+            selector.clone(),
+        )
+        .unwrap();
+        server_session.announce(rendezvous).await.unwrap();
+        let outcomes = collect_publication_outcomes_count(
+            &mut outcome_receiver,
+            portal::BOARD_ENDPOINT_COUNT * 2,
+        )
+        .await;
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|(endpoint, successful)| {
+                    *endpoint == portal::BOARD_ENDPOINT_COUNT - 1 && !*successful
+                })
+                .count(),
+            2
+        );
+        let mut posted_rounds = HashSet::new();
+        for _ in 0..portal::BOARD_ENDPOINT_COUNT * 2 - 2 {
+            posted_rounds.insert(post_round_receiver.recv().await.unwrap());
+        }
+        assert!(posted_rounds.contains(&(0, 0)));
+        assert!(posted_rounds.contains(&(0, 1)));
+
+        let (server_ready_sender, server_ready_receiver) = tokio::sync::oneshot::channel();
+        let (server_release_sender, server_release_receiver) = tokio::sync::oneshot::channel();
+        let server_task = tokio::spawn(async move {
+            let incoming = endpoint.accept().await.map_err(|error| error.to_string())?;
+            server_session
+                .accept(incoming)
+                .await
+                .map_err(|error| error.to_string())?;
+            server_ready_sender
+                .send(())
+                .map_err(|()| "server ready receiver dropped".to_owned())?;
+            server_release_receiver
+                .await
+                .map_err(|_| "server release sender dropped".to_owned())?;
+            server_session
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(())
+        });
+
+        let mut client_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, operator_profile.clone())
+                .unwrap(),
+            channel,
+            operator_profile,
+            selector,
+        )
+        .unwrap();
+        let discovered = client_session.discover().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), round_one_receiver.recv())
+            .await
+            .expect("two-round recovery watchdog detected a stalled refresh")
+            .expect("two-round recovery signal channel closed");
+        assert_eq!(discovered.round(), 0);
+        assert!(read_counts.lock().unwrap()[portal::BOARD_ENDPOINT_COUNT - 1] > 0);
+        client_session.connect(discovered).await.unwrap();
+        server_ready_receiver.await.unwrap();
+        server_release_sender.send(()).unwrap();
+        server_task.await.unwrap().unwrap();
+        client_session.close().await.unwrap();
+        board_server.abort();
+    }
+
+    #[tokio::test]
+    async fn rejected_negotiation_leaves_the_endpoint_for_an_honest_operator() {
+        let (endpoint_profile, operator_profile, selector, grant) = tunnel_profiles_with_width(1);
+        let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
+        let (board_address, board_server) = spawn_board_server(ObservingBoard::new(
+            0..portal::BOARD_ENDPOINT_COUNT,
+            outcome_sender,
+        ));
+        let board_config =
+            portal::BoardConfig::well_known_host_at("127.0.0.1", board_address.port()).unwrap();
+        let channel = portal::PortalChannel::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x5a; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+        )
+        .unwrap();
+        let endpoint = portal::PortalListener::bind(
+            endpoint_profile.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        let rendezvous = portal::RendezvousContext::new_with_nonce(
+            endpoint.local_addr().unwrap().to_string(),
+            "endpoint.test",
+            [0x45; 32],
+        )
+        .unwrap();
+        let mut server_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, endpoint_profile.clone())
+                .unwrap(),
+            channel.clone(),
+            endpoint_profile,
+            selector.clone(),
+        )
+        .unwrap();
+        server_session.announce(rendezvous).await.unwrap();
+        let _ = collect_publication_outcomes(&mut outcome_receiver).await;
+
+        let (rejected_sender, rejected_receiver) = tokio::sync::oneshot::channel();
+        let (server_ready_sender, server_ready_receiver) = tokio::sync::oneshot::channel();
+        let (server_release_sender, server_release_receiver) = tokio::sync::oneshot::channel();
+        let server_task = tokio::spawn(async move {
+            let incoming = endpoint.accept().await.map_err(|error| error.to_string())?;
+            assert!(server_session.accept(incoming).await.is_err());
+            rejected_sender
+                .send(())
+                .map_err(|()| "rejection receiver dropped".to_owned())?;
+            let incoming = endpoint.accept().await.map_err(|error| error.to_string())?;
+            server_session
+                .accept(incoming)
+                .await
+                .map_err(|error| error.to_string())?;
+            server_ready_sender
+                .send(())
+                .map_err(|()| "server ready receiver dropped".to_owned())?;
+            server_release_receiver
+                .await
+                .map_err(|_| "server release sender dropped".to_owned())?;
+            server_session
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(())
+        });
+
+        let mut client_session = portal::PortalSession::new(
+            portal::BoardRendezvousProvider::from_config(&board_config, operator_profile.clone())
+                .unwrap(),
+            channel.clone(),
+            operator_profile.clone(),
+            selector,
+        )
+        .unwrap();
+        let discovered = client_session.discover().await.unwrap();
+        let wrong_channel = portal::PortalChannel::new(
+            "portal-e2e",
+            "portal.e2e.v1",
+            [0x6b; portal::PORTAL_CHANNEL_KEY_LENGTH],
+            1,
+        )
+        .unwrap();
+        let rejected = portal::PortalClientSession::connect(
+            discovered.clone(),
+            wrong_channel,
+            operator_profile.clone(),
+            grant,
+        )
+        .await;
+        let error = rejected
+            .err()
+            .expect("wrong channel negotiation was accepted");
+        assert_eq!(
+            error.downcast_ref::<portal::TunnelFailure>(),
+            Some(&portal::TunnelFailure::ChannelMismatch)
+        );
+        rejected_receiver.await.unwrap();
+
+        client_session.connect(discovered).await.unwrap();
+        server_ready_receiver.await.unwrap();
+        server_release_sender.send(()).unwrap();
+        server_task.await.unwrap().unwrap();
         client_session.close().await.unwrap();
         board_server.abort();
     }

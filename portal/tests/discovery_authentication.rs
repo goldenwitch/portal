@@ -10,6 +10,24 @@ use portal::{
     BoardEndpoint, BoardPacket, DiscoveryError, LifecycleParameters, PortalChannelCodec,
     PublicationRegistry, QuorumAccumulator, RendezvousContext,
 };
+use sha2::{Digest, Sha256};
+
+#[test]
+fn portal_hash_is_sha256_of_the_exact_identity_certificate_der() {
+    let fixture = fixture(1);
+    let expected: [u8; 32] =
+        Sha256::digest(fixture.endpoint_minted.identity_certificate_der()).into();
+
+    assert_eq!(*fixture.endpoint.identity_certificate_digest(), expected);
+    assert_eq!(
+        fixture.endpoint_minted.identity_certificate_digest(),
+        expected
+    );
+    assert_ne!(
+        expected,
+        fixture.operator_minted.identity_certificate_digest()
+    );
+}
 
 #[test]
 fn intended_recipient_and_adversarial_packets_have_no_candidate() {
@@ -291,6 +309,52 @@ fn publication_registry_enforces_collision_expiry_and_capacity() {
             fixture.grant.operator_identity_digest(),
             first.expires_at()
         ),
+        Err(DiscoveryError::PublicationInactive)
+    ));
+}
+
+#[test]
+fn dropping_the_last_publication_handle_retires_the_publication() {
+    let fixture = fixture(1);
+    let profile = fixture
+        .endpoint_minted
+        .profile_builder("endpoint.test")
+        .expect("builder")
+        .clock(Arc::new(portal::SystemClock))
+        .peer_policy(fixture.peer.clone())
+        .operator_policy(
+            portal::OperatorPolicy::new(
+                fixture.operator_minted.identity_certificate_digest(),
+                "operator.test",
+                fixture.operator_minted.discovery_encryption_public_key(),
+                fixture.operator_minted.discovery_verification_public_key(),
+                vec![fixture.grant.selector_for_policy()],
+            )
+            .expect("operator policy"),
+        )
+        .channel_grant(fixture.grant.clone())
+        .build()
+        .expect("profile");
+    let registry = PublicationRegistry::new(profile);
+    let nonce: [u8; 32] = fixture.rendezvous.session_nonce().try_into().unwrap();
+    let operator = fixture.grant.operator_identity_digest();
+
+    let first = registry
+        .register(fixture.rendezvous.clone(), fixture.grant.clone())
+        .expect("first handle");
+    let second = registry
+        .register(fixture.rendezvous.clone(), fixture.grant.clone())
+        .expect("second handle to the same publication");
+    assert_eq!(registry.active_len(), 1);
+
+    drop(first);
+    assert_eq!(registry.active_len(), 1);
+    assert!(registry.lookup(&nonce, operator).is_ok());
+
+    drop(second);
+    assert_eq!(registry.active_len(), 0);
+    assert!(matches!(
+        registry.lookup(&nonce, operator),
         Err(DiscoveryError::PublicationInactive)
     ));
 }
