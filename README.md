@@ -166,5 +166,13 @@ covers:
 cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture
 ```
 
+The protocol benchmark command reports measured timings for discovery
+seal/open, quorum selection, board snapshot framing, and trust proof
+construction:
+
+```powershell
+cargo bench -p portal --bench protocol -- --output-format bencher
+```
+
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
 [^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.

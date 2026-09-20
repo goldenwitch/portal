@@ -13,3 +13,4 @@ Portal is a library that enables point to point peer tunneling without needing t
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
 - Each portal MUST have a verifiable hash.
 - Portals MUST require a quorum of less than or equal to 1/4th of the slots that boards have.
+- Boards MUST have >= 16 slots.

@@ -28,7 +28,12 @@ ed25519-dalek = { version = "2.1.1", features = ["pkcs8"] }
 x509-parser = { version = "0.18.1", features = ["verify"] }
 
 [dev-dependencies]
+criterion = "0.5"
 tokio = { version = "1.53.1", features = ["test-util"] }
+
+[[bench]]
+name = "protocol"
+harness = false
 
 [lints]
 workspace = true
