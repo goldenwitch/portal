@@ -486,7 +486,8 @@ mod tests {
         .unwrap();
         let (endpoint_profile, _, selector) = tunnel_profiles();
         let mut session = portal::PortalSession::new(
-            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            portal::BoardRendezvousProvider::from_config(&board_config, endpoint_profile.clone())
+                .unwrap(),
             channel,
             endpoint_profile,
             selector,
@@ -756,7 +757,8 @@ mod tests {
         )
         .unwrap();
         let mut server_session = portal::PortalSession::new(
-            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            portal::BoardRendezvousProvider::from_config(&board_config, endpoint_profile.clone())
+                .unwrap(),
             channel.clone(),
             endpoint_profile,
             selector.clone(),
@@ -807,7 +809,8 @@ mod tests {
         });
 
         let mut client_session = portal::PortalSession::new(
-            portal::BoardRendezvousProvider::from_config(&board_config).unwrap(),
+            portal::BoardRendezvousProvider::from_config(&board_config, operator_profile.clone())
+                .unwrap(),
             channel,
             operator_profile,
             selector,
@@ -815,7 +818,7 @@ mod tests {
         .unwrap();
         let discovered = client_session.discover().await.unwrap();
         assert_eq!(discovered.address(), rendezvous.address());
-        client_session.connect().await.unwrap();
+        client_session.connect(discovered).await.unwrap();
 
         let agreement = client_session.agreement().unwrap();
         let action_window = agreement.action_window().unwrap();

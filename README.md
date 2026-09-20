@@ -72,13 +72,13 @@ async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 	let board = BoardConfig::well_known_host("boards.example.test")?;
 	let mut server = PortalSession::new(
-		BoardRendezvousProvider::from_config(&board)?,
+		BoardRendezvousProvider::from_config(&board, endpoint_profile.clone())?,
 		PortalChannel::from_grant(&grant),
 		endpoint_profile.clone(),
 		selector.clone(),
 	)?;
 	let mut client = PortalSession::new(
-		BoardRendezvousProvider::from_config(&board)?,
+		BoardRendezvousProvider::from_config(&board, operator_profile.clone())?,
 		PortalChannel::from_grant(&grant),
 		operator_profile,
 		selector,
@@ -91,14 +91,14 @@ async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	)?;
 
 	let endpoint_side = async {
-		server.announce(rendezvous).await?;
+		let _publication = server.announce(rendezvous).await?;
 		let incoming = listener.accept().await?;
 		server.accept(incoming).await?;
 		Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
 	};
 	let operator_side = async {
-		client.discover().await?;
-		client.connect().await?;
+		let peer = client.discover().await?;
+		client.connect(peer).await?;
 		Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
 	};
 	tokio::try_join!(endpoint_side, operator_side)?;
@@ -106,8 +106,10 @@ async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-The endpoint side announces its `RendezvousContext` and accepts through the
-`PortalListener`; the operator side discovers and connects. The board carries
+The endpoint side announces its `RendezvousContext`, holding the returned
+`PublicationHandle` for as long as it wants to be discoverable, and accepts
+through the `PortalListener`; the operator side discovers an authenticated
+peer handoff and connects with it. The board carries
 only opaque encrypted rendezvous packets. After `connect`, the session uses
 the direct QUIC/HTTP/3 tunnel; the board is no longer in the data path.
 

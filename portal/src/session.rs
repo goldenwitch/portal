@@ -4,14 +4,18 @@ use futures::future::BoxFuture;
 use http::Request;
 
 use crate::{
-    ActionValidity, ChannelGrant, ClientRequestStream, DiscoveredRendezvous, GrantSelector,
+    ActionValidity, AuthenticatedDiscovery, ChannelGrant, ClientRequestStream, GrantSelector,
     IncomingPortalConnection, PortalChannel, PortalClientSession, PortalServerRequest,
-    PortalServerSession, PortalTrustProfile, PublicationRegistry, RendezvousContext,
-    TrustLookupError, WakeTimeAgreement,
+    PortalServerSession, PortalTrustProfile, PublicationHandle, PublicationRegistry,
+    RendezvousContext, TrustLookupError, WakeTimeAgreement,
 };
 
 pub trait PeerDiscovery: Send {
     type Error: Error + Send + Sync + 'static;
+
+    fn profile(&self) -> Option<&Arc<PortalTrustProfile>> {
+        None
+    }
 
     fn announce<'a>(
         &'a mut self,
@@ -26,7 +30,7 @@ pub trait PeerDiscovery: Send {
         profile: Arc<PortalTrustProfile>,
         grant: &'a ChannelGrant,
         channel: &'a PortalChannel,
-    ) -> BoxFuture<'a, Result<DiscoveredRendezvous, Self::Error>>;
+    ) -> BoxFuture<'a, Result<AuthenticatedDiscovery, Self::Error>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +57,7 @@ pub enum PortalSessionError<E> {
     MissingLocalRendezvous,
     MissingPeerRendezvous,
     InvalidGrant,
+    ProfileMismatch,
     Trust(TrustLookupError),
     Discovery(E),
     DiscoveryProtocol(crate::DiscoveryError),
@@ -75,6 +80,9 @@ impl<E: Error> fmt::Display for PortalSessionError<E> {
                 formatter.write_str("portal session has not discovered a peer")
             }
             Self::InvalidGrant => formatter.write_str("portal session channel grant is invalid"),
+            Self::ProfileMismatch => {
+                formatter.write_str("portal session and discovery profiles differ")
+            }
             Self::Trust(error) => write!(formatter, "portal trust lookup failed: {error}"),
             Self::Discovery(error) => write!(formatter, "peer discovery failed: {error}"),
             Self::DiscoveryProtocol(error) => {
@@ -94,7 +102,8 @@ impl<E: Error + 'static> Error for PortalSessionError<E> {
             Self::InvalidState { .. }
             | Self::MissingLocalRendezvous
             | Self::MissingPeerRendezvous
-            | Self::InvalidGrant => None,
+            | Self::InvalidGrant
+            | Self::ProfileMismatch => None,
             Self::Trust(error) => Some(error),
         }
     }
@@ -112,9 +121,9 @@ pub struct PortalSession<D> {
     grant: ChannelGrant,
     state: PortalSessionState,
     publications: PublicationRegistry,
+    publication: Option<PublicationHandle>,
     local_rendezvous: Option<RendezvousContext>,
-    peer_rendezvous: Option<RendezvousContext>,
-    peer_policy: Option<crate::PeerPolicy>,
+    peer_discovery: Option<AuthenticatedDiscovery>,
     tunnel: Option<ActiveTunnel>,
 }
 
@@ -125,6 +134,11 @@ impl<D: PeerDiscovery> PortalSession<D> {
         profile: Arc<PortalTrustProfile>,
         grant: GrantSelector,
     ) -> Result<Self, PortalSessionError<D::Error>> {
+        if let Some(discovery_profile) = discovery.profile() {
+            if !Arc::ptr_eq(discovery_profile, &profile) {
+                return Err(PortalSessionError::ProfileMismatch);
+            }
+        }
         let grant = profile
             .channel_grant_by_selector(&grant)
             .map_err(PortalSessionError::Trust)?
@@ -143,9 +157,9 @@ impl<D: PeerDiscovery> PortalSession<D> {
             grant,
             state: PortalSessionState::Ready,
             publications: PublicationRegistry::new(profile.clone()),
+            publication: None,
             local_rendezvous: None,
-            peer_rendezvous: None,
-            peer_policy: None,
+            peer_discovery: None,
             tunnel: None,
         })
     }
@@ -162,8 +176,14 @@ impl<D: PeerDiscovery> PortalSession<D> {
         self.local_rendezvous.as_ref()
     }
 
+    pub fn local_publication(&self) -> Option<&PublicationHandle> {
+        self.publication.as_ref()
+    }
+
     pub fn peer_rendezvous(&self) -> Option<&RendezvousContext> {
-        self.peer_rendezvous.as_ref()
+        self.peer_discovery
+            .as_ref()
+            .map(AuthenticatedDiscovery::rendezvous)
     }
 
     pub fn agreement(&self) -> Option<&WakeTimeAgreement> {
@@ -183,9 +203,10 @@ impl<D: PeerDiscovery> PortalSession<D> {
     pub async fn announce(
         &mut self,
         rendezvous: RendezvousContext,
-    ) -> Result<(), PortalSessionError<D::Error>> {
+    ) -> Result<PublicationHandle, PortalSessionError<D::Error>> {
         self.ensure_available("announce")?;
-        self.publications
+        let publication = self
+            .publications
             .register(rendezvous.clone(), self.grant.clone())
             .map_err(PortalSessionError::DiscoveryProtocol)?;
         self.discovery
@@ -197,48 +218,62 @@ impl<D: PeerDiscovery> PortalSession<D> {
             )
             .await
             .map_err(PortalSessionError::Discovery)?;
+        let publication = match self.publication.take() {
+            Some(existing)
+                if existing.rendezvous() == &rendezvous && existing.grant() == &self.grant =>
+            {
+                drop(publication);
+                existing
+            }
+            Some(existing) => {
+                drop(existing);
+                publication
+            }
+            None => publication,
+        };
+        self.publication = Some(publication);
         self.local_rendezvous = Some(rendezvous);
         if self.state == PortalSessionState::Ready {
             self.state = PortalSessionState::Announced;
         }
-        Ok(())
+        Ok(self
+            .publication
+            .as_ref()
+            .expect("publication was stored")
+            .clone())
     }
 
-    pub async fn discover(&mut self) -> Result<RendezvousContext, PortalSessionError<D::Error>> {
+    pub async fn discover(
+        &mut self,
+    ) -> Result<AuthenticatedDiscovery, PortalSessionError<D::Error>> {
         self.ensure_available("discover")?;
         let handoff = self
             .discovery
             .discover(self.profile.clone(), &self.grant, &self.channel)
             .await
             .map_err(PortalSessionError::Discovery)?;
-        let rendezvous = handoff.rendezvous().clone();
-        self.peer_rendezvous = Some(rendezvous.clone());
-        self.peer_policy = Some(handoff.peer_policy().clone());
+        self.peer_discovery = Some(handoff.clone());
         self.state = PortalSessionState::Discovered;
-        Ok(rendezvous)
+        Ok(handoff)
     }
 
-    pub async fn connect(&mut self) -> Result<(), PortalSessionError<D::Error>> {
+    pub async fn connect(
+        &mut self,
+        handoff: AuthenticatedDiscovery,
+    ) -> Result<(), PortalSessionError<D::Error>> {
         self.ensure_available("connect")?;
-        let rendezvous = self
-            .peer_rendezvous
-            .clone()
-            .ok_or(PortalSessionError::MissingPeerRendezvous)?;
-        let peer_policy = self
-            .peer_policy
-            .as_ref()
-            .ok_or(PortalSessionError::MissingPeerRendezvous)?;
         let expected_policy = self
             .profile
-            .peer_policy(rendezvous.server_name())
+            .peer_policy(handoff.server_name())
             .map_err(PortalSessionError::Trust)?;
-        if expected_policy != peer_policy
+        if expected_policy != handoff.peer_policy()
             || expected_policy.endpoint_identity_digest() != self.grant.endpoint_identity_digest()
         {
             return Err(PortalSessionError::InvalidGrant);
         }
+        self.peer_discovery = Some(handoff.clone());
         let tunnel = PortalClientSession::connect(
-            &rendezvous,
+            handoff,
             self.channel.clone(),
             self.profile.clone(),
             self.grant.clone(),
@@ -323,6 +358,7 @@ impl<D: PeerDiscovery> PortalSession<D> {
         }
         self.state = PortalSessionState::Closed;
         self.publications.retire_all();
+        self.publication.take();
         match self.tunnel.take() {
             Some(ActiveTunnel::Client(tunnel)) => {
                 tunnel.finish().await.map_err(PortalSessionError::Tunnel)
@@ -397,13 +433,18 @@ mod tests {
             profile: Arc<PortalTrustProfile>,
             _grant: &'a ChannelGrant,
             _channel: &'a PortalChannel,
-        ) -> BoxFuture<'a, Result<DiscoveredRendezvous, Self::Error>> {
+        ) -> BoxFuture<'a, Result<AuthenticatedDiscovery, Self::Error>> {
             Box::pin(async move {
                 let policy = profile
                     .peer_policy(self.peer.server_name())
                     .map_err(|error| std::io::Error::other(error.to_string()))?
                     .clone();
-                Ok(DiscoveredRendezvous::new(self.peer.clone(), 1, 0, policy))
+                Ok(AuthenticatedDiscovery::from_rendezvous(
+                    self.peer.clone(),
+                    1,
+                    0,
+                    policy,
+                ))
             })
         }
     }
@@ -483,7 +524,8 @@ mod tests {
         assert_eq!(session.state(), PortalSessionState::Announced);
         assert_eq!(session.local_rendezvous(), Some(&local));
 
-        assert_eq!(session.discover().await.unwrap(), peer);
+        let discovered = session.discover().await.unwrap();
+        assert_eq!(discovered.rendezvous(), &peer);
         assert_eq!(session.state(), PortalSessionState::Discovered);
         assert!(session.peer_rendezvous().is_some());
 
@@ -527,7 +569,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(session.discover().await.unwrap(), peer);
+        let discovered = session.discover().await.unwrap();
+        assert_eq!(discovered.rendezvous(), &peer);
         assert_eq!(session.state(), PortalSessionState::Discovered);
         assert!(session.local_rendezvous().is_none());
 
@@ -542,8 +585,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connect_requires_discovered_peer() {
+    async fn connect_rejects_a_peer_policy_that_does_not_match_the_grant() {
         let (profile, selector) = profile();
+        let peer = PeerPolicy::new(
+            "localhost",
+            [0x99; 32],
+            DiscoveryDecryptionKey::from_bytes([0x26; 32]).public_key(),
+            DiscoverySigningKey::from_bytes([0x27; 32])
+                .verifying_key()
+                .to_bytes(),
+            vec![selector.clone()],
+        )
+        .unwrap();
+        let handoff =
+            AuthenticatedDiscovery::from_rendezvous(rendezvous("127.0.0.1:4546", 2), 1, 0, peer);
         let mut session = PortalSession::new(
             TestDiscovery {
                 peer: rendezvous("127.0.0.1:4546", 2),
@@ -556,8 +611,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            session.connect().await,
-            Err(PortalSessionError::MissingPeerRendezvous)
+            session.connect(handoff).await,
+            Err(PortalSessionError::InvalidGrant)
         ));
     }
 }

@@ -5,13 +5,14 @@ contracts.
 
 ## Handoffs
 
-- **Local publication handoff**: `announce` dispatches a local
-  `RendezvousContext` to the board in parallel and completes at the dispatch
-  boundary. Runtime-owned execution carries the writes through completion;
-  per-write outcomes are publication telemetry. `Announced` records this
-  handoff.
-- **Peer handoff**: `discover` produces the peer `RendezvousContext` used by
-  client connection.
+- **Local publication handoff**: `announce` registers and returns a
+  `PublicationHandle`, dispatches the local `RendezvousContext` to the board
+  in parallel, and completes at the dispatch boundary. Runtime-owned execution
+  carries the writes through completion; per-write outcomes are publication
+  telemetry. Handle retirement or final-owner drop retires the nonce.
+- **Peer handoff**: `discover` produces an `AuthenticatedDiscovery` retaining
+  the canonical bootstrap `B` and verified peer-policy evidence; `connect`
+  consumes that handle.
 - **Active tunnel handoff**: `connect` or `accept` produces the active client
   or server tunnel used by request operations. `close` completes the tunnel
   lifecycle.

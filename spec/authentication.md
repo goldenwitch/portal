@@ -83,24 +83,35 @@ type names may follow repository conventions while preserving these contracts:
 | Boundary | Inputs | Output and ownership |
 | --- | --- | --- |
 | Profile construction | Provisioned material, validated policy parameters, local clock capability | `Arc<PortalTrustProfile>` or a construction error |
-| Board provider construction | Board configuration and profile snapshot | Discovery provider retaining that snapshot |
+| Board provider construction | `BoardConfig`, `Arc<PortalTrustProfile>` | `BoardRendezvousProvider::from_config` retaining the exact profile snapshot |
 | Session construction | Discovery provider, selected channel grant, same profile snapshot | Session whose role/handoff checks use that grant |
-| Announcement | Local bootstrap and intended operator grant | Registered publication handle owned through expiry or explicit retirement; dispatch runs independently |
-| Discovery | Selected endpoint/channel policy | Authenticated discovery handle retaining `B` and the verified peer-policy association |
+| Announcement | Local bootstrap and intended operator grant | `PortalSession::announce` returning a `PublicationHandle`; the session retains its owner through expiry or explicit retirement while dispatch runs independently |
+| Discovery | Selected endpoint/channel policy | `PortalSession::discover` returning one `AuthenticatedDiscovery` handle retaining `B` and the verified peer-policy association |
 | Listener construction | Profile snapshot and local canonical service name | Listener owning per-handshake issuance, client-certificate validation, and admission limits |
-| Outbound connection | Authenticated discovery handle, channel grant, profile snapshot | One connection attempt with its own client credential and expected endpoint policy |
+| Outbound connection | `AuthenticatedDiscovery`, channel grant, profile snapshot | `PortalClientSession::connect` consuming the handle for one connection attempt with its own client credential and expected endpoint policy |
 | Accepted connection | Listener-issued incoming handle plus the selected publication/grant | Server session after peer/grant checks and the opening exchange |
+
+`PeerDiscovery::profile` reports the provider's retained profile when one is
+available. `PortalSession::new` requires that reported `Arc` to satisfy
+`Arc::ptr_eq` with the session profile. A test-only or otherwise explicitly
+profile-less injected provider may return `None`; the pointer check is then
+skipped and the provider is responsible for maintaining the same-profile
+invariant.
 
 The currently exposed `PublicationRegistry` is cloneable; its clones share one
 nonce-keyed publication map and profile snapshot. `new` creates the registry;
-`register`/`register_at` add or return an existing identical publication;
-`lookup`/`lookup_at` authorize an operator against a live nonce;
+`register`/`register_at` add or return an owning `PublicationHandle` for an
+identical publication;
+`lookup`/`lookup_at` authorize an operator against a live nonce and return a
+publication snapshot;
 `retire` removes one nonce; `retire_expired`/`retire_expired_at` sweep expired
 entries; `retire_all` clears the map; `replace_profile` installs a profile and
 clears the map; and `active_len` reports the current map size. Registration
 rejects a nonce collision with different rendezvous or grant content and
-enforces the profile's active-publication cap. The register and lookup paths
-perform lazy expiry sweeps; `active_len` does not sweep.
+enforces the profile's active-publication cap. Re-registering the same
+bootstrap and grant retains the original expiry. `PublicationHandle::retire`
+or dropping its final owner removes the nonce from the registry. The register
+and lookup paths perform lazy expiry sweeps; `active_len` does not sweep.
 
 An incoming handle retains the listener profile, local credential/role, validated
 peer chain, and SNI association. It is constructed by the configured listener

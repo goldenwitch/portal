@@ -16,20 +16,44 @@ and transport configuration as defined by the
 `PortalSession::new<D: PeerDiscovery>(discovery: D, channel: PortalChannel,
 profile: Arc<PortalTrustProfile>, grant: GrantSelector) ->
 Result<PortalSession<D>, PortalSessionError<D::Error>>` resolves the selected
-grant. Construction rejects an unknown selector or a channel whose id, domain,
-secret, or required rounds do not match the selected grant.
+grant. Construction rejects an unknown selector, a channel whose id, domain,
+secret, or required rounds do not match the selected grant, or a provider
+profile that is not the same `Arc` as `profile`.
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
-session channel, announces an opaque rendezvous, and discovers a peer
-rendezvous; the board is one provider, and the tunnel is a separate transport.
+session channel, announces an opaque rendezvous, and discovers an authenticated
+peer handoff; the board is one provider, and the tunnel is a separate
+transport. Its `profile(&self) -> Option<&Arc<PortalTrustProfile>>` reports the
+retained profile when available; `None` skips the construction-time identity
+check for test or explicitly profile-less providers.
+`BoardRendezvousProvider::from_config(&BoardConfig, Arc<PortalTrustProfile>)`
+retains the supplied profile.
 For the board-backed
-provider, `PortalSession::announce` is a fire-and-forget dispatch operation: it
-starts all independent board writes in parallel and completes at the dispatch
-boundary. Runtime-owned execution keeps dispatched writes alive through
-completion; write outcomes remain publication telemetry, while `Announced`
-records the dispatch handoff. `discover` waits for a peer rendezvous, `connect`
-establishes the direct client tunnel, and `accept` establishes the direct
-server tunnel from a configured listener's incoming handle. The
+provider, the exact lifecycle signatures are:
+
+```text
+announce(&mut self, RendezvousContext)
+  -> Result<PublicationHandle, PortalSessionError<D::Error>>
+discover(&mut self)
+  -> Result<AuthenticatedDiscovery, PortalSessionError<D::Error>>
+connect(&mut self, AuthenticatedDiscovery)
+  -> Result<(), PortalSessionError<D::Error>>
+PortalClientSession::connect(
+  AuthenticatedDiscovery, PortalChannel, Arc<PortalTrustProfile>, ChannelGrant
+) -> Result<PortalClientSession, TunnelError>
+```
+
+`announce` registers and retains the local publication before fire-and-forget
+dispatch: it starts all independent board writes in parallel and completes at
+the dispatch boundary. Runtime-owned execution keeps dispatched writes alive
+through completion; write outcomes remain publication telemetry, while
+`Announced` records the dispatch handoff. The returned `PublicationHandle` and
+the session's retained owner both support `retire`; the final owner drop also
+retires the nonce. `discover` waits for a peer and returns the authenticated
+handoff. `connect` consumes that handoff and establishes the direct client
+tunnel. `PortalClientSession::connect` likewise takes and consumes an
+`AuthenticatedDiscovery`, never a bare `RendezvousContext`. `accept` establishes
+the direct server tunnel from a configured listener's incoming handle. The
 [API ownership contract](authentication.md#api-ownership) carries the verified
 transport/profile evidence across this boundary. `send_request` and
 `next_request` forward to the active tunnel role. `close` releases the active
@@ -47,17 +71,18 @@ remain `Ready`, `Announced`, `Discovered`, `Connected(Client | Server)`, and
 The lifecycle uses three independent handoffs:
 
 ```text
-local rendezvous --announce--> local publication handoff
-local publication handoff + accepted QUIC --accept--> active tunnel (server)
-peer rendezvous --discover--> peer handoff
-peer handoff --connect--> active tunnel (client)
+local rendezvous --announce--> local PublicationHandle
+local publication handle + accepted QUIC --accept--> active tunnel (server)
+board-authenticated peer data --discover--> AuthenticatedDiscovery
+AuthenticatedDiscovery --connect--> active tunnel (client)
 active tunnel --request--> request stream
 any open phase --close--> Closed
 ```
 
 Each operation crosses one boundary. Announcement owns and emits the local
-publication handoff; discovery owns and emits the peer handoff; connection
-uses the peer handoff to establish the client tunnel; acceptance uses the local
+`PublicationHandle`; discovery owns and emits the `AuthenticatedDiscovery`
+peer handoff; connection consumes the peer handoff to establish the client
+tunnel; acceptance uses the local
 handoff to establish the server tunnel; and request operations use the active
 tunnel handoff. Handoff ownership remains explicit across every boundary.
 
@@ -95,8 +120,10 @@ verification of fresh tunnel credentials. Rendezvous data selects within
 provisioned peer policy. Its bootstrap fields are address, server name, and
 session nonce; certificate chains are exchanged in the direct handshake.
 
-The retained local and peer `RendezvousContext` values are the corresponding
-handoffs; each handoff supplies the rendezvous data for its owning operation.
+The retained local `PublicationHandle` and peer `AuthenticatedDiscovery` are
+the corresponding handoffs. `AuthenticatedDiscovery` retains the canonical
+bootstrap `B`, generation/round evidence, and the verified peer policy used by
+connection authorization.
 
 `encode_board_payload` serializes the `PRB2` address, server name, and session
 nonce representation in the [canonical encoding](authentication.md#canonical-encoding).

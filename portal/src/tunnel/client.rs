@@ -13,7 +13,7 @@ use crate::{
         encode_hex, stage1_fields, stage2_fields, stage3_fields, stage4_fields, ChannelGrant,
         PortalTrustProfile,
     },
-    ActionValidity, PortalChannel, RendezvousContext, WakeTimeAgreement,
+    ActionValidity, AuthenticatedDiscovery, PortalChannel, RendezvousContext, WakeTimeAgreement,
 };
 
 use super::{
@@ -89,7 +89,7 @@ pub struct PortalClientSession {
 
 impl PortalClientSession {
     pub async fn connect(
-        rendezvous: &RendezvousContext,
+        discovery: AuthenticatedDiscovery,
         channel: PortalChannel,
         profile: Arc<PortalTrustProfile>,
         grant: ChannelGrant,
@@ -97,26 +97,29 @@ impl PortalClientSession {
         let budget = Duration::from_secs(profile.parameters().handshake_budget_seconds());
         tokio::time::timeout(
             budget,
-            Self::connect_inner(rendezvous, channel, profile, grant),
+            Self::connect_inner(discovery, channel, profile, grant),
         )
         .await
         .map_err(|_| TunnelFailure::HandshakeBudgetExceeded)?
     }
 
     async fn connect_inner(
-        rendezvous: &RendezvousContext,
+        discovery: AuthenticatedDiscovery,
         channel: PortalChannel,
         profile: Arc<PortalTrustProfile>,
         grant: ChannelGrant,
     ) -> Result<Self, TunnelError> {
-        let bootstrap = bootstrap_for(rendezvous)?;
+        let rendezvous = discovery.rendezvous().clone();
+        let authenticated_peer_policy = discovery.peer_policy().clone();
+        let bootstrap = bootstrap_for(&rendezvous)?;
         if !profile.is_active() {
             return Err(TunnelFailure::PublicationInactive.into());
         }
         let peer_policy = profile
             .peer_policy(bootstrap.server_name().as_str())
             .map_err(|_| TunnelFailure::PeerNotAuthorized)?;
-        if peer_policy.endpoint_identity_digest() != grant.endpoint_identity_digest()
+        if authenticated_peer_policy != *peer_policy
+            || peer_policy.endpoint_identity_digest() != grant.endpoint_identity_digest()
             || profile.identity_certificate_digest() != grant.operator_identity_digest()
         {
             return Err(TunnelFailure::PeerNotAuthorized.into());

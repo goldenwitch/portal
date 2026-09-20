@@ -14,8 +14,9 @@ pub use board::{
     BOARD_ENDPOINT_COUNT, BOARD_PACKET_BYTES, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
 };
 pub use discovery::{
-    AuthenticatedDiscovery, DiscoveryError, PortalChannelCodec, Publication, PublicationRegistry,
-    DISCOVERY_PACKET_BYTES, MAX_BOOTSTRAP_BYTES as MAX_DISCOVERY_BOOTSTRAP_BYTES,
+    AuthenticatedDiscovery, DiscoveryError, PortalChannelCodec, Publication, PublicationHandle,
+    PublicationRegistry, DISCOVERY_PACKET_BYTES,
+    MAX_BOOTSTRAP_BYTES as MAX_DISCOVERY_BOOTSTRAP_BYTES,
     MAX_MESSAGE_BYTES as MAX_DISCOVERY_MESSAGE_BYTES, PDP_MAGIC,
 };
 pub use quorum::{
@@ -152,66 +153,6 @@ impl RendezvousContext {
             }
         })?;
         Ok(Self { bootstrap })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct DiscoveredRendezvous {
-    rendezvous: RendezvousContext,
-    generation: u64,
-    round: u64,
-    peer_policy: PeerPolicy,
-}
-
-impl std::fmt::Debug for DiscoveredRendezvous {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("DiscoveredRendezvous")
-            .field("rendezvous", &"<redacted>")
-            .field("generation", &self.generation)
-            .field("round", &self.round)
-            .field("peer_policy", &"<redacted>")
-            .finish()
-    }
-}
-
-impl DiscoveredRendezvous {
-    pub(crate) fn new(
-        rendezvous: RendezvousContext,
-        generation: u64,
-        round: u64,
-        peer_policy: PeerPolicy,
-    ) -> Self {
-        Self {
-            rendezvous,
-            generation,
-            round,
-            peer_policy,
-        }
-    }
-
-    pub fn rendezvous(&self) -> &RendezvousContext {
-        &self.rendezvous
-    }
-
-    pub fn address(&self) -> SocketAddr {
-        self.rendezvous.address()
-    }
-
-    pub fn server_name(&self) -> &str {
-        self.rendezvous.server_name()
-    }
-
-    pub const fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub const fn round(&self) -> u64 {
-        self.round
-    }
-
-    pub fn peer_policy(&self) -> &PeerPolicy {
-        &self.peer_policy
     }
 }
 

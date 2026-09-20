@@ -13,13 +13,14 @@ use h3_quinn::{quinn, Connection as H3Connection, OpenStreams};
 use http::{HeaderMap, Request};
 use portal::{
     build_tunnel_context, client_config, collect_client_body, encode_hex, stage1_fields,
-    stage3_fields, ActionValidity, ChannelGrant, ClockError, ClockSample, LifecycleParameters,
-    LocalClock, OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession, PortalListener,
-    PortalServerSession, PortalTrustProfile, PublicationRegistry, RendezvousBootstrap,
-    RendezvousContext, SystemClock, TunnelError, TunnelFailure, WakeTimeAgreement,
-    BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
-    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER,
-    TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    stage3_fields, ActionValidity, AuthenticatedDiscovery, BoardEndpoint, ChannelGrant, ClockError,
+    ClockSample, LifecycleParameters, LocalClock, OperatorPolicy, PeerPolicy, PortalChannel,
+    PortalChannelCodec, PortalClientSession, PortalListener, PortalServerSession,
+    PortalTrustProfile, PublicationRegistry, RendezvousBootstrap, RendezvousContext, SystemClock,
+    TunnelError, TunnelFailure, WakeTimeAgreement, BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER,
+    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -392,12 +393,13 @@ fn spawn_server_accept(
     oneshot::Sender<()>,
 ) {
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications
+    let publication = publications
         .register(rendezvous.clone(), profiles.grant.clone())
         .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let (proceed_sender, proceed_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let incoming = listener.accept().await?;
         let _ = ready_sender.send(());
         proceed_receiver.await.expect("server proceed");
@@ -1142,6 +1144,29 @@ fn rendezvous(_profiles: &Profiles, address: String, nonce: u8) -> RendezvousCon
     RendezvousContext::new_with_nonce(address, "endpoint.test", [nonce; 32]).expect("rendezvous")
 }
 
+fn discovery_handle(profiles: &Profiles, rendezvous: &RendezvousContext) -> AuthenticatedDiscovery {
+    let endpoint = BoardEndpoint::from_index(0).expect("board endpoint");
+    let packet =
+        PortalChannelCodec::for_endpoint(profiles.endpoint.clone(), profiles.grant.clone())
+            .expect("endpoint codec")
+            .seal(endpoint, 0, 0, rendezvous)
+            .expect("discovery packet");
+    let peer_policy = profiles
+        .operator
+        .peer_policy(rendezvous.server_name())
+        .expect("peer policy")
+        .clone();
+    PortalChannelCodec::for_operator(
+        profiles.operator.clone(),
+        profiles.grant.clone(),
+        peer_policy,
+    )
+    .expect("operator codec")
+    .decode_with_generation(endpoint, &packet)
+    .expect("authenticated discovery")
+    .expect("discovery candidate")
+}
+
 async fn open_pair(
     listener: Arc<PortalListener>,
     profiles: &Profiles,
@@ -1152,11 +1177,12 @@ async fn open_pair(
     let server_channel = channel();
     let server_grant = profiles.grant.clone();
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications
+    let publication = publications
         .register(server_rendezvous.clone(), server_grant)
         .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let _ = ready_sender.send(());
         let incoming = listener.accept().await?;
         let client_leaf = incoming.peer_leaf_public_key().to_vec();
@@ -1165,7 +1191,7 @@ async fn open_pair(
     });
     ready_receiver.await.expect("listener task ready");
     let client = PortalClientSession::connect(
-        &rendezvous,
+        discovery_handle(profiles, &rendezvous),
         channel(),
         profiles.operator.clone(),
         profiles.grant.clone(),
@@ -1212,14 +1238,15 @@ async fn open_pair_with_registry(
 > {
     let rendezvous = rendezvous(profiles, listener.local_addr()?.to_string(), nonce);
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications.register(rendezvous.clone(), profiles.grant.clone())?;
+    let publication = publications.register(rendezvous.clone(), profiles.grant.clone())?;
     let registry_for_server = publications.clone();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let incoming = listener.accept().await?;
         PortalServerSession::accept(incoming, channel(), registry_for_server).await
     });
     let client = PortalClientSession::connect(
-        &rendezvous,
+        discovery_handle(profiles, &rendezvous),
         channel(),
         profiles.operator.clone(),
         profiles.grant.clone(),
@@ -1398,7 +1425,7 @@ async fn wrong_channel_key_fails_before_opening_exchange() {
     let wrong_channel = PortalChannel::new("tunnel-test", "portal.tunnel.test", [0x5b; 32], 1)
         .expect("wrong channel");
     let result = PortalClientSession::connect(
-        &rendezvous,
+        discovery_handle(&profiles, &rendezvous),
         wrong_channel,
         profiles.operator.clone(),
         profiles.grant.clone(),
@@ -1425,11 +1452,17 @@ async fn retired_publication_is_rejected_before_opening_exchange() {
         5,
     );
     let registry = PublicationRegistry::new(profiles.endpoint.clone());
-    registry
+    let publication = registry
         .register(rendezvous.clone(), profiles.grant.clone())
         .expect("publication");
-    let nonce: [u8; 32] = rendezvous.session_nonce().try_into().expect("nonce");
-    assert!(registry.retire(&nonce));
+    drop(publication);
+    assert!(matches!(
+        registry.lookup(
+            &rendezvous.session_nonce().try_into().expect("nonce"),
+            profiles.grant.operator_identity_digest(),
+        ),
+        Err(portal::DiscoveryError::PublicationInactive)
+    ));
 
     let listener_for_server = listener.clone();
     let registry_for_server = registry.clone();
@@ -1440,11 +1473,38 @@ async fn retired_publication_is_rejected_before_opening_exchange() {
         PortalServerSession::accept(incoming, channel(), registry_for_server).await
     });
     ready_receiver.await.expect("server ready");
-    let result =
-        PortalClientSession::connect(&rendezvous, channel(), profiles.operator, profiles.grant)
-            .await;
+    let result = PortalClientSession::connect(
+        discovery_handle(&profiles, &rendezvous),
+        channel(),
+        profiles.operator,
+        profiles.grant,
+    )
+    .await;
     assert!(result.is_err());
     assert!(server_task.await.expect("server join").is_err());
+}
+
+#[tokio::test]
+async fn discovery_handle_with_a_mismatched_peer_digest_is_rejected() {
+    let profiles = profiles();
+    let rendezvous = rendezvous(&profiles, "127.0.0.1:4545".to_owned(), 6);
+    let mut discovery = discovery_handle(&profiles, &rendezvous);
+    discovery.peer_policy = PeerPolicy::new(
+        "endpoint.test",
+        [0x99; 32],
+        profiles.endpoint_minted.discovery_encryption_public_key(),
+        profiles.endpoint_minted.discovery_verification_public_key(),
+        vec![profiles.grant.selector_for_policy()],
+    )
+    .expect("mismatched peer policy");
+
+    let result =
+        PortalClientSession::connect(discovery, channel(), profiles.operator, profiles.grant).await;
+    let error = match result {
+        Ok(_) => panic!("mismatched discovery should fail before transport"),
+        Err(error) => error,
+    };
+    assert_eq!(tunnel_failure(&error), TunnelFailure::PeerNotAuthorized);
 }
 
 async fn reject_opening_request(
@@ -1459,11 +1519,12 @@ async fn reject_opening_request(
     let server_listener = listener.clone();
     let server_rendezvous = rendezvous.clone();
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications
+    let publication = publications
         .register(server_rendezvous.clone(), profiles.grant.clone())
         .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let _ = ready_sender.send(());
         let incoming = server_listener.accept().await?;
         PortalServerSession::accept(incoming, channel(), publications).await
@@ -1518,12 +1579,13 @@ async fn retirement_between_stage_one_and_confirmation_prevents_ready_tunnel(
         60,
     );
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications
+    let publication = publications
         .register(rendezvous.clone(), profiles.grant.clone())
         .expect("publication");
     let registry_for_server = publications.clone();
     let listener_for_server = listener.clone();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let incoming = listener_for_server.accept().await?;
         PortalServerSession::accept(incoming, channel(), registry_for_server).await
     });
@@ -1773,9 +1835,13 @@ async fn valid_chain_from_wrong_identity_under_common_root_is_rejected() {
     );
     let listener_for_server = listener.clone();
     let server_task = tokio::spawn(async move { listener_for_server.accept().await });
-    let result =
-        PortalClientSession::connect(&rendezvous, channel(), profiles.operator, profiles.grant)
-            .await;
+    let result = PortalClientSession::connect(
+        discovery_handle(&profiles, &rendezvous),
+        channel(),
+        profiles.operator,
+        profiles.grant,
+    )
+    .await;
     assert!(result.is_err());
     assert!(server_task.await.expect("server join").is_err());
 }
@@ -1801,11 +1867,12 @@ async fn changed_initial_timestamp_at_confirmation_is_rejected(
     let server_rendezvous = rendezvous.clone();
     let server_grant = profiles.grant.clone();
     let publications = PublicationRegistry::new(profiles.endpoint.clone());
-    publications
+    let publication = publications
         .register(server_rendezvous.clone(), server_grant)
         .expect("publication");
     let (ready_sender, ready_receiver) = oneshot::channel();
     let server_task = tokio::spawn(async move {
+        let _publication = publication;
         let _ = ready_sender.send(());
         let incoming = server_listener.accept().await?;
         PortalServerSession::accept(incoming, channel(), publications).await

@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, net::SocketAddr, sync::Arc};
 
 use crate::{
     discovery::packet::{self, PacketCandidate},
@@ -161,15 +161,53 @@ impl fmt::Debug for AuthenticatedDiscovery {
 }
 
 impl AuthenticatedDiscovery {
-    fn from_packet(candidate: PacketCandidate, peer_policy: PeerPolicy) -> Self {
-        let payload = ProtocolPayload::new(candidate.bootstrap.encode_board_payload());
+    pub(crate) fn from_rendezvous(
+        bootstrap: RendezvousContext,
+        generation: u64,
+        round: u64,
+        peer_policy: PeerPolicy,
+    ) -> Self {
+        let payload = ProtocolPayload::new(bootstrap.encode_board_payload());
         Self {
-            generation: candidate.generation,
-            round: candidate.round,
-            bootstrap: candidate.bootstrap,
+            generation,
+            round,
+            bootstrap,
             payload,
             peer_policy,
         }
+    }
+
+    fn from_packet(candidate: PacketCandidate, peer_policy: PeerPolicy) -> Self {
+        Self::from_rendezvous(
+            candidate.bootstrap,
+            candidate.generation,
+            candidate.round,
+            peer_policy,
+        )
+    }
+
+    pub fn rendezvous(&self) -> &RendezvousContext {
+        &self.bootstrap
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.bootstrap.address()
+    }
+
+    pub fn server_name(&self) -> &str {
+        self.bootstrap.server_name()
+    }
+
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub const fn round(&self) -> u64 {
+        self.round
+    }
+
+    pub fn peer_policy(&self) -> &PeerPolicy {
+        &self.peer_policy
     }
 }
 

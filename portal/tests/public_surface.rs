@@ -166,8 +166,8 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .accepts_action(&action, ClockRole::Operator, 1_005)
         .unwrap();
 
-    let provider = BoardRendezvousProvider::from_config(&board).unwrap();
     let (profile, selector) = tunnel_profile();
+    let provider = BoardRendezvousProvider::from_config(&board, profile.clone()).unwrap();
     let session_channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
     let session = portal::PortalSession::new(provider, session_channel, profile, selector).unwrap();
     assert_eq!(session.state(), portal::PortalSessionState::Ready);
@@ -185,4 +185,27 @@ fn public_quorum_width_boundaries_follow_board_scale() {
     assert!(channel(1).is_ok());
     assert!(channel(4).is_ok());
     assert_eq!(channel(5), Err(ChannelError::InvalidRequiredRounds));
+}
+
+#[test]
+fn session_rejects_a_provider_with_a_different_profile_arc() {
+    let servers = (0..BOARD_ENDPOINT_COUNT)
+        .map(|index| BoardServerTarget::new(format!("board-{index:02}"), "127.0.0.1:4646"))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let board = BoardConfig::new(servers).unwrap();
+    let (channel, endpoint_profile, operator_profile, grant, _) = discovery_fixture();
+    let provider = BoardRendezvousProvider::from_config(&board, endpoint_profile).unwrap();
+
+    let result = portal::PortalSession::new(
+        provider,
+        channel,
+        operator_profile,
+        grant.selector_for_policy(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(portal::PortalSessionError::ProfileMismatch)
+    ));
 }

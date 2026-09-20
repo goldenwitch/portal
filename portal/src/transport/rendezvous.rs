@@ -16,8 +16,8 @@ use super::{
 };
 use crate::{
     quorum::{ContiguousBlock, QuorumAccumulator},
-    BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardProfile, ChannelGrant,
-    DiscoveredRendezvous, PortalChannel, PortalChannelCodec, PortalTrustProfile, ProtocolPayload,
+    AuthenticatedDiscovery, BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardProfile,
+    ChannelGrant, PortalChannel, PortalChannelCodec, PortalTrustProfile, ProtocolPayload,
     RendezvousContext, BOARD_ENDPOINT_COUNT,
 };
 use bytes::{Buf, Bytes};
@@ -60,6 +60,7 @@ impl PortalTelemetry for NoTelemetry {}
 pub struct BoardRendezvousProvider {
     transport: HttpBoardTransport,
     profile: BoardProfile,
+    trust_profile: Arc<PortalTrustProfile>,
     publications: PublicationTaskSet,
     read_delay: ReadDelay,
     telemetry: Arc<dyn PortalTelemetry>,
@@ -188,10 +189,14 @@ impl EndpointReadQueue {
 }
 
 impl BoardRendezvousProvider {
-    pub fn from_config(config: &BoardConfig) -> Result<Self, BoardError> {
+    pub fn from_config(
+        config: &BoardConfig,
+        trust_profile: Arc<PortalTrustProfile>,
+    ) -> Result<Self, BoardError> {
         Ok(Self {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
+            trust_profile,
             publications: PublicationTaskSet::new(),
             read_delay: default_read_delay(),
             telemetry: Arc::new(NoTelemetry),
@@ -200,11 +205,13 @@ impl BoardRendezvousProvider {
 
     pub fn with_telemetry(
         config: &BoardConfig,
+        trust_profile: Arc<PortalTrustProfile>,
         telemetry: Arc<dyn PortalTelemetry>,
     ) -> Result<Self, BoardError> {
         Ok(Self {
             transport: transport_for_config(config)?,
             profile: BoardProfile::standard(),
+            trust_profile,
             publications: PublicationTaskSet::with_telemetry(telemetry.clone()),
             read_delay: default_read_delay(),
             telemetry,
@@ -313,7 +320,7 @@ impl BoardRendezvousProvider {
         profile: Arc<PortalTrustProfile>,
         grant: ChannelGrant,
         channel: &PortalChannel,
-    ) -> Result<DiscoveredRendezvous, BoardError> {
+    ) -> Result<AuthenticatedDiscovery, BoardError> {
         let peer_policy = profile
             .peer_policy_by_identity_digest(grant.endpoint_identity_digest())
             .map_err(|error| format!("board discovery peer policy failed: {error}"))?
@@ -332,7 +339,7 @@ impl BoardRendezvousProvider {
                                 block.start_round(),
                                 block.assignments().len(),
                             );
-                            return Ok(DiscoveredRendezvous::new(
+                            return Ok(AuthenticatedDiscovery::from_rendezvous(
                                 rendezvous,
                                 block.generation(),
                                 block.start_round(),
@@ -402,28 +409,37 @@ impl BoardRendezvousProvider {
 impl crate::PeerDiscovery for BoardRendezvousProvider {
     type Error = BoardDiscoveryError;
 
+    fn profile(&self) -> Option<&Arc<PortalTrustProfile>> {
+        Some(&self.trust_profile)
+    }
+
     fn announce<'a>(
         &'a mut self,
-        profile: Arc<PortalTrustProfile>,
+        _profile: Arc<PortalTrustProfile>,
         grant: &'a ChannelGrant,
         channel: &'a PortalChannel,
         rendezvous: &'a RendezvousContext,
     ) -> BoxFuture<'a, Result<(), Self::Error>> {
         Box::pin(async move {
-            self.publish_once(profile, grant.clone(), channel, rendezvous)
-                .await
-                .map_err(Into::into)
+            self.publish_once(
+                self.trust_profile.clone(),
+                grant.clone(),
+                channel,
+                rendezvous,
+            )
+            .await
+            .map_err(Into::into)
         })
     }
 
     fn discover<'a>(
         &'a mut self,
-        profile: Arc<PortalTrustProfile>,
+        _profile: Arc<PortalTrustProfile>,
         grant: &'a ChannelGrant,
         channel: &'a PortalChannel,
-    ) -> BoxFuture<'a, Result<DiscoveredRendezvous, Self::Error>> {
+    ) -> BoxFuture<'a, Result<AuthenticatedDiscovery, Self::Error>> {
         Box::pin(async move {
-            self.resolve(profile, grant.clone(), channel)
+            self.resolve(self.trust_profile.clone(), grant.clone(), channel)
                 .await
                 .map_err(Into::into)
         })
@@ -1301,7 +1317,8 @@ mod regression_tests {
     #[tokio::test(start_paused = true)]
     async fn all_authenticated_no_block_refresh_waits_for_round_interval() {
         let mut fixture = start_fixture(FixtureScenario::AllAuthenticated).await;
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
         let grant = fixture.grant.clone();
@@ -1330,7 +1347,8 @@ mod regression_tests {
     #[tokio::test]
     async fn staggered_generations_return_the_first_satisfactory_block() {
         let mut fixture = start_fixture(FixtureScenario::StaggeredGenerations).await;
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
         let grant = fixture.grant.clone();
@@ -1355,7 +1373,8 @@ mod regression_tests {
     #[tokio::test]
     async fn repeated_resolve_allows_the_same_active_publication() {
         let fixture = start_fixture(FixtureScenario::RepeatablePublication).await;
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         let first = timeout(
             Duration::from_secs(5),
             provider.resolve(
@@ -1388,8 +1407,12 @@ mod regression_tests {
         let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
         let telemetry = Arc::new(RecordingTelemetry::default());
         let (read_delay, delay_permits) = controlled_read_delay();
-        let mut provider =
-            BoardRendezvousProvider::with_telemetry(&fixture.config, telemetry.clone()).unwrap();
+        let mut provider = BoardRendezvousProvider::with_telemetry(
+            &fixture.config,
+            fixture.profile.clone(),
+            telemetry.clone(),
+        )
+        .unwrap();
         provider.read_delay = read_delay;
         provider
             .publish_once(
@@ -1494,7 +1517,8 @@ mod regression_tests {
     async fn authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active() {
         let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
         let (read_delay, delay_permits) = controlled_read_delay();
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
@@ -1532,7 +1556,8 @@ mod regression_tests {
     async fn authenticated_refresh_survives_a_failed_endpoint() {
         let mut fixture = start_fixture(FixtureScenario::FailedEndpoint).await;
         let (read_delay, delay_permits) = controlled_read_delay();
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
@@ -1570,7 +1595,8 @@ mod regression_tests {
     async fn reaching_quorum_cancels_pending_http_reads() {
         let mut fixture = start_fixture(FixtureScenario::PendingAfterFirst).await;
         let (read_delay, delay_permits) = controlled_read_delay();
-        let mut provider = BoardRendezvousProvider::from_config(&fixture.config).unwrap();
+        let mut provider =
+            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();

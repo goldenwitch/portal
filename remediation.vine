@@ -491,6 +491,9 @@ Fix: Added an atomic activity token to each immutable trust profile. Publication
 Evidence: `retirement_between_stage_one_and_confirmation_prevents_ready_tunnel` covers pending cancellation, `profile_replacement_retires_ready_bindings_and_old_arcs` covers ready binding and old-Arc rejection, `active_len_retires_expired_publications` covers lazy expiry cleanup, and `pending_verification_cap_returns_capacity_exceeded` covers admission capacity.
 Verification: `cargo test -p portal --test tunnel_identity -- --nocapture` (24 passed, 0 failed); `cargo test -p portal --test discovery_authentication -- --nocapture` (9 passed, 0 failed).
 Gap size: Large.
+Fix: `PublicationHandle` now owns a registry lease and retires on explicit `retire()` or final-owner drop; `PortalSession::announce` retains and returns it, repeated registration preserves expiry, and `AuthenticatedDiscovery` is the single peer handoff consumed by session and client connection. `BoardRendezvousProvider` retains its profile `Arc`, and session construction rejects a reported provider profile whose pointer differs. A profile-less injected discovery remains an explicit limitation because `PeerDiscovery::profile` defaults to `None`.
+Evidence: `retired_publication_is_rejected_before_opening_exchange`, `discovery_handle_with_a_mismatched_peer_digest_is_rejected`, and `session_rejects_a_provider_with_a_different_profile_arc` pass. The workspace run passed 83 portal unit, 9 discovery-authentication, 3 public-surface, 25 tunnel-identity, 8 board-server, and 0 board-reference tests; `portal_discovers_and_tunnels_through_the_well_known_board` also passed explicitly.
+Verification: Passed `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo clippy --workspace --all-targets -- -D warnings`; and `cargo test --workspace --all-targets`.
 -> audit-baseline
 -> discovery-authentication
 -> runtime-trust-profile
@@ -516,7 +519,7 @@ Gap size: Medium.
 @guidance text/markdown ./spec/trust.md
 @file text/plain ./portal/src/tunnel/verify.rs
 ---
-[handle-ownership] Carry authenticated handoff ownership across discovery and connection (complete)
+[handle-ownership] Carry authenticated handoff ownership across discovery and connection (reviewing)
 Scope: BoardRendezvousProvider construction, PortalSession announcement/discovery, and the authenticated handle passed into outbound connection.
 Evidence: Source-only. Spec review #10: "BoardRendezvousProvider::from_config accepts only BoardConfig" and "the provider struct has no profile field" (portal/src/transport/rendezvous.rs:152, portal/src/transport/rendezvous.rs:23). Spec review #11: "PortalSession::announce discards the PublicationRegistry::register result and returns ()" (portal/src/session.rs:182). Spec review #12: "PortalSession::discover returns only RendezvousContext" while the client "accepts a raw rendezvous rather than DiscoveredRendezvous" (portal/src/session.rs:206, portal/src/tunnel/client.rs:81).
 Do: Reconcile provider/profile ownership, publication-handle ownership, and authenticated discovery-handoff ownership with the API-ownership table; carry the verified peer-policy evidence through connect or explicitly narrow the public contract.
