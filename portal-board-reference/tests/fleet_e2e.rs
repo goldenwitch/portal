@@ -2,27 +2,37 @@ use std::{
     net::UdpSocket,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use portal::{
-    ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelGrant,
-    OperatorPolicy, PeerPolicy, PortalChannel, PortalListener, PortalSession, PortalTrustProfile,
-    RendezvousContext, SystemClock, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
-    ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, BOARD_ENDPOINT_COUNT, SESSION_PROOF_HEADER,
+    ActionValidity, BoardConfig, BoardReadState, BoardRendezvousProvider, BoardServerTarget,
+    ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession, PortalListener,
+    PortalSession, PortalTrustProfile, RendezvousContext, SystemClock, TunnelFailure,
+    ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
+    BOARD_ENDPOINT_COUNT, SESSION_PROOF_HEADER,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OwnedMutexGuard};
+
+static FLEET_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 
 struct ReferenceFleet {
+    _guard: OwnedMutexGuard<()>,
     children: Vec<Child>,
     config: BoardConfig,
+    addresses: Vec<String>,
 }
 
 impl ReferenceFleet {
     async fn start() -> Self {
+        let guard = FLEET_LOCK
+            .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+            .lock_owned()
+            .await;
         let binary = reference_binary();
         let reserved = (0..BOARD_ENDPOINT_COUNT)
             .map(|_| {
@@ -32,9 +42,12 @@ impl ReferenceFleet {
             .collect::<Vec<_>>();
         let mut targets = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
         let mut children = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+        let mut addresses = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
         for (index, address) in reserved.iter().enumerate() {
             let child = Command::new(&binary)
                 .arg(address.to_string())
+                .arg("--endpoint")
+                .arg(index.to_string())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -44,18 +57,62 @@ impl ReferenceFleet {
                 BoardServerTarget::new(format!("board-{index:02}"), address.to_string())
                     .expect("board target"),
             );
+            addresses.push(address.to_string());
             children.push(child);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let config = BoardConfig::new(targets).expect("board fleet config");
+        wait_for_fleet(&config).await;
         Self {
+            _guard: guard,
             children,
-            config: BoardConfig::new(targets).expect("board fleet config"),
+            config,
+            addresses,
         }
     }
 
     fn config(&self) -> &BoardConfig {
         &self.config
     }
+
+    fn route_postbox_one_to_process_zero(&self) -> BoardConfig {
+        let targets = self
+            .addresses
+            .iter()
+            .enumerate()
+            .map(|(index, address)| {
+                let address = if index == 1 {
+                    &self.addresses[0]
+                } else {
+                    address
+                };
+                BoardServerTarget::new(format!("board-{index:02}"), address.clone())
+                    .expect("misrouted board target")
+            })
+            .collect();
+        BoardConfig::new(targets).expect("misrouted board config")
+    }
+}
+
+async fn wait_for_fleet(config: &BoardConfig) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Ok(observations) = portal::probe_board_reads(config).await {
+                if observations.len() == BOARD_ENDPOINT_COUNT
+                    && observations.iter().all(|observation| {
+                        matches!(
+                            observation.state,
+                            BoardReadState::Empty | BoardReadState::Present { .. }
+                        )
+                    })
+                {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("reference fleet readiness timed out");
 }
 
 impl Drop for ReferenceFleet {
@@ -92,7 +149,7 @@ struct Profiles {
     selector: portal::GrantSelector,
 }
 
-fn profiles() -> Profiles {
+fn profiles(required_rounds: u8) -> Profiles {
     let root = portal::mint::mint_root().expect("root");
     let endpoint = portal::mint::mint_portal(&root).expect("endpoint");
     let operator = portal::mint::mint_portal(&root).expect("operator");
@@ -100,7 +157,7 @@ fn profiles() -> Profiles {
         "portal-e2e",
         "portal.e2e.v1",
         [0x5a; 32],
-        1,
+        required_rounds,
         operator.identity_certificate_digest(),
         endpoint.identity_certificate_digest(),
     )
@@ -152,7 +209,7 @@ fn profiles() -> Profiles {
 async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
     let fleet = ReferenceFleet::start().await;
     assert_eq!(fleet.children.len(), BOARD_ENDPOINT_COUNT);
-    let profiles = profiles();
+    let profiles = profiles(1);
     let listener = Arc::new(
         PortalListener::bind(
             profiles.endpoint.clone(),
@@ -266,13 +323,10 @@ async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
 #[tokio::test]
 async fn one_reference_process_can_exit_while_the_fleet_discovers() {
     let mut fleet = ReferenceFleet::start().await;
-    fleet
-        .children
-        .pop()
-        .expect("sixteenth reference process")
-        .kill()
-        .expect("stop reference process");
-    let profiles = profiles();
+    let mut stopped = fleet.children.pop().expect("sixteenth reference process");
+    stopped.kill().expect("stop reference process");
+    stopped.wait().expect("reference process exit");
+    let profiles = profiles(1);
     let rendezvous =
         RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x77; 32])
             .expect("rendezvous");
@@ -297,4 +351,128 @@ async fn one_reference_process_can_exit_while_the_fleet_discovers() {
     assert_eq!(discovered.rendezvous(), &rendezvous);
     operator_session.close().await.unwrap();
     endpoint_session.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn reference_process_rejects_a_request_for_another_postbox() {
+    let fleet = ReferenceFleet::start().await;
+    let misrouted = fleet.route_postbox_one_to_process_zero();
+    let observations = portal::probe_board_reads(&misrouted).await.unwrap();
+    let postbox_one = observations
+        .iter()
+        .find(|observation| observation.node.endpoint == 1)
+        .expect("postbox one observation");
+    assert!(matches!(
+        postbox_one.state,
+        portal::BoardReadState::Failed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn sixteen_reference_processes_recover_a_two_round_publication() {
+    let fleet = ReferenceFleet::start().await;
+    let profiles = profiles(2);
+    let rendezvous =
+        RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x66; 32])
+            .expect("rendezvous");
+    let mut endpoint_session = PortalSession::new(
+        BoardRendezvousProvider::from_config(fleet.config(), profiles.endpoint.clone())
+            .expect("endpoint provider"),
+        PortalChannel::from_grant(&profiles.grant),
+        profiles.endpoint.clone(),
+        profiles.selector.clone(),
+    )
+    .expect("endpoint session");
+    let mut operator_session = PortalSession::new(
+        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+            .expect("operator provider"),
+        PortalChannel::from_grant(&profiles.grant),
+        profiles.operator.clone(),
+        profiles.selector.clone(),
+    )
+    .expect("operator session");
+    endpoint_session.announce(rendezvous.clone()).await.unwrap();
+    let discovered = operator_session.discover().await.unwrap();
+    assert_eq!(discovered.rendezvous(), &rendezvous);
+    assert_eq!(discovered.round(), 0);
+    operator_session.close().await.unwrap();
+    endpoint_session.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejected_negotiation_leaves_the_process_fleet_for_an_honest_operator() {
+    let fleet = ReferenceFleet::start().await;
+    let profiles = profiles(1);
+    let listener = Arc::new(
+        PortalListener::bind(
+            profiles.endpoint.clone(),
+            "endpoint.test",
+            "127.0.0.1:0".parse().expect("listener address"),
+        )
+        .expect("portal listener"),
+    );
+    let rendezvous = RendezvousContext::new_with_nonce(
+        listener.local_addr().expect("listener address").to_string(),
+        "endpoint.test",
+        [0x67; 32],
+    )
+    .expect("rendezvous");
+    let (rejected_sender, rejected_receiver) = oneshot::channel();
+    let (ready_sender, ready_receiver) = oneshot::channel();
+    let (release_sender, release_receiver) = oneshot::channel();
+    let endpoint_config = fleet.config().clone();
+    let endpoint_profile = profiles.endpoint.clone();
+    let endpoint_selector = profiles.selector.clone();
+    let endpoint_grant = profiles.grant.clone();
+    let endpoint_task = tokio::spawn(async move {
+        let mut endpoint_session = PortalSession::new(
+            BoardRendezvousProvider::from_config(&endpoint_config, endpoint_profile.clone())
+                .expect("endpoint provider"),
+            PortalChannel::from_grant(&endpoint_grant),
+            endpoint_profile,
+            endpoint_selector,
+        )
+        .expect("endpoint session");
+        endpoint_session.announce(rendezvous.clone()).await.unwrap();
+        let incoming = listener.accept().await.unwrap();
+        assert!(endpoint_session.accept(incoming).await.is_err());
+        rejected_sender.send(()).unwrap();
+        let incoming = listener.accept().await.unwrap();
+        endpoint_session.accept(incoming).await.unwrap();
+        ready_sender.send(()).unwrap();
+        release_receiver.await.unwrap();
+        endpoint_session.close().await.unwrap();
+    });
+
+    let mut operator_session = PortalSession::new(
+        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+            .expect("operator provider"),
+        PortalChannel::from_grant(&profiles.grant),
+        profiles.operator.clone(),
+        profiles.selector.clone(),
+    )
+    .expect("operator session");
+    let discovered = operator_session.discover().await.unwrap();
+    let wrong_channel = PortalChannel::new("portal-e2e", "portal.e2e.v1", [0x6b; 32], 1).unwrap();
+    let result = PortalClientSession::connect(
+        discovered.clone(),
+        wrong_channel,
+        profiles.operator.clone(),
+        profiles.grant.clone(),
+    )
+    .await;
+    let error = match result {
+        Ok(_) => panic!("wrong channel negotiation was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.downcast_ref::<TunnelFailure>(),
+        Some(&TunnelFailure::ChannelMismatch)
+    );
+    rejected_receiver.await.unwrap();
+    operator_session.connect(discovered).await.unwrap();
+    ready_receiver.await.unwrap();
+    release_sender.send(()).unwrap();
+    endpoint_task.await.unwrap();
+    operator_session.close().await.unwrap();
 }

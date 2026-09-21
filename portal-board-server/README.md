@@ -14,9 +14,10 @@ authenticate packet bytes to their recipient before posting; the board passes
 those bytes through opaquely and learns no identity, channel, or bootstrap
 content. Network metadata is not hidden from the board. The native listener is
 QUIC/HTTP/3 over UDP; a local reference server can be started with
-`cargo run -p portal-board-reference -- 0.0.0.0:4646`.
+`cargo run -p portal-board-reference -- 0.0.0.0:4646 --endpoint 0`.
 
-One process can expose the well-known set of 16 logical board endpoints:
+The reference fleet exposes one assigned postbox per process. The standard
+fleet has 16 processes and 16 postboxes:
 
 ```text
 POST /board/v1/endpoint/{0..15}/post
@@ -24,8 +25,8 @@ POST /board/v1/endpoint/{0..15}/read
 ```
 
 The reference composition is `portal-board-reference`, which supplies the
-in-memory board and process entry point. The storage contract is listed in the
-[Portal specification index](../spec/index.md).
+in-memory postbox and process entry point. The storage contract is listed in
+the [Portal specification index](../spec/index.md).
 
 The CI board-to-tunnel scenario hosts 16 independent native board servers, each
 with its own UDP listener and in-memory storage. A companion fault-domain test

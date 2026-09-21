@@ -11,9 +11,9 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, Criterion, SamplingMode};
 use http::{Method, Request, Response, StatusCode};
 use portal::{
-    ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelGrant,
-    OperatorPolicy, PeerPolicy, PortalChannel, PortalListener, PortalSession, PortalTrustProfile,
-    RendezvousContext, SystemClock, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
+    ActionValidity, BoardConfig, BoardReadState, BoardRendezvousProvider, BoardServerTarget,
+    ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalListener, PortalSession,
+    PortalTrustProfile, RendezvousContext, SystemClock, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
     ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, BOARD_ENDPOINT_COUNT, SESSION_PROOF_HEADER,
 };
 use tokio::{
@@ -76,6 +76,8 @@ impl ReferenceFleet {
         for (index, address) in reserved.iter().enumerate() {
             let child = Command::new(binary)
                 .arg(address.to_string())
+                .arg("--endpoint")
+                .arg(index.to_string())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -87,12 +89,32 @@ impl ReferenceFleet {
             );
             children.push(child);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        Self {
-            children,
-            config: BoardConfig::new(targets).expect("board fleet config"),
-        }
+        let config = BoardConfig::new(targets).expect("board fleet config");
+        wait_for_fleet(&config).await;
+        Self { children, config }
     }
+}
+
+async fn wait_for_fleet(config: &BoardConfig) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Ok(observations) = portal::probe_board_reads(config).await {
+                if observations.len() == BOARD_ENDPOINT_COUNT
+                    && observations.iter().all(|observation| {
+                        matches!(
+                            observation.state,
+                            BoardReadState::Empty | BoardReadState::Present { .. }
+                        )
+                    })
+                {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("reference fleet readiness timed out");
 }
 
 impl Drop for ReferenceFleet {
@@ -310,7 +332,12 @@ fn reference_binary() -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace.join("target"));
-    let binary = target.join("debug").join(if cfg!(windows) {
+    let profile_directory = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let binary = target.join(profile_directory).join(if cfg!(windows) {
         "portal-board-reference.exe"
     } else {
         "portal-board-reference"
@@ -318,11 +345,14 @@ fn reference_binary() -> PathBuf {
     if binary.exists() {
         return binary;
     }
-    let status = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .current_dir(&workspace)
-        .args(["build", "-p", "portal-board-reference"])
-        .status()
-        .expect("build reference process");
+        .args(["build", "-p", "portal-board-reference"]);
+    if !cfg!(debug_assertions) {
+        command.arg("--release");
+    }
+    let status = command.status().expect("build reference process");
     assert!(status.success(), "reference process build failed");
     binary
 }

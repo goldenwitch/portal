@@ -74,8 +74,9 @@ board endpoint has (`BOARD_SLOT_COUNT / 4`, currently 4). Above that, a
 modest flood on one endpoint can starve honest quorum formation faster than
 random slot assignment protects it.
 
-The native `portal-board-server` adapter carries those operations over
-QUIC/HTTP/3, the same stack the direct tunnel uses:
+The native `portal-board-server` adapter carries each assigned postbox over
+QUIC/HTTP/3, the same stack the direct tunnel uses. The standard fleet has one
+reference process and one transport target per logical postbox:
 
 ```text
 POST /board/v1/endpoint/{0..15}/post
@@ -117,8 +118,8 @@ is that it learns no identity, channel, or bootstrap content.
 requires exactly 16 servers and rejects duplicate server ids.
 Each configured server target is one Board fleet member and one independent
 fault domain in the CI composition: it owns its listener and storage state.
-The reference composition may co-host targets in one process; the CI fleet
-starts one native listener and one in-memory board instance per target.
+The CI fleet starts one native listener and one in-memory postbox instance per
+target.
 Production board exposure uses `portal-board-reference` processes. The public
 `portal-board-server::run` entrypoint owns the fixed reference storage and
 accepts only a listen address; board storage injection belongs to internal

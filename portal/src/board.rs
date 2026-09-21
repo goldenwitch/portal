@@ -291,6 +291,7 @@ impl<S: SlotSelector + 'static> Board for InMemoryBoard<S> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardError {
+    EndpointMismatch { actual: usize, expected: usize },
     InvalidSlot { slot: usize },
     DuplicateSlot { slot: usize },
     WrongPacketSize { actual: usize, expected: usize },
@@ -300,6 +301,12 @@ pub enum BoardError {
 impl std::fmt::Display for BoardError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::EndpointMismatch { actual, expected } => {
+                write!(
+                    formatter,
+                    "board endpoint {actual} does not belong to {expected}"
+                )
+            }
             Self::InvalidSlot { slot } => write!(formatter, "invalid board slot: {slot}"),
             Self::DuplicateSlot { slot } => {
                 write!(formatter, "duplicate board snapshot slot: {slot}")
