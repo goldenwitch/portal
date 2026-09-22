@@ -1,6 +1,8 @@
 # Portal
 Portal is a library that enables point to point peer tunneling without needing to announce your identity publicly.
 
+Prefer reading files yourself.
+
 ## Hard Invariants
 - Tunneling MUST be http/3 over QUIC.
 - Discovery of peers MUST be done via the Board
