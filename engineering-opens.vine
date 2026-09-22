@@ -8,7 +8,7 @@ Decisions: Proposal decisions are recorded here as they are made; each leaf reco
 -> extension-room
 -> outer-encoding
 -> versioning
-> Decision 2026-09-22: where AGENTS.md hard invariants conflict with the proposals, the proposals win. q >= 0.25 of N dropspots replaces the quarter-of-slots cap; the >= 16 slot and >= 16 dropspot minimums give way to the proposal bounds; the knock precedes the HTTP/3-over-QUIC tunnel.
+> Decision 2026-09-22: where AGENTS.md hard invariants conflict with the proposals, the proposals win. A per-round quorum of ceil(q x N) dropspots replaces the quarter-of-slots cap; q has no fixed floor and is chosen through the capture, flood-cost and feasibility relations; the >= 16 slot and >= 16 dropspot minimums give way to the proposal's bounds and relations.
 > Decision 2026-09-22: dropspot storage follows the proposal. Slots start as random bytes, a read returns all M slots, reads carry no revision counter, and slot choice is uniform for any M.
 > Decision 2026-09-22: the knock is adopted as proposed. Its purpose is that neither catcher nor pitcher exposes the other's address.
 > Decision 2026-09-22: every fixed value moves into a versioned manifest, specified separately in proposals/Community manifest proposal.md.

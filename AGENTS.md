@@ -6,14 +6,20 @@ Prefer reading files yourself.
 ## Hard Invariants
 - Tunneling MUST be http/3 over QUIC.
 - Discovery of peers MUST be done via the Dropspot community
-- Each Dropspot MUST randomly select a slot when executing a "write" operation.
 - Each Dropspot has a strict contract:
-    A. Write a provided single fixed size packet to a slot at random.
+    A. Write a provided single fixed size packet to a slot chosen uniformly at random.
     B. Read all of the slots that Dropspot has.
+- A Dropspot write MUST NOT reveal which slot it replaced.
+- Every Dropspot slot MUST start as random bytes.
 - Each Dropspot MUST support access from clients that do not provide their identity
+- Every portal and Dropspot in a community MUST use identical community parameters.
+- A pitcher (the portal that wants to be found) MUST NOT read from Dropspots.
+- A catcher (the portal looking for a pitcher) MUST NOT write to Dropspots.
+- Every byte of a pitch MUST be indistinguishable from random to anyone without the keys.
+- Each pitch MUST be sealed with the index of the Dropspot it is written to and opened with the index of the Dropspot it was read from.
+- A round MUST count as observed only when its pitch opens from at least the community's quorum of distinct Dropspots.
+- A pitcher MUST NOT respond to direct contact that does not prove the preshared trust.
+- A catcher MUST dial only literal IP addresses taken from a pitch.
 - When attempting to discover a peer, portals SHOULD perform all of the rendezvouz operations in parallel.
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
 - Each portal MUST have a verifiable hash.
-- Portals MUST require a quorum of less than or equal to 1/4th of the slots that each Dropspot has.
-- Each Dropspot MUST have >= 16 slots.
-- The Dropspot community MUST have >= 16 Dropspots for quorum attempts.

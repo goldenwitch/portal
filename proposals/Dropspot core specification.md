@@ -159,7 +159,7 @@ No value is fixed here. Each parameter has hard bounds, and the relations below 
 | N | Dropspots in the community | Integer, N >= 1 |
 | M | Slots per dropspot | Integer, M >= 2, and large enough to satisfy relation 2 |
 | S | Slot size, equal to pitch size | 4 KiB <= S <= 64 KiB, identical across the community |
-| q | Quorum width | 0.25 <= q <= 1. The quorum is ceil(q x N) |
+| q | Quorum width | 0 < q <= 1, with no fixed floor. Chosen through the relations below. The quorum is ceil(q x N) |
 | P | Contiguous observed rounds before discovery handoff | Integer, P >= 1 |
 | T | Round period | 0 < T < G |
 | G | Gap limit between consecutive witnessed times | G > T. All analysis so far used 5 minutes |
@@ -192,6 +192,10 @@ W \approx \left(\ln\frac{1}{q} - \frac{K}{M}\right) N M
 
 8. A consequence of 5 and 7: flooding a community costs about ln(1/q) times what one catcher spends reading it, whatever N, M and S are. Only q changes this ratio. Against the pitcher the ratio is about ln(1/q) x M.
 9. A catcher can make a discovery handoff no sooner than (P - 1) x T after the first round it observes.
+
+**Choosing q**
+
+q trades capture against flooding. A higher q raises the capture floor of relation 3. A lower q raises the flood cost of relations 7 and 8. A community picks q so that both its required capture floor and its required flood cost are met, and relation 2 still holds. No fixed value of q is assumed.
 
 **How these were checked**
 
@@ -229,7 +233,7 @@ Nothing in this section is normative. Each item is a decision still to be made, 
 - [ ] The noise on the poll schedule. Exponentially distributed gaps remove any persistent phase, at the cost of longer worst-case waits than a fixed interval with jitter.
 - [ ] Whether a round counts as observed only within a single poll, or may accumulate across polls while its pitches linger. The cost model assumes a single poll.
 - [ ] What P is for. In the current model a larger P only delays the discovery handoff and lowers flood cost, so its benefit needs stating in a form that can be checked.
-- [ ] An upper bound for q, and whether the right q differs between a curated community and one with open admission.
+- [ ] The capture floor and flood cost a community must reach, which together set q, and whether they differ between a curated community and one with open admission.
 - [ ] Whether portals must use a community as a whole, to stop the set of dropspots a peering touches from identifying it.
 - [ ] How a community publishes its parameters, whether pitches bind to them, and how a change of membership rolls out.
 - [ ] Whether each pitcher writes to all N dropspots every round or to a span of them derived from the preshared trust and the round number.
