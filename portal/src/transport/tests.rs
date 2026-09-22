@@ -13,35 +13,35 @@ mod queue_tests {
 }
 
 mod host_tests {
-    use super::super::h3::{server_name_for_address, BOARD_IP_SNI};
+    use super::super::h3::{server_name_for_address, DROPSPOT_IP_SNI};
 
     #[test]
-    fn ip_literals_use_the_fixed_unverified_board_sni() {
-        assert_eq!(server_name_for_address("127.0.0.1:443"), BOARD_IP_SNI);
-        assert_eq!(server_name_for_address("[::1]:443"), BOARD_IP_SNI);
+    fn ip_literals_use_the_fixed_unverified_dropspot_sni() {
+        assert_eq!(server_name_for_address("127.0.0.1:443"), DROPSPOT_IP_SNI);
+        assert_eq!(server_name_for_address("[::1]:443"), DROPSPOT_IP_SNI);
     }
 
     #[test]
-    fn dns_names_are_used_as_the_board_sni() {
+    fn dns_names_are_used_as_the_dropspot_sni() {
         assert_eq!(
-            server_name_for_address("boards.example.test:443"),
-            "boards.example.test"
+            server_name_for_address("dropspots.example.test:443"),
+            "dropspots.example.test"
         );
     }
 }
 
 mod regression_tests {
-    use super::super::h3::HttpBoardTransport;
-    use super::super::provider::{BoardRendezvousProvider, ReadDelay};
-    use super::super::{BOARD_REQUEST_TIMEOUT, BOARD_ROUND_INTERVAL};
+    use super::super::h3::HttpDropspotTransport;
+    use super::super::provider::{DropspotRendezvousProvider, ReadDelay};
+    use super::super::{DROPSPOT_REQUEST_TIMEOUT, DROPSPOT_ROUND_INTERVAL};
     use crate::{
         encode_snapshot,
         testing::{mint_portal, mint_root, seal_discovery_packet},
-        BoardConfig, BoardEndpoint, BoardEndpointSnapshot, BoardNetworkRestriction, BoardPacket,
-        BoardReadState, BoardServerTarget, BoardSlotRecord, ChannelGrant, LifecycleParameters,
-        OperatorPolicy, PeerPolicy, PortalChannel, PortalChannelCodec, PortalTelemetry,
-        PortalTrustProfile, QuorumAccumulator, RendezvousContext, SystemClock,
-        BOARD_ENDPOINT_COUNT, PORTAL_CHANNEL_KEY_LENGTH,
+        ChannelGrant, DropspotCommunityConfig, DropspotEndpoint, DropspotEndpointSnapshot,
+        DropspotNetworkRestriction, DropspotPacket, DropspotReadState, DropspotServerTarget,
+        DropspotSlotRecord, LifecycleParameters, OperatorPolicy, PeerPolicy, PortalChannel,
+        PortalChannelCodec, PortalTelemetry, PortalTrustProfile, QuorumAccumulator,
+        RendezvousContext, SystemClock, DROPSPOT_COMMUNITY_SIZE, PORTAL_CHANNEL_KEY_LENGTH,
     };
     use bytes::Bytes;
     use h3_quinn::{
@@ -80,7 +80,7 @@ mod regression_tests {
         profile: std::sync::Arc<PortalTrustProfile>,
         grant: ChannelGrant,
         scenario: FixtureScenario,
-        attempts: Mutex<[usize; BOARD_ENDPOINT_COUNT]>,
+        attempts: Mutex<[usize; DROPSPOT_COMMUNITY_SIZE]>,
         initial_requests: mpsc::UnboundedSender<usize>,
         refresh_requests: mpsc::UnboundedSender<usize>,
         post_requests: mpsc::UnboundedSender<usize>,
@@ -101,7 +101,7 @@ mod regression_tests {
     }
 
     struct ReadFixture {
-        config: BoardConfig,
+        config: DropspotCommunityConfig,
         channel: PortalChannel,
         rendezvous: RendezvousContext,
         profile: std::sync::Arc<PortalTrustProfile>,
@@ -130,10 +130,11 @@ mod regression_tests {
         scenario: FixtureScenario,
         parameters: LifecycleParameters,
     ) -> ReadFixture {
-        let board_endpoint =
+        let dropspot_endpoint =
             Endpoint::server(fixture_server_config(), "127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = board_endpoint.local_addr().unwrap();
-        let config = BoardConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
+        let address = dropspot_endpoint.local_addr().unwrap();
+        let config =
+            DropspotCommunityConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
         let channel = PortalChannel::new(
             "rendezvous-refresh-test",
             "portal.rendezvous.refresh.test",
@@ -224,7 +225,7 @@ mod regression_tests {
             profile,
             grant,
             scenario,
-            attempts: Mutex::new([0; BOARD_ENDPOINT_COUNT]),
+            attempts: Mutex::new([0; DROPSPOT_COMMUNITY_SIZE]),
             initial_requests: initial_sender,
             refresh_requests: refresh_sender,
             post_requests: post_sender,
@@ -237,7 +238,7 @@ mod regression_tests {
         let fixture_rendezvous = state.rendezvous.clone();
         let server = tokio::spawn(async move {
             loop {
-                let Some(incoming) = board_endpoint.accept().await else {
+                let Some(incoming) = dropspot_endpoint.accept().await else {
                     break;
                 };
                 let state = state.clone();
@@ -271,7 +272,7 @@ mod regression_tests {
     }
 
     fn fixture_server_config_with_alpn(alpn: &[u8]) -> quinn::ServerConfig {
-        let certified = generate_simple_self_signed(vec!["fixture-board".to_owned()]).unwrap();
+        let certified = generate_simple_self_signed(vec!["fixture-dropspot".to_owned()]).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut tls_config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -338,7 +339,7 @@ mod regression_tests {
         if request.method() != Method::POST {
             return (StatusCode::METHOD_NOT_ALLOWED, None);
         }
-        let Some(suffix) = request.uri().path().strip_prefix("/board/v1/endpoint/") else {
+        let Some(suffix) = request.uri().path().strip_prefix("/dropspot/v1/endpoint/") else {
             return (StatusCode::BAD_REQUEST, None);
         };
         let Some((index_text, operation)) = suffix.split_once('/') else {
@@ -347,7 +348,7 @@ mod regression_tests {
         let Ok(endpoint_index) = index_text.parse::<usize>() else {
             return (StatusCode::BAD_REQUEST, None);
         };
-        if endpoint_index >= BOARD_ENDPOINT_COUNT {
+        if endpoint_index >= DROPSPOT_COMMUNITY_SIZE {
             return (StatusCode::BAD_REQUEST, None);
         }
         if operation == "post" {
@@ -372,7 +373,7 @@ mod regression_tests {
         };
         if attempt == 0 {
             let _ = state.initial_requests.send(endpoint_index);
-        } else if endpoint_index != BOARD_ENDPOINT_COUNT - 1 {
+        } else if endpoint_index != DROPSPOT_COMMUNITY_SIZE - 1 {
             let _ = state.refresh_requests.send(endpoint_index);
         }
 
@@ -402,7 +403,7 @@ mod regression_tests {
             );
         }
 
-        if endpoint_index == BOARD_ENDPOINT_COUNT - 1 {
+        if endpoint_index == DROPSPOT_COMMUNITY_SIZE - 1 {
             if attempt > 0 {
                 let mut release = state.refresh_release.clone();
                 while !*release.borrow() {
@@ -505,7 +506,7 @@ mod regression_tests {
         generation: u64,
         round: u64,
     ) -> Vec<u8> {
-        let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+        let endpoint = DropspotEndpoint::from_index(endpoint_index).unwrap();
         let packet = seal_discovery_packet(
             state.profile.clone(),
             state.grant.clone(),
@@ -514,8 +515,8 @@ mod regression_tests {
             round,
             &state.rendezvous,
         );
-        let slot = BoardSlotRecord::new(0, round + 1, packet).unwrap();
-        let snapshot = BoardEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
+        let slot = DropspotSlotRecord::new(0, round + 1, packet).unwrap();
+        let snapshot = DropspotEndpointSnapshot::new(endpoint, vec![slot]).unwrap();
         encode_snapshot(&snapshot)
     }
 
@@ -524,12 +525,12 @@ mod regression_tests {
         endpoint_index: usize,
         positions: &[(u64, u64)],
     ) -> Vec<u8> {
-        let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+        let endpoint = DropspotEndpoint::from_index(endpoint_index).unwrap();
         let slots = positions
             .iter()
             .enumerate()
             .map(|(slot, (generation, round))| {
-                BoardSlotRecord::new(
+                DropspotSlotRecord::new(
                     slot,
                     round + 1,
                     crate::testing::seal_discovery_packet(
@@ -544,7 +545,7 @@ mod regression_tests {
                 .unwrap()
             })
             .collect();
-        encode_snapshot(&BoardEndpointSnapshot::new(endpoint, slots).unwrap())
+        encode_snapshot(&DropspotEndpointSnapshot::new(endpoint, slots).unwrap())
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -556,7 +557,7 @@ mod regression_tests {
         },
         Read {
             endpoint: usize,
-            outcome: BoardReadState,
+            outcome: DropspotReadState,
         },
         Commit {
             generation: u64,
@@ -571,7 +572,7 @@ mod regression_tests {
     }
 
     impl PortalTelemetry for RecordingTelemetry {
-        fn publication_outcome(&self, round: u64, endpoint: BoardEndpoint, posted: bool) {
+        fn publication_outcome(&self, round: u64, endpoint: DropspotEndpoint, posted: bool) {
             self.events
                 .lock()
                 .unwrap()
@@ -582,7 +583,7 @@ mod regression_tests {
                 });
         }
 
-        fn read_outcome(&self, endpoint: BoardEndpoint, outcome: &BoardReadState) {
+        fn read_outcome(&self, endpoint: DropspotEndpoint, outcome: &DropspotReadState) {
             self.events.lock().unwrap().push(TelemetryEvent::Read {
                 endpoint: endpoint.index(),
                 outcome: outcome.clone(),
@@ -630,20 +631,20 @@ mod regression_tests {
     }
 
     #[tokio::test]
-    async fn board_client_accepts_an_arbitrary_self_signed_certificate() {
+    async fn dropspot_client_accepts_an_arbitrary_self_signed_certificate() {
         let fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
-        let transport = HttpBoardTransport::new(fixture.config.servers.clone());
+        let transport = HttpDropspotTransport::new(fixture.config.servers.clone());
         let response = transport
-            .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+            .request_detailed(DropspotEndpoint::from_index(0).unwrap(), None)
             .await
             .unwrap();
         assert!(response.snapshot.is_some());
     }
 
     #[tokio::test]
-    async fn board_client_rejects_a_non_h3_alpn() {
+    async fn dropspot_client_rejects_a_non_h3_alpn() {
         let endpoint = Endpoint::server(
-            fixture_server_config_with_alpn(b"board-not-h3"),
+            fixture_server_config_with_alpn(b"dropspot-not-h3"),
             "127.0.0.1:0".parse().unwrap(),
         )
         .unwrap();
@@ -653,15 +654,16 @@ mod regression_tests {
                 let _ = incoming.await;
             }
         });
-        let config = BoardConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
-        let transport = HttpBoardTransport::new(config.servers.clone());
+        let config =
+            DropspotCommunityConfig::well_known_host_at("127.0.0.1", address.port()).unwrap();
+        let transport = HttpDropspotTransport::new(config.servers.clone());
         let error = transport
-            .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+            .request_detailed(DropspotEndpoint::from_index(0).unwrap(), None)
             .await
             .unwrap_err();
         assert!(matches!(
             error.restriction,
-            BoardNetworkRestriction::QuicHandshake | BoardNetworkRestriction::Request
+            DropspotNetworkRestriction::QuicHandshake | DropspotNetworkRestriction::Request
         ));
         let display = error.to_string();
         assert!(!display.contains("127.0.0.1"));
@@ -673,27 +675,30 @@ mod regression_tests {
     async fn stalled_quic_handshake_expires_with_a_handshake_phase() {
         let stalled_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let stalled_address = stalled_socket.local_addr().unwrap();
-        let servers = (0..BOARD_ENDPOINT_COUNT)
+        let servers = (0..DROPSPOT_COMMUNITY_SIZE)
             .map(|index| {
-                BoardServerTarget::new(format!("board-{index:02}"), stalled_address.to_string())
+                DropspotServerTarget::new(
+                    format!("dropspot-{index:02}"),
+                    stalled_address.to_string(),
+                )
             })
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        let transport = HttpBoardTransport::new(servers);
+        let transport = HttpDropspotTransport::new(servers);
         let request = tokio::spawn(async move {
             transport
-                .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+                .request_detailed(DropspotEndpoint::from_index(0).unwrap(), None)
                 .await
         });
 
         for _ in 0..4 {
             tokio::task::yield_now().await;
         }
-        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::advance(DROPSPOT_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
 
         let error = request.await.unwrap().unwrap_err();
-        assert_eq!(error.restriction, BoardNetworkRestriction::QuicTimeout);
+        assert_eq!(error.restriction, DropspotNetworkRestriction::QuicTimeout);
         assert!(error.detail.contains("QUIC handshake deadline expired"));
         assert!(!error.to_string().contains(&stalled_address.to_string()));
     }
@@ -701,19 +706,19 @@ mod regression_tests {
     #[tokio::test(start_paused = true)]
     async fn slow_h3_response_expires_with_a_request_response_phase() {
         let mut fixture = start_fixture(FixtureScenario::SlowResponse).await;
-        let transport = HttpBoardTransport::new(fixture.config.servers.clone());
+        let transport = HttpDropspotTransport::new(fixture.config.servers.clone());
         let request = tokio::spawn(async move {
             transport
-                .request_detailed(BoardEndpoint::from_index(0).unwrap(), None)
+                .request_detailed(DropspotEndpoint::from_index(0).unwrap(), None)
                 .await
         });
 
         assert_eq!(fixture.initial_requests.recv().await, Some(0));
-        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::advance(DROPSPOT_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
 
         let error = request.await.unwrap().unwrap_err();
-        assert_eq!(error.restriction, BoardNetworkRestriction::Request);
+        assert_eq!(error.restriction, DropspotNetworkRestriction::Request);
         assert!(error
             .detail
             .contains("HTTP/3 request/response deadline expired"));
@@ -724,11 +729,11 @@ mod regression_tests {
     async fn source_bindings_receive_independent_logical_request_budgets() {
         let mut fixture = start_fixture(FixtureScenario::SlowPost).await;
         let bindings_path = std::env::temp_dir().join(format!(
-            "portal-board-source-bindings-{}",
+            "portal-dropspot-source-bindings-{}",
             std::process::id()
         ));
         std::fs::write(&bindings_path, "127.0.0.1\n127.0.0.2\n").unwrap();
-        let mut transport = HttpBoardTransport::new(fixture.config.servers.clone());
+        let mut transport = HttpDropspotTransport::new(fixture.config.servers.clone());
         transport.source_file = Some(bindings_path.clone());
         let bindings = transport.source_bindings();
         assert_eq!(bindings.len(), 2);
@@ -738,14 +743,14 @@ mod regression_tests {
         let first = tokio::spawn(async move {
             first_transport
                 .post_from_source(
-                    BoardEndpoint::from_index(0).unwrap(),
-                    BoardPacket::new(vec![0; 1]),
+                    DropspotEndpoint::from_index(0).unwrap(),
+                    DropspotPacket::new(vec![0; 1]),
                     first_binding,
                 )
                 .await
         });
         assert_eq!(fixture.post_requests.recv().await, Some(0));
-        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::advance(DROPSPOT_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         let first_error = first.await.unwrap().unwrap_err();
         assert!(first_error
@@ -756,14 +761,14 @@ mod regression_tests {
         let second = tokio::spawn(async move {
             second_transport
                 .post_from_source(
-                    BoardEndpoint::from_index(0).unwrap(),
-                    BoardPacket::new(vec![0; 1]),
+                    DropspotEndpoint::from_index(0).unwrap(),
+                    DropspotPacket::new(vec![0; 1]),
                     second_binding,
                 )
                 .await
         });
         assert_eq!(fixture.post_requests.recv().await, Some(0));
-        tokio::time::advance(BOARD_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::advance(DROPSPOT_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         let second_error = second.await.unwrap().unwrap_err();
         assert!(second_error
@@ -801,8 +806,8 @@ mod regression_tests {
         let fixture =
             start_fixture_with_parameters(FixtureScenario::EmptyEndpoint, parameters).await;
         let (mut quorum, publisher) = discovery_codecs(&fixture);
-        let endpoint_zero = BoardEndpoint::from_index(0).unwrap();
-        let endpoint_one = BoardEndpoint::from_index(1).unwrap();
+        let endpoint_zero = DropspotEndpoint::from_index(0).unwrap();
+        let endpoint_one = DropspotEndpoint::from_index(1).unwrap();
         let first = publisher
             .seal(endpoint_zero, 1, 0, &fixture.rendezvous)
             .unwrap();
@@ -824,11 +829,11 @@ mod regression_tests {
 
         let (mut capped, publisher) = discovery_codecs(&fixture);
         for endpoint_index in 0..3 {
-            let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+            let endpoint = DropspotEndpoint::from_index(endpoint_index).unwrap();
             let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
             capped.inspect_snapshot(endpoint, [packet]).unwrap();
         }
-        let endpoint = BoardEndpoint::from_index(3).unwrap();
+        let endpoint = DropspotEndpoint::from_index(3).unwrap();
         let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
         assert_eq!(
             capped.inspect_snapshot(endpoint, [packet]).unwrap_err(),
@@ -844,18 +849,18 @@ mod regression_tests {
         let started = StdInstant::now();
         let mut requests = 0;
         for _ in 0..2 {
-            for endpoint_index in 0..BOARD_ENDPOINT_COUNT {
-                let endpoint = BoardEndpoint::from_index(endpoint_index).unwrap();
+            for endpoint_index in 0..DROPSPOT_COMMUNITY_SIZE {
+                let endpoint = DropspotEndpoint::from_index(endpoint_index).unwrap();
                 let packet = publisher.seal(endpoint, 1, 0, &fixture.rendezvous).unwrap();
                 quorum.inspect_snapshot(endpoint, [packet]).unwrap();
                 requests += 1;
             }
         }
         let retained = quorum.buffered_candidate_count();
-        assert_eq!(retained, BOARD_ENDPOINT_COUNT);
+        assert_eq!(retained, DROPSPOT_COMMUNITY_SIZE);
         println!(
             "candidate-retention measurement: n_endpoints={} snapshot_slots=1 iterations=2 requests={} retained_entries={} elapsed_ms={}",
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             requests,
             retained,
             started.elapsed().as_millis()
@@ -866,7 +871,8 @@ mod regression_tests {
     async fn all_authenticated_no_block_refresh_waits_for_round_interval() {
         let mut fixture = start_fixture(FixtureScenario::AllAuthenticated).await;
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
         let grant = fixture.grant.clone();
@@ -875,14 +881,14 @@ mod regression_tests {
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             "all-authenticated initial read",
         )
         .await;
-        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
+        assert_eq!(initial, (0..DROPSPOT_COMMUNITY_SIZE).collect());
         assert!(fixture.refresh_requests.try_recv().is_err());
 
-        tokio::time::advance(BOARD_ROUND_INTERVAL - Duration::from_millis(1)).await;
+        tokio::time::advance(DROPSPOT_ROUND_INTERVAL - Duration::from_millis(1)).await;
         tokio::task::yield_now().await;
         assert!(fixture.refresh_requests.try_recv().is_err());
         tokio::time::advance(Duration::from_millis(1)).await;
@@ -896,7 +902,8 @@ mod regression_tests {
     async fn staggered_generations_return_the_first_satisfactory_block() {
         let mut fixture = start_fixture(FixtureScenario::StaggeredGenerations).await;
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
         let grant = fixture.grant.clone();
@@ -922,7 +929,8 @@ mod regression_tests {
     async fn repeated_resolve_allows_the_same_active_publication() {
         let fixture = start_fixture(FixtureScenario::RepeatablePublication).await;
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         let first = timeout(
             Duration::from_secs(5),
             provider.resolve(
@@ -955,7 +963,7 @@ mod regression_tests {
         let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
         let telemetry = Arc::new(RecordingTelemetry::default());
         let (read_delay, delay_permits) = controlled_read_delay();
-        let mut provider = BoardRendezvousProvider::with_telemetry(
+        let mut provider = DropspotRendezvousProvider::with_telemetry(
             &fixture.config,
             fixture.profile.clone(),
             telemetry.clone(),
@@ -979,19 +987,19 @@ mod regression_tests {
             tokio::spawn(async move { provider.resolve(profile, grant, &channel).await });
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             "telemetry initial read",
         )
         .await;
-        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
-        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+        assert_eq!(initial, (0..DROPSPOT_COMMUNITY_SIZE).collect());
+        delay_permits.add_permits(DROPSPOT_COMMUNITY_SIZE);
         let refreshed = collect_endpoints(
             &mut fixture.refresh_requests,
-            BOARD_ENDPOINT_COUNT - 1,
+            DROPSPOT_COMMUNITY_SIZE - 1,
             "telemetry authenticated refresh",
         )
         .await;
-        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        assert_eq!(refreshed, (0..DROPSPOT_COMMUNITY_SIZE - 1).collect());
         fixture.refresh_release.send(true).unwrap();
         let discovered = timeout(Duration::from_secs(5), resolve_task)
             .await
@@ -1000,7 +1008,7 @@ mod regression_tests {
             .unwrap();
         assert_eq!(discovered.address(), "127.0.0.1:4545".parse().unwrap());
 
-        let expected_publications = BOARD_ENDPOINT_COUNT * fixture.channel.required_rounds();
+        let expected_publications = DROPSPOT_COMMUNITY_SIZE * fixture.channel.required_rounds();
         let event_wait = timeout(Duration::from_secs(5), async {
             loop {
                 let (publication_count, has_commit) = {
@@ -1031,7 +1039,7 @@ mod regression_tests {
             matches!(
                 event,
                 TelemetryEvent::Read {
-                    outcome: BoardReadState::Present { .. },
+                    outcome: DropspotReadState::Present { .. },
                     ..
                 }
             )
@@ -1041,12 +1049,12 @@ mod regression_tests {
                 TelemetryEvent::Publication {
                     endpoint, posted, ..
                 } => {
-                    assert!(endpoint < BOARD_ENDPOINT_COUNT);
+                    assert!(endpoint < DROPSPOT_COMMUNITY_SIZE);
                     assert!(posted);
                 }
                 TelemetryEvent::Read { endpoint, outcome } => {
-                    assert!(endpoint < BOARD_ENDPOINT_COUNT);
-                    assert!(!matches!(outcome, BoardReadState::Failed { .. }));
+                    assert!(endpoint < DROPSPOT_COMMUNITY_SIZE);
+                    assert!(!matches!(outcome, DropspotReadState::Failed { .. }));
                 }
                 TelemetryEvent::Commit {
                     generation,
@@ -1066,7 +1074,8 @@ mod regression_tests {
         let mut fixture = start_fixture(FixtureScenario::EmptyEndpoint).await;
         let (read_delay, delay_permits) = controlled_read_delay();
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
@@ -1076,20 +1085,20 @@ mod regression_tests {
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             "initial read",
         )
         .await;
-        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
-        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+        assert_eq!(initial, (0..DROPSPOT_COMMUNITY_SIZE).collect());
+        delay_permits.add_permits(DROPSPOT_COMMUNITY_SIZE);
 
         let refreshed = collect_endpoints(
             &mut fixture.refresh_requests,
-            BOARD_ENDPOINT_COUNT - 1,
+            DROPSPOT_COMMUNITY_SIZE - 1,
             "authenticated refresh",
         )
         .await;
-        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        assert_eq!(refreshed, (0..DROPSPOT_COMMUNITY_SIZE - 1).collect());
         fixture.refresh_release.send(true).unwrap();
 
         let discovered = timeout(Duration::from_secs(5), resolve_task)
@@ -1105,7 +1114,8 @@ mod regression_tests {
         let mut fixture = start_fixture(FixtureScenario::FailedEndpoint).await;
         let (read_delay, delay_permits) = controlled_read_delay();
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
@@ -1115,20 +1125,20 @@ mod regression_tests {
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             "initial read",
         )
         .await;
-        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
-        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+        assert_eq!(initial, (0..DROPSPOT_COMMUNITY_SIZE).collect());
+        delay_permits.add_permits(DROPSPOT_COMMUNITY_SIZE);
 
         let refreshed = collect_endpoints(
             &mut fixture.refresh_requests,
-            BOARD_ENDPOINT_COUNT - 1,
+            DROPSPOT_COMMUNITY_SIZE - 1,
             "authenticated refresh after failure",
         )
         .await;
-        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        assert_eq!(refreshed, (0..DROPSPOT_COMMUNITY_SIZE - 1).collect());
         fixture.refresh_release.send(true).unwrap();
 
         let discovered = timeout(Duration::from_secs(5), resolve_task)
@@ -1144,7 +1154,8 @@ mod regression_tests {
         let mut fixture = start_fixture(FixtureScenario::PendingAfterFirst).await;
         let (read_delay, delay_permits) = controlled_read_delay();
         let mut provider =
-            BoardRendezvousProvider::from_config(&fixture.config, fixture.profile.clone()).unwrap();
+            DropspotRendezvousProvider::from_config(&fixture.config, fixture.profile.clone())
+                .unwrap();
         provider.read_delay = read_delay;
         let channel = fixture.channel.clone();
         let profile = fixture.profile.clone();
@@ -1154,20 +1165,20 @@ mod regression_tests {
 
         let initial = collect_endpoints(
             &mut fixture.initial_requests,
-            BOARD_ENDPOINT_COUNT,
+            DROPSPOT_COMMUNITY_SIZE,
             "initial read",
         )
         .await;
-        assert_eq!(initial, (0..BOARD_ENDPOINT_COUNT).collect());
-        delay_permits.add_permits(BOARD_ENDPOINT_COUNT);
+        assert_eq!(initial, (0..DROPSPOT_COMMUNITY_SIZE).collect());
+        delay_permits.add_permits(DROPSPOT_COMMUNITY_SIZE);
 
         let refreshed = collect_endpoints(
             &mut fixture.refresh_requests,
-            BOARD_ENDPOINT_COUNT - 1,
+            DROPSPOT_COMMUNITY_SIZE - 1,
             "pending refresh",
         )
         .await;
-        assert_eq!(refreshed, (0..BOARD_ENDPOINT_COUNT - 1).collect());
+        assert_eq!(refreshed, (0..DROPSPOT_COMMUNITY_SIZE - 1).collect());
         fixture.winner_release.send(true).unwrap();
 
         let discovered = timeout(Duration::from_secs(5), resolve_task)
@@ -1179,17 +1190,17 @@ mod regression_tests {
 
         let cancelled = collect_endpoints(
             &mut fixture.cancellations,
-            BOARD_ENDPOINT_COUNT - 2,
+            DROPSPOT_COMMUNITY_SIZE - 2,
             "pending read cancellation",
         )
         .await;
-        assert_eq!(cancelled, (1..BOARD_ENDPOINT_COUNT - 1).collect());
+        assert_eq!(cancelled, (1..DROPSPOT_COMMUNITY_SIZE - 1).collect());
     }
 }
 
 mod publication_tests {
     use super::super::provider::{PublicationOutcome, PublicationTaskSet};
-    use crate::BoardEndpoint;
+    use crate::DropspotEndpoint;
     use tokio::sync::{mpsc, watch};
 
     #[tokio::test]
@@ -1209,7 +1220,7 @@ mod publication_tests {
                 completed_sender.send(endpoint).await.unwrap();
                 PublicationOutcome {
                     round: 0,
-                    endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(endpoint).unwrap(),
                     posted: true,
                 }
             }

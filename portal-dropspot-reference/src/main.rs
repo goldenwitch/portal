@@ -3,10 +3,10 @@
 use std::{error::Error, net::SocketAddr};
 
 use clap::Parser;
-use portal::BoardEndpoint;
+use portal::DropspotEndpoint;
 
 #[derive(Debug, Parser)]
-#[command(name = "portal-board-reference")]
+#[command(name = "portal-dropspot-reference")]
 struct Arguments {
     #[arg(value_name = "ADDRESS", default_value = "0.0.0.0:4646")]
     listen: SocketAddr,
@@ -17,11 +17,11 @@ struct Arguments {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = Arguments::parse();
-    let endpoint = BoardEndpoint::from_index(arguments.endpoint).ok_or_else(|| {
+    let endpoint = DropspotEndpoint::from_index(arguments.endpoint).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "board endpoint index must be in 0..16",
+            "dropspot endpoint index must be in 0..16",
         )
     })?;
-    portal_board_server::run(arguments.listen, endpoint).await
+    portal_dropspot_server::run(arguments.listen, endpoint).await
 }

@@ -11,10 +11,11 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, Criterion, SamplingMode};
 use http::{Method, Request, Response, StatusCode};
 use portal::{
-    ActionValidity, BoardConfig, BoardReadState, BoardRendezvousProvider, BoardServerTarget,
-    ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalListener, PortalSession,
-    PortalTrustProfile, RendezvousContext, SystemClock, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER,
-    ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER, BOARD_ENDPOINT_COUNT, SESSION_PROOF_HEADER,
+    ActionValidity, ChannelGrant, DropspotCommunityConfig, DropspotReadState,
+    DropspotRendezvousProvider, DropspotServerTarget, OperatorPolicy, PeerPolicy, PortalChannel,
+    PortalListener, PortalSession, PortalTrustProfile, RendezvousContext, SystemClock,
+    ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
+    DROPSPOT_COMMUNITY_SIZE, SESSION_PROOF_HEADER,
 };
 use tokio::{
     runtime::{Builder, Runtime},
@@ -32,9 +33,9 @@ struct Profiles {
     selector: portal::GrantSelector,
 }
 
-struct ReferenceFleet {
+struct ReferenceCommunity {
     children: Vec<Child>,
-    config: BoardConfig,
+    config: DropspotCommunityConfig,
 }
 
 struct JourneyHarness {
@@ -63,16 +64,16 @@ struct AggregateSpan {
     duration_ns: f64,
 }
 
-impl ReferenceFleet {
+impl ReferenceCommunity {
     async fn start(binary: &PathBuf) -> Self {
-        let reserved = (0..BOARD_ENDPOINT_COUNT)
+        let reserved = (0..DROPSPOT_COMMUNITY_SIZE)
             .map(|_| {
-                let socket = UdpSocket::bind("127.0.0.1:0").expect("board socket");
-                socket.local_addr().expect("board address")
+                let socket = UdpSocket::bind("127.0.0.1:0").expect("dropspot socket");
+                socket.local_addr().expect("dropspot address")
             })
             .collect::<Vec<_>>();
-        let mut targets = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
-        let mut children = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+        let mut targets = Vec::with_capacity(DROPSPOT_COMMUNITY_SIZE);
+        let mut children = Vec::with_capacity(DROPSPOT_COMMUNITY_SIZE);
         for (index, address) in reserved.iter().enumerate() {
             let child = Command::new(binary)
                 .arg(address.to_string())
@@ -82,28 +83,28 @@ impl ReferenceFleet {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .expect("reference board process");
+                .expect("reference dropspot process");
             targets.push(
-                BoardServerTarget::new(format!("board-{index:02}"), address.to_string())
-                    .expect("board target"),
+                DropspotServerTarget::new(format!("dropspot-{index:02}"), address.to_string())
+                    .expect("dropspot target"),
             );
             children.push(child);
         }
-        let config = BoardConfig::new(targets).expect("board fleet config");
-        wait_for_fleet(&config).await;
+        let config = DropspotCommunityConfig::new(targets).expect("dropspot community config");
+        wait_for_community(&config).await;
         Self { children, config }
     }
 }
 
-async fn wait_for_fleet(config: &BoardConfig) {
+async fn wait_for_community(config: &DropspotCommunityConfig) {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Ok(observations) = portal::probe_board_reads(config).await {
-                if observations.len() == BOARD_ENDPOINT_COUNT
+            if let Ok(observations) = portal::probe_dropspot_reads(config).await {
+                if observations.len() == DROPSPOT_COMMUNITY_SIZE
                     && observations.iter().all(|observation| {
                         matches!(
                             observation.state,
-                            BoardReadState::Empty | BoardReadState::Present { .. }
+                            DropspotReadState::Empty | DropspotReadState::Present { .. }
                         )
                     })
                 {
@@ -114,10 +115,10 @@ async fn wait_for_fleet(config: &BoardConfig) {
         }
     })
     .await
-    .expect("reference fleet readiness timed out");
+    .expect("reference community readiness timed out");
 }
 
-impl Drop for ReferenceFleet {
+impl Drop for ReferenceCommunity {
     fn drop(&mut self) {
         for child in &mut self.children {
             let _ = child.kill();
@@ -143,7 +144,7 @@ impl JourneyHarness {
         let binary = self.binary.clone();
         self.runtime
             .block_on(async move {
-                let fleet = ReferenceFleet::start(&binary).await;
+                let community = ReferenceCommunity::start(&binary).await;
                 let origin = Instant::now();
                 let listener = PortalListener::bind(
                     profiles.endpoint.clone(),
@@ -158,16 +159,22 @@ impl JourneyHarness {
                 )
                 .expect("rendezvous");
                 let mut endpoint_session = PortalSession::new(
-                    BoardRendezvousProvider::from_config(&fleet.config, profiles.endpoint.clone())
-                        .expect("endpoint provider"),
+                    DropspotRendezvousProvider::from_config(
+                        &community.config,
+                        profiles.endpoint.clone(),
+                    )
+                    .expect("endpoint provider"),
                     PortalChannel::from_grant(&profiles.grant),
                     profiles.endpoint.clone(),
                     profiles.selector.clone(),
                 )
                 .expect("endpoint session");
                 let mut operator_session = PortalSession::new(
-                    BoardRendezvousProvider::from_config(&fleet.config, profiles.operator.clone())
-                        .expect("operator provider"),
+                    DropspotRendezvousProvider::from_config(
+                        &community.config,
+                        profiles.operator.clone(),
+                    )
+                    .expect("operator provider"),
                     PortalChannel::from_grant(&profiles.grant),
                     profiles.operator.clone(),
                     profiles.selector.clone(),
@@ -234,7 +241,12 @@ impl JourneyHarness {
                     .discover()
                     .await
                     .map_err(|error| error.to_string())?;
-                let mut spans = vec![span("Board", "discover fleet", discover_started, origin)];
+                let mut spans = vec![span(
+                    "Dropspot",
+                    "discover community",
+                    discover_started,
+                    origin,
+                )];
 
                 let connect_started = Instant::now();
                 operator_session
@@ -311,7 +323,7 @@ impl JourneyHarness {
 
                 let endpoint_spans = endpoint_task.await.map_err(|error| error.to_string())??;
                 spans.extend(endpoint_spans);
-                drop(fleet);
+                drop(community);
                 Ok::<JourneySample, String>(JourneySample {
                     total_ns: origin.elapsed().as_nanos() as f64,
                     spans,
@@ -322,7 +334,7 @@ impl JourneyHarness {
 }
 
 fn reference_binary() -> PathBuf {
-    if let Some(path) = std::env::var_os("PORTAL_BOARD_REFERENCE_BIN") {
+    if let Some(path) = std::env::var_os("PORTAL_DROPSPOT_REFERENCE_BIN") {
         return PathBuf::from(path);
     }
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -338,9 +350,9 @@ fn reference_binary() -> PathBuf {
         "release"
     };
     let binary = target.join(profile_directory).join(if cfg!(windows) {
-        "portal-board-reference.exe"
+        "portal-dropspot-reference.exe"
     } else {
-        "portal-board-reference"
+        "portal-dropspot-reference"
     });
     if binary.exists() {
         return binary;
@@ -348,7 +360,7 @@ fn reference_binary() -> PathBuf {
     let mut command = Command::new("cargo");
     command
         .current_dir(&workspace)
-        .args(["build", "-p", "portal-board-reference"]);
+        .args(["build", "-p", "portal-dropspot-reference"]);
     if !cfg!(debug_assertions) {
         command.arg("--release");
     }
@@ -428,7 +440,7 @@ fn register(criterion: &mut Criterion) {
     group.sample_size(10);
     group.sampling_mode(SamplingMode::Flat);
     let mut nonce = 1_u64;
-    group.bench_function("board_to_tunnel_journey", |bencher| {
+    group.bench_function("dropspot_to_tunnel_journey", |bencher| {
         bencher.iter_custom(|iterations| {
             if REPORT_WRITTEN.set(()).is_ok() {
                 let mut report_samples = Vec::with_capacity(REPORT_SAMPLES);
@@ -532,14 +544,14 @@ fn render_svg(samples: usize, total_mean_ns: f64, spans: &[AggregateSpan]) -> St
     for span in spans {
         let y = match span.lane {
             "Endpoint" => 70.0,
-            "Board" => 125.0,
+            "Dropspot" => 125.0,
             _ => 180.0,
         };
         let x = left + span.start_ns * scale;
         let bar_width = (span.duration_ns * scale).max(1.0);
         let color = match span.lane {
             "Endpoint" => "#f59e0b",
-            "Board" => "#16a34a",
+            "Dropspot" => "#16a34a",
             _ => "#2563eb",
         };
         body.push_str(&format!(
@@ -548,7 +560,7 @@ fn render_svg(samples: usize, total_mean_ns: f64, spans: &[AggregateSpan]) -> St
         ));
     }
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1240\" height=\"260\" viewBox=\"0 0 1240 260\"><style>text{{font:14px sans-serif;fill:#111827}}.title{{font-size:20px;font-weight:700}}</style><text x=\"24\" y=\"30\" class=\"title\">Portal board-to-tunnel journey ({samples} samples)</text><text x=\"24\" y=\"90\">Endpoint</text><text x=\"24\" y=\"145\">Board</text><text x=\"24\" y=\"200\">Operator</text>{body}<text x=\"24\" y=\"240\">Mean total: {total_mean_ns:.1} ns</text></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1240\" height=\"260\" viewBox=\"0 0 1240 260\"><style>text{{font:14px sans-serif;fill:#111827}}.title{{font-size:20px;font-weight:700}}</style><text x=\"24\" y=\"30\" class=\"title\">Portal dropspot-to-tunnel journey ({samples} samples)</text><text x=\"24\" y=\"90\">Endpoint</text><text x=\"24\" y=\"145\">Dropspot</text><text x=\"24\" y=\"200\">Operator</text>{body}<text x=\"24\" y=\"240\">Mean total: {total_mean_ns:.1} ns</text></svg>"
     )
 }
 

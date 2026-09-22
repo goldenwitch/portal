@@ -1372,7 +1372,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "portal-board-reference"
+name = "portal-dropspot-reference"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1381,14 +1381,14 @@ dependencies = [
  "h3",
  "http",
  "portal",
- "portal-board-server",
+ "portal-dropspot-server",
  "rcgen",
  "rustls",
  "tokio",
 ]
 
 [[package]]
-name = "portal-board-server"
+name = "portal-dropspot-server"
 version = "0.1.0"
 dependencies = [
  "bytes",

@@ -5,7 +5,7 @@ use crate::trust::{
     RendezvousBootstrapError as TrustRendezvousBootstrapError,
     RENDEZVOUS_MAGIC as TRUST_RENDEZVOUS_MAGIC,
 };
-use crate::{BoardEndpoint, BoardPacket};
+use crate::{DropspotEndpoint, DropspotPacket};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct RendezvousContext {
@@ -83,13 +83,13 @@ impl RendezvousContext {
         &self.bootstrap
     }
 
-    pub fn encode_board_payload(&self) -> Vec<u8> {
+    pub fn encode_dropspot_payload(&self) -> Vec<u8> {
         self.bootstrap
             .encode()
             .expect("validated rendezvous bootstrap encodes")
     }
 
-    pub fn decode_board_payload(payload: &[u8]) -> Result<Self, ProtocolError> {
+    pub fn decode_dropspot_payload(payload: &[u8]) -> Result<Self, ProtocolError> {
         if payload.len() < TRUST_RENDEZVOUS_MAGIC.len() || &payload[..4] != TRUST_RENDEZVOUS_MAGIC {
             return Err(ProtocolError::UnsupportedVersion);
         }
@@ -142,14 +142,14 @@ pub trait PacketCodec {
 
     fn encode(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         payload: &ProtocolPayload,
-    ) -> Result<BoardPacket, Self::Error>;
+    ) -> Result<DropspotPacket, Self::Error>;
 
     fn decode(
         &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
+        endpoint: DropspotEndpoint,
+        packet: &DropspotPacket,
     ) -> Result<Option<ProtocolPayload>, Self::Error>;
 }
 
@@ -180,14 +180,14 @@ mod tests {
     #[test]
     fn rendezvous_payload_is_prb2_and_rejects_old_wire() {
         let rendezvous = rendezvous();
-        let payload = rendezvous.encode_board_payload();
+        let payload = rendezvous.encode_dropspot_payload();
         assert!(payload.starts_with(b"PRB2"));
         assert_eq!(
-            RendezvousContext::decode_board_payload(&payload),
+            RendezvousContext::decode_dropspot_payload(&payload),
             Ok(rendezvous)
         );
         assert_eq!(
-            RendezvousContext::decode_board_payload(b"PDP1-old-wire"),
+            RendezvousContext::decode_dropspot_payload(b"PDP1-old-wire"),
             Err(ProtocolError::UnsupportedVersion)
         );
     }

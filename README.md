@@ -1,11 +1,11 @@
 # Portal
 
 Portal is a protocol and library for establishing point to point tunnels
-through a board that learns nothing about who is talking or what they say.
-The board is credential-free opaque storage: it sees network metadata, never
-identities, channels, or bootstrap content.
+through a Dropspot community that learns nothing about who is talking or what
+they say. Each Dropspot is credential-free opaque storage: it sees network
+metadata, never identities, channels, or bootstrap content.
 
-The repository owns the Portal product runtime and board service.[^mint][^rescue]
+The repository owns the Portal product runtime and Dropspot community service.[^mint][^rescue]
 
 The Portal library ships hosted adapters today (Tokio, quinn, OS sockets,
 system entropy); bare-metal integration is the downstream rescue kernel's
@@ -22,7 +22,7 @@ The endpoint and operator use profiles minted from the same root:
 use std::{net::SocketAddr, sync::Arc};
 
 use portal::{
-	BoardConfig, BoardRendezvousProvider, ChannelGrant, OperatorPolicy, PeerPolicy,
+	DropspotCommunityConfig, DropspotRendezvousProvider, ChannelGrant, OperatorPolicy, PeerPolicy,
 	PortalChannel, PortalListener, PortalSession, RendezvousContext,
 };
 use portal::trust::mint::{mint_portal, mint_root};
@@ -70,15 +70,15 @@ async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		.channel_grant(grant.clone())
 		.build()?;
 
-	let board = BoardConfig::well_known_host("boards.example.test")?;
+	let community = DropspotCommunityConfig::well_known_host("community.example.test")?;
 	let mut server = PortalSession::new(
-		BoardRendezvousProvider::from_config(&board, endpoint_profile.clone())?,
+		DropspotRendezvousProvider::from_config(&community, endpoint_profile.clone())?,
 		PortalChannel::from_grant(&grant),
 		endpoint_profile.clone(),
 		selector.clone(),
 	)?;
 	let mut client = PortalSession::new(
-		BoardRendezvousProvider::from_config(&board, operator_profile.clone())?,
+		DropspotRendezvousProvider::from_config(&community, operator_profile.clone())?,
 		PortalChannel::from_grant(&grant),
 		operator_profile,
 		selector,
@@ -109,32 +109,33 @@ async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 The endpoint side announces its `RendezvousContext`, holding the returned
 `PublicationHandle` for as long as it wants to be discoverable, and accepts
 through the `PortalListener`; the operator side discovers an authenticated
-peer handoff and connects with it. The board carries
+peer handoff and connects with it. The Dropspot community carries
 only opaque encrypted rendezvous packets. After `connect`, the session uses
-the direct QUIC/HTTP/3 tunnel; the board is no longer in the data path.
+the direct QUIC/HTTP/3 tunnel; the Dropspot community is no longer in the data
+path.
 
 ## Architecture
 
 `PortalSession` is the runtime facade. A session announces its rendezvous to
-the board, discovers a peer's rendezvous from it, and then opens or accepts a
-direct tunnel; after that the board is out of the data path and the host
+the Dropspot community, discovers a peer's rendezvous from it, and then opens or accepts a
+direct tunnel; after that the Dropspot community is out of the data path and the host
 application speaks its own protocol over the tunnel's HTTP/3 request streams.
-Board and tunnel use one network stack: QUIC with HTTP/3.
+Dropspot community and tunnel use one network stack: QUIC with HTTP/3.
 
 ```mermaid
 flowchart LR
 	D[Host runtime] --> P1[PortalSession]
 	M[Peer runtime] --> P2[PortalSession]
-	P1 <-->|QUIC/HTTP/3| B[Opaque board]
-	P2 <-->|QUIC/HTTP/3| B
+	P1 <-->|QUIC/HTTP/3| D[Opaque Dropspot community]
+	P2 <-->|QUIC/HTTP/3| D
 	P1 <-->|QUIC/HTTP/3 tunnel| P2
 	P1 --> A1[Host application protocol]
 	P2 --> A2[Host application protocol]
 ```
 
-The board and tunnel are product behavior in the `portal` library. The
+The Dropspot community and tunnel are product behavior in the `portal` library. The
 application protocol carried over the tunnel belongs to the host; a future
-contract layer will let boards restrict discovery to peers that implement a
+contract layer will let the community restrict discovery to peers that implement a
 desired contract.
 
 ## Repository map
@@ -142,9 +143,9 @@ desired contract.
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts, canonical vocabulary, and remediation plan.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [`portal`](portal/Cargo.toml) owns the opaque board model and
-  discovery behavior; [`portal-board-server`](portal-board-server/README.md)
-  serves the well-known board set.
+- [`portal`](portal/Cargo.toml) owns the opaque Dropspot community model and
+	discovery behavior; [`portal-dropspot-server`](portal-dropspot-server/README.md)
+	serves the well-known Dropspot community.
 
 ## Development
 
@@ -158,26 +159,26 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-CI also runs the board/tunnel scenarios through 16 standalone reference
+CI also runs the Dropspot/tunnel scenarios through 16 standalone reference
 processes in a separate job:
 
 ```powershell
-cargo test -p portal-board-reference --test fleet_e2e -- --nocapture
+cargo test -p portal-dropspot-reference --test community_e2e -- --nocapture
 ```
 
 The protocol benchmark command reports measured timings for discovery
-seal/open, quorum selection, board snapshot framing, and trust proof
+seal/open, quorum selection, Dropspot snapshot framing, and trust proof
 construction:
 
 ```powershell
 cargo bench -p portal --bench protocol -- --output-format bencher
 ```
 
-The loopback board-to-tunnel journey reports its measured timing and writes the
+The loopback Dropspot-to-tunnel journey reports its measured timing and writes the
 E2E swimlane artifacts:
 
 ```powershell
-cargo bench -p portal-board-reference --bench journey -- board_to_tunnel_journey --output-format bencher
+cargo bench -p portal-dropspot-reference --bench journey -- dropspot_to_tunnel_journey --output-format bencher
 ```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.

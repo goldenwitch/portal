@@ -3,9 +3,9 @@ use std::{fs, hint::black_box, path::PathBuf, sync::OnceLock, time::Instant};
 use criterion::{Criterion, SamplingMode};
 use portal::{
     build_tunnel_context, decode_snapshot, encode_snapshot, select_contiguous_block, stage5_fields,
-    ActionValidity, BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord,
-    PortalChannelCodec, RendezvousBootstrap, RoundCandidate, WakeTimeAgreement, BOARD_PACKET_BYTES,
-    BOARD_SLOT_COUNT,
+    ActionValidity, DropspotEndpoint, DropspotEndpointSnapshot, DropspotPacket, DropspotSlotRecord,
+    PortalChannelCodec, RendezvousBootstrap, RoundCandidate, WakeTimeAgreement,
+    DROPSPOT_PACKET_BYTES, DROPSPOT_SLOT_COUNT,
 };
 
 use super::fixture::{fixture, Fixture};
@@ -18,11 +18,11 @@ static REPORT_WRITTEN: OnceLock<()> = OnceLock::new();
 
 struct Prepared {
     fixture: Fixture,
-    endpoints: Vec<BoardEndpoint>,
+    endpoints: Vec<DropspotEndpoint>,
     endpoint_codec: PortalChannelCodec,
     operator_codec: PortalChannelCodec,
-    packets: Vec<BoardPacket>,
-    snapshots: Vec<BoardEndpointSnapshot>,
+    packets: Vec<DropspotPacket>,
+    snapshots: Vec<DropspotEndpointSnapshot>,
     encoded_snapshots: Vec<Vec<u8>>,
     candidates: Vec<RoundCandidate>,
     nonce: [u8; 32],
@@ -60,7 +60,7 @@ pub(crate) fn register(criterion: &mut Criterion) {
 fn prepare() -> Prepared {
     let fixture = fixture(4);
     let endpoints = (0..4)
-        .map(|index| BoardEndpoint::from_index(index).expect("endpoint"))
+        .map(|index| DropspotEndpoint::from_index(index).expect("endpoint"))
         .collect::<Vec<_>>();
     let endpoint_codec =
         PortalChannelCodec::for_endpoint(fixture.endpoint_profile.clone(), fixture.grant.clone())
@@ -142,8 +142,8 @@ fn prepare() -> Prepared {
 fn seal_packets(
     fixture: &Fixture,
     codec: &PortalChannelCodec,
-    endpoints: &[BoardEndpoint],
-) -> Vec<BoardPacket> {
+    endpoints: &[DropspotEndpoint],
+) -> Vec<DropspotPacket> {
     endpoints
         .iter()
         .enumerate()
@@ -155,19 +155,19 @@ fn seal_packets(
         .collect()
 }
 
-fn snapshot_for(endpoint: BoardEndpoint, packet: &BoardPacket) -> BoardEndpointSnapshot {
-    let filler = BoardPacket::new(vec![0; BOARD_PACKET_BYTES]);
-    let slots = (0..BOARD_SLOT_COUNT)
+fn snapshot_for(endpoint: DropspotEndpoint, packet: &DropspotPacket) -> DropspotEndpointSnapshot {
+    let filler = DropspotPacket::new(vec![0; DROPSPOT_PACKET_BYTES]);
+    let slots = (0..DROPSPOT_SLOT_COUNT)
         .map(|slot| {
             let packet = if slot == 0 {
                 packet.clone()
             } else {
                 filler.clone()
             };
-            BoardSlotRecord::new(slot, slot as u64 + 1, packet).expect("slot")
+            DropspotSlotRecord::new(slot, slot as u64 + 1, packet).expect("slot")
         })
         .collect();
-    BoardEndpointSnapshot::new(endpoint, slots).expect("snapshot")
+    DropspotEndpointSnapshot::new(endpoint, slots).expect("snapshot")
 }
 
 fn measure<F>(name: &'static str, lane: &'static str, operation: F) -> StageMeasurement
@@ -196,12 +196,12 @@ fn independent_measurements(prepared: &Prepared) -> Vec<StageMeasurement> {
                 &prepared.endpoints,
             ));
         }),
-        measure("snapshot encode x4", "Board", || {
+        measure("snapshot encode x4", "Dropspot", || {
             for snapshot in &prepared.snapshots {
                 black_box(encode_snapshot(snapshot));
             }
         }),
-        measure("snapshot decode x4", "Board", || {
+        measure("snapshot decode x4", "Dropspot", || {
             for (endpoint, encoded) in prepared
                 .endpoints
                 .iter()
@@ -361,7 +361,7 @@ fn render_svg(
     for stage in stages {
         let y = match stage.lane {
             "Endpoint" => 70.0,
-            "Board" => 125.0,
+            "Dropspot" => 125.0,
             _ => 180.0,
         };
         let x = SWIMLANE_LEFT + cursor_ns * scale;
@@ -387,6 +387,6 @@ fn render_svg(
         "<rect x=\"{SWIMLANE_LEFT}\" y=\"275\" width=\"{composed_width:.1}\" height=\"18\" fill=\"#111827\"><title>composed chain: {composed_mean_ns:.1} ns</title></rect>"
     ));
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1240\" height=\"340\" viewBox=\"0 0 1240 340\"><style>text{{font:14px sans-serif;fill:#111827}}.title{{font-size:20px;font-weight:700}}.label{{fill:white;font-size:11px}}</style><text x=\"24\" y=\"30\" class=\"title\">Portal protocol chain timing ({SCALE_SAMPLES} samples)</text><text x=\"24\" y=\"90\">Endpoint</text><text x=\"24\" y=\"145\">Board</text><text x=\"24\" y=\"200\">Operator</text>{body}<text x=\"24\" y=\"259\">Independent sum</text><text x=\"24\" y=\"289\">Composed chain</text><text x=\"24\" y=\"320\">Difference: {difference_ns:.1} ns</text></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1240\" height=\"340\" viewBox=\"0 0 1240 340\"><style>text{{font:14px sans-serif;fill:#111827}}.title{{font-size:20px;font-weight:700}}.label{{fill:white;font-size:11px}}</style><text x=\"24\" y=\"30\" class=\"title\">Portal protocol chain timing ({SCALE_SAMPLES} samples)</text><text x=\"24\" y=\"90\">Endpoint</text><text x=\"24\" y=\"145\">Dropspot</text><text x=\"24\" y=\"200\">Operator</text>{body}<text x=\"24\" y=\"259\">Independent sum</text><text x=\"24\" y=\"289\">Composed chain</text><text x=\"24\" y=\"320\">Difference: {difference_ns:.1} ns</text></svg>"
     )
 }

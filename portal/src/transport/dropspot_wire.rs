@@ -1,11 +1,11 @@
 use crate::{
-    BoardEndpoint, BoardEndpointSnapshot, BoardPacket, BoardSlotRecord, BOARD_PACKET_BYTES,
-    BOARD_SLOT_COUNT,
+    DropspotEndpoint, DropspotEndpointSnapshot, DropspotPacket, DropspotSlotRecord,
+    DROPSPOT_PACKET_BYTES, DROPSPOT_SLOT_COUNT,
 };
 
-use super::BoardError;
+use super::DropspotError;
 
-pub fn encode_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
+pub fn encode_snapshot(snapshot: &DropspotEndpointSnapshot) -> Vec<u8> {
     let mut encoded = Vec::new();
     encoded.push(snapshot.slots().len() as u8);
     for slot in snapshot.slots() {
@@ -19,57 +19,57 @@ pub fn encode_snapshot(snapshot: &BoardEndpointSnapshot) -> Vec<u8> {
 }
 
 pub fn decode_snapshot(
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     bytes: &[u8],
-) -> Result<BoardEndpointSnapshot, BoardError> {
+) -> Result<DropspotEndpointSnapshot, DropspotError> {
     let mut cursor = 0;
     let slot_count = read_u8(bytes, &mut cursor)? as usize;
-    if slot_count > BOARD_SLOT_COUNT {
-        return Err("invalid board endpoint snapshot: too many slots".into());
+    if slot_count > DROPSPOT_SLOT_COUNT {
+        return Err("invalid dropspot endpoint snapshot: too many slots".into());
     }
     let mut slots = Vec::with_capacity(slot_count);
     for _ in 0..slot_count {
         let slot = usize::from(read_u8(bytes, &mut cursor)?);
         let revision = read_u64(bytes, &mut cursor)?;
         let packet_length = usize::try_from(read_u32(bytes, &mut cursor)?)
-            .map_err(|_| "board snapshot packet length overflow".to_owned())?;
-        if packet_length != BOARD_PACKET_BYTES {
-            return Err(crate::BoardError::WrongPacketSize {
+            .map_err(|_| "dropspot snapshot packet length overflow".to_owned())?;
+        if packet_length != DROPSPOT_PACKET_BYTES {
+            return Err(crate::DropspotError::WrongPacketSize {
                 actual: packet_length,
-                expected: BOARD_PACKET_BYTES,
+                expected: DROPSPOT_PACKET_BYTES,
             }
             .into());
         }
         let packet = read_bytes(bytes, &mut cursor, packet_length)?.to_vec();
         slots.push(
-            BoardSlotRecord::new(slot, revision, BoardPacket::new(packet))
-                .map_err(|error| format!("invalid board endpoint snapshot: {error}"))?,
+            DropspotSlotRecord::new(slot, revision, DropspotPacket::new(packet))
+                .map_err(|error| format!("invalid dropspot endpoint snapshot: {error}"))?,
         );
     }
     if cursor != bytes.len() {
-        return Err("invalid board endpoint snapshot: trailing bytes".into());
+        return Err("invalid dropspot endpoint snapshot: trailing bytes".into());
     }
-    BoardEndpointSnapshot::new(endpoint, slots)
-        .map_err(|error| format!("invalid board endpoint snapshot: {error}").into())
+    DropspotEndpointSnapshot::new(endpoint, slots)
+        .map_err(|error| format!("invalid dropspot endpoint snapshot: {error}").into())
 }
 
-fn read_u8(bytes: &[u8], cursor: &mut usize) -> Result<u8, BoardError> {
+fn read_u8(bytes: &[u8], cursor: &mut usize) -> Result<u8, DropspotError> {
     let value = bytes
         .get(*cursor)
         .copied()
-        .ok_or_else(|| "invalid board endpoint snapshot: truncated slot count".to_owned())?;
+        .ok_or_else(|| "invalid dropspot endpoint snapshot: truncated slot count".to_owned())?;
     *cursor += 1;
     Ok(value)
 }
 
-fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, BoardError> {
+fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, DropspotError> {
     let value = read_bytes(bytes, cursor, 4)?;
     Ok(u32::from_le_bytes(
         value.try_into().expect("four bytes were read"),
     ))
 }
 
-fn read_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, BoardError> {
+fn read_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, DropspotError> {
     let value = read_bytes(bytes, cursor, 8)?;
     Ok(u64::from_le_bytes(
         value.try_into().expect("eight bytes were read"),
@@ -80,13 +80,13 @@ fn read_bytes<'a>(
     bytes: &'a [u8],
     cursor: &mut usize,
     length: usize,
-) -> Result<&'a [u8], BoardError> {
+) -> Result<&'a [u8], DropspotError> {
     let end = cursor
         .checked_add(length)
-        .ok_or_else(|| "invalid board endpoint snapshot: length overflow".to_owned())?;
+        .ok_or_else(|| "invalid dropspot endpoint snapshot: length overflow".to_owned())?;
     let value = bytes
         .get(*cursor..end)
-        .ok_or_else(|| "invalid board endpoint snapshot: truncated record".to_owned())?;
+        .ok_or_else(|| "invalid dropspot endpoint snapshot: truncated record".to_owned())?;
     *cursor = end;
     Ok(value)
 }
@@ -97,8 +97,8 @@ mod tests {
 
     #[test]
     fn decodes_raw_packet_bytes_without_message_interpretation() {
-        let endpoint = BoardEndpoint::from_index(3).unwrap();
-        let mut packet = vec![0; BOARD_PACKET_BYTES];
+        let endpoint = DropspotEndpoint::from_index(3).unwrap();
+        let mut packet = vec![0; DROPSPOT_PACKET_BYTES];
         packet[..4].copy_from_slice(&[0x00, 0xff, 0x10, 0x80]);
         let mut encoded = vec![1, 7];
         encoded.extend_from_slice(&9_u64.to_le_bytes());
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn rejects_snapshot_records_with_the_wrong_packet_size() {
-        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let endpoint = DropspotEndpoint::from_index(0).unwrap();
         let packet = [0x00, 0xff, 0x10, 0x80];
         let mut encoded = vec![1, 0];
         encoded.extend_from_slice(&1_u64.to_le_bytes());
@@ -127,16 +127,16 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "board packet has {} bytes; expected {}",
+                "dropspot packet has {} bytes; expected {}",
                 packet.len(),
-                BOARD_PACKET_BYTES
+                DROPSPOT_PACKET_BYTES
             )
         );
     }
 
     #[test]
     fn rejects_trailing_snapshot_bytes() {
-        let endpoint = BoardEndpoint::from_index(0).unwrap();
+        let endpoint = DropspotEndpoint::from_index(0).unwrap();
 
         assert!(decode_snapshot(endpoint, &[0, 1]).is_err());
     }

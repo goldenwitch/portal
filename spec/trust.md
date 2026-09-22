@@ -15,7 +15,7 @@ operational while provisioning authorities, certificate distribution services,
 online revocation services, and external time services are unreachable.
 
 The [vocabulary](vocabulary.md) defines credential roles. This document owns
-their security requirements; [Portal](portal.md), [board](board.md), and
+their security requirements; [Portal](portal.md), [Dropspot](dropspot.md), and
 [tunnel](tunnel.md) specify the corresponding interfaces.
 The [authentication profile v2](authentication.md) supplies concrete algorithms,
 encodings, credential constraints, acceptance predicates, and conformance cases.
@@ -51,11 +51,11 @@ policy.
 
 ## Discovery
 
-The board is hostile storage and delivery. Its operator can inspect ciphertext
+The Dropspot is hostile storage and delivery. Its operator can inspect ciphertext
 and traffic metadata, inject, modify, replay, reorder, or suppress packets, and
 advertise routes under adversarial control. Discovery acceptance relies on
-cryptographic verification and local policy. Board availability remains a
-delivery assumption for board-backed discovery.
+cryptographic verification and local policy. Dropspot community availability
+remains a delivery assumption for community-backed discovery.
 
 An announcement is encrypted to its intended recipient's public encryption
 key. The recipient decrypts it using its private decryption capability. The
@@ -68,7 +68,7 @@ authorization, and discovery replay-policy checks. Its protected content binds
 the route, peer selection, and session nonce as one bootstrap context. The
 chosen construction defines canonical encoding and cryptographic composition.
 
-The board payload carries the bootstrap fields defined by the Portal contract
+The Dropspot payload carries the bootstrap fields defined by the Portal contract
 inside the profile's authenticated discovery framing. Certificates travel in
 the direct handshake. Private credentials remain with their owning portal.
 
@@ -159,7 +159,7 @@ tunnel time exchange is authenticated under that already established transport
 identity. Offline revocation and rotation use locally available policy state;
 the provisioning/lifecycle profile defines how updates become effective.
 
-Availability additionally requires delivery and direct connectivity. The board
+Availability additionally requires delivery and direct connectivity. The Dropspot
 can prevent delivery, and network peers can refuse a handshake. Security
 verification must preserve authorization under those conditions; progress
 claims state their delivery and scheduling assumptions separately.
@@ -172,13 +172,13 @@ pending handshakes, authenticated connections, and released actions separately.
 
 | ID | Obligation |
 | --- | --- |
-| T1 Local verification | Fixed provisioning, local environmental inputs, and board/direct-peer evidence determine verification outcomes independently of authority-service availability. |
+| T1 Local verification | Fixed provisioning, local environmental inputs, and Dropspot/direct-peer evidence determine verification outcomes independently of authority-service availability. |
 | T2 Trust confinement | Every accepted identity is authorized by locally provisioned policy; received evidence selects and satisfies that policy. |
 | T3 Discovery authenticity | Every accepted handoff satisfies the selected recipient, integrity, sender-authorization, and discovery replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel has valid delegated credentials, live private-key possession, and matching peer/role, bootstrap context, and connection-bound authorization. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys under the entropy assumption; key access and retirement satisfy the lifecycle policy. |
 | T6 Action authorization | Every released action has an authorized connection/role and passes the specified action checks against its negotiated basis. |
-| T7 Material placement | Private credentials remain local; board serialization carries the specified bootstrap and authentication framing; public chain material is exchanged directly. |
+| T7 Material placement | Private credentials remain local; Dropspot serialization carries the specified bootstrap and authentication framing; public chain material is exchanged directly. |
 | T8 Adversarial safety | Each reachable state under adversarial discovery/handshake input preserves T2-T7; rejection and loss of availability remain possible outcomes. |
 
 Each proof must state its algorithms, encodings, compromise assumptions, clock
@@ -192,9 +192,9 @@ which obligations are proved and which are assumptions. Cryptographic primitive
 verification, protocol verification, and refinement to the shipped runtime each
 have their own evidence and trusted components.
 
-Acceptance tests exercise local verification with a reachable board and direct
+Acceptance tests exercise local verification with a reachable Dropspot and direct
 peer while authority and trust-service access is denied and attempts are
-observable. Fixtures cover certificate-free board payloads, two handshakes on
+observable. Fixtures cover certificate-free Dropspot payloads, two handshakes on
 one listener, wrong peers under a common root, unauthorized delegation, missing
 chain data, tampered bootstrap, and cross-connection substitution. Lifecycle
 and replay tests use the selected profile. Test results and formal proofs are

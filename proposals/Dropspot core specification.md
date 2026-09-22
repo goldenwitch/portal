@@ -4,21 +4,11 @@
 
 ## Scope and status
 
-This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared endpoints, without announcing who they are and without either side accepting unauthenticated traffic.
+This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared endpoints, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
 
-It records only what has been decided. Every tunable number is given as a bound or a relation, not a value. Anything undecided is listed under Open items and carries no normative weight.
+The companion [Portal knock proposal](Portal%20knock%20proposal.md) specifies authenticated direct contact before a tunnel handshake.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
-
-Three conformance levels are planned. This document covers the first.
-
-| Level | Adds | Status |
-| --- | --- | --- |
-| Core | Two-operation dropspots, pitcher, catcher, dial | Specified here |
-| Paid | Tokens redeemed per write, public pool of dropspots | Not specified |
-| Audited | Watchdogs, signed journal heads | Not specified |
-
-The core level stays valid on its own. A community MAY run at core level permanently, for example on an internal network.
 
 ```mermaid
 sequenceDiagram
@@ -32,12 +22,10 @@ sequenceDiagram
         C->>D: read all slots
     end
     Note over C: P contiguous rounds observed
-    C->>P: knock
-    P->>C: reply proving the round key
-    Note over P,C: tunnel starts
+    Note over C: Most recent round available for handoff
 ```
 
-The pitcher only ever writes to dropspots and the catcher only ever reads from them. The two meet directly only at the dial.
+The pitcher only ever writes to dropspots and the catcher only ever reads from them. Any subsequent direct exchange is outside this specification.
 
 ## Terms
 
@@ -54,7 +42,7 @@ The pitcher only ever writes to dropspots and the catcher only ever reads from t
 | Poll | One read of every slot of every dropspot in the community by a catcher. |
 | Observed round | A round whose pitch the catcher has opened from at least a quorum of dropspots. |
 | Contiguous run | A sequence of observed rounds that satisfies the contiguity rule. |
-| Knock | The first packet a catcher sends directly to a pitcher. |
+| Discovery handoff | The most recent pitch in a qualifying contiguous run, made available for a subsequent direct connection attempt. |
 | Preshared trust | Whatever key material the two portals hold in advance. Its form is an open item. |
 
 ## The dropspot
@@ -111,8 +99,8 @@ Inside the encryption, a pitch carries at least:
 | Round number | Strictly increasing for a given pitcher. |
 | Witnessed time | The pitcher's own clock at the moment of writing. No agreement with any other clock is assumed. |
 | Dial addresses | One or more addresses where the pitcher can be reached. They MUST be literal IP addresses and ports, never names that need resolving. |
-| Round key | Key material the pitcher will prove possession of in its reply to a knock. |
-| Knock nonce | A fresh value that a knock for this round must be bound to. |
+
+A separate direct-connection proposal may require additional material inside the sealed payload. Its meaning and lifecycle belong to that proposal, not to dropspot storage or observation rules.
 
 A catcher finds pitches by trying to open every slot it reads. A slot that fails to open is ignored, and failure carries no meaning.
 
@@ -124,20 +112,19 @@ A pitcher emits one round per round period for as long as it wants to be found, 
 - Writes are fire and forget. The pitcher MUST NOT retransmit a round. If a round is lost, the next round takes its place.
 - The pitcher MUST NOT read from any dropspot. No input from a dropspot ever reaches the pitcher, so a hostile dropspot has no channel into it.
 - Round numbers MUST strictly increase. Witnessed times MUST strictly increase with them.
-- The pitcher MUST remember each knock nonce it has issued until that nonce is older than the gap limit by the pitcher's own clock, and MUST accept each nonce at most once.
 
 A dropspot sees the network address a pitcher writes from, and can associate that address with the bytes written. This is accepted at core level.
 
 ## Catcher behaviour
 
-A catcher reads everything on a schedule that depends on nothing it sees, and dials only after P contiguous observed rounds.
+A catcher reads everything on a schedule that depends on nothing it sees, and makes a discovery handoff available only after P contiguous observed rounds.
 
 **Polling**
 
 - Each poll MUST read every slot of every dropspot in the community.
 - The catcher MUST NOT write to any dropspot.
 - Poll timing MUST follow the community's schedule, with the community's noise applied, so that every catcher looks the same to a dropspot.
-- Poll timing MUST NOT depend on the content of any slot, on any pitcher's timing, or on whether the catcher has found what it wants. Polling continues unchanged after a dial.
+- Poll timing MUST NOT depend on the content of any slot, on any pitcher's timing, or on whether the catcher has found what it wants. Polling continues unchanged after a discovery handoff and any subsequent direct connection attempt.
 
 **Observed rounds**
 
@@ -155,34 +142,9 @@ An observed round extends a run only if all of these hold:
 
 Both times in the comparison come from the pitcher's clock, so the catcher's own clock plays no part and no clocks need to agree. The first observed round from a pitcher starts a run of length one. Any observed round that fails the rule starts a new run of length one.
 
-**Dialing**
+**Discovery handoff**
 
-When a run reaches P rounds, the catcher MAY dial, using the dial addresses, round key and knock nonce from the most recent round in the run.
-
-## The dial
-
-The dial is the first direct contact between the two portals. The pitcher stays silent to everyone who cannot prove the preshared trust, and the catcher trusts a key, never an address.
-
-**The knock**
-
-- The catcher MUST dial only literal IP addresses taken from a pitch. It MUST NOT perform any name lookup as part of dialing.
-- The knock MUST be authenticated under keys derived from the preshared trust and MUST be bound to a knock nonce from an observed round.
-- The knock MUST be bound to the destination address it is sent to, so that a captured knock is not valid at any other address.
-- The knock MUST NOT contain anything in the clear that names the pitcher, the catcher or this protocol. It SHOULD be indistinguishable from random bytes.
-
-**The pitcher's check**
-
-- The pitcher MUST verify the knock's authentication, that its nonce was issued no longer ago than the gap limit by the pitcher's own clock, that the nonce has not been accepted before, and that the bound destination is the address the knock arrived at.
-- If any check fails, the pitcher MUST NOT respond in any way.
-
-**The reply**
-
-- The reply MUST prove possession of the round key and MUST be bound to a fresh value carried in the knock.
-- The catcher MUST abandon the dial unless a valid reply arrives. An address that produces no valid reply is treated as wrong, whatever else it sends.
-
-**The tunnel**
-
-The tunnel handshake begins only after a valid reply. It MUST NOT be the first thing sent, because a standard handshake names its target in a form an on-path observer can read.
+When a run reaches P rounds, the catcher MAY make the most recent pitch in the run available for a direct connection attempt, including its dial addresses and any additional sealed connection material. This handoff does not establish that the pitcher is currently reachable or authorize a tunnel. Direct authentication belongs to the separate connection protocol.
 
 ## Parameters
 
@@ -194,9 +156,9 @@ No value is fixed here. Each parameter has hard bounds, and the relations below 
 | M | Slots per dropspot | Integer, M >= 2, and large enough to satisfy relation 2 |
 | S | Slot size, equal to pitch size | 4 KiB <= S <= 64 KiB, identical across the community |
 | q | Quorum width | 0.25 <= q <= 1. The quorum is ceil(q x N) |
-| P | Contiguous observed rounds before dialing | Integer, P >= 1 |
+| P | Contiguous observed rounds before discovery handoff | Integer, P >= 1 |
 | T | Round period | 0 < T < G |
-| G | Gap limit between consecutive witnessed times, and knock nonce lifetime | G > T. All analysis so far used 5 minutes |
+| G | Gap limit between consecutive witnessed times | G > T. All analysis so far used 5 minutes |
 | L | Mean interval between a catcher's polls | L > 0, identical for every catcher |
 | K | Writes landing on one dropspot during one mean poll interval | Derived, not chosen: active pitchers x L / T |
 
@@ -225,12 +187,11 @@ W \approx \left(\ln\frac{1}{q} - \frac{K}{M}\right) N M
 ```
 
 8. A consequence of 5 and 7: flooding a community costs about ln(1/q) times what one catcher spends reading it, whatever N, M and S are. Only q changes this ratio. Against the pitcher the ratio is about ln(1/q) x M.
-9. A catcher can dial no sooner than (P - 1) x T after the first round it observes.
-10. A pitcher holds at most ceil(G / T) live knock nonces.
+9. A catcher can make a discovery handoff no sooner than (P - 1) x T after the first round it observes.
 
 **How these were checked**
 
-Relations 1 to 6, 9 and 10 follow directly from the definitions. Relations 7 and 8 are numerical results from a model whose implementation was compared against exact rational arithmetic, a direct Markov chain solution and a literal slot-by-slot simulation. A search over uneven flood allocations in 400 random configurations found none better for the flooder than an even split.
+Relations 1 to 6 and 9 follow directly from the definitions. Relations 7 and 8 are numerical results from a model whose implementation was compared against exact rational arithmetic, a direct Markov chain solution and a literal slot-by-slot simulation. A search over uneven flood allocations in 400 random configurations found none better for the flooder than an even split.
 
 The model assumes that every write in a poll interval lands between the pitch and the read, that dropspots fail independently, and that a flooder cannot tell which slot holds a pitch.
 
@@ -244,16 +205,14 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 - A dropspot cannot tell which slots hold pitches, whose they are, or which slot any reader cares about.
 - A catcher writes nothing, so no dropspot holds anything that ties a catcher to a pitcher.
 - A pitcher accepts no input from dropspots, so a hostile dropspot cannot attack it through the protocol.
-- A pitcher's dial address answers only a knock that proves the preshared trust. To everyone else it is silent.
-- A catcher sent to the wrong address, for example by a captured network, reveals its own network address and one opaque packet, and nothing about the pitcher.
-- A recorded run re-presented later needs at least ceil(q x N) colluding dropspots, and it ends in a knock that a live pitcher rejects as stale or that reaches nobody.
+- A recorded run re-presented later needs at least ceil(q x N) colluding dropspots. Rejection of a stale direct connection attempt belongs to the connection protocol, not to discovery alone.
 
 **Not claimed at core level**
 
 - Protection against flooding. Relation 8 sets the cost, and at small slot sizes that cost is within reach of a single ordinary connection. An operator MAY limit writes per network address as an operational measure.
 - That a dropspot chooses slots uniformly. A dropspot could skew the choice, hold a slot indefinitely, or show different readers different contents, and nothing at this level detects it.
 - Hiding that a pitcher or catcher uses a community. Dropspots see the network addresses of writers and readers and the times they appear.
-- Hiding the dial. Once the tunnel is up, an observer on the path sees the two addresses connect.
+- Authentication, freshness, or metadata protection of a subsequent direct exchange. These are outside dropspot core; the [Portal knock proposal](Portal%20knock%20proposal.md) addresses that boundary.
 - Protection of past dial addresses if the preshared trust is later stolen. Anyone holding it can open recorded pitches.
 - That a published deployment is what is running. Public source and a public deployment pipeline show what is meant to run. They do not prove what a given host executes or what it logs outside the program.
 
@@ -262,10 +221,9 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 Nothing in this section is normative. Each item is a decision still to be made, with the options raised so far.
 
 - [ ] Form of the preshared trust, and whether the pitch uses a hybrid public-key step or symmetric keys only.
-- [ ] Construction of the knock and reply. A one-packet pattern in the style of Noise was suggested and not decided.
 - [ ] The noise on the poll schedule. Exponentially distributed gaps remove any persistent phase, at the cost of longer worst-case waits than a fixed interval with jitter.
 - [ ] Whether a round counts as observed only within a single poll, or may accumulate across polls while its pitches linger. The cost model assumes a single poll.
-- [ ] What P is for. In the current model a larger P only slows the dial and lowers flood cost, so its benefit needs stating in a form that can be checked.
+- [ ] What P is for. In the current model a larger P only delays the discovery handoff and lowers flood cost, so its benefit needs stating in a form that can be checked.
 - [ ] An upper bound for q, and whether the right q differs between a curated community and one with open admission.
 - [ ] Whether portals must use a community as a whole, to stop the set of dropspots a peering touches from identifying it.
 - [ ] How a community publishes its parameters, whether pitches bind to them, and how a change of membership rolls out.

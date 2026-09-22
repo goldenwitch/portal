@@ -7,11 +7,11 @@ use std::{
 };
 
 use super::{
-    decode_snapshot, parse_source_bindings, wildcard_bind_for, BoardAddressAttempt,
-    BoardAddressFamily, BoardAddressOutcome, BoardError, BoardNetworkRestriction,
-    BoardNodeIdentity, BoardServerTarget, BOARD_REQUEST_TIMEOUT,
+    decode_snapshot, parse_source_bindings, wildcard_bind_for, DropspotAddressAttempt,
+    DropspotAddressFamily, DropspotAddressOutcome, DropspotError, DropspotNetworkRestriction,
+    DropspotNodeIdentity, DropspotServerTarget, DROPSPOT_REQUEST_TIMEOUT,
 };
-use crate::{BoardEndpoint, BoardEndpointSnapshot, BoardPacket};
+use crate::{DropspotEndpoint, DropspotEndpointSnapshot, DropspotPacket};
 use bytes::{Buf, Bytes};
 use h3::error::ConnectionError;
 use h3_quinn::{
@@ -27,95 +27,101 @@ use rustls::{
 };
 use tokio::time::{timeout, Instant};
 
-const BOARD_ALPN: &[u8] = b"h3";
+const DROPSPOT_ALPN: &[u8] = b"h3";
 
 #[derive(Clone)]
-pub(super) struct HttpBoardTransport {
-    servers: Vec<BoardServerTarget>,
+pub(super) struct HttpDropspotTransport {
+    servers: Vec<DropspotServerTarget>,
     pub(super) source_file: Option<PathBuf>,
     endpoints: Arc<Mutex<HashMap<SocketAddr, Endpoint>>>,
 }
 
 #[derive(Debug)]
-pub(super) struct BoardRequestResponse {
+pub(super) struct DropspotRequestResponse {
     pub(super) body: Option<Vec<u8>>,
-    pub(super) snapshot: Option<BoardEndpointSnapshot>,
-    pub(super) attempts: Vec<BoardAddressAttempt>,
+    pub(super) snapshot: Option<DropspotEndpointSnapshot>,
+    pub(super) attempts: Vec<DropspotAddressAttempt>,
 }
 
 #[derive(Debug)]
-pub(super) struct BoardRequestError {
-    pub(super) node: Box<BoardNodeIdentity>,
-    pub(super) restriction: BoardNetworkRestriction,
-    pub(super) attempts: Vec<BoardAddressAttempt>,
+pub(super) struct DropspotRequestError {
+    pub(super) node: Box<DropspotNodeIdentity>,
+    pub(super) restriction: DropspotNetworkRestriction,
+    pub(super) attempts: Vec<DropspotAddressAttempt>,
     pub(super) detail: String,
 }
 
-impl std::fmt::Display for BoardRequestError {
+impl std::fmt::Display for DropspotRequestError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "board endpoint {} restriction {}: {}",
+            "dropspot endpoint {} restriction {}: {}",
             self.node.endpoint, self.restriction, self.detail
         )
     }
 }
 
-impl std::error::Error for BoardRequestError {}
+impl std::error::Error for DropspotRequestError {}
 
-fn address_family(address: SocketAddr) -> BoardAddressFamily {
+fn address_family(address: SocketAddr) -> DropspotAddressFamily {
     if address.is_ipv4() {
-        BoardAddressFamily::Ipv4
+        DropspotAddressFamily::Ipv4
     } else {
-        BoardAddressFamily::Ipv6
+        DropspotAddressFamily::Ipv6
     }
 }
 
-fn restriction_for_attempts(attempts: &[BoardAddressAttempt]) -> BoardNetworkRestriction {
+fn restriction_for_attempts(attempts: &[DropspotAddressAttempt]) -> DropspotNetworkRestriction {
     if attempts
         .iter()
-        .any(|attempt| matches!(attempt.outcome, BoardAddressOutcome::TimedOut))
+        .any(|attempt| matches!(attempt.outcome, DropspotAddressOutcome::TimedOut))
     {
-        BoardNetworkRestriction::QuicTimeout
+        DropspotNetworkRestriction::QuicTimeout
     } else if !attempts.is_empty()
         && attempts.iter().all(|attempt| {
-            attempt.family == BoardAddressFamily::Ipv6
-                && matches!(attempt.outcome, BoardAddressOutcome::InvalidRemoteAddress)
+            attempt.family == DropspotAddressFamily::Ipv6
+                && matches!(
+                    attempt.outcome,
+                    DropspotAddressOutcome::InvalidRemoteAddress
+                )
         })
     {
-        BoardNetworkRestriction::Ipv6Unavailable
+        DropspotNetworkRestriction::Ipv6Unavailable
     } else {
-        BoardNetworkRestriction::QuicHandshake
+        DropspotNetworkRestriction::QuicHandshake
     }
 }
 
-impl HttpBoardTransport {
-    pub(super) fn new(servers: Vec<BoardServerTarget>) -> Self {
+impl HttpDropspotTransport {
+    pub(super) fn new(servers: Vec<DropspotServerTarget>) -> Self {
         Self {
             servers,
-            source_file: std::env::var_os("PORTAL_BOARD_SOURCE_FILE").map(PathBuf::from),
+            source_file: std::env::var_os("PORTAL_DROPSPOT_SOURCE_FILE").map(PathBuf::from),
             endpoints: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub(super) fn node(&self, endpoint: BoardEndpoint) -> Result<BoardNodeIdentity, BoardError> {
+    pub(super) fn node(
+        &self,
+        endpoint: DropspotEndpoint,
+    ) -> Result<DropspotNodeIdentity, DropspotError> {
         let server = self
             .servers
             .get(endpoint.index())
-            .ok_or("board endpoint has no known server")?;
+            .ok_or("dropspot endpoint has no known server")?;
         Ok(server.node_identity(endpoint.index()))
     }
 
     pub(super) async fn post_from_source(
         &self,
-        endpoint: BoardEndpoint,
-        packet: BoardPacket,
+        endpoint: DropspotEndpoint,
+        packet: DropspotPacket,
         source_address: Option<SocketAddr>,
-    ) -> Result<(), BoardError> {
+    ) -> Result<(), DropspotError> {
         self.request_detailed_once(endpoint, Some(packet.as_bytes().to_vec()), source_address)
             .await
             .map(|_| ())
-            .map_err(|error| Box::new(error) as BoardError)
+            .map_err(|error| Box::new(error) as DropspotError)
     }
 
     pub(super) fn source_bindings(&self) -> Vec<Option<SocketAddr>> {
@@ -129,9 +135,9 @@ impl HttpBoardTransport {
 
     pub(super) async fn request_detailed(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         body: Option<Vec<u8>>,
-    ) -> Result<BoardRequestResponse, BoardRequestError> {
+    ) -> Result<DropspotRequestResponse, DropspotRequestError> {
         let bindings = self.source_bindings();
         let fanout = body.is_some();
         let mut first_response = None;
@@ -144,7 +150,7 @@ impl HttpBoardTransport {
             {
                 Ok(response) => {
                     if first_response.is_none() {
-                        first_response = Some(BoardRequestResponse {
+                        first_response = Some(DropspotRequestResponse {
                             body: response.body.clone(),
                             snapshot: response.snapshot.clone(),
                             attempts: response.attempts.clone(),
@@ -174,42 +180,42 @@ impl HttpBoardTransport {
                         additional_errors.join("; ")
                     )
                 };
-                return Err(BoardRequestError { detail, ..error });
+                return Err(DropspotRequestError { detail, ..error });
             }
         } else if let Some(error) = first_error {
             return Err(error);
         }
-        first_response.ok_or_else(|| BoardRequestError {
-            node: Box::new(self.node(endpoint).unwrap_or(BoardNodeIdentity {
+        first_response.ok_or_else(|| DropspotRequestError {
+            node: Box::new(self.node(endpoint).unwrap_or(DropspotNodeIdentity {
                 endpoint: endpoint.index(),
-                id: format!("board-{index:02}", index = endpoint.index()),
+                id: format!("dropspot-{index:02}", index = endpoint.index()),
                 address: String::new(),
             })),
-            restriction: BoardNetworkRestriction::BoardResponse,
+            restriction: DropspotNetworkRestriction::DropspotResponse,
             attempts: Vec::new(),
-            detail: "board source fanout produced no response".to_owned(),
+            detail: "dropspot source fanout produced no response".to_owned(),
         })
     }
 
     async fn request_detailed_once(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         body: Option<Vec<u8>>,
         source_address: Option<SocketAddr>,
-    ) -> Result<BoardRequestResponse, BoardRequestError> {
-        let deadline = Instant::now() + BOARD_REQUEST_TIMEOUT;
+    ) -> Result<DropspotRequestResponse, DropspotRequestError> {
+        let deadline = Instant::now() + DROPSPOT_REQUEST_TIMEOUT;
         let server = self
             .servers
             .get(endpoint.index())
-            .ok_or_else(|| BoardRequestError {
-                node: Box::new(BoardNodeIdentity {
+            .ok_or_else(|| DropspotRequestError {
+                node: Box::new(DropspotNodeIdentity {
                     endpoint: endpoint.index(),
-                    id: format!("board-{index:02}", index = endpoint.index()),
+                    id: format!("dropspot-{index:02}", index = endpoint.index()),
                     address: String::new(),
                 }),
-                restriction: BoardNetworkRestriction::BoardResponse,
+                restriction: DropspotNetworkRestriction::DropspotResponse,
                 attempts: Vec::new(),
-                detail: "board endpoint has no known server".to_owned(),
+                detail: "dropspot endpoint has no known server".to_owned(),
             })?;
         let node = server.node_identity(endpoint.index());
         let mut addresses = if let Ok(address) = server.address.parse::<SocketAddr>() {
@@ -219,39 +225,39 @@ impl HttpBoardTransport {
                 Some(remaining) => {
                     match timeout(remaining, tokio::net::lookup_host(&server.address)).await {
                         Ok(result) => result
-                            .map_err(|_| BoardRequestError {
+                            .map_err(|_| DropspotRequestError {
                                 node: Box::new(node.clone()),
-                                restriction: BoardNetworkRestriction::DnsResolution,
+                                restriction: DropspotNetworkRestriction::DnsResolution,
                                 attempts: Vec::new(),
-                                detail: "board DNS resolution failed".to_owned(),
+                                detail: "dropspot DNS resolution failed".to_owned(),
                             })?
                             .collect::<Vec<_>>(),
                         Err(_) => {
-                            return Err(BoardRequestError {
+                            return Err(DropspotRequestError {
                                 node: Box::new(node.clone()),
-                                restriction: BoardNetworkRestriction::DnsResolution,
+                                restriction: DropspotNetworkRestriction::DnsResolution,
                                 attempts: Vec::new(),
-                                detail: "board DNS resolution deadline expired".to_owned(),
+                                detail: "dropspot DNS resolution deadline expired".to_owned(),
                             })
                         }
                     }
                 }
                 None => {
-                    return Err(BoardRequestError {
+                    return Err(DropspotRequestError {
                         node: Box::new(node.clone()),
-                        restriction: BoardNetworkRestriction::DnsResolution,
+                        restriction: DropspotNetworkRestriction::DnsResolution,
                         attempts: Vec::new(),
-                        detail: "board DNS resolution deadline expired".to_owned(),
+                        detail: "dropspot DNS resolution deadline expired".to_owned(),
                     })
                 }
             }
         };
         if addresses.is_empty() {
-            return Err(BoardRequestError {
+            return Err(DropspotRequestError {
                 node: Box::new(node.clone()),
-                restriction: BoardNetworkRestriction::DnsResolution,
+                restriction: DropspotNetworkRestriction::DnsResolution,
                 attempts: Vec::new(),
-                detail: "board server address did not resolve".to_owned(),
+                detail: "dropspot server address did not resolve".to_owned(),
             });
         }
         addresses.sort_by_key(|address| if address.is_ipv4() { 0 } else { 1 });
@@ -268,38 +274,38 @@ impl HttpBoardTransport {
                 let endpoint_handle = match self.endpoint_for(local_address) {
                     Ok(endpoint_handle) => endpoint_handle,
                     Err(error) => {
-                        attempts.push(BoardAddressAttempt {
+                        attempts.push(DropspotAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
-                            outcome: BoardAddressOutcome::LocalBindFailed { error },
+                            outcome: DropspotAddressOutcome::LocalBindFailed { error },
                         });
                         continue;
                     }
                 };
-                let config = match board_client_config() {
+                let config = match dropspot_client_config() {
                     Ok(config) => config,
                     Err(error) => {
-                        return Err(BoardRequestError {
+                        return Err(DropspotRequestError {
                             node: Box::new(node.clone()),
-                            restriction: BoardNetworkRestriction::Request,
+                            restriction: DropspotNetworkRestriction::Request,
                             attempts,
                             detail: error,
                         });
                     }
                 };
                 if remaining_timeout(deadline).is_none() {
-                    attempts.push(BoardAddressAttempt {
+                    attempts.push(DropspotAddressAttempt {
                         address: address.to_string(),
                         family,
                         elapsed_millis: started.elapsed().as_millis(),
-                        outcome: BoardAddressOutcome::TimedOut,
+                        outcome: DropspotAddressOutcome::TimedOut,
                     });
-                    return Err(BoardRequestError {
+                    return Err(DropspotRequestError {
                         node: Box::new(node.clone()),
-                        restriction: BoardNetworkRestriction::QuicTimeout,
+                        restriction: DropspotNetworkRestriction::QuicTimeout,
                         attempts,
-                        detail: "board QUIC handshake deadline expired".to_owned(),
+                        detail: "dropspot QUIC handshake deadline expired".to_owned(),
                     });
                 }
                 let server_name = server_name_for_address(&server.address);
@@ -308,14 +314,14 @@ impl HttpBoardTransport {
                     Err(error) => {
                         let invalid_address =
                             matches!(error, quinn::ConnectError::InvalidRemoteAddress(_));
-                        attempts.push(BoardAddressAttempt {
+                        attempts.push(DropspotAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
                             outcome: if invalid_address {
-                                BoardAddressOutcome::InvalidRemoteAddress
+                                DropspotAddressOutcome::InvalidRemoteAddress
                             } else {
-                                BoardAddressOutcome::Failed {
+                                DropspotAddressOutcome::Failed {
                                     error: error.to_string(),
                                 }
                             },
@@ -324,30 +330,30 @@ impl HttpBoardTransport {
                     }
                 };
                 let Some(remaining) = remaining_timeout(deadline) else {
-                    attempts.push(BoardAddressAttempt {
+                    attempts.push(DropspotAddressAttempt {
                         address: address.to_string(),
                         family,
                         elapsed_millis: started.elapsed().as_millis(),
-                        outcome: BoardAddressOutcome::TimedOut,
+                        outcome: DropspotAddressOutcome::TimedOut,
                     });
-                    return Err(BoardRequestError {
+                    return Err(DropspotRequestError {
                         node: Box::new(node.clone()),
-                        restriction: BoardNetworkRestriction::QuicTimeout,
+                        restriction: DropspotNetworkRestriction::QuicTimeout,
                         attempts,
-                        detail: "board QUIC handshake deadline expired".to_owned(),
+                        detail: "dropspot QUIC handshake deadline expired".to_owned(),
                     });
                 };
                 let connection = match timeout(remaining, connecting).await {
                     Ok(Ok(connection)) => connection,
                     Ok(Err(error)) => {
-                        attempts.push(BoardAddressAttempt {
+                        attempts.push(DropspotAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
                             outcome: if matches!(error, quinn::ConnectionError::TimedOut) {
-                                BoardAddressOutcome::TimedOut
+                                DropspotAddressOutcome::TimedOut
                             } else {
-                                BoardAddressOutcome::Failed {
+                                DropspotAddressOutcome::Failed {
                                     error: error.to_string(),
                                 }
                             },
@@ -355,43 +361,43 @@ impl HttpBoardTransport {
                         continue;
                     }
                     Err(_) => {
-                        attempts.push(BoardAddressAttempt {
+                        attempts.push(DropspotAddressAttempt {
                             address: address.to_string(),
                             family,
                             elapsed_millis: started.elapsed().as_millis(),
-                            outcome: BoardAddressOutcome::TimedOut,
+                            outcome: DropspotAddressOutcome::TimedOut,
                         });
-                        return Err(BoardRequestError {
+                        return Err(DropspotRequestError {
                             node: Box::new(node.clone()),
-                            restriction: BoardNetworkRestriction::QuicTimeout,
+                            restriction: DropspotNetworkRestriction::QuicTimeout,
                             attempts,
-                            detail: "board QUIC handshake deadline expired".to_owned(),
+                            detail: "dropspot QUIC handshake deadline expired".to_owned(),
                         });
                     }
                 };
-                attempts.push(BoardAddressAttempt {
+                attempts.push(DropspotAddressAttempt {
                     address: address.to_string(),
                     family,
                     elapsed_millis: started.elapsed().as_millis(),
-                    outcome: BoardAddressOutcome::Connected,
+                    outcome: DropspotAddressOutcome::Connected,
                 });
                 break 'connect connection;
             }
-            return Err(BoardRequestError {
+            return Err(DropspotRequestError {
                 node: Box::new(node.clone()),
                 restriction: restriction_for_attempts(&attempts),
                 attempts,
-                detail: "board QUIC connection failed".to_owned(),
+                detail: "dropspot QUIC connection failed".to_owned(),
             });
         };
         let operation = if body.is_some() { "post" } else { "read" };
-        let path = format!("/board/v1/endpoint/{}/{}", endpoint.index(), operation);
+        let path = format!("/dropspot/v1/endpoint/{}/{}", endpoint.index(), operation);
         let Some(remaining) = remaining_timeout(deadline) else {
-            return Err(BoardRequestError {
+            return Err(DropspotRequestError {
                 node: Box::new(node),
-                restriction: BoardNetworkRestriction::Request,
+                restriction: DropspotNetworkRestriction::Request,
                 attempts,
-                detail: "board HTTP/3 request/response deadline expired".to_owned(),
+                detail: "dropspot HTTP/3 request/response deadline expired".to_owned(),
             });
         };
         let response_result = timeout(
@@ -402,19 +408,19 @@ impl HttpBoardTransport {
         let (status, response_body) = match response_result {
             Ok(Ok(response)) => response,
             Ok(Err(detail)) => {
-                return Err(BoardRequestError {
+                return Err(DropspotRequestError {
                     node: Box::new(node),
-                    restriction: BoardNetworkRestriction::Request,
+                    restriction: DropspotNetworkRestriction::Request,
                     attempts,
                     detail,
                 })
             }
             Err(_) => {
-                return Err(BoardRequestError {
+                return Err(DropspotRequestError {
                     node: Box::new(node),
-                    restriction: BoardNetworkRestriction::Request,
+                    restriction: DropspotNetworkRestriction::Request,
                     attempts,
-                    detail: "board HTTP/3 request/response deadline expired".to_owned(),
+                    detail: "dropspot HTTP/3 request/response deadline expired".to_owned(),
                 })
             }
         };
@@ -422,42 +428,42 @@ impl HttpBoardTransport {
             StatusCode::OK => response_body,
             StatusCode::NO_CONTENT => None,
             StatusCode::PAYLOAD_TOO_LARGE => {
-                return Err(BoardRequestError {
+                return Err(DropspotRequestError {
                     node: Box::new(node),
-                    restriction: BoardNetworkRestriction::BoardResponse,
+                    restriction: DropspotNetworkRestriction::DropspotResponse,
                     attempts,
-                    detail: "board endpoint rejected an oversized packet".to_owned(),
+                    detail: "dropspot endpoint rejected an oversized packet".to_owned(),
                 })
             }
             _ => {
-                return Err(BoardRequestError {
+                return Err(DropspotRequestError {
                     node: Box::new(node),
-                    restriction: BoardNetworkRestriction::BoardResponse,
+                    restriction: DropspotNetworkRestriction::DropspotResponse,
                     attempts,
-                    detail: "board endpoint returned an error response".to_owned(),
+                    detail: "dropspot endpoint returned an error response".to_owned(),
                 })
             }
         };
-        let board_endpoint =
-            crate::BoardEndpoint::from_index(endpoint.index()).ok_or_else(|| {
-                BoardRequestError {
+        let dropspot_endpoint =
+            crate::DropspotEndpoint::from_index(endpoint.index()).ok_or_else(|| {
+                DropspotRequestError {
                     node: Box::new(node.clone()),
-                    restriction: BoardNetworkRestriction::BoardResponse,
+                    restriction: DropspotNetworkRestriction::DropspotResponse,
                     attempts: attempts.clone(),
-                    detail: "board endpoint has no board-surface identity".to_owned(),
+                    detail: "dropspot endpoint has no dropspot-surface identity".to_owned(),
                 }
             })?;
         let snapshot = response_body
             .as_deref()
-            .map(|body| decode_snapshot(board_endpoint, body))
+            .map(|body| decode_snapshot(dropspot_endpoint, body))
             .transpose()
-            .map_err(|error| BoardRequestError {
+            .map_err(|error| DropspotRequestError {
                 node: Box::new(node.clone()),
-                restriction: BoardNetworkRestriction::BoardResponse,
+                restriction: DropspotNetworkRestriction::DropspotResponse,
                 attempts: attempts.clone(),
                 detail: error.to_string(),
             })?;
-        Ok(BoardRequestResponse {
+        Ok(DropspotRequestResponse {
             body: response_body,
             snapshot,
             attempts,
@@ -468,12 +474,12 @@ impl HttpBoardTransport {
         let mut endpoints = self
             .endpoints
             .lock()
-            .map_err(|_| "board QUIC endpoint cache is unavailable".to_owned())?;
+            .map_err(|_| "dropspot QUIC endpoint cache is unavailable".to_owned())?;
         if let Some(endpoint) = endpoints.get(&local_bind) {
             return Ok(endpoint.clone());
         }
         let endpoint = Endpoint::client(local_bind)
-            .map_err(|_| "board QUIC local socket bind failed".to_owned())?;
+            .map_err(|_| "dropspot QUIC local socket bind failed".to_owned())?;
         endpoints.insert(local_bind, endpoint.clone());
         Ok(endpoint)
     }
@@ -501,21 +507,21 @@ fn configured_host(address: &str) -> String {
 pub(super) fn server_name_for_address(address: &str) -> String {
     let host = configured_host(address);
     if host.parse::<IpAddr>().is_ok() {
-        return BOARD_IP_SNI.to_owned();
+        return DROPSPOT_IP_SNI.to_owned();
     }
     if ServerName::try_from(host.clone()).is_ok() {
         host
     } else {
-        BOARD_IP_SNI.to_owned()
+        DROPSPOT_IP_SNI.to_owned()
     }
 }
 
-pub(super) const BOARD_IP_SNI: &str = "board.invalid";
+pub(super) const DROPSPOT_IP_SNI: &str = "dropspot.invalid";
 
 #[derive(Debug)]
-struct BoardServerVerifier;
+struct DropspotServerVerifier;
 
-impl ServerCertVerifier for BoardServerVerifier {
+impl ServerCertVerifier for DropspotServerVerifier {
     fn verify_server_cert(
         &self,
         _end_entity: &CertificateDer<'_>,
@@ -562,20 +568,20 @@ impl ServerCertVerifier for BoardServerVerifier {
     }
 }
 
-fn board_client_config() -> Result<quinn::ClientConfig, String> {
+fn dropspot_client_config() -> Result<quinn::ClientConfig, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|_| "board TLS 1.3 configuration failed".to_owned())?
+        .map_err(|_| "dropspot TLS 1.3 configuration failed".to_owned())?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(BoardServerVerifier))
+        .with_custom_certificate_verifier(Arc::new(DropspotServerVerifier))
         .with_no_client_auth();
-    tls_config.alpn_protocols = vec![BOARD_ALPN.to_vec()];
+    tls_config.alpn_protocols = vec![DROPSPOT_ALPN.to_vec()];
     tls_config.enable_early_data = false;
     tls_config.resumption = rustls::client::Resumption::disabled();
     Ok(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(tls_config)
-            .map_err(|_| "board QUIC client configuration failed".to_owned())?,
+            .map_err(|_| "dropspot QUIC client configuration failed".to_owned())?,
     )))
 }
 
@@ -587,7 +593,7 @@ async fn request_over_connection(
 ) -> Result<(StatusCode, Option<Vec<u8>>), String> {
     let (mut driver, mut send_request) = h3::client::new(H3Connection::new(connection.clone()))
         .await
-        .map_err(|_| "board HTTP/3 connection setup failed".to_owned())?;
+        .map_err(|_| "dropspot HTTP/3 connection setup failed".to_owned())?;
     let driver_task = tokio::spawn(async move {
         let _: ConnectionError = std::future::poll_fn(|context| driver.poll_close(context)).await;
     });
@@ -597,32 +603,32 @@ async fn request_over_connection(
             .uri(format!("https://{server_address}{path}"))
             .header(CONTENT_TYPE, "application/octet-stream")
             .body(())
-            .map_err(|_| "board HTTP/3 request construction failed".to_owned())?;
+            .map_err(|_| "dropspot HTTP/3 request construction failed".to_owned())?;
         let mut stream = send_request
             .send_request(request)
             .await
-            .map_err(|_| "board HTTP/3 request failed".to_owned())?;
+            .map_err(|_| "dropspot HTTP/3 request failed".to_owned())?;
         if let Some(body) = body {
             stream
                 .send_data(Bytes::from(body))
                 .await
-                .map_err(|_| "board HTTP/3 request body failed".to_owned())?;
+                .map_err(|_| "dropspot HTTP/3 request body failed".to_owned())?;
         }
         stream
             .finish()
             .await
-            .map_err(|_| "board HTTP/3 request finish failed".to_owned())?;
+            .map_err(|_| "dropspot HTTP/3 request finish failed".to_owned())?;
         let response = stream
             .recv_response()
             .await
-            .map_err(|_| "board HTTP/3 response failed".to_owned())?;
+            .map_err(|_| "dropspot HTTP/3 response failed".to_owned())?;
         let status = response.status();
         let response_body = if status == StatusCode::OK {
             let mut body = Vec::new();
             while let Some(chunk) = stream
                 .recv_data()
                 .await
-                .map_err(|_| "board HTTP/3 response body failed".to_owned())?
+                .map_err(|_| "dropspot HTTP/3 response body failed".to_owned())?
             {
                 body.extend_from_slice(chunk.chunk());
             }
@@ -633,7 +639,7 @@ async fn request_over_connection(
         Ok((status, response_body))
     }
     .await;
-    connection.close(quinn::VarInt::from_u32(0), b"board request complete");
+    connection.close(quinn::VarInt::from_u32(0), b"dropspot request complete");
     driver_task.abort();
     result
 }

@@ -1,8 +1,8 @@
 [workspace]
 members = [
     "portal",
-    "portal-board-reference",
-    "portal-board-server",
+    "portal-dropspot-reference",
+    "portal-dropspot-server",
 ]
 resolver = "2"
 

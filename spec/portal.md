@@ -22,13 +22,13 @@ profile that is not the same `Arc` as `profile`.
 
 `PeerDiscovery` is the injected discovery boundary. A provider receives the
 session channel, announces an opaque rendezvous, and discovers an authenticated
-peer handoff; the board is one provider, and the tunnel is a separate
+peer handoff; the Dropspot community is one provider, and the tunnel is a separate
 transport. Its `profile(&self) -> Option<&Arc<PortalTrustProfile>>` reports the
 retained profile when available; `None` skips the construction-time identity
 check for test or explicitly profile-less providers.
-`BoardRendezvousProvider::from_config(&BoardConfig, Arc<PortalTrustProfile>)`
+`DropspotRendezvousProvider::from_config(&DropspotCommunityConfig, Arc<PortalTrustProfile>)`
 retains the supplied profile.
-For the board-backed
+For the provider backed by the Dropspot community,
 provider, the exact lifecycle signatures are:
 
 ```text
@@ -44,7 +44,7 @@ PortalClientSession::connect(
 ```
 
 `announce` registers and retains the local publication before fire-and-forget
-dispatch: it starts all independent board writes in parallel and completes at
+dispatch: it starts all independent Dropspot writes in parallel and completes at
 the dispatch boundary. Runtime-owned execution keeps dispatched writes alive
 through completion; write outcomes remain publication telemetry, while
 `Announced` records the dispatch handoff. The returned `PublicationHandle` and
@@ -73,7 +73,7 @@ The lifecycle uses three independent handoffs:
 ```text
 local rendezvous --announce--> local PublicationHandle
 local publication handle + accepted QUIC --accept--> active tunnel (server)
-board-authenticated peer data --discover--> AuthenticatedDiscovery
+authenticated peer data from the Dropspot community --discover--> AuthenticatedDiscovery
 AuthenticatedDiscovery --connect--> active tunnel (client)
 active tunnel --request--> request stream
 any open phase --close--> Closed
@@ -97,9 +97,10 @@ and discovery may be repeated independently before connection. The connected
 phase offers request operations and `close`; the closed phase offers
 idempotent `close`.
 
-`BoardProfile`, `BoardEndpoint`, and `BoardPacket` are the board identity and
-packet types used by the channel codec. Their storage and HTTP behavior is
-defined by the board contract. `PortalClientSession` and `PortalServerSession`
+`DropspotCommunityProfile`, `DropspotEndpoint`, and `DropspotPacket` are the
+community profile, local endpoint index, and packet types used by the channel
+codec. Their storage and HTTP behavior is defined by the Dropspot contract.
+`PortalClientSession` and `PortalServerSession`
 are defined by the tunnel contract.
 
 ## Rendezvous state
@@ -125,9 +126,9 @@ the corresponding handoffs. `AuthenticatedDiscovery` retains the canonical
 bootstrap `B`, generation/round evidence, and the verified peer policy used by
 connection authorization.
 
-`encode_board_payload` serializes the `PRB2` address, server name, and session
+`encode_dropspot_payload` serializes the `PRB2` address, server name, and session
 nonce representation in the [canonical encoding](authentication.md#canonical-encoding).
-`decode_board_payload` accepts only a decodable message that
+`decode_dropspot_payload` accepts only a decodable message that
 also satisfies the constructor invariants; malformed or invalid messages return
 `ProtocolError::InvalidMessage`.
 
@@ -141,8 +142,8 @@ follow the [discovery packet profile](authentication.md#discovery-packet).
 
 - a nonempty channel id and domain, each at most 255 UTF-8 bytes;
 - a 32-byte key;
-- a required decryption width in `1..=4`. The standard board has 16 slots and
-  the hard quorum invariant caps this width at `BOARD_SLOT_COUNT / 4`; every
+- a required decryption width in `1..=4`. The standard Dropspot has 16 slots and
+  the hard quorum invariant caps this width at `DROPSPOT_SLOT_COUNT / 4`; every
   round also needs a distinct endpoint identity. `PortalChannel::new` and
   `ChannelGrant::new` both reject `0` and widths above `4`.
 

@@ -16,20 +16,20 @@ Test discipline: Async tests coordinate through explicit readiness, completion, 
 @guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
 ---
 [integration] Verify the reconciled public behavior (reviewing)
-Scope: Cross-module acceptance and the existing portal-board-server end-to-end scenario; no independent product policy ownership.
+Scope: Cross-module acceptance and the existing portal-dropspot-server end-to-end scenario; no independent product policy ownership.
 Do: Review completed dispositions and run the documented workspace gates. Extend the existing end-to-end coverage for the approved multi-round, failure, and request-response behavior where local tests do not establish composition. Record commands, outcomes, test counts, and any remaining unverified limitations.
-Observed baseline: The existing board-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
+Observed baseline: The existing dropspot-to-tunnel scenario used required_rounds=1 and verified receipt of one action body. It did not test multi-round recovery, rejected negotiation, or receiving an application response at the client. These are coverage observations, not a claim that the existing test failed.
 Accept: All adopted contracts have focused tests and necessary composition coverage; no finding is marked resolved solely because the pre-existing suite passes. Root completion requires owner review of any accepted limitations.
-Fix: Added board_e2e_recovers_a_two_round_publication_with_an_empty_endpoint, rejected_negotiation_leaves_the_endpoint_for_an_honest_operator, board_rejects_other_paths_and_methods, a client application-response-body assertion, and portal_hash_is_sha256_of_the_exact_identity_certificate_der. Repaired stale Verification filters moved by the module refactor.
-Evidence: Verification status: fixed then pass = discovery-refresh, quorum-width, continuity, clock-rounding, product-facade, board-deadline, host-validation, selection-history, candidate-retention, grant-binding, path-validation-time, telemetry-hook, module-structure, and board-transport-h3; pass = publication-outcome, time-handshake, tunnel-identity, discovery-authentication, runtime-trust-profile, probe-round, stream-termination, session-graph, action-auth-boundary, readiness-commit, snapshot-retirement, platform-capabilities, fixed-packet-size, agreement-lifetime, portal-hash, and quorum-cap; missing = handle-ownership has no Verification line.
-Evidence: Invariant table: HTTP/3 over QUIC = portal/src/tunnel/client.rs:34 plus portal-board-server/src/lib.rs:865 portal_discovers_and_tunnels_through_the_well_known_board and :659 client_accepts_arbitrary_self_signed_board_certificate; board-only discovery = portal/src/session.rs:246 discover and portal-board-server/src/lib.rs:865 portal_discovers_and_tunnels_through_the_well_known_board; random slot write = portal/src/board.rs:175 SystemSlotSelector::choose_slot and :333 endpoint_snapshot_replaces_one_canonical_slot; exact board contract = portal-board-server/src/lib.rs:79 handle_request and :734 board_rejects_other_paths_and_methods; identity-free board access = portal-board-server/src/lib.rs:196 with_no_client_auth and :659 client_accepts_arbitrary_self_signed_board_certificate; parallel rendezvous = portal/src/transport/provider.rs:94 dispatch and :137 enqueue_all with portal/src/transport/tests.rs:1196 dispatch_starts_all_writes_before_their_completion and :1065 authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active; tunnel-life clock offset = portal/src/tunnel/client.rs:220 and :224 with portal/tests/tunnel_identity.rs:720 negotiated_lifetime_keeps_a_ten_minute_tunnel_live_after_thirty_seconds; portal hash = portal/src/trust/certificate.rs:10 and portal/tests/discovery_authentication.rs:16 portal_hash_is_sha256_of_the_exact_identity_certificate_der; quorum <= quarter = portal/src/board.rs:9 and portal/src/trust/policy.rs:67 with portal/src/channel.rs:256 portal_channel_validates_width_and_text_boundaries, portal/src/trust/parameters.rs:182 grant_and_lifecycle_boundaries_reject_invalid_values, and portal/tests/public_surface.rs:73 public_quorum_width_boundaries_follow_board_scale.
-Verification: cargo test -p portal-board-server --lib board_e2e_recovers_a_two_round_publication_with_an_empty_endpoint -- --nocapture; cargo test -p portal-board-server --lib rejected_negotiation_leaves_the_endpoint_for_an_honest_operator -- --nocapture; cargo test -p portal-board-server --lib board_rejects_other_paths_and_methods -- --nocapture; cargo test -p portal --test discovery_authentication portal_hash_is_sha256_of_the_exact_identity_certificate_der -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets
+Fix: Added dropspot_e2e_recovers_a_two_round_publication_with_an_empty_endpoint, rejected_negotiation_leaves_the_endpoint_for_an_honest_operator, dropspot_rejects_other_paths_and_methods, a client application-response-body assertion, and portal_hash_is_sha256_of_the_exact_identity_certificate_der. Repaired stale Verification filters moved by the module refactor.
+Evidence: Verification status: fixed then pass = discovery-refresh, quorum-width, continuity, clock-rounding, product-facade, dropspot-deadline, host-validation, selection-history, candidate-retention, grant-binding, path-validation-time, telemetry-hook, module-structure, and dropspot-transport-h3; pass = publication-outcome, time-handshake, tunnel-identity, discovery-authentication, runtime-trust-profile, probe-round, stream-termination, session-graph, action-auth-boundary, readiness-commit, snapshot-retirement, platform-capabilities, fixed-packet-size, agreement-lifetime, portal-hash, and quorum-cap; missing = handle-ownership has no Verification line.
+Evidence: Invariant table: HTTP/3 over QUIC = portal/src/tunnel/client.rs:34 plus portal-dropspot-server/src/lib.rs:865 portal_discovers_and_tunnels_through_the_well_known_dropspot and :659 client_accepts_arbitrary_self_signed_dropspot_certificate; dropspot-only discovery = portal/src/session.rs:246 discover and portal-dropspot-server/src/lib.rs:865 portal_discovers_and_tunnels_through_the_well_known_dropspot; random slot write = portal/src/dropspot.rs:175 SystemSlotSelector::choose_slot and :333 endpoint_snapshot_replaces_one_canonical_slot; exact dropspot contract = portal-dropspot-server/src/lib.rs:79 handle_request and :734 dropspot_rejects_other_paths_and_methods; identity-free dropspot access = portal-dropspot-server/src/lib.rs:196 with_no_client_auth and :659 client_accepts_arbitrary_self_signed_dropspot_certificate; parallel rendezvous = portal/src/transport/provider.rs:94 dispatch and :137 enqueue_all with portal/src/transport/tests.rs:1196 dispatch_starts_all_writes_before_their_completion and :1065 authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active; tunnel-life clock offset = portal/src/tunnel/client.rs:220 and :224 with portal/tests/tunnel_identity.rs:720 negotiated_lifetime_keeps_a_ten_minute_tunnel_live_after_thirty_seconds; portal hash = portal/src/trust/certificate.rs:10 and portal/tests/discovery_authentication.rs:16 portal_hash_is_sha256_of_the_exact_identity_certificate_der; quorum <= quarter = portal/src/dropspot.rs:9 and portal/src/trust/policy.rs:67 with portal/src/channel.rs:256 portal_channel_validates_width_and_text_boundaries, portal/src/trust/parameters.rs:182 grant_and_lifecycle_boundaries_reject_invalid_values, and portal/tests/public_surface.rs:73 public_quorum_width_boundaries_follow_dropspot_scale.
+Verification: cargo test -p portal-dropspot-server --lib dropspot_e2e_recovers_a_two_round_publication_with_an_empty_endpoint -- --nocapture; cargo test -p portal-dropspot-server --lib rejected_negotiation_leaves_the_endpoint_for_an_honest_operator -- --nocapture; cargo test -p portal-dropspot-server --lib dropspot_rejects_other_paths_and_methods -- --nocapture; cargo test -p portal --test discovery_authentication portal_hash_is_sha256_of_the_exact_identity_certificate_der -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets
 Limitations: No load or performance measurement, no VALE/formal proof, and no public-network run; handle-ownership remains a missing cited Verification line and is not claimed independently verified.
 -> action-auth-boundary
 -> agreement-lifetime
 -> anonymity-language
--> board-deadline
--> board-transport-h3
+-> dropspot-deadline
+-> dropspot-transport-h3
 -> candidate-retention
 -> channel-framing
 -> clock-rounding
@@ -63,58 +63,58 @@ Limitations: No load or performance measurement, no VALE/formal proof, and no pu
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/index.md
 @guidance text/markdown https://raw.githubusercontent.com/goldenwitch/bacchus/refs/heads/main/docs/VINE/v1.2.0.md
-@file text/plain ./portal-board-server/src/lib.rs
+@file text/plain ./portal-dropspot-server/src/lib.rs
 @file text/plain ./.github/workflows/ci.yml
 ---
-[discovery-refresh] Keep useful board endpoints eligible for refresh (reviewing)
-Scope: portal/src/transport/rendezvous.rs, BoardRendezvousProvider::read_round and EndpointReadQueue scheduling. Existing transport tests are the preferred test home.
+[discovery-refresh] Keep useful dropspot endpoints eligible for refresh (reviewing)
+Scope: portal/src/transport/rendezvous.rs, DropspotRendezvousProvider::read_round and EndpointReadQueue scheduling. Existing transport tests are the preferred test home.
 Evidence: Reproduced. Before the fix, the deterministic 16-endpoint regression completed the initial reads but stalled waiting for authenticated refreshes while endpoint 15 kept returning 204; the focused test failed with `watchdog: authenticated refresh signal stalled`.
 Reproduce: Serve all 16 logical endpoints on an ephemeral loopback HTTP listener. Use a channel with width 2 and generation 1. Endpoints 0..14 return a valid encrypted rendezvous at round 0 on their first read and round 1 on subsequent reads. Endpoint 15 always returns 204. Drive the fixture through explicit read completions and inspect the queue/candidate state after each completion. At the audit revision, the resolve state machine stalled after exactly one read each for endpoints 0..14 and three reads of endpoint 15, before a valid quorum formed. A second read of a useful endpoint could supply the missing round with a distinct endpoint assignment.
 Limit: The controlled fixtures establish empty and failed endpoint recovery and cancellation on one run; they do not measure production request rate or resource growth.
 Do: Recreate the regression and repair refresh scheduling so an unfinished quorum can observe later data from authenticated endpoints while other endpoints remain empty or unavailable.
 Accept: The fixture reaches a valid width-2 quorum; add a failed-endpoint variant, verify cancellation after completion, and avoid busy retries. The 2300ms outer deadline is historical test scaffolding, not a product latency requirement.
-Fix: Re-read every nonterminal endpoint after the configured board round interval, including endpoints that returned authenticated data.
+Fix: Re-read every nonterminal endpoint after the configured dropspot round interval, including endpoints that returned authenticated data.
 Verification: cargo test -p portal --lib transport::tests::regression_tests::authenticated_endpoints_are_refreshed_while_an_empty_endpoint_remains_active -- --nocapture; cargo test -p portal --lib transport::tests::regression_tests::authenticated_refresh_survives_a_failed_endpoint -- --nocapture; cargo test -p portal --lib transport::tests::regression_tests::reaching_quorum_cancels_pending_http_reads -- --nocapture
 -> audit-baseline
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
 [publication-outcome] Define what a successful announcement establishes (reviewing)
 Scope: portal/src/transport/rendezvous.rs, publish_window/publish_once and PeerDiscovery::announce; portal/src/session.rs, announce result-to-state transition; corresponding announcement contract text.
-Evidence: Reproduced. A loopback board returned HTTP 503 for every post. A width-1 session made 16 posts, logged confirmations=0, returned Ok from announce, and entered Announced. publish_window logs transport failures and unconditionally returns Ok after collecting them.
+Evidence: Reproduced. A loopback dropspot returned HTTP 503 for every post. A width-1 session made 16 posts, logged confirmations=0, returned Ok from announce, and entered Announced. publish_window logs transport failures and unconditionally returns Ok after collecting them.
 Limit: At audit revision, the spec named one provider announcement and left successful post count unspecified. Calling the state misleading was an interpretation, not an existing quorum-success rule. The approved decision below resolves that contract gap.
 Gap size: Local dispatch lifecycle and contract tests; optional outcome telemetry remains separate from the announcement result. Binds when an application treats Announced as discoverability. Current cost: the existing result combines dispatch completion with post outcomes; the approved contract separates those stages.
 Do: Implement the dispatch contract and preserve per-endpoint outcomes as publication telemetry where the API promises it.
-Accept: A controllable board/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
-Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo test -p portal-board-server --lib announcement_state_tracks_dispatch_across_write_outcomes -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
+Accept: A controllable dropspot/dispatcher proves all intended writes reach the dispatch boundary in parallel; zero, partial, and full write outcomes leave the announce result and Announced transition at the dispatch state. Async tests verify explicit dispatch/completion states through awaited signals.
+Verification: cargo test -p portal --lib publication_tests -- --nocapture; cargo test -p portal-dropspot-server --lib announcement_state_tracks_dispatch_across_write_outcomes -- --nocapture; cargo test -p portal-dropspot-server --lib portal_discovers_and_tunnels_through_the_well_known_dropspot -- --nocapture.
 -> audit-baseline
-> A board-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
+> A dropspot-backed announcement is a fire-and-forget dispatch: it launches each independent round/endpoint write in parallel and completes at the dispatch boundary. Announced records the dispatch handoff; runtime-owned execution carries writes through completion, and per-write outcomes remain publication telemetry.
 @guidance text/markdown ./spec/portal.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 ---
 [quorum-width] Reconcile accepted round widths with endpoint capacity (reviewing)
-Scope: Board quorum configuration boundary, QuorumAccumulator::new and select_contiguous_block width validation; channel required_rounds validation only if the approved boundary belongs there.
-Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the board has 16 endpoint identities and matching assigns a distinct endpoint to every round. A 17-round block therefore cannot be assigned. PortalChannel::new now rejects 0 and 17 while accepting 1 and 16, and the public quorum fixture commits a valid block.
-Contract comparison: spec/portal.md requires at least one round with no upper bound; spec/board.md requires distinct endpoints per round. These requirements admit configurations that cannot complete on this board.
-Question: Should the board-specific boundary reject widths above 16, should channel construction impose this board limit, or is a different quorum model intended?
-Candidate shapes: Capability validation at board/quorum construction; a globally bounded channel width. The decision line below selects one.
-Gap size: Small if validation is board-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
+Scope: Dropspot quorum configuration boundary, QuorumAccumulator::new and select_contiguous_block width validation; channel required_rounds validation only if the approved boundary belongs there.
+Evidence: Reproduced PortalChannel::new(..., 17) and QuorumAccumulator::new succeeding. Source-only: the Dropspot community has 16 Dropspots. Matching assigns a distinct Dropspot endpoint to every round, so a 17-round block cannot be assigned. PortalChannel::new now rejects 0 and 17 while accepting 1 and 16, and the public quorum fixture commits a valid block.
+Contract comparison: spec/portal.md requires at least one round with no upper bound; spec/dropspot.md requires distinct endpoints per round. These requirements admit configurations that cannot complete on this dropspot.
+Question: Should the dropspot-specific boundary reject widths above 16, should channel construction impose this dropspot limit, or is a different quorum model intended?
+Candidate shapes: Capability validation at dropspot/quorum construction; a globally bounded channel width. The decision line below selects one.
+Gap size: Small if validation is dropspot-local, larger if public channel semantics change. Binds at configuration acceptance. Current cost: unsupported width reaches discovery instead of an explicit configuration error. Entry trigger: owner selects the validation boundary.
 Do: Enforce 1..=16 in PortalChannel::new (matching ChannelGrant::new); add tests for 0, 1, 16, 17 at both constructors; align spec/portal.md channel requirements.
 Accept: Tests cover zero, one, 16, and 17 at the approved boundary without an unbounded search; all documented valid widths have a feasible assignment model.
 Fix: PortalChannel::new now enforces 1..=16 with ChannelError::InvalidRequiredRounds; ChannelGrant::new tests cover 0, 1, 16, and 17; the portal channel contract names the same bound.
 Verification: cargo test -p portal --lib channel::tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::parameters::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture
 Note: Spec review #6: "ChannelGrant::new does enforce 1..=16, while PortalChannel::new only checks ... width greater than zero" (./portal/src/trust/profile.rs:333; ./portal/src/lib.rs:707). The upper-bound boundary remains this owner's decision.
 -> audit-baseline
-> Decision 2026-09-19: the standard board has exactly 16 endpoint identities and every round needs a distinct one, so the quorum width bound is 1..=16 at every construction boundary. PortalChannel::new and ChannelGrant::new both reject 0 and widths above 16 with a typed error; QuorumAccumulator::new trusts the validated channel. No alternative quorum model is intended.
+> Decision 2026-09-19: the standard Dropspot community has exactly 16 Dropspots, and every round needs a distinct Dropspot endpoint, so the quorum width bound is 1..=16 at every construction boundary. PortalChannel::new and ChannelGrant::new both reject 0 and widths above 16 with a typed error; QuorumAccumulator::new trusts the validated channel. No alternative quorum model is intended.
 @guidance text/markdown ./spec/portal.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/quorum.rs
 ---
 [continuity] Reconcile continuity prediction and mutation (reviewing)
 Scope: portal/src/lib.rs, ContinuousDecryption API and tests; continuous-decryption contract section.
 Evidence: Reproduced with required_rounds=2. Accept generation/round (10,20) and (10,21), then ask accepts_generation_round(9,0): false. Calling accept_generation_round(9,0,true) followed by (9,1,true) nevertheless completes, with last_generation_round=(9,1). Mutation now checks the predicate first, resets only unauthenticated input, and treats u64::MAX duplicates as disallowed.
 Contract comparison: spec/portal.md says positions advance contiguously within a generation or begin a newer generation. The mutator resets its streak to one for other authenticated positions rather than rejecting them. The existing skipped-round test also intentionally starts a new streak at the skipped position.
-Limit: This reproduces the public continuity object, not a demonstrated rollback through ordinary board discovery. select_contiguous_block applies a separate allowed_start filter.
+Limit: This reproduces the public continuity object, not a demonstrated rollback through ordinary dropspot discovery. select_contiguous_block applies a separate allowed_start filter.
 Question: Should disallowed positions leave state unchanged, break/reset continuity, or start a new run? What should the predicate predict? Is accept(bool) an intentionally weaker independent API?
 Candidate shapes: Enforce the current prose in mutation; document and name restart semantics explicitly. The decision line below selects one.
 Gap size: Local API behavior and tests, with public compatibility implications. Binds when callers use the predicate or retain continuity across observations. Current cost: prediction and mutation disagree. Entry trigger: owner selects position/restart semantics.
@@ -151,14 +151,14 @@ Verification: `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo
 ---
 [tunnel-identity] Use per-tunnel ephemeral certificates signed by portal identities (reviewing)
 Scope: portal/src/tunnel/{credentials,verify,binding,headers,client,server,listener}.rs certificate configuration and listener integration; portal/src/session.rs credential/trust injection. Own direct mutual TLS, transport/session integration of the validated profile, and the pure exporter-bound proof primitives. Consume the authenticated discovery/bootstrap types through the dependency.
-Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the board payload. `server_config` generates a self-signed certificate and `client_config` trusts the board-carried certificate directly.
+Evidence: Source-only. The current RendezvousContext serializes full certificate DER through the dropspot payload. `server_config` generates a self-signed certificate and `client_config` trusts the dropspot-carried certificate directly.
 Do: Implement the reviewed authentication profile's credential construction, exact peer/grant checks, local lifecycle policy, and proof function. Issue fresh role-specific leaves before TLS consumes them. Use per-handshake resolver/configuration ownership and verified incoming handles; reject raw connections lacking the profile evidence. Preserve existing action checks while installing stage-5 authorization. Keep responsibilities in small modules rather than accumulating all trust/encoding/transport work in one file.
 Migration evidence: At the audit revision, the protobuf certificate field was tag 3 and nonce was tag 4; old constructors rejected missing certificate bytes. Existing accept received an established QUIC connection. Existing nonce/role HMACs contained no TLS connection-specific input. These are historical implementation constraints, not policy choices.
-Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run board-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
-Order: Implement tunnel identity before discovery-authentication. Moving tunnel trust onto the provisioned profile makes the certificate currently carried in the board payload unused by the tunnel, allowing discovery-authentication to remove it and introduce PDP2/HPKE without changing the board codec here.
+Accept: Certificate-free bootstrap fixtures; two new connections on the same listener obtain distinct credentials; correct chains succeed and wrong-peer-under-common-root, invalid signature, unauthorized delegation, and profile-defined validity failures are rejected. Run dropspot-to-tunnel actions with authority-service access denied and attempts observable. Apply the approved migration and connection-binding tests. Credential replay expectations follow the selected profile, replacing the earlier undefined blanket replay-rejection criterion.
+Order: Implement tunnel identity before discovery-authentication. Moving tunnel trust onto the provisioned profile makes the certificate currently carried in the dropspot payload unused by the tunnel, allowing discovery-authentication to remove it and introduce PDP2/HPKE without changing the dropspot codec here.
 Fix: Split portal/src/tunnel.rs into tunnel/{credentials,verify,binding,headers,client,server,listener}. Use x509-parser for local X.509 path, extension, role, digest, and validity policy; use rustls ring provider helpers for TLS signatures. Added the direct time dependency already present transitively, a PKCS#8 identity capability, SystemClock, and the minimal trust::mint helpers; no new cryptographic crate was added.
-Evidence: Acceptance rows for fresh sequential/concurrent credentials, wrong peer under a common root, wrong channel binding, cross-connection proof replay, wrong method/order, changed confirmation timestamp, duplicate/missing/malformed opening headers, and certificate signature/EKU/delegation/validity/client-auth failures are covered by portal/tests/tunnel_identity.rs and tunnel::verify tests. The authority-independent happy path and action round trip are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
-Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test tunnel_identity -- --nocapture; cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture.
+Evidence: Acceptance rows for fresh sequential/concurrent credentials, wrong peer under a common root, wrong channel binding, cross-connection proof replay, wrong method/order, changed confirmation timestamp, duplicate/missing/malformed opening headers, and certificate signature/EKU/delegation/validity/client-auth failures are covered by portal/tests/tunnel_identity.rs and tunnel::verify tests. The authority-independent happy path and action round trip are covered by portal-dropspot-server::portal_discovers_and_tunnels_through_the_well_known_dropspot.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test tunnel_identity -- --nocapture; cargo test -p portal-dropspot-server --lib portal_discovers_and_tunnels_through_the_well_known_dropspot -- --nocapture.
 Note: The former single retained-nonce admission shortcut is now backed by the active publication registry lookup in PortalSession and PortalServerSession::accept.
 -> audit-baseline
 -> runtime-trust-profile
@@ -166,24 +166,24 @@ Note: The former single retained-nonce admission shortcut is now backed by the a
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
 @guidance text/markdown ./spec/portal.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/tunnel/mod.rs
 ---
 [discovery-authentication] Implement recipient-encrypted authenticated discovery (reviewing)
-Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encoding utilities, discovery envelope and its use by board publishing/resolution. Own PRB2/PDP2 framing, authenticated handoffs, active publication registry semantics, HPKE/Ed25519, and removal of the shared-key discovery wire path.
+Scope: RendezvousContext/bootstrap schema in portal/src/lib.rs, canonical encoding utilities, discovery envelope and its use by dropspot publishing/resolution. Own PRB2/PDP2 framing, authenticated handoffs, active publication registry semantics, HPKE/Ed25519, and removal of the shared-key discovery wire path.
 Evidence: The current PortalChannelCodec uses XChaCha20-Poly1305 with a shared channel key. The agreed intended workflow uses the recipient's public encryption key and private decryption capability; sender authorization is a separate required check.
-Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse board storage as opaque transport. The v2 path rejects other wire versions with typed errors.
-Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify board payloads carry only the approved bootstrap envelope and integrate with quorum selection.
+Do: Implement spec/authentication.md with an RFC 9180 library and strict Ed25519 verification; update constructors and callers to the certificate-free bootstrap. Authenticate endpoint/round/generation and bootstrap together, carry local peer-policy evidence, and group quorum candidates by verified plaintext. Enforce fixed wire bounds and configured resource limits. Supply tested APIs for publication registration, lookup, retirement, and peer-policy handoff. Reuse dropspot storage as opaque transport. The v2 path rejects other wire versions with typed errors.
+Accept: Intended-recipient success; wrong recipient, tampering, unauthorized sender, and profile-defined replay failures; an attacker knowing only the recipient's public key cannot create an authorized sender handoff. Verify dropspot payloads carry only the approved bootstrap envelope and integrate with quorum selection.
 Fix: Added portal/src/discovery/{packet.rs,codec.rs,publication.rs,error.rs} for PRB2/PDP2 framing, HPKE Base mode, strict Ed25519 verification, typed redacted errors, and the active publication registry. Added RustCrypto hpke 0.12.0 because its RFC 9180 X25519/HKDF-SHA256/ChaCha20Poly1305 Base-mode API passes Appendix A.2. Removed the legacy protobuf certificate-bearing bootstrap, XChaCha20 shared-key wire path, portal.channel.v1 derivation, old shared-key `session_proof` API, from_entropy, from_contract, from_key_hex, and ContinuousDecryption::accept_round APIs. The v2 `SESSION_PROOF_HEADER` remains for exporter-bound stage proofs.
-Evidence: Intended-recipient, wrong-recipient, tampered route/name/nonce/round/endpoint, forged sender, oversized, old-wire, trailing-byte, randomized multi-endpoint quorum, duplicate-evidence, registry collision/expiry/capacity, and redacted-error rows are covered by portal/tests/discovery_authentication.rs and portal/src/discovery/packet.rs; PRB2 rejection and quorum/refresh behavior are covered by portal/src/lib.rs and portal/src/transport/rendezvous.rs; board-only PDP2/no-DER storage and action composition are covered by portal-board-server::portal_discovers_and_tunnels_through_the_well_known_board.
-Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test discovery_authentication -- --nocapture; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture; cargo test -p portal --test tunnel_identity -- --nocapture.
+Evidence: Intended-recipient, wrong-recipient, tampered route/name/nonce/round/endpoint, forged sender, oversized, old-wire, trailing-byte, randomized multi-endpoint quorum, duplicate-evidence, registry collision/expiry/capacity, and redacted-error rows are covered by portal/tests/discovery_authentication.rs and portal/src/discovery/packet.rs; PRB2 rejection and quorum/refresh behavior are covered by portal/src/lib.rs and portal/src/transport/rendezvous.rs; dropspot-only PDP2/no-DER storage and action composition are covered by portal-dropspot-server::portal_discovers_and_tunnels_through_the_well_known_dropspot.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --test discovery_authentication -- --nocapture; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-dropspot-server --lib -- --nocapture; cargo test -p portal --test tunnel_identity -- --nocapture.
 -> audit-baseline
 -> runtime-trust-profile
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/portal.md
 ---
 [runtime-trust-profile] Implement the concrete runtime-independent authentication profile (reviewing)
@@ -196,12 +196,12 @@ Do: Implement profile construction and validation through narrow capability view
 Evidence: Pinned rustls 0.23.44 exposes ResolvesServerCert::resolve returning an Arc<CertifiedKey>; quinn 0.11.11 exposes peer_identity and export_keying_material(output,label,context). These capabilities support the proposed integration but do not themselves establish Portal peer authorization or credential lifetime. RFC 9180 Base mode and suite identifiers were checked against the RFC. The profile's bootstrap/context/stage-1 MAC fixture was independently calculated using Node standard Buffer/SHA-256/HMAC APIs.
 Accept: The profile APIs and policy predicates compile into tested local types; reproducible framing vectors and planned adversarial cases are preserved; authority-service access is absent from runtime verification; and all follow-on agents can implement without inventing security policy. Formal verification remains a separate evidence requirement.
 Fix: Added portal/src/trust/{mod.rs,clock.rs,encoding.rs,names.rs,profile.rs,proof.rs}. Added p256 0.13.2 for P-256 ECDSA and PKCS#8 keys, x25519-dalek 2.0.1 for X25519 static decryption capability, ed25519-dalek 2.2.0 for Ed25519 discovery signing and verification, x509-parser 0.18.1 with verify for DER parsing, CA/path/key-usage inspection, and local chain signature checks, and subtle 2.6.1 for constant-time proof comparison. Existing sha2 and hmac dependencies provide the profile digests and MACs.
-Evidence: The framing fixture matches exactly: B.length=60, SHA256(B)=8a19cf8867afb89ce3ead5e2560d23a6137126e1da2c44ebf669f06e238f40b3, C.length=221, SHA256(C)=eb79cbda90250bc1d55567b0c51311907183b9cf01bbc8f41c35bb2b2b02c5d4, stage1.fields.hex=00000000000003e8, and stage1.proof.hex=a5bb67e6fbe2b3a94ab1dac03a4bbd43b8fe9929d8d6fe2530a3027a5b0c48d7. The trust module has 13 passing tests; the workspace run had 52 portal unit tests, 1 public-surface test, 3 portal-board-server tests, and 0 portal-board-reference tests.
+Evidence: The framing fixture matches exactly: B.length=60, SHA256(B)=8a19cf8867afb89ce3ead5e2560d23a6137126e1da2c44ebf669f06e238f40b3, C.length=221, SHA256(C)=eb79cbda90250bc1d55567b0c51311907183b9cf01bbc8f41c35bb2b2b02c5d4, stage1.fields.hex=00000000000003e8, and stage1.proof.hex=a5bb67e6fbe2b3a94ab1dac03a4bbd43b8fe9929d8d6fe2530a3027a5b0c48d7. The trust module has 13 passing tests; the workspace run had 52 portal unit tests, 1 public-surface test, 3 portal-dropspot-server tests, and 0 portal-dropspot-reference tests.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets.
 -> audit-baseline
 > Minting may rely on a well-known CA. Runtime verification uses locally provisioned credentials, public trust, and policy plus peer evidence. Each accepting portal locally signs a fresh per-tunnel credential using its identity private key. The trust contract is the authoritative statement of the security requirements.
 > The approved v2 profile uses X.509/P-256 with root -> pathLen=0 portal identity -> role-specific leaf; exact peer policy; mutual TLS; full handshakes; canonical PRB2/PDP2; HPKE Base mode plus encrypted Ed25519-signed bootstrap context; exporter-bound HMAC stages; local lifecycle parameters; and explicit active-publication replay semantics. Compatibility is a strict v2 cutover. Minting may use an authority; runtime peering uses only the immutable local provisioning snapshot, scoped capability views, peer evidence, and local environmental inputs.
-> The board is hostile delivery infrastructure, not a peering authority. Runtime verification and issuance make no authority-service, certificate-distribution-service, online-revocation, or external-time-service calls. Portal construction from a locally provisioned bundle is the supported bare-metal deployment shape.
+> The dropspot is hostile delivery infrastructure, not a peering authority. Runtime verification and issuance make no authority-service, certificate-distribution-service, online-revocation, or external-time-service calls. Portal construction from a locally provisioned bundle is the supported bare-metal deployment shape.
 > Bare-metal means execution without an OS. Follow spec/trust.md's platform boundary: this repository owns Portal library behavior and required capability contracts; the existing downstream rescue kernel owns platform implementation and integration. Keep kernel/platform implementation outside this graph's scope.
 @artifact text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/trust.md
@@ -225,74 +225,74 @@ Verification: cargo test -p portal --lib time::tests::wake_time_agreement_roundi
 ---
 [product-facade] Reconcile the claimed product facade with implemented types (reviewing)
 Scope: README.md Architecture section; spec/portal.md root and protocol-binding descriptions; Portal, Phase, and ProtocolSession surfaces only if an implementation change is approved.
-Evidence: Source-only. README describes one live Portal object watching the board, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources. The obsolete facade symbols and contract sections are now removed; PortalSession remains the runtime facade, while ProtocolPayload remains the opaque discovery type.
+Evidence: Source-only. README describes one live Portal object watching the dropspot, opening tunnels, and using an active protocol; its diagram ends in gRPC and protocol profile. Portal is a zero-field marker with Phase::Ready only. PortalSession owns discovery/channel/active tunnel and exposes explicit lifecycle calls. ProtocolSession<P> stores a profile and rendezvous wrapper, with no connection to the transport. No gRPC transport/framing implementation was found in repository sources. The obsolete facade symbols and contract sections are now removed; PortalSession remains the runtime facade, while ProtocolPayload remains the opaque discovery type.
 Limit: Absence here does not establish absence in external host applications or other product repositories. The consuming wrapper methods do consume self; their Clone derives alone were not treated as a contract violation.
 Question: Is the README aspirational, is PortalSession the intended product facade, or is runtime/profile integration missing work? Is gRPC a host responsibility?
 Candidate shapes: Describe the current layered API accurately; approve a separate facade integration design. The decision line below selects one.
 Gap size: Small for wording; potentially cross-module for integration. Binds at public API selection and product documentation. Current cost: the documented central object does not perform the described operations. Entry trigger: owner selects the intended facade and protocol ownership.
 Do: Delete the listed types and their tests and spec sections (spec/portal.md Public types, State transitions, Protocol binding); update public_surface.rs; keep ProtocolPayload only if the discovery codec still needs an opaque payload newtype.
 Accept: Public examples and architecture distinguish implemented runtime behavior from passive wrappers and external responsibilities; any approved API change has public-surface coverage.
-Fix: Removed Portal, Phase, BoardMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and their tests/re-exports. Updated public_surface.rs and spec/portal.md while retaining ProtocolPayload, ProtocolError, and PacketCodec for discovery/quorum.
+Fix: Removed Portal, Phase, DropspotMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and their tests/re-exports. Updated public_surface.rs and spec/portal.md while retaining ProtocolPayload, ProtocolError, and PacketCodec for discovery/quorum.
 Verification: cargo test -p portal --test public_surface -- --nocapture; cargo test -p portal --lib rendezvous::tests::rendezvous_payload_is_prb2_and_rejects_old_wire -- --nocapture
 Note: Redundancy review #26: "The legacy facade remains blocked" (./portal/src/lib.rs:57); comments review #29-30 likewise flags the facade and channel naming as owner decisions.
 -> audit-baseline
-> Decision 2026-09-19: the passive facade is redundant for this stack. Remove Portal, Phase, BoardMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and ProtocolPayload's facade uses; PortalSession is the runtime facade and the application protocol carried over the tunnel belongs to the host. A future contract layer will let boards restrict discovery to peers that implement a desired contract; it is designed separately and does not reuse these types.
+> Decision 2026-09-19: the passive facade is redundant for this stack. Remove Portal, Phase, DropspotMovement, WakeNegotiation, TunnelHandshake, RescueSession, ProtocolSession, ProtocolHint, ProtocolProfile, and ProtocolPayload's facade uses; PortalSession is the runtime facade and the application protocol carried over the tunnel belongs to the host. A future contract layer will let dropspots restrict discovery to peers that implement a desired contract; it is designed separately and does not reuse these types.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/portal.md
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/session.rs
 ---
 [probe-round] Stop reporting snapshot framing as a packet round (reviewing)
-Scope: portal/src/transport/mod.rs, probe_board_reads, BoardReadObservation.round, and opaque_round; read-observation documentation/tests.
-Evidence: Reproduced. A valid one-slot snapshot began with slot count 1, slot index 0, revision 1 and contained an encrypted packet at round 42. probe_board_reads reported round=Some(65537) for all 16 endpoints because it applied opaque_round to the first eight bytes of the entire snapshot body, not to a packet. Focused unit tests now cover a 204 empty response, arbitrary opaque packet bytes, and a multi-slot snapshot.
-Wire context: Snapshot framing is count:u8 then slot:u8, revision:u64 little-endian, length:u32 little-endian, packet bytes. A Portal packet's round is its first eight bytes, but board packets are opaque and a snapshot may contain multiple packets.
+Scope: portal/src/transport/mod.rs, probe_dropspot_reads, DropspotReadObservation.round, and opaque_round; read-observation documentation/tests.
+Evidence: Reproduced. A valid one-slot snapshot began with slot count 1, slot index 0, revision 1 and contained an encrypted packet at round 42. probe_dropspot_reads reported round=Some(65537) for all 16 endpoints because it applied opaque_round to the first eight bytes of the entire snapshot body, not to a packet. Focused unit tests now cover a 204 empty response, arbitrary opaque packet bytes, and a multi-slot snapshot.
+Wire context: Snapshot framing is count:u8 then slot:u8, revision:u64 little-endian, length:u32 little-endian, packet bytes. A Portal packet's round is its first eight bytes, but dropspot packets are opaque and a snapshot may contain multiple packets.
 Do: Remove the false framing-derived round attribution. Before assigning a replacement meaning to this optional scalar, clarify whether the API should omit it or expose per-packet, explicitly unauthenticated metadata. Do not assume the first slot is authoritative or every opaque packet is a Portal packet.
 Accept: Framing bytes are never presented as a packet round; empty, arbitrary opaque, single-packet, and multi-slot snapshots have documented observations. Preserve useful raw-body digest/size behavior unless its contract is separately changed.
-Fix: Removed the BoardReadObservation.round field and opaque_round helper. probe_board_reads now reports only the raw-body SHA-256 digest, byte count, read state, and transport metadata; it does not assign packet meaning to opaque snapshots.
+Fix: Removed the DropspotReadObservation.round field and opaque_round helper. probe_dropspot_reads now reports only the raw-body SHA-256 digest, byte count, read state, and transport metadata; it does not assign packet meaning to opaque snapshots.
 Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets.
 -> audit-baseline
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/mod.rs
-@file text/plain ./portal/src/transport/board_wire.rs
+@file text/plain ./portal/src/transport/dropspot_wire.rs
 ---
-[board-deadline] Define the scope of the board request timeout (reviewing)
-Scope: HttpBoardTransport::request_detailed/request_detailed_once timeout budgeting and spec/board.md request-timeout text.
-Evidence: Source-only. The spec says a five-second request timeout. Reads have independent BOARD_REQUEST_TIMEOUT budgets for DNS lookup, each sequential TCP connect attempt, HTTP setup, and response/body collection. Source binding attempts are also sequential. publish_window additionally wraps each post_from_source call in a five-second timeout; this outer deadline was not found around reads.
+[dropspot-deadline] Define the scope of the dropspot request timeout (reviewing)
+Scope: HttpDropspotTransport::request_detailed/request_detailed_once timeout budgeting and spec/dropspot.md request-timeout text.
+Evidence: Source-only. The spec says a five-second request timeout. Reads have independent DROPSPOT_REQUEST_TIMEOUT budgets for DNS lookup, each sequential TCP connect attempt, HTTP setup, and response/body collection. Source binding attempts are also sequential. publish_window additionally wraps each post_from_source call in a five-second timeout; this outer deadline was not found around reads.
 Limit: No experiment measured a total read duration above five seconds. The discrepancy is in deadline scope, not evidence that any particular deployed request timed out incorrectly.
 Question: Does five seconds bound an entire logical request, each source attempt, each network phase, or only response collection? How should multiple addresses and source bindings consume that budget?
 Candidate shapes: Shared deadline propagation; explicit per-phase/per-attempt documentation. The decision line below selects one.
 Gap size: Local transport timing policy and controlled-network tests. Binds when a caller budgets discovery/probe latency. Current cost: the prose does not specify the actual additive budgets. Entry trigger: owner selects deadline scope.
-Do: Propagate one deadline through request_detailed_once, drop the per-phase timeouts and the outer publish wrapper that duplicates it, and add deterministic paused-time tests for a slow phase, multiple addresses, and multiple source bindings; align spec/board.md.
+Do: Propagate one deadline through request_detailed_once, drop the per-phase timeouts and the outer publish wrapper that duplicates it, and add deterministic paused-time tests for a slow phase, multiple addresses, and multiple source bindings; align spec/dropspot.md.
 Accept: Deterministic tests cover delayed phases and multiple attempts under the approved scope without requiring public network access; error observations identify the applicable timeout.
 Note: The H3 transport uses DNS, QUIC connect, and HTTP/3 request/response phase boundaries, with each source binding receiving a fresh logical deadline.
-Fix: `HttpBoardTransport::request_detailed_once` uses one Tokio deadline across direct IP resolution or DNS, sequential QUIC handshakes, HTTP/3 setup, and response collection; IP targets bypass DNS, publish has no duplicate outer timeout, and each source post starts a fresh budget. Deadline details identify DNS, QUIC handshake, or HTTP/3 request/response expiry.
+Fix: `HttpDropspotTransport::request_detailed_once` uses one Tokio deadline across direct IP resolution or DNS, sequential QUIC handshakes, HTTP/3 setup, and response collection; IP targets bypass DNS, publish has no duplicate outer timeout, and each source post starts a fresh budget. Deadline details identify DNS, QUIC handshake, or HTTP/3 request/response expiry.
 Evidence: `stalled_quic_handshake_expires_with_a_handshake_phase`, `slow_h3_response_expires_with_a_request_response_phase`, and `source_bindings_receive_independent_logical_request_budgets` use paused Tokio time and signal-gated loopback transport. Existing H3 certificate and ALPN tests remain in the same fixture.
 Verification: `cargo test -p portal --lib transport::tests::regression_tests::stalled_quic_handshake_expires_with_a_handshake_phase -- --nocapture`; `cargo test -p portal --lib transport::tests::regression_tests::slow_h3_response_expires_with_a_request_response_phase -- --nocapture`; `cargo test -p portal --lib transport::tests::regression_tests::source_bindings_receive_independent_logical_request_budgets -- --nocapture`
 -> audit-baseline
--> board-transport-h3
-> Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 board transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
-> Decision 2026-09-19: five seconds bounds one logical board request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
-@guidance text/markdown ./spec/board.md
+-> dropspot-transport-h3
+> Decision 2026-09-19 (amended): the single five-second deadline applies to the QUIC/HTTP/3 dropspot transport: DNS resolution, QUIC handshake, and the request/response exchange share it. Implement on the new transport, not the HTTP/1.1 one.
+> Decision 2026-09-19: five seconds bounds one logical dropspot request end to end: DNS resolution, all sequential address connect attempts, HTTP setup, and response collection share a single deadline. Each source binding in a fanout is an independent logical request with its own five-second budget. Errors name the phase in which the shared deadline expired.
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
 [host-validation] Define the accepted well-known host syntax (reviewing)
-Scope: BoardConfig::well_known_host/well_known_host_at validation and its contract/tests.
+Scope: DropspotCommunityConfig::well_known_host/well_known_host_at validation and its contract/tests.
 Evidence: Reproduced successful construction with hosts " ", "bad host", "host?query", and "host#fragment". Source only rejects empty hosts and hosts containing '/' or ':'. The spec says a nonempty DNS host without scheme or port. The existing end-to-end test intentionally supplies the IPv4 literal "127.0.0.1".
 Limit: Successful construction does not mean those inputs resolve or produce valid requests. No request-injection exploit was demonstrated.
 Question: Are DNS names and IP literals both supported, and which normalization/validation rules are intended? Should local deployment syntax differ?
 Candidate shapes: Explicit hostname-or-IP validation; narrower DNS-only contract with a separate local constructor. The decision line below selects one.
 Gap size: Local validation and documentation, with compatibility effects for current local tests. Binds when configuration is accepted. Current cost: unusable or misinterpreted host strings pass the boundary. Entry trigger: owner defines supported syntax.
-Do: Implement the validator using trust::names::CanonicalName plus std IP parsing, add tests for the reproduced inputs and the supported forms, and align spec/board.md.
+Do: Implement the validator using trust::names::CanonicalName plus std IP parsing, add tests for the reproduced inputs and the supported forms, and align spec/dropspot.md.
 Accept: Tests distinguish supported DNS and local address forms from whitespace, scheme, port, path, query, and fragment inputs; preserve or deliberately migrate the tested local deployment path.
 Note: The validated host feeds the QUIC SNI; IP literals use their rustls-accepted form and otherwise use the fixed fallback name.
-Fix: `BoardConfig::well_known_host` and `_at` now validate canonical lowercase DNS names with `CanonicalName`, accept dotted IPv4 and bracketed IPv6, reject each disallowed host component with a typed `BoardConfigError`, connect IP literals directly, and use fixed SNI `board.invalid` for IP targets while DNS names remain SNI.
-Evidence: `well_known_host_rejections_keep_typed_reasons` covers empty, whitespace, scheme, userinfo, port, path, query, fragment, trailing dot, and uppercase inputs; supported DNS/IPv4/bracketed-IPv6 forms and the existing 127.0.0.1 loopback path remain covered. `ip_literals_use_the_fixed_unverified_board_sni` and `dns_names_are_used_as_the_board_sni` record the SNI split.
-Verification: `cargo test -p portal --lib transport::quorum_tests::well_known_host_rejections_keep_typed_reasons -- --nocapture`; `cargo test -p portal --lib transport::tests::host_tests -- --nocapture`; `cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture`
+Fix: `DropspotCommunityConfig::well_known_host` and `_at` now validate canonical lowercase DNS names with `CanonicalName`, accept dotted IPv4 and bracketed IPv6, reject each disallowed host component with a typed `DropspotCommunityConfigError`, connect IP literals directly, and use fixed SNI `dropspot.invalid` for IP targets while DNS names remain SNI.
+Evidence: `well_known_host_rejections_keep_typed_reasons` covers empty, whitespace, scheme, userinfo, port, path, query, fragment, trailing dot, and uppercase inputs; supported DNS/IPv4/bracketed-IPv6 forms and the existing 127.0.0.1 loopback path remain covered. `ip_literals_use_the_fixed_unverified_dropspot_sni` and `dns_names_are_used_as_the_dropspot_sni` record the SNI split.
+Verification: `cargo test -p portal --lib transport::quorum_tests::well_known_host_rejections_keep_typed_reasons -- --nocapture`; `cargo test -p portal --lib transport::tests::host_tests -- --nocapture`; `cargo test -p portal-dropspot-server --lib portal_discovers_and_tunnels_through_the_well_known_dropspot -- --nocapture`
 -> audit-baseline
--> board-transport-h3
-> Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 board transport; the validated host is also the QUIC server name presented for the unverified board certificate.
+-> dropspot-transport-h3
+> Decision 2026-09-19 (amended): implement on the QUIC/HTTP/3 dropspot transport; the validated host is also the QUIC server name presented for the unverified dropspot certificate.
 > Decision 2026-09-19: well_known_host and well_known_host_at accept either a canonical DNS name (the trust profile grammar from spec/authentication.md, lowercase only) or an IP literal (dotted IPv4 or bracketed IPv6). Whitespace, scheme, port, path, query, fragment, userinfo, and trailing dots are rejected with a typed error. IP literals serve local and private deployments; the tested 127.0.0.1 path remains valid.
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/mod.rs
 ---
 [stream-termination] Reconcile accepted remote stream finish codes (reviewing)
@@ -361,23 +361,23 @@ Note: PDP2 uses length-prefixed Text/V fields for channel context, signature inp
 @file text/plain ./portal/src/lib.rs
 ---
 [selection-history] Define discovery selection and retained history (reviewing)
-Scope: BoardRendezvousProvider::resolve/read_round completion decision, QuorumAccumulator lifetime, select_contiguous_block/allowed_start ordering semantics, and board selection contract.
+Scope: DropspotRendezvousProvider::resolve/read_round completion decision, QuorumAccumulator lifetime, select_contiguous_block/allowed_start ordering semantics, and dropspot selection contract.
 Evidence: Reproduced with width 1. Endpoint 0 served a valid generation-1 rendezvous immediately; other endpoints served generation 99 after a 100ms response delay. resolve returned generation 1. Calling resolve again on the same provider returned the same generation-1 rendezvous again. Each resolve constructs a new accumulator, and read_round returns its first qualifying block.
 Source context: select_contiguous_block ranks blocks within the candidates it has received by numeric generation and then start round, and applies prior-commit filtering within that accumulator. Publishers choose random u64 generations. A larger random number does not establish chronological recency.
-Limit: The experiment does not contradict highest-among-buffered selection. The phrase "highest available" does not specify whether it means buffered candidates or the full board, and the contract does not clearly specify history across separate resolve calls. No real restart/replay incident was measured.
+Limit: The experiment does not contradict highest-among-buffered selection. The phrase "highest available" does not specify whether it means buffered candidates or the full dropspot, and the contract does not clearly specify history across separate resolve calls. No real restart/replay incident was measured.
 Question: What is the observation horizon for selection, what does generation ordering mean, and how long should committed history survive? Is re-resolving the same published rendezvous allowed?
 Candidate shapes: Explicit first-satisfactory buffered semantics; bounded collection horizon; retained per-channel history with an approved epoch/freshness model. The decision line below selects one.
 Gap size: Wording/local state through protocol epoch redesign. Binds at discovery completion, repeated calls, and publisher restarts. Current cost: global newest/freshness interpretations are not supported by the measured behavior. Entry trigger: owner chooses the selection and history contract.
-Do: Replace the phrase highest available with the buffered-evidence rule in spec/board.md, add the highest-generation comment at select_contiguous_block, and add tests for staggered responses, competing generations, and repeated resolves.
+Do: Replace the phrase highest available with the buffered-evidence rule in spec/dropspot.md, add the highest-generation comment at select_contiguous_block, and add tests for staggered responses, competing generations, and repeated resolves.
 Accept: Tests cover staggered responses, competing generations/payloads, repeated resolves, and restarts under that contract. The 100ms delay was a discriminating fixture, not a proposed collection interval.
 Note: PDP2 exposes authenticated plaintext generation/round/B and peer-policy context before grouping, while HPKE randomness makes ciphertext ordering and repeated active-publication observations unsuitable as freshness evidence; the v1 selection-history question remains otherwise owner-scoped.
 Note: Redundancy review #2: "Highest-generation/start-round selection is a non-obvious contract rule with no comment" (./portal/src/quorum.rs:251).
-Fix: `select_contiguous_block` now carries the board.md rationale at the ranking point; provider fixtures cover delayed higher-generation evidence, simultaneously buffered competing generations, and a fresh accumulator on repeated resolve of the same active publication.
+Fix: `select_contiguous_block` now carries the dropspot.md rationale at the ranking point; provider fixtures cover delayed higher-generation evidence, simultaneously buffered competing generations, and a fresh accumulator on repeated resolve of the same active publication.
 Evidence: `staggered_generations_return_the_first_satisfactory_block` resolves generation 1 before delayed generation 99; `competing_buffered_generations_choose_the_highest_generation` and `competing_starts_in_one_generation_choose_the_highest_start_round` cover buffered ranking; `repeated_resolve_allows_the_same_active_publication` returns the same generation/round/bootstrap twice.
 Verification: `cargo test -p portal --lib transport::tests::regression_tests::staggered_generations_return_the_first_satisfactory_block -- --nocapture`; `cargo test -p portal --lib quorum::tests::competing_buffered_generations_choose_the_highest_generation -- --nocapture`; `cargo test -p portal --lib transport::tests::regression_tests::repeated_resolve_allows_the_same_active_publication -- --nocapture`
 -> audit-baseline
-> Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the board reader.
-@guidance text/markdown ./spec/board.md
+> Decision 2026-09-19: selection is first-satisfactory over buffered evidence. resolve returns the first block that satisfies the quorum rule; among blocks buffered at that moment, the highest generation then highest start round wins. Generation is a per-publication random tiebreak, not chronology. Committed history lives for one resolve call; a new resolve starts with an empty accumulator. Re-resolving the same active publication is allowed and expected for reconnect; freshness is enforced at the tunnel by active-publication authorization, not by the dropspot reader.
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/rendezvous.rs
 @file text/plain ./portal/src/quorum.rs
 ---
@@ -406,7 +406,7 @@ Verification: cargo test -p portal --test tunnel_identity action_proof_replay_on
 [candidate-retention] Bound incomplete-quorum work according to an approved policy (reviewing)
 Scope: QuorumAccumulator::inspect_snapshot/take_continuity_block candidate storage and the all-authenticated/no-block retry cadence in read_round; retention contract and load tests.
 Evidence: Source-only. Every successfully decoded packet is appended to candidates, including repeats. Selected assignments are removed, reject clears all candidates, but no deduplication, age limit, or capacity limit is applied to an unresolved set. If all reads finish with authenticated data and no block, reads.is_empty triggers enqueue_all(false), with no round-interval delay on that path.
-Limit: The audit did not measure memory growth, CPU load, request rate, or production denial of service. Retaining authenticated candidates across reads is explicitly part of the board contract, so arbitrary eviction could change correctness.
+Limit: The audit did not measure memory growth, CPU load, request rate, or production denial of service. Retaining authenticated candidates across reads is explicitly part of the dropspot contract, so arbitrary eviction could change correctness.
 Question: What retained evidence and retry cadence are required, and what resource budget can be enforced without invalidating the intended quorum semantics?
 Candidate shapes: Deduplicate identical authenticated tuples, prune positions known unusable under the approved model, and select explicit capacity/backoff behavior. The decision line below selects one.
 Gap size: Local buffering/cadence work plus correctness and resource measurements. Binds during repeated incomplete authenticated snapshots. Current cost: no finite storage bound or pause is visible in that path. Entry trigger: owner approves retained-evidence and overload semantics after a bounded measurement.
@@ -418,41 +418,41 @@ Evidence: `candidate_cap_preserves_cross_read_matches_before_exhaustion` proves 
 Measurement: the bounded test fixture is `n_endpoints=16`, `snapshot_slots=1`, `iterations=2`, `request_count=32`, and `retained_entries=16`; it prints the measured `elapsed_ms` from the test-only sample once the shared workspace compiles.
 Verification: `cargo test -p portal --lib transport::tests::regression_tests::candidate_cap_preserves_cross_read_matches_before_exhaustion -- --nocapture`; `cargo test -p portal --lib transport::tests::regression_tests::all_authenticated_no_block_refresh_waits_for_round_interval -- --nocapture`; `cargo test -p portal --lib transport::tests::regression_tests::bounded_candidate_retention_measurement_is_reported_by_the_test -- --nocapture`
 -> audit-baseline
-> Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after BOARD_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
-@guidance text/markdown ./spec/board.md
+> Decision 2026-09-19: the retained-evidence bound is the profile's max_buffered_discovery_candidates cap plus deduplication of identical authenticated endpoint/generation/round/B tuples; exhaustion is an explicit CapacityExceeded failure, not eviction. The retry cadence is the discovery-refresh rule: every nonterminal endpoint is re-read after DROPSPOT_ROUND_INTERVAL, including the all-authenticated no-block path. No protocol constant is introduced.
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/quorum.rs
 @file text/plain ./portal/src/transport/rendezvous.rs
 ---
 [anonymity-language] Specify the anonymity claim and its observers (complete)
-Scope: README opening product claim and board/server documentation terminology; no network architecture redesign is authorized here.
-Evidence: Source-only. README says tunnels are established anonymously. Board requests carry no caller credential/authorization header and use plain TCP/HTTP. The server obtains the TCP peer address and can log it on connection errors. Tunnels connect directly to the socket address carried in the rendezvous. Board packet encryption does not conceal source IPs from the board or direct network peers.
+Scope: README opening product claim and dropspot/server documentation terminology; no network architecture redesign is authorized here.
+Evidence: Source-only. README says tunnels are established anonymously. Dropspot requests carry no caller credential/authorization header and use plain TCP/HTTP. The server obtains the TCP peer address and can log it on connection errors. Tunnels connect directly to the socket address carried in the rendezvous. Dropspot packet encryption does not conceal source IPs from the dropspot or direct network peers.
 Limit: These observations distinguish credential-free access from network-identity hiding; they do not establish which meaning of anonymous the product owner intended or assess an external deployment's anonymity layer.
-Question: Anonymous to which observer, with which identifiers and metadata excluded? Is credential-free board use the intended guarantee, or is another layer expected to hide network identities?
+Question: Anonymous to which observer, with which identifiers and metadata excluded? Is credential-free dropspot use the intended guarantee, or is another layer expected to hide network identities?
 Candidate shapes: Narrow terminology to the implemented guarantee; document an external threat-model/deployment requirement. The decision line below selects one.
 Gap size: Small documentation/threat-model clarification unless a new product requirement is chosen. Binds at public security claims. Current cost: the opening wording admits a stronger interpretation than the inspected transport provides. Entry trigger: owner names observers and guarantees.
-Do: The README opening, architecture, and board-server README now state the observer-specific guarantee; sweep the remaining specs (trust.md Discovery, vocabulary.md) for unqualified anonymity wording and align portal-board-server behavior with telemetry-hook.
+Do: The README opening, architecture, and dropspot-server README now state the observer-specific guarantee; sweep the remaining specs (trust.md Discovery, vocabulary.md) for unqualified anonymity wording and align portal-dropspot-server behavior with telemetry-hook.
 Accept: Product wording states the approved observer-specific guarantee and relevant non-guarantees without implying an unimplemented network anonymity mechanism.
-Note: Comments review #47-49: "Direct println!/eprintln! calls ... expose generation/round pairs, endpoint numbers, source addresses, and debug attempt details" (./portal/src/transport/rendezvous.rs:81; ./portal-board-server/src/lib.rs:24).
+Note: Comments review #47-49: "Direct println!/eprintln! calls ... expose generation/round pairs, endpoint numbers, source addresses, and debug attempt details" (./portal/src/transport/rendezvous.rs:81; ./portal-dropspot-server/src/lib.rs:24).
 -> audit-baseline
-> Decision 2026-09-19: the observer is the board and the network path. The guarantee is that the board learns no identity, channel, or bootstrap content and requires no credential; network metadata (caller addresses, timing, sizes) is visible and that is accepted. No external anonymity layer is claimed or required. Product wording says this directly instead of the word anonymous.
+> Decision 2026-09-19: the observer is the dropspot and the network path. The guarantee is that the dropspot learns no identity, channel, or bootstrap content and requires no credential; network metadata (caller addresses, timing, sizes) is visible and that is accepted. No external anonymity layer is claimed or required. Product wording says this directly instead of the word anonymous.
 @guidance text/markdown ./README.md
-@guidance text/markdown ./portal-board-server/README.md
-@file text/plain ./portal-board-server/src/lib.rs
+@guidance text/markdown ./portal-dropspot-server/README.md
+@file text/plain ./portal-dropspot-server/src/lib.rs
 ---
-[slot-asymmetry] Record the board flood-asymmetry rationale and 64 KiB packet limit (complete)
-Scope: spec/board.md slot assignment section, spec/authentication.md storage-limit reference, portal/src/board.rs MAX_PACKET_BYTES.
+[slot-asymmetry] Record the dropspot flood-asymmetry rationale and 64 KiB packet limit (complete)
+Scope: spec/dropspot.md slot assignment section, spec/authentication.md storage-limit reference, portal/src/dropspot.rs MAX_PACKET_BYTES.
 Decision: Owner decision recorded 2026-09-19. Flood resistance depends on server-side random slot assignment, and the packet limit is reduced from 256 KiB to 64 KiB to bound snapshot read amplification.
-Evidence: MAX_PACKET_BYTES is 64 * 1024. The existing board limit test and the 413 adapter path exercise the constant; workspace gates were rerun after the change.
+Evidence: MAX_PACKET_BYTES is 64 * 1024. The existing dropspot limit test and the 413 adapter path exercise the constant; workspace gates were rerun after the change.
 -> audit-baseline
-> The board is asymmetric to flood iff the board assigns slots randomly. Slot selection stays server-side and unpredictable to callers.
-> Each board slot holds at most 64 KiB.
-@guidance text/markdown ./spec/board.md
-@file text/plain ./portal/src/board.rs
+> The dropspot is asymmetric to flood iff the dropspot assigns slots randomly. Slot selection stays server-side and unpredictable to callers.
+> Each dropspot slot holds at most 64 KiB.
+@guidance text/markdown ./spec/dropspot.md
+@file text/plain ./portal/src/dropspot.rs
 ---
 [grant-binding] Enforce grant and input invariants before use (reviewing)
 Scope: PortalSession::new, PortalChannel::new, ActionValidity::new, and tunnel header hex decoding; the grant, channel, action, and header contracts.
 Evidence: Source-only. Spec review #7: "PortalSession::new ... compares only ID, domain, and secret, not channel.required_rounds() against grant.quorum_width()" (portal/src/session.rs:132). Spec review #6: "PortalChannel::new only checks nonempty values, key length, and width greater than zero" (portal/src/lib.rs:707). Spec review #20: "ActionValidity::new checks only emptiness, nonce length, and window ordering" (portal/src/lib.rs:468). Spec review #19: "decode_hex32 accepts uppercase A-F" (portal/src/tunnel/headers.rs:129). The session, channel, action, stage-5, and header boundaries now reject the reproduced invalid inputs.
-Do: Resolve one consistent validation boundary for selected grant width, direct channel constructor bounds, action-id/header-value invariants, and lowercase hex; preserve the owner decision on any board-wide quorum upper bound.
+Do: Resolve one consistent validation boundary for selected grant width, direct channel constructor bounds, action-id/header-value invariants, and lowercase hex; preserve the owner decision on any dropspot-wide quorum upper bound.
 Accept: Focused tests cover width mismatch, invalid direct channel values, action ids at empty/255/over-limit and header controls, and uppercase hex; specs and public errors name the chosen boundary.
 Gap size: Small.
 Fix: PortalSession::new rejects grant-width mismatches; PortalChannel::new enforces 255-byte text and 1..=16 rounds; ActionValidity and stage-5 proof fields share the 1..=255 HTTP-safe predicate; tunnel hex decoding uses the lowercase-only trust helper.
@@ -496,8 +496,8 @@ Fix: Added an atomic activity token to each immutable trust profile. Publication
 Evidence: `retirement_between_stage_one_and_confirmation_prevents_ready_tunnel` covers pending cancellation, `profile_replacement_retires_ready_bindings_and_old_arcs` covers ready binding and old-Arc rejection, `active_len_retires_expired_publications` covers lazy expiry cleanup, and `pending_verification_cap_returns_capacity_exceeded` covers admission capacity.
 Verification: `cargo test -p portal --test tunnel_identity -- --nocapture` (25 passed, 0 failed); `cargo test -p portal --test discovery_authentication -- --nocapture` (10 passed, 0 failed).
 Gap size: Large.
-Fix: `PublicationHandle` now owns a registry lease and retires on explicit `retire()` or final-owner drop; `PortalSession::announce` retains and returns it, repeated registration preserves expiry, and `AuthenticatedDiscovery` is the single peer handoff consumed by session and client connection. `BoardRendezvousProvider` retains its profile `Arc`, and session construction rejects a reported provider profile whose pointer differs. A profile-less injected discovery remains an explicit limitation because `PeerDiscovery::profile` defaults to `None`.
-Evidence: `retired_publication_is_rejected_before_opening_exchange`, `discovery_handle_with_a_mismatched_peer_digest_is_rejected`, and `session_rejects_a_provider_with_a_different_profile_arc` pass. The workspace run passed 83 portal unit, 9 discovery-authentication, 3 public-surface, 25 tunnel-identity, 8 board-server, and 0 board-reference tests; `portal_discovers_and_tunnels_through_the_well_known_board` also passed explicitly.
+Fix: `PublicationHandle` now owns a registry lease and retires on explicit `retire()` or final-owner drop; `PortalSession::announce` retains and returns it, repeated registration preserves expiry, and `AuthenticatedDiscovery` is the single peer handoff consumed by session and client connection. `DropspotRendezvousProvider` retains its profile `Arc`, and session construction rejects a reported provider profile whose pointer differs. A profile-less injected discovery remains an explicit limitation because `PeerDiscovery::profile` defaults to `None`.
+Evidence: `retired_publication_is_rejected_before_opening_exchange`, `discovery_handle_with_a_mismatched_peer_digest_is_rejected`, and `session_rejects_a_provider_with_a_different_profile_arc` pass. The workspace run passed 83 portal unit, 9 discovery-authentication, 3 public-surface, 25 tunnel-identity, 8 dropspot-server, and 0 dropspot-reference tests; `portal_discovers_and_tunnels_through_the_well_known_dropspot` also passed explicitly.
 Verification: Passed `cargo fmt --all`; `cargo check --workspace --all-targets`; `cargo clippy --workspace --all-targets -- -D warnings`; and `cargo test --workspace --all-targets`.
 -> audit-baseline
 -> discovery-authentication
@@ -525,12 +525,12 @@ Gap size: Medium.
 @file text/plain ./portal/src/tunnel/verify.rs
 ---
 [handle-ownership] Carry authenticated handoff ownership across discovery and connection (reviewing)
-Scope: BoardRendezvousProvider construction, PortalSession announcement/discovery, and the authenticated handle passed into outbound connection.
-Evidence: Source-only. Spec review #10: "BoardRendezvousProvider::from_config accepts only BoardConfig" and "the provider struct has no profile field" (portal/src/transport/rendezvous.rs:152, portal/src/transport/rendezvous.rs:23). Spec review #11: "PortalSession::announce discards the PublicationRegistry::register result and returns ()" (portal/src/session.rs:182). Spec review #12: "PortalSession::discover returns only RendezvousContext" while the client "accepts a raw rendezvous rather than DiscoveredRendezvous" (portal/src/session.rs:206, portal/src/tunnel/client.rs:81).
+Scope: DropspotRendezvousProvider construction, PortalSession announcement/discovery, and the authenticated handle passed into outbound connection.
+Evidence: Source-only. Spec review #10: "DropspotRendezvousProvider::from_config accepts only DropspotCommunityConfig" and "the provider struct has no profile field" (portal/src/transport/rendezvous.rs:152, portal/src/transport/rendezvous.rs:23). Spec review #11: "PortalSession::announce discards the PublicationRegistry::register result and returns ()" (portal/src/session.rs:182). Spec review #12: "PortalSession::discover returns only RendezvousContext" while the client "accepts a raw rendezvous rather than DiscoveredRendezvous" (portal/src/session.rs:206, portal/src/tunnel/client.rs:81).
 Do: Reconcile provider/profile ownership, publication-handle ownership, and authenticated discovery-handoff ownership with the API-ownership table; carry the verified peer-policy evidence through connect or explicitly narrow the public contract.
 Accept: Tests prove the selected provider ownership, retained publication lifetime, authenticated discovery-handle lifetime, and rejection of raw or mismatched connection inputs; the API-ownership table and Rust signatures agree.
 Gap size: Large.
-Fix: announce returns PublicationHandle (RAII lease; last handle drop or retire() retires the publication, re-registration shares the lease and keeps the original expiry); discover returns AuthenticatedDiscovery and connect consumes it; BoardRendezvousProvider::from_config/with_telemetry take Arc<PortalTrustProfile>; PeerDiscovery::profile() lets PortalSession::new reject a provider whose profile Arc differs (ProfileMismatch). Limitation: a discovery whose profile() is None skips the check.
+Fix: announce returns PublicationHandle (RAII lease; last handle drop or retire() retires the publication, re-registration shares the lease and keeps the original expiry); discover returns AuthenticatedDiscovery and connect consumes it; DropspotRendezvousProvider::from_config/with_telemetry take Arc<PortalTrustProfile>; PeerDiscovery::profile() lets PortalSession::new reject a provider whose profile Arc differs (ProfileMismatch). Limitation: a discovery whose profile() is None skips the check.
 Verification: cargo test -p portal --test public_surface session_rejects_a_provider_with_a_different_profile_arc; cargo test -p portal --lib connect_rejects_a_peer_policy_that_does_not_match_the_grant; cargo test -p portal --test tunnel_identity discovery_handle_with_a_mismatched_peer_digest_is_rejected; cargo test -p portal --test tunnel_identity retired_publication_is_rejected_before_opening_exchange; cargo test -p portal --test discovery_authentication dropping_the_last_publication_handle_retires_the_publication
 -> audit-baseline
 -> discovery-authentication
@@ -561,37 +561,37 @@ Verification: Source review of spec/trust.md and portal/src/trust/clock.rs; fina
 @file text/plain ./portal/src/tunnel/client.rs
 ---
 [slot-selector-scope] Define the public scope of deterministic slot selection (complete)
-Scope: InMemoryBoard::with_selector, SlotSelector visibility, and the board flood-asymmetry guarantee.
-Evidence: Source-only. Spec review #29: "Every implementation must preserve unpredictable server-side slot assignment" while "public InMemoryBoard::with_selector accepts arbitrary selectors" (spec/board.md:33; portal/src/board.rs:224).
+Scope: InMemoryDropspotCommunity::with_selector, SlotSelector visibility, and the Dropspot flood-asymmetry guarantee.
+Evidence: Source-only. Spec review #29: "Every implementation must preserve unpredictable server-side slot assignment" while "public InMemoryDropspotCommunity::with_selector accepts arbitrary selectors" (spec/dropspot.md:33; portal/src/dropspot.rs:224).
 Question: Should deterministic selectors remain public with the flood guarantee qualified to production selectors/adapters, or should deterministic selectors be test-only/private while production implementations enforce unpredictability?
-Do: Choose one boundary and make the board contract, visibility, constructor behavior, and tests describe the same production/test distinction.
-Evidence: spec/board.md now qualifies the guarantee to production selectors and names deterministic selectors as test fixtures; with_selector remains public; portal-board-reference constructs InMemoryBoard::new; FixedSlotSelector exists only under cfg(test) in portal/src/board.rs.
+Do: Choose one boundary and make the dropspot contract, visibility, constructor behavior, and tests describe the same production/test distinction.
+Evidence: spec/dropspot.md now qualifies the guarantee to production selectors and names deterministic selectors as test fixtures; with_selector remains public; portal-dropspot-reference constructs InMemoryDropspotCommunity::new; FixedSlotSelector exists only under cfg(test) in portal/src/dropspot.rs.
 Accept: Production slot assignment is demonstrably server-side and unpredictable under the selected public API; deterministic fixtures remain available only under the approved test or explicitly qualified boundary.
 Gap size: Small.
 -> audit-baseline
 -> slot-asymmetry
-> Decision 2026-09-19: SlotSelector and InMemoryBoard::with_selector stay public so adapters can supply their own entropy source; the flood-asymmetry guarantee applies to production selectors, which must draw from entropy callers cannot observe or influence. Deterministic selectors are test fixtures. portal-board-reference constructs only InMemoryBoard::new.
-@guidance text/markdown ./spec/board.md
-@file text/plain ./portal/src/board.rs
+> Decision 2026-09-19: SlotSelector and InMemoryDropspotCommunity::with_selector stay public so adapters can supply their own entropy source; the flood-asymmetry guarantee applies to production selectors, which must draw from entropy callers cannot observe or influence. Deterministic selectors are test fixtures. portal-dropspot-reference constructs only InMemoryDropspotCommunity::new.
+@guidance text/markdown ./spec/dropspot.md
+@file text/plain ./portal/src/dropspot.rs
 ---
 [telemetry-hook] Route diagnostic output through a redacted telemetry boundary (reviewing)
-Scope: Library and board-server println!/eprintln! calls that expose publication, read, endpoint, round, generation, attempt, or socket-address details; depends on the observer decision in [anonymity-language].
-Evidence: Source-only. Comments review #47: "library code should route" direct println!/eprintln! telemetry "through an injected hook" (portal/src/transport/rendezvous.rs:81, portal/src/transport/rendezvous.rs:87, portal/src/transport/rendezvous.rs:247, portal/src/transport/rendezvous.rs:253, portal/src/transport/rendezvous.rs:289, portal/src/transport/rendezvous.rs:301, portal/src/transport/rendezvous.rs:319, portal/src/transport/rendezvous.rs:345, portal/src/transport/rendezvous.rs:1056). Comments review #48-49 identify address-bearing errors and server diagnostics (portal/src/transport/rendezvous.rs:968; portal-board-server/src/lib.rs:24, portal-board-server/src/lib.rs:42).
-Do: Remove every println!/eprintln! from portal-board-server and portal-board-reference; add a small PortalTelemetry trait (publication outcome, read outcome, resolve commit) with a no-op default, injected at BoardRendezvousProvider construction; move existing library prints behind it; tests assert the board server produces no output and that library events carry only endpoint index and outcome, never bootstrap content.
+Scope: Library and dropspot-server println!/eprintln! calls that expose publication, read, endpoint, round, generation, attempt, or socket-address details; depends on the observer decision in [anonymity-language].
+Evidence: Source-only. Comments review #47: "library code should route" direct println!/eprintln! telemetry "through an injected hook" (portal/src/transport/rendezvous.rs:81, portal/src/transport/rendezvous.rs:87, portal/src/transport/rendezvous.rs:247, portal/src/transport/rendezvous.rs:253, portal/src/transport/rendezvous.rs:289, portal/src/transport/rendezvous.rs:301, portal/src/transport/rendezvous.rs:319, portal/src/transport/rendezvous.rs:345, portal/src/transport/rendezvous.rs:1056). Comments review #48-49 identify address-bearing errors and server diagnostics (portal/src/transport/rendezvous.rs:968; portal-dropspot-server/src/lib.rs:24, portal-dropspot-server/src/lib.rs:42).
+Do: Remove every println!/eprintln! from portal-dropspot-server and portal-dropspot-reference; add a small PortalTelemetry trait (publication outcome, read outcome, resolve commit) with a no-op default, injected at DropspotRendezvousProvider construction; move existing library prints behind it; tests assert the dropspot server produces no output and that library events carry only endpoint index and outcome, never bootstrap content.
 Accept: No production library path writes directly to stdout/stderr; telemetry tests receive structured redacted events without generation/round/address leakage beyond the approved observer contract.
 Gap size: Medium.
-Fix: Added PortalTelemetry and NoTelemetry, routed publication/read/commit observations through the injected hook, redacted BoardRequestError display, and added silent board-source and loopback telemetry tests.
-Evidence: Board-server output guard, arbitrary self-signed H3 client, ALPN rejection, oversize rejection, discovery-refresh, and redacted loopback publish/resolve telemetry tests pass; production transport sources contain no direct output macros.
-Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
+Fix: Added PortalTelemetry and NoTelemetry, routed publication/read/commit observations through the injected hook, redacted DropspotRequestError display, and added silent dropspot-source and loopback telemetry tests.
+Evidence: Dropspot-server output guard, arbitrary self-signed H3 client, ALPN rejection, oversize rejection, discovery-refresh, and redacted loopback publish/resolve telemetry tests pass; production transport sources contain no direct output macros.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-dropspot-server --lib -- --nocapture
 -> anonymity-language
 -> audit-baseline
--> board-transport-h3
-> Decision 2026-09-19: the board side emits nothing. portal-board-server and portal-board-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
+-> dropspot-transport-h3
+> Decision 2026-09-19: the dropspot side emits nothing. portal-dropspot-server and portal-dropspot-reference write no logs, telemetry, or diagnostics to any sink; connection errors are dropped. On the library side, publication and read outcomes stay observable only through an injected telemetry trait with a no-op default; no library path writes to stdout or stderr.
 @guidance text/markdown ./README.md
-@guidance text/markdown ./portal-board-server/README.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./portal-dropspot-server/README.md
+@guidance text/markdown ./spec/dropspot.md
 @file text/plain ./portal/src/transport/rendezvous.rs
-@file text/plain ./portal-board-server/src/lib.rs
+@file text/plain ./portal-dropspot-server/src/lib.rs
 ---
 [module-structure] Split oversized runtime modules and shared fixtures (reviewing)
 Scope: Module boundaries and test-fixture ownership across lib.rs, trust/profile.rs, transport/rendezvous.rs, tunnel/verify.rs, and portal integration tests.
@@ -615,7 +615,7 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @guidance text/markdown ./spec/index.md
 @guidance text/markdown ./spec/authentication.md
 @guidance text/markdown ./spec/portal.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/tunnel.md
 @file text/plain ./portal/src/lib.rs
 @file text/plain ./portal/src/trust/profile.rs
@@ -623,45 +623,45 @@ Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clip
 @file text/plain ./portal/src/tunnel/verify.rs
 @file text/plain ./portal/tests/discovery_authentication.rs
 @file text/plain ./portal/tests/tunnel_identity.rs
-@file text/plain ./portal-board-server/src/lib.rs
+@file text/plain ./portal-dropspot-server/src/lib.rs
 ---
-[board-transport-h3] Carry the board contract over QUIC/HTTP/3 (reviewing)
-Scope: portal/src/transport/rendezvous.rs HttpBoardTransport (client), portal-board-server/src/lib.rs (server), portal-board-reference, spec/board.md transport text, and the board e2e scenario. The board storage model, snapshot framing, paths, and status codes are unchanged.
-Evidence: Source-only. The board client and server speak HTTP/1.1 over TCP (hyper http1 in ./portal/src/transport/rendezvous.rs and ./portal-board-server/src/lib.rs) while the tunnel speaks QUIC/HTTP/3 (./portal/src/tunnel/). Two network stacks for one product.
-Do: Replace the HTTP/1.1 client and server with QUIC/HTTP/3 using the crate's existing quinn/h3 stack. The board listener presents a self-signed certificate generated at startup; the client installs a verifier that accepts any board certificate (the board is hostile storage by contract) while still requiring TLS 1.3 and ALPN h3. Keep POST /board/v1/endpoint/{n}/post|read, the 204/200/413/400/405 responses, and the binary snapshot framing. Remove hyper, hyper-util, and http-body-util from portal and portal-board-server if nothing else uses them. Keep the board server free of any output per telemetry-hook. Preserve the discovery-refresh regression fixtures by porting their loopback board to the new transport.
-Accept: The board e2e scenario, announcement outcome test, and refresh regression tests pass over QUIC/HTTP/3; a test shows the client connects to a board presenting an arbitrary self-signed certificate and rejects a non-h3 ALPN; cargo tree shows no HTTP/1.1 client or server crates remain unless justified.
+[dropspot-transport-h3] Carry the dropspot contract over QUIC/HTTP/3 (reviewing)
+Scope: portal/src/transport/rendezvous.rs HttpDropspotTransport (client), portal-dropspot-server/src/lib.rs (server), portal-dropspot-reference, spec/dropspot.md transport text, and the dropspot e2e scenario. The dropspot storage model, snapshot framing, paths, and status codes are unchanged.
+Evidence: Source-only. The dropspot client and server speak HTTP/1.1 over TCP (hyper http1 in ./portal/src/transport/rendezvous.rs and ./portal-dropspot-server/src/lib.rs) while the tunnel speaks QUIC/HTTP/3 (./portal/src/tunnel/). Two network stacks for one product.
+Do: Replace the HTTP/1.1 client and server with QUIC/HTTP/3 using the crate's existing quinn/h3 stack. The dropspot listener presents a self-signed certificate generated at startup; the client installs a verifier that accepts any dropspot certificate (the dropspot is hostile storage by contract) while still requiring TLS 1.3 and ALPN h3. Keep POST /dropspot/v1/endpoint/{n}/post|read, the 204/200/413/400/405 responses, and the binary snapshot framing. Remove hyper, hyper-util, and http-body-util from portal and portal-dropspot-server if nothing else uses them. Keep the dropspot server free of any output per telemetry-hook. Preserve the discovery-refresh regression fixtures by porting their loopback dropspot to the new transport.
+Accept: The dropspot e2e scenario, announcement outcome test, and refresh regression tests pass over QUIC/HTTP/3; a test shows the client connects to a dropspot presenting an arbitrary self-signed certificate and rejects a non-h3 ALPN; cargo tree shows no HTTP/1.1 client or server crates remain unless justified.
 Gap size: Medium.
-Fix: Replaced the board TCP/HTTP/1.1 client and server with reusable QUIC endpoints and H3 request handling, TLS 1.3 with h3 ALPN, startup self-signed certificates, shared request deadlines, validated DNS/IP hosts, and bounded packet collection; ported all loopback fixtures and board tests.
-Evidence: The client accepts arbitrary self-signed certificates while verifying handshake signatures, rejects non-h3 ALPN, preserves source bindings and snapshot framing, and the server preserves routing/status behavior without output; the board-to-tunnel, announcement, refresh, and oversize tests pass.
-Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-board-server --lib -- --nocapture
+Fix: Replaced the dropspot TCP/HTTP/1.1 client and server with reusable QUIC endpoints and H3 request handling, TLS 1.3 with h3 ALPN, startup self-signed certificates, shared request deadlines, validated DNS/IP hosts, and bounded packet collection; ported all loopback fixtures and dropspot tests.
+Evidence: The client accepts arbitrary self-signed certificates while verifying handshake signatures, rejects non-h3 ALPN, preserves source bindings and snapshot framing, and the server preserves routing/status behavior without output; the dropspot-to-tunnel, announcement, refresh, and oversize tests pass.
+Verification: cargo fmt --all; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets; cargo test -p portal --lib transport::tests::regression_tests -- --nocapture; cargo test -p portal-dropspot-server --lib -- --nocapture
 -> audit-baseline
 -> slot-asymmetry
 -> tunnel-identity
-> Decision 2026-09-19: boards offer their simple contract and nothing else, over the same network stack as the tunnel: QUIC/HTTP/3 natively. Callers do not verify the board certificate. It is accepted that traffic to the board is not fully opaque.
-@guidance text/markdown ./spec/board.md
-@guidance text/markdown ./portal-board-server/README.md
+> Decision 2026-09-19: dropspots offer their simple contract and nothing else, over the same network stack as the tunnel: QUIC/HTTP/3 natively. Callers do not verify the dropspot certificate. It is accepted that traffic to the dropspot is not fully opaque.
+@guidance text/markdown ./spec/dropspot.md
+@guidance text/markdown ./portal-dropspot-server/README.md
 @file text/plain ./portal/src/transport/rendezvous.rs
-@file text/plain ./portal-board-server/src/lib.rs
+@file text/plain ./portal-dropspot-server/src/lib.rs
 ---
-[fixed-packet-size] Make every board packet exactly the slot size (reviewing)
-Scope: portal/src/discovery/packet.rs PDP2 framing and padding, portal/src/board.rs packet acceptance, portal-board-server body handling, spec/authentication.md discovery packet sizes and fixture, spec/board.md packet limit text.
-Evidence: Source-only. AGENTS.md hard invariant: boards write "a provided single fixed size packet". board.rs accepts any length up to MAX_PACKET_BYTES (64 KiB) and PDP2 packets are at most 457 bytes, so the board observes variable packet sizes and the contract is not fixed-size.
-Do: Define BOARD_PACKET_BYTES = 64 * 1024 as the exact packet size. The board (InMemoryBoard, BoardSlotRecord, snapshot decoder, server body handling) rejects any packet whose length is not exactly BOARD_PACKET_BYTES with a typed error; the 413 response covers oversize and a 400 covers undersize. PDP2 pads inside the HPKE plaintext: P = V(M) || S || zero padding to a fixed plaintext length such that the sealed packet is exactly BOARD_PACKET_BYTES; the parser reads V(M) and S, then requires the remainder to be all zero. Update the size constants, the spec's size bounds and fixture, and every test fixture that posts arbitrary short packets (use a helper that pads test packets).
-Accept: A post of any length other than BOARD_PACKET_BYTES is rejected by the board model, the snapshot decoder, and the server; every PDP2 packet is exactly BOARD_PACKET_BYTES regardless of bootstrap length; nonzero padding fails authentication as InvalidMessage; the e2e scenario and refresh regressions pass; the spec fixture records the new sizes.
+[fixed-packet-size] Make every dropspot packet exactly the slot size (reviewing)
+Scope: portal/src/discovery/packet.rs PDP2 framing and padding, portal/src/dropspot.rs packet acceptance, portal-dropspot-server body handling, spec/authentication.md discovery packet sizes and fixture, spec/dropspot.md packet limit text.
+Evidence: Source-only. AGENTS.md hard invariant: dropspots write "a provided single fixed size packet". dropspot.rs accepts any length up to MAX_PACKET_BYTES (64 KiB) and PDP2 packets are at most 457 bytes, so the dropspot observes variable packet sizes and the contract is not fixed-size.
+Do: Define DROPSPOT_PACKET_BYTES = 64 * 1024 as the exact packet size. The Dropspot community (`InMemoryDropspotCommunity`, `DropspotSlotRecord`, snapshot decoder, server body handling) rejects any packet whose length is not exactly DROPSPOT_PACKET_BYTES with a typed error; the 413 response covers oversize and a 400 covers undersize. PDP2 pads inside the HPKE plaintext: P = V(M) || S || zero padding to a fixed plaintext length such that the sealed packet is exactly DROPSPOT_PACKET_BYTES; the parser reads V(M) and S, then requires the remainder to be all zero. Update the size constants, the spec's size bounds and fixture, and every test fixture that posts arbitrary short packets (use a helper that pads test packets).
+Accept: A post of any length other than DROPSPOT_PACKET_BYTES is rejected by the dropspot model, the snapshot decoder, and the server; every PDP2 packet is exactly DROPSPOT_PACKET_BYTES regardless of bootstrap length; nonzero padding fails authentication as InvalidMessage; the e2e scenario and refresh regressions pass; the spec fixture records the new sizes.
 Gap size: Medium.
-Fix: Added BOARD_PACKET_BYTES = 65536 and BoardError::WrongPacketSize enforcement to the board model and snapshot decoder; bounded HTTP/3 posts return 413 for oversize and 400 for undersize; PDP2 seals fixed-length plaintext with authenticated zero padding and rejects nonzero padding or non-exact packet lengths.
-Evidence: Board unit tests cover both wrong-size directions; board-wire tests reject a short record; portal-board-server tests cover exact round-trip, 413, 400, and the discovery/tunnel scenario; discovery tests cover short IPv4 and maximum-name IPv6 packet lengths and authenticated nonzero padding.
-Verification: Focused runs passed board::tests (4), transport::board_wire (3), portal-board-server (11), and discovery_authentication (10); final workspace fmt/check/clippy/test gates passed with 83 portal unit, 10 discovery-authentication, 3 public-surface, 25 tunnel-identity, 0 board-reference, and 11 board-server tests.
+Fix: Added DROPSPOT_PACKET_BYTES = 65536 and DropspotError::WrongPacketSize enforcement to the dropspot model and snapshot decoder; bounded HTTP/3 posts return 413 for oversize and 400 for undersize; PDP2 seals fixed-length plaintext with authenticated zero padding and rejects nonzero padding or non-exact packet lengths.
+Evidence: Dropspot unit tests cover both wrong-size directions; dropspot-wire tests reject a short record; portal-dropspot-server tests cover exact round-trip, 413, 400, and the discovery/tunnel scenario; discovery tests cover short IPv4 and maximum-name IPv6 packet lengths and authenticated nonzero padding.
+Verification: Focused runs passed dropspot::tests (4), transport::dropspot_wire (3), portal-dropspot-server (11), and discovery_authentication (10); final workspace fmt/check/clippy/test gates passed with 83 portal unit, 10 discovery-authentication, 3 public-surface, 25 tunnel-identity, 0 dropspot-reference, and 11 dropspot-server tests.
 -> audit-baseline
 -> discovery-authentication
 -> slot-asymmetry
-> Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the board observes only uniform packets.
-> Decision 2026-09-19: fixed-size packets are load-bearing for the opaque board kernel and are not a convenience limit. The size itself, with endpoint and slot counts, is a scale parameter the owner will tune to the point where the defensive asymmetry blocks flooding while serving as many real users as possible; contract shape stays fixed while scale moves.
+> Decision 2026-09-19: the fixed packet size is the slot size, 64 KiB. Padding lives inside the AEAD so the dropspot observes only uniform packets.
+> Decision 2026-09-19: fixed-size packets are load-bearing for the opaque dropspot kernel and are not a convenience limit. The size itself, with endpoint and slot counts, is a scale parameter the owner will tune to the point where the defensive asymmetry blocks flooding while serving as many real users as possible; contract shape stays fixed while scale moves.
 @guidance text/markdown ./AGENTS.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/authentication.md
 @file text/plain ./portal/src/discovery/packet.rs
-@file text/plain ./portal/src/board.rs
+@file text/plain ./portal/src/dropspot.rs
 ---
 [agreement-lifetime] Keep the negotiated clock offset for the tunnel's life (reviewing)
 Scope: WakeTimeAgreement lifetime selection in portal/src/tunnel/{client,server}.rs, DEFAULT_TIME_AGREEMENT_LIFETIME_MILLIS in portal/src/tunnel/headers.rs, spec/tunnel.md time negotiation text.
@@ -695,23 +695,23 @@ Verification: Source review of spec/vocabulary.md, spec/trust.md, spec/authentic
 @guidance text/markdown ./spec/vocabulary.md
 @guidance text/markdown ./spec/trust.md
 ---
-[quorum-cap] Bound the quorum width to a quarter of the board's slots (reviewing)
+[quorum-cap] Bound the quorum width to a quarter of the dropspot's slots (reviewing)
 Scope: PortalChannel::new and ChannelGrant::new width validation, the profile quorum-width parameter validation, spec/portal.md channel requirements, spec/authentication.md provisioned profile quorum bound, and the tests added by quorum-width.
-Evidence: Source-only. AGENTS.md hard invariant added 2026-09-19: "Portals MUST require a quorum of less than or equal to 1/4th of the slots that boards have." quorum-width (reviewing) bounded the width to 1..=16 by endpoint count; with BOARD_SLOT_COUNT = 16 the invariant tightens the upper bound to 4.
-Do: Define MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 in the board module and use it in every width validation (PortalChannel::new, ChannelGrant::new, profile construction); replace the quorum-width tests' 16/17 boundary with 4/5; update spec/portal.md, spec/authentication.md ("quorum width in 1..=16"), and the derivation sentence in spec/board.md §Scale. Keep the endpoint-count feasibility argument as a second, weaker bound in the comment.
-Accept: Widths 0 and 5 are rejected and 1 and 4 accepted at every constructor; all existing fixtures use widths <= 4; the constant is derived from BOARD_SLOT_COUNT, not hard-coded.
+Evidence: Source-only. AGENTS.md hard invariant added 2026-09-19: "Portals MUST require a quorum of less than or equal to 1/4th of the slots that each Dropspot has." quorum-width (reviewing) bounded the width to 1..=16 by community size; with DROPSPOT_SLOT_COUNT = 16 the invariant tightens the upper bound to 4.
+Do: Define MAX_QUORUM_WIDTH = DROPSPOT_SLOT_COUNT / 4 in the dropspot module and use it in every width validation (PortalChannel::new, ChannelGrant::new, profile construction); replace the quorum-width tests' 16/17 boundary with 4/5; update spec/portal.md, spec/authentication.md ("quorum width in 1..=16"), and the derivation sentence in spec/dropspot.md §Scale. Keep the endpoint-count feasibility argument as a second, weaker bound in the comment.
+Accept: Widths 0 and 5 are rejected and 1 and 4 accepted at every constructor; all existing fixtures use widths <= 4; the constant is derived from DROPSPOT_SLOT_COUNT, not hard-coded.
 Gap size: Small.
-Fix: Added the public MAX_QUORUM_WIDTH = BOARD_SLOT_COUNT / 4 constant and used it at PortalChannel and ChannelGrant construction boundaries, with the profile compatibility value derived from the same board constant. Updated public boundary coverage and all valid fixtures to stay at or below 4; 0 and 5 are rejected while 1 and 4 are accepted.
+Fix: Added the public MAX_QUORUM_WIDTH = DROPSPOT_SLOT_COUNT / 4 constant and used it at PortalChannel and ChannelGrant construction boundaries, with the profile compatibility value derived from the same dropspot constant. Updated public boundary coverage and all valid fixtures to stay at or below 4; 0 and 5 are rejected while 1 and 4 are accepted.
 Evidence: The PortalChannel unit test, ChannelGrant/profile unit test, and public_surface boundary test pass. The portal and authentication contracts now state the quarter-slot bound and retain the distinct-endpoint feasibility requirement.
 Verification: cargo test -p portal --lib channel::tests::portal_channel_validates_width_and_text_boundaries -- --nocapture; cargo test -p portal --lib trust::parameters::tests::grant_and_lifecycle_boundaries_reject_invalid_values -- --nocapture; cargo test -p portal --test public_surface -- --nocapture; cargo fmt --all -- --check; cargo check --workspace --all-targets; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace --all-targets (focused tests passed 1, 1, and 3 respectively; workspace total 132 passed).
 -> audit-baseline
 -> quorum-width
 -> slot-asymmetry
-> Decision 2026-09-19: the quorum width bound is BOARD_SLOT_COUNT / 4. The board scale (endpoints, slots, packet size) is tunable; the ratio is the invariant.
+> Decision 2026-09-19: the quorum width bound is DROPSPOT_SLOT_COUNT / 4. The dropspot scale (endpoints, slots, packet size) is tunable; the ratio is the invariant.
 @guidance text/markdown ./AGENTS.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/portal.md
-@file text/plain ./portal/src/board.rs
+@file text/plain ./portal/src/dropspot.rs
 @file text/plain ./portal/src/lib.rs
 ---
 [audit-baseline] Preserve the evidence boundary for the 2026-09-18 audit (complete)
@@ -720,13 +720,13 @@ Read scope: All repository-owned Rust source and tests, three specs, all READMEs
 Baseline command: cargo fmt --all -- --check. Observed exit success, no output.
 Baseline command: cargo check --workspace --all-targets. Observed exit success.
 Baseline command: cargo clippy --workspace --all-targets -- -D warnings. Observed exit success.
-Baseline command: cargo test --workspace --all-targets. Observed 34 passing tests: 31 portal unit tests, one public_surface integration test, two portal-board-server tests; portal-board-reference had zero tests. The board-to-tunnel scenario passed within this run. Passing tests did not invalidate the separately observed edge cases.
-CI context: README and CI additionally list cargo test -p portal-board-server --lib portal_discovers_and_tunnels_through_the_well_known_board -- --nocapture. That standalone command was not separately rerun during the audit; its test ran in the workspace suite.
+Baseline command: cargo test --workspace --all-targets. Observed 34 passing tests: 31 portal unit tests, one public_surface integration test, two portal-dropspot-server tests; portal-dropspot-reference had zero tests. The dropspot-to-tunnel scenario passed within this run. Passing tests did not invalidate the separately observed edge cases.
+CI context: README and CI additionally list cargo test -p portal-dropspot-server --lib portal_discovers_and_tunnels_through_the_well_known_dropspot -- --nocapture. That standalone command was not separately rerun during the audit; its test ran in the workspace suite.
 Probe method: A temporary portal/tests/contradiction_audit.rs was added, run via cargo test -p portal --test contradiction_audit -- --nocapture, extended, run again, and deleted. Seven initial pure-API probes passed. The final run contained 12 distinct passing probes, including five async loopback HTTP/QUIC probes, and reported 2.31 seconds test runtime. These assertions confirmed current surprising behavior, not desired post-remediation behavior.
 Evidence location: Individual owning tasks carry each reproduction or source observation and its limits. Temporary test source and console logs were not committed as durable artifacts. Recreate focused fixtures before claiming a regression has been fixed; a task description is not an executable proof.
-Measurement scope: The final 12-probe suite was run once as a full suite; there was no statistical reliability, public-network, performance, or adversarial load study. Fixed keys/nonces and dummy certificate bytes were used for pure board fixtures; the actual QUIC probe used server_config's generated certificate and a valid channel proof.
+Measurement scope: The final 12-probe suite was run once as a full suite; there was no statistical reliability, public-network, performance, or adversarial load study. Fixed keys/nonces and dummy certificate bytes were used for pure dropspot fixtures; the actual QUIC probe used server_config's generated certificate and a valid channel proof.
 Completion meaning: This complete node records performed audit work only. It does not mark any remediation, candidate design, or security claim approved.
 @guidance text/markdown ./README.md
 @guidance text/markdown ./spec/portal.md
-@guidance text/markdown ./spec/board.md
+@guidance text/markdown ./spec/dropspot.md
 @guidance text/markdown ./spec/tunnel.md

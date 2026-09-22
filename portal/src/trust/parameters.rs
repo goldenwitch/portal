@@ -1,9 +1,9 @@
 use std::fmt;
 
-use crate::board::MAX_QUORUM_WIDTH as BOARD_MAX_QUORUM_WIDTH;
+use crate::dropspot::MAX_QUORUM_WIDTH as DROPSPOT_MAX_QUORUM_WIDTH;
 
 // authentication.md §Provisioned profile and §Lifecycle policy define the quorum bound and local duration/resource limits.
-pub const MAX_QUORUM_WIDTH: u8 = BOARD_MAX_QUORUM_WIDTH as u8;
+pub const MAX_QUORUM_WIDTH: u8 = DROPSPOT_MAX_QUORUM_WIDTH as u8;
 pub const MAX_PROFILE_DURATION_SECONDS: u64 = 31_536_000;
 pub const MAX_RESOURCE_CAP: u32 = 1_000_000;
 

@@ -1,14 +1,15 @@
 use std::{future::Future, panic::AssertUnwindSafe, sync::Arc};
 
-use super::h3::{BoardRequestError, BoardRequestResponse, HttpBoardTransport};
+use super::h3::{DropspotRequestError, DropspotRequestResponse, HttpDropspotTransport};
 use super::{
-    BoardConfig, BoardDiscoveryError, BoardError, BoardReadState, BOARD_ENDPOINT_COUNT,
-    BOARD_ROUND_INTERVAL,
+    DropspotCommunityConfig, DropspotDiscoveryError, DropspotError, DropspotReadState,
+    DROPSPOT_COMMUNITY_SIZE, DROPSPOT_ROUND_INTERVAL,
 };
 use crate::{
     quorum::{ContiguousBlock, QuorumAccumulator},
-    AuthenticatedDiscovery, BoardEndpoint, BoardPacket, BoardProfile, ChannelGrant, PortalChannel,
-    PortalChannelCodec, PortalTrustProfile, ProtocolPayload, RendezvousContext,
+    AuthenticatedDiscovery, ChannelGrant, DropspotCommunityProfile, DropspotEndpoint,
+    DropspotPacket, PortalChannel, PortalChannelCodec, PortalTrustProfile, ProtocolPayload,
+    RendezvousContext,
 };
 use futures::{
     future::{BoxFuture, FutureExt},
@@ -19,9 +20,9 @@ use futures::{
 use tokio::task::JoinSet;
 
 pub trait PortalTelemetry: Send + Sync {
-    fn publication_outcome(&self, _round: u64, _endpoint: BoardEndpoint, _posted: bool) {}
+    fn publication_outcome(&self, _round: u64, _endpoint: DropspotEndpoint, _posted: bool) {}
 
-    fn read_outcome(&self, _endpoint: BoardEndpoint, _outcome: &BoardReadState) {}
+    fn read_outcome(&self, _endpoint: DropspotEndpoint, _outcome: &DropspotReadState) {}
 
     fn resolve_committed(&self, _generation: u64, _start_round: u64, _width: usize) {}
 }
@@ -31,9 +32,9 @@ pub struct NoTelemetry;
 
 impl PortalTelemetry for NoTelemetry {}
 
-pub struct BoardRendezvousProvider {
-    transport: HttpBoardTransport,
-    profile: BoardProfile,
+pub struct DropspotRendezvousProvider {
+    transport: HttpDropspotTransport,
+    profile: DropspotCommunityProfile,
     pub(super) trust_profile: Arc<PortalTrustProfile>,
     publications: PublicationTaskSet,
     pub(super) read_delay: ReadDelay,
@@ -47,7 +48,7 @@ pub(super) struct MultiFrontQueue<T> {
 pub(super) type ReadDelay = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
 fn default_read_delay() -> ReadDelay {
-    Arc::new(|| -> BoxFuture<'static, ()> { Box::pin(tokio::time::sleep(BOARD_ROUND_INTERVAL)) })
+    Arc::new(|| -> BoxFuture<'static, ()> { Box::pin(tokio::time::sleep(DROPSPOT_ROUND_INTERVAL)) })
 }
 
 impl<T> MultiFrontQueue<T> {
@@ -72,7 +73,7 @@ impl<T> MultiFrontQueue<T> {
 #[derive(Debug)]
 pub(super) struct PublicationOutcome {
     pub(super) round: u64,
-    pub(super) endpoint: BoardEndpoint,
+    pub(super) endpoint: DropspotEndpoint,
     pub(super) posted: bool,
 }
 
@@ -109,19 +110,19 @@ impl PublicationTaskSet {
 }
 
 struct EndpointReadQueue {
-    transport: HttpBoardTransport,
-    endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+    transport: HttpDropspotTransport,
+    endpoints: [DropspotEndpoint; DROPSPOT_COMMUNITY_SIZE],
     read_delay: ReadDelay,
     fronts: MultiFrontQueue<(
-        BoardEndpoint,
-        Result<BoardRequestResponse, BoardRequestError>,
+        DropspotEndpoint,
+        Result<DropspotRequestResponse, DropspotRequestError>,
     )>,
 }
 
 impl EndpointReadQueue {
     fn new(
-        transport: HttpBoardTransport,
-        endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+        transport: HttpDropspotTransport,
+        endpoints: [DropspotEndpoint; DROPSPOT_COMMUNITY_SIZE],
         read_delay: ReadDelay,
     ) -> Self {
         let mut queue = Self {
@@ -140,7 +141,7 @@ impl EndpointReadQueue {
         }
     }
 
-    fn enqueue(&mut self, endpoint: BoardEndpoint, delayed: bool) {
+    fn enqueue(&mut self, endpoint: DropspotEndpoint, delayed: bool) {
         let transport = self.transport.clone();
         let read_delay = self.read_delay.clone();
         self.fronts.push(async move {
@@ -155,21 +156,21 @@ impl EndpointReadQueue {
     async fn next(
         &mut self,
     ) -> Option<(
-        BoardEndpoint,
-        Result<BoardRequestResponse, BoardRequestError>,
+        DropspotEndpoint,
+        Result<DropspotRequestResponse, DropspotRequestError>,
     )> {
         self.fronts.next().await
     }
 }
 
-impl BoardRendezvousProvider {
+impl DropspotRendezvousProvider {
     pub fn from_config(
-        config: &BoardConfig,
+        config: &DropspotCommunityConfig,
         trust_profile: Arc<PortalTrustProfile>,
-    ) -> Result<Self, BoardError> {
+    ) -> Result<Self, DropspotError> {
         Ok(Self {
             transport: transport_for_config(config)?,
-            profile: BoardProfile::standard(),
+            profile: DropspotCommunityProfile::standard(),
             trust_profile,
             publications: PublicationTaskSet::new(),
             read_delay: default_read_delay(),
@@ -178,13 +179,13 @@ impl BoardRendezvousProvider {
     }
 
     pub fn with_telemetry(
-        config: &BoardConfig,
+        config: &DropspotCommunityConfig,
         trust_profile: Arc<PortalTrustProfile>,
         telemetry: Arc<dyn PortalTelemetry>,
-    ) -> Result<Self, BoardError> {
+    ) -> Result<Self, DropspotError> {
         Ok(Self {
             transport: transport_for_config(config)?,
-            profile: BoardProfile::standard(),
+            profile: DropspotCommunityProfile::standard(),
             trust_profile,
             publications: PublicationTaskSet::with_telemetry(telemetry.clone()),
             read_delay: default_read_delay(),
@@ -198,13 +199,13 @@ impl BoardRendezvousProvider {
         grant: ChannelGrant,
         channel: &PortalChannel,
         rendezvous: &RendezvousContext,
-    ) -> Result<(), BoardError> {
-        let redundant_payload = ProtocolPayload::new(rendezvous.encode_board_payload());
+    ) -> Result<(), DropspotError> {
+        let redundant_payload = ProtocolPayload::new(rendezvous.encode_dropspot_payload());
         let endpoints = *self.profile.endpoints();
         let publication_channel = channel
             .clone()
             .with_random_generation()
-            .map_err(|error| format!("board publish generation failed: {error}"))?;
+            .map_err(|error| format!("dropspot publish generation failed: {error}"))?;
         let window = channel.required_rounds() as u64;
         let mut first_round = 0u64;
         loop {
@@ -218,7 +219,7 @@ impl BoardRendezvousProvider {
             )
             .await?;
             first_round = first_round.saturating_add(window);
-            tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
+            tokio::time::sleep(DROPSPOT_ROUND_INTERVAL).await;
         }
     }
 
@@ -228,12 +229,12 @@ impl BoardRendezvousProvider {
         grant: ChannelGrant,
         channel: &PortalChannel,
         rendezvous: &RendezvousContext,
-    ) -> Result<(), BoardError> {
-        let redundant_payload = ProtocolPayload::new(rendezvous.encode_board_payload());
+    ) -> Result<(), DropspotError> {
+        let redundant_payload = ProtocolPayload::new(rendezvous.encode_dropspot_payload());
         let publication_channel = channel
             .clone()
             .with_random_generation()
-            .map_err(|error| format!("board publish generation failed: {error}"))?;
+            .map_err(|error| format!("dropspot publish generation failed: {error}"))?;
         self.publish_window(
             &profile,
             &grant,
@@ -251,20 +252,20 @@ impl BoardRendezvousProvider {
         grant: &ChannelGrant,
         channel: &PortalChannel,
         payload: &ProtocolPayload,
-        endpoints: [BoardEndpoint; BOARD_ENDPOINT_COUNT],
+        endpoints: [DropspotEndpoint; DROPSPOT_COMMUNITY_SIZE],
         first_round: u64,
-    ) -> Result<(), BoardError> {
+    ) -> Result<(), DropspotError> {
         let window = channel.required_rounds() as u64;
         let mut posts = Vec::with_capacity(window as usize * endpoints.len());
         for round in first_round..first_round.saturating_add(window) {
             for endpoint in endpoints {
-                let rendezvous = RendezvousContext::decode_board_payload(payload.as_bytes())
-                    .map_err(|_| "board publish bootstrap is invalid")?;
+                let rendezvous = RendezvousContext::decode_dropspot_payload(payload.as_bytes())
+                    .map_err(|_| "dropspot publish bootstrap is invalid")?;
                 let codec = PortalChannelCodec::for_endpoint(profile.clone(), grant.clone())
-                    .map_err(|error| format!("board publish codec failed: {error}"))?;
+                    .map_err(|error| format!("dropspot publish codec failed: {error}"))?;
                 let packet = codec
                     .seal(endpoint, channel.generation(), round, &rendezvous)
-                    .map_err(|error| format!("board publish encode failed: {error}"))?;
+                    .map_err(|error| format!("dropspot publish encode failed: {error}"))?;
                 let transport = self.transport.clone();
                 posts.push(async move {
                     let mut posted = false;
@@ -294,17 +295,17 @@ impl BoardRendezvousProvider {
         profile: Arc<PortalTrustProfile>,
         grant: ChannelGrant,
         channel: &PortalChannel,
-    ) -> Result<AuthenticatedDiscovery, BoardError> {
+    ) -> Result<AuthenticatedDiscovery, DropspotError> {
         let peer_policy = profile
             .peer_policy_by_identity_digest(grant.endpoint_identity_digest())
-            .map_err(|error| format!("board discovery peer policy failed: {error}"))?
+            .map_err(|error| format!("dropspot discovery peer policy failed: {error}"))?
             .clone();
         let codec = PortalChannelCodec::for_operator(profile, grant, peer_policy.clone())
-            .map_err(|error| format!("board discovery codec failed: {error}"))?;
+            .map_err(|error| format!("dropspot discovery codec failed: {error}"))?;
         let mut quorum = QuorumAccumulator::new(channel.clone(), codec)?;
         loop {
             if let Some(block) = self.read_round(&mut quorum).await? {
-                match RendezvousContext::decode_board_payload(block.payload().as_bytes()) {
+                match RendezvousContext::decode_dropspot_payload(block.payload().as_bytes()) {
                     Ok(rendezvous) => {
                         let accepted = quorum.commit(&block);
                         if accepted {
@@ -326,14 +327,14 @@ impl BoardRendezvousProvider {
                     }
                 }
             }
-            tokio::time::sleep(BOARD_ROUND_INTERVAL).await;
+            tokio::time::sleep(DROPSPOT_ROUND_INTERVAL).await;
         }
     }
 
     async fn read_round(
         &mut self,
         quorum: &mut QuorumAccumulator,
-    ) -> Result<Option<ContiguousBlock>, BoardError> {
+    ) -> Result<Option<ContiguousBlock>, DropspotError> {
         let mut reads = EndpointReadQueue::new(
             self.transport.clone(),
             *self.profile.endpoints(),
@@ -344,7 +345,7 @@ impl BoardRendezvousProvider {
             let response = match result {
                 Ok(response) => response,
                 Err(error) => {
-                    let outcome = BoardReadState::Failed {
+                    let outcome = DropspotReadState::Failed {
                         restriction: error.restriction,
                         error: error.detail.clone(),
                     };
@@ -354,8 +355,8 @@ impl BoardRendezvousProvider {
                 }
             };
             let outcome = match response.body.as_ref() {
-                Some(body) => BoardReadState::Present { bytes: body.len() },
-                None => BoardReadState::Empty,
+                Some(body) => DropspotReadState::Present { bytes: body.len() },
+                None => DropspotReadState::Empty,
             };
             self.telemetry.read_outcome(endpoint, &outcome);
             let snapshot = response.snapshot;
@@ -368,9 +369,9 @@ impl BoardRendezvousProvider {
                 snapshot
                     .slots()
                     .iter()
-                    .map(|slot| BoardPacket::new(slot.packet().as_bytes().to_vec())),
+                    .map(|slot| DropspotPacket::new(slot.packet().as_bytes().to_vec())),
             );
-            let observation = observation.map_err(|error| -> BoardError { Box::new(error) })?;
+            let observation = observation.map_err(|error| -> DropspotError { Box::new(error) })?;
             if let Some(block) = observation.into_block() {
                 return Ok(Some(block));
             }
@@ -380,8 +381,8 @@ impl BoardRendezvousProvider {
     }
 }
 
-impl crate::PeerDiscovery for BoardRendezvousProvider {
-    type Error = BoardDiscoveryError;
+impl crate::PeerDiscovery for DropspotRendezvousProvider {
+    type Error = DropspotDiscoveryError;
 
     fn profile(&self) -> Option<&Arc<PortalTrustProfile>> {
         Some(&self.trust_profile)
@@ -426,6 +427,8 @@ pub(super) async fn cancel_pending_reads<T: 'static>(tasks: &mut JoinSet<T>) {
     while tasks.join_next().await.is_some() {}
 }
 
-pub(super) fn transport_for_config(config: &BoardConfig) -> Result<HttpBoardTransport, BoardError> {
-    Ok(HttpBoardTransport::new(config.servers.clone()))
+pub(super) fn transport_for_config(
+    config: &DropspotCommunityConfig,
+) -> Result<HttpDropspotTransport, DropspotError> {
+    Ok(HttpDropspotTransport::new(config.servers.clone()))
 }

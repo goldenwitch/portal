@@ -7,7 +7,7 @@ use common::{
 };
 
 use portal::{
-    BoardEndpoint, BoardPacket, DiscoveryError, LifecycleParameters, PortalChannelCodec,
+    DiscoveryError, DropspotEndpoint, DropspotPacket, LifecycleParameters, PortalChannelCodec,
     PublicationRegistry, QuorumAccumulator, RendezvousContext,
 };
 use sha2::{Digest, Sha256};
@@ -35,7 +35,7 @@ fn intended_recipient_and_adversarial_packets_have_no_candidate() {
     let packet = endpoint_packet(&fixture, 0, 7, 3);
     let codec = operator_codec(&fixture);
     assert!(codec
-        .decode_with_generation(BoardEndpoint::from_index(0).unwrap(), &packet)
+        .decode_with_generation(DropspotEndpoint::from_index(0).unwrap(), &packet)
         .expect("decode")
         .is_some());
 
@@ -47,7 +47,7 @@ fn intended_recipient_and_adversarial_packets_have_no_candidate() {
     )
     .expect("wrong recipient codec");
     assert!(wrong_codec
-        .decode_with_generation(BoardEndpoint::from_index(0).unwrap(), &packet)
+        .decode_with_generation(DropspotEndpoint::from_index(0).unwrap(), &packet)
         .expect("wrong recipient decode")
         .is_none());
 
@@ -56,8 +56,8 @@ fn intended_recipient_and_adversarial_packets_have_no_candidate() {
     tampered[last] ^= 1;
     assert!(codec
         .decode_with_generation(
-            BoardEndpoint::from_index(0).unwrap(),
-            &BoardPacket::new(tampered),
+            DropspotEndpoint::from_index(0).unwrap(),
+            &DropspotPacket::new(tampered),
         )
         .expect("tampered decode")
         .is_none());
@@ -66,14 +66,14 @@ fn intended_recipient_and_adversarial_packets_have_no_candidate() {
     let forged_packet = PortalChannelCodec::for_endpoint(forged_endpoint, fixture.grant.clone())
         .expect("forged endpoint codec")
         .seal(
-            BoardEndpoint::from_index(0).unwrap(),
+            DropspotEndpoint::from_index(0).unwrap(),
             7,
             3,
             &fixture.rendezvous,
         )
         .expect("forged packet");
     assert!(codec
-        .decode_with_generation(BoardEndpoint::from_index(0).unwrap(), &forged_packet)
+        .decode_with_generation(DropspotEndpoint::from_index(0).unwrap(), &forged_packet)
         .expect("forged decode")
         .is_none());
 }
@@ -82,7 +82,7 @@ fn intended_recipient_and_adversarial_packets_have_no_candidate() {
 fn protected_route_name_nonce_round_and_endpoint_tampering_has_no_candidate() {
     let fixture = fixture(1);
     let codec = operator_codec(&fixture);
-    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let endpoint = DropspotEndpoint::from_index(0).unwrap();
     let packet = endpoint_packet(&fixture, 0, 7, 3);
     for (label, offset) in [
         ("route", 40usize),
@@ -95,14 +95,14 @@ fn protected_route_name_nonce_round_and_endpoint_tampering_has_no_candidate() {
         bytes[offset] ^= 1;
         assert!(
             codec
-                .decode_with_generation(endpoint, &BoardPacket::new(bytes))
+                .decode_with_generation(endpoint, &DropspotPacket::new(bytes))
                 .expect("tampered packet parse")
                 .is_none(),
             "tampered {label} produced a candidate"
         );
     }
     assert!(codec
-        .decode_with_generation(BoardEndpoint::from_index(1).unwrap(), &packet)
+        .decode_with_generation(DropspotEndpoint::from_index(1).unwrap(), &packet)
         .expect("wrong endpoint parse")
         .is_none());
 }
@@ -110,7 +110,7 @@ fn protected_route_name_nonce_round_and_endpoint_tampering_has_no_candidate() {
 #[test]
 fn repeated_hpke_seals_use_fresh_encapsulation_and_decode_identically() {
     let fixture = fixture(1);
-    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let endpoint = DropspotEndpoint::from_index(0).unwrap();
     let endpoint_codec =
         PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
             .expect("endpoint codec");
@@ -152,14 +152,14 @@ fn sealed_packets_are_fixed_size_for_short_and_maximum_bootstraps() {
     let long_fixture = fixture_with_name(1, &name, "[2001:db8::1]:4545");
     let long = endpoint_packet(&long_fixture, 0, 7, 3);
 
-    assert_eq!(short.as_bytes().len(), portal::BOARD_PACKET_BYTES);
-    assert_eq!(long.as_bytes().len(), portal::BOARD_PACKET_BYTES);
+    assert_eq!(short.as_bytes().len(), portal::DROPSPOT_PACKET_BYTES);
+    assert_eq!(long.as_bytes().len(), portal::DROPSPOT_PACKET_BYTES);
 }
 
 #[test]
 fn length_prefixed_channel_identity_binds_discovery_packets() {
     let (fixture, second_grant) = framing_fixture();
-    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let endpoint = DropspotEndpoint::from_index(0).unwrap();
     let first_packet =
         PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
             .expect("first endpoint codec")
@@ -182,33 +182,33 @@ fn length_prefixed_channel_identity_binds_discovery_packets() {
 fn packet_bounds_versions_and_trailing_bytes_are_typed() {
     let fixture = fixture(1);
     let codec = operator_codec(&fixture);
-    let endpoint = BoardEndpoint::from_index(0).unwrap();
+    let endpoint = DropspotEndpoint::from_index(0).unwrap();
     let packet = endpoint_packet(&fixture, 0, 1, 1);
 
     let mut oversized = packet.as_bytes().to_vec();
     oversized.extend(std::iter::repeat_n(
         0,
-        portal::BOARD_PACKET_BYTES + 1 - oversized.len(),
+        portal::DROPSPOT_PACKET_BYTES + 1 - oversized.len(),
     ));
     assert_eq!(
-        codec.decode_with_generation(endpoint, &BoardPacket::new(oversized)),
+        codec.decode_with_generation(endpoint, &DropspotPacket::new(oversized)),
         Err(DiscoveryError::InvalidMessage)
     );
-    let mut old_wire = vec![0; portal::BOARD_PACKET_BYTES];
+    let mut old_wire = vec![0; portal::DROPSPOT_PACKET_BYTES];
     old_wire[..4].copy_from_slice(b"PDP1");
     assert_eq!(
-        codec.decode_with_generation(endpoint, &BoardPacket::new(old_wire)),
+        codec.decode_with_generation(endpoint, &DropspotPacket::new(old_wire)),
         Err(DiscoveryError::UnsupportedVersion)
     );
     assert_eq!(
-        codec.decode_with_generation(endpoint, &BoardPacket::new(vec![0x08, 0x01, 0x12, 0x00])),
+        codec.decode_with_generation(endpoint, &DropspotPacket::new(vec![0x08, 0x01, 0x12, 0x00]),),
         Err(DiscoveryError::InvalidMessage)
     );
 
     let mut trailing = packet.as_bytes().to_vec();
     trailing.push(0);
     assert_eq!(
-        codec.decode_with_generation(endpoint, &BoardPacket::new(trailing)),
+        codec.decode_with_generation(endpoint, &DropspotPacket::new(trailing)),
         Err(DiscoveryError::InvalidMessage)
     );
 }
@@ -235,14 +235,14 @@ fn randomized_rounds_group_by_verified_plaintext_and_deduplicate() {
 
     let first_observation = quorum
         .inspect_snapshot(
-            BoardEndpoint::from_index(0).unwrap(),
+            DropspotEndpoint::from_index(0).unwrap(),
             [first.clone(), first],
         )
         .expect("first observation");
     assert_eq!(first_observation.authenticated_candidates(), 1);
     assert!(first_observation.block().is_none());
     let second_observation = quorum
-        .inspect_snapshot(BoardEndpoint::from_index(1).unwrap(), [second])
+        .inspect_snapshot(DropspotEndpoint::from_index(1).unwrap(), [second])
         .expect("second observation");
     assert!(second_observation.block().is_some());
 }

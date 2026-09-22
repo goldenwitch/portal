@@ -11,19 +11,19 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     trust::{ChannelGrant, Encoder, Parser, PeerPolicy, PortalTrustProfile},
-    BoardEndpoint, DiscoveryError, ProtocolError, RendezvousContext, BOARD_PACKET_BYTES,
+    DiscoveryError, DropspotEndpoint, ProtocolError, RendezvousContext, DROPSPOT_PACKET_BYTES,
 };
 
 pub const PDP_MAGIC: &[u8; 4] = b"PDP2";
 // authentication.md §Discovery packet fixes the 312-byte B, 333-byte M, exact 64 KiB packet, 64-byte signature, 32-byte encapsulated key, and 16-byte AEAD tag limits.
 pub const MAX_BOOTSTRAP_BYTES: usize = 312;
 pub const MAX_MESSAGE_BYTES: usize = 333;
-pub const DISCOVERY_PACKET_BYTES: usize = BOARD_PACKET_BYTES;
+pub const DISCOVERY_PACKET_BYTES: usize = DROPSPOT_PACKET_BYTES;
 const SIGNATURE_BYTES: usize = 64;
 const ENCAPSULATED_KEY_BYTES: usize = 32;
 const AEAD_TAG_BYTES: usize = 16;
 const PACKET_HEADER_BYTES: usize = 4 + ENCAPSULATED_KEY_BYTES + 4;
-const FIXED_PLAINTEXT_BYTES: usize = BOARD_PACKET_BYTES - PACKET_HEADER_BYTES - AEAD_TAG_BYTES;
+const FIXED_PLAINTEXT_BYTES: usize = DROPSPOT_PACKET_BYTES - PACKET_HEADER_BYTES - AEAD_TAG_BYTES;
 const FIXED_CIPHERTEXT_BYTES: usize = FIXED_PLAINTEXT_BYTES + AEAD_TAG_BYTES;
 
 type DiscoveryKem = X25519HkdfSha256;
@@ -39,7 +39,7 @@ pub(crate) struct PacketCandidate {
 pub(crate) fn seal(
     profile: &Arc<PortalTrustProfile>,
     grant: &ChannelGrant,
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     generation: u64,
     round: u64,
     bootstrap: &RendezvousContext,
@@ -50,7 +50,7 @@ pub(crate) fn seal(
 fn seal_with_padding(
     profile: &Arc<PortalTrustProfile>,
     grant: &ChannelGrant,
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     generation: u64,
     round: u64,
     bootstrap: &RendezvousContext,
@@ -73,7 +73,7 @@ fn seal_with_padding(
         &endpoint_verification_key,
         operator.discovery_encryption_key(),
     )?;
-    let bootstrap_bytes = bootstrap.encode_board_payload();
+    let bootstrap_bytes = bootstrap.encode_dropspot_payload();
     if bootstrap_bytes.len() > MAX_BOOTSTRAP_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
@@ -117,7 +117,7 @@ fn seal_with_padding(
         return Err(DiscoveryError::InvalidMessage);
     }
 
-    let mut packet = Vec::with_capacity(BOARD_PACKET_BYTES);
+    let mut packet = Vec::with_capacity(DROPSPOT_PACKET_BYTES);
     packet.extend_from_slice(PDP_MAGIC);
     packet.extend_from_slice(&encapped_key.to_bytes());
     let mut ciphertext_length = Encoder::new();
@@ -125,8 +125,8 @@ fn seal_with_padding(
         .push_u32(u32::try_from(ciphertext.len()).map_err(|_| DiscoveryError::InvalidMessage)?);
     packet.extend_from_slice(&ciphertext_length.finish());
     packet.extend_from_slice(&ciphertext);
-    // authentication.md §Discovery packet requires one exact board-sized packet before HPKE open.
-    if packet.len() != BOARD_PACKET_BYTES {
+    // authentication.md §Discovery packet requires one exact dropspot-sized packet before HPKE open.
+    if packet.len() != DROPSPOT_PACKET_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
     Ok(packet)
@@ -136,10 +136,10 @@ pub(crate) fn open(
     profile: &Arc<PortalTrustProfile>,
     grant: &ChannelGrant,
     peer_policy: &PeerPolicy,
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     packet: &[u8],
 ) -> Result<Option<PacketCandidate>, DiscoveryError> {
-    if packet.len() != BOARD_PACKET_BYTES {
+    if packet.len() != DROPSPOT_PACKET_BYTES {
         return Err(DiscoveryError::InvalidMessage);
     }
     if packet.len() < PDP_MAGIC.len() || &packet[..PDP_MAGIC.len()] != PDP_MAGIC {
@@ -229,7 +229,7 @@ pub(crate) fn open(
     }
 
     let (signed_endpoint, generation, round, bootstrap) = parse_message(message)?;
-    if signed_endpoint != endpoint.index() || signed_endpoint >= crate::BOARD_ENDPOINT_COUNT {
+    if signed_endpoint != endpoint.index() || signed_endpoint >= crate::DROPSPOT_COMMUNITY_SIZE {
         return Ok(None);
     }
     if bootstrap.server_name() != peer_policy.server_name().as_str() {
@@ -279,7 +279,7 @@ fn discovery_context(
 }
 
 fn discovery_message(
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     generation: u64,
     round: u64,
     bootstrap: &[u8],
@@ -314,7 +314,7 @@ fn parse_message(message: &[u8]) -> Result<(usize, u64, u64, RendezvousContext),
         .finish()
         .map_err(|_| DiscoveryError::InvalidMessage)?;
     let bootstrap =
-        RendezvousContext::decode_board_payload(bootstrap).map_err(|error| match error {
+        RendezvousContext::decode_dropspot_payload(bootstrap).map_err(|error| match error {
             ProtocolError::UnsupportedVersion => DiscoveryError::UnsupportedVersion,
             ProtocolError::InvalidMessage => DiscoveryError::InvalidMessage,
         })?;
@@ -494,10 +494,10 @@ mod tests {
                 .expect("bootstrap");
         let context = discovery_context(&grant, &[0x66; 32], &[0x77; 32]).expect("context");
         let message = discovery_message(
-            BoardEndpoint::from_index(3).expect("endpoint"),
+            DropspotEndpoint::from_index(3).expect("endpoint"),
             7,
             11,
-            &bootstrap.encode_board_payload(),
+            &bootstrap.encode_dropspot_payload(),
         )
         .expect("message");
         let signature_input = signature_input(&context, &message).expect("signature input");
@@ -588,7 +588,7 @@ mod tests {
         let packet = seal_with_padding(
             &endpoint,
             &grant,
-            BoardEndpoint::from_index(0).expect("endpoint"),
+            DropspotEndpoint::from_index(0).expect("endpoint"),
             7,
             3,
             &bootstrap,
@@ -601,7 +601,7 @@ mod tests {
                 &operator,
                 &grant,
                 &peer,
-                BoardEndpoint::from_index(0).expect("endpoint"),
+                DropspotEndpoint::from_index(0).expect("endpoint"),
                 &packet,
             ),
             Err(DiscoveryError::InvalidMessage)

@@ -4,7 +4,7 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
 
 ## Vocabulary
 
-- [Portal vocabulary](vocabulary.md) defines the Portal, Board, endpoint, and
+- [Portal vocabulary](vocabulary.md) defines the Portal, Dropspot, endpoint, and
   slot objects together with lifecycle handoffs and trust terms.
 
 ## Contracts
@@ -16,7 +16,7 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
   the conformance matrix implementing the trust contract.
 - [Portal contract](portal.md) defines the public API, lifecycle, rendezvous,
   channel, and continuous decryption behavior.
-- [Board contract](board.md) defines opaque board storage, HTTP transport, and
+- [Dropspot contract](dropspot.md) defines opaque Dropspot storage, HTTP transport, and
   rendezvous quorum behavior.
 - [Tunnel contract](tunnel.md) defines QUIC/HTTP/3 negotiation, time
   agreement, authenticated actions, and streams.
@@ -25,3 +25,5 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
 
 - [Remediation plan](../remediation.vine) records audit evidence, decisions,
   ownership, and acceptance criteria.
+- [Dropspot community remediation](../dropspot-community-remediation.vine) records
+  the follow-on process and community work.

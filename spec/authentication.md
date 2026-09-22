@@ -40,7 +40,7 @@ fields are:
 - For accepting roles, records mapping permitted operator identity certificate
   digests to their canonical names, discovery public keys, and channel grants.
 - Channel grants containing id, domain, 32-byte secret, quorum width in
-  `1..=4` (`BOARD_SLOT_COUNT / 4` for the standard board), and the authorized
+  `1..=4` (`DROPSPOT_SLOT_COUNT / 4` for the standard Dropspot), and the authorized
   ordered operator/endpoint identity pair. A secret is provisioned for that
   pair and grant; grant selection uses local policy.
 - Explicit lifecycle and resource parameters described below, and a local clock
@@ -71,7 +71,7 @@ the bootstrap contains no additional peer identifier.
 
 Provisioning validates key/certificate matches, chain and delegation constraints,
 unique mappings, matching root, explicit policy parameters, and quorum width in
-`1..=4`, bounded by `BOARD_SLOT_COUNT / 4`. Ambiguous mappings or unsupported
+`1..=4`, bounded by `DROPSPOT_SLOT_COUNT / 4`. Ambiguous mappings or unsupported
 cryptography produce
 `InvalidTrustProfile` before network activity.
 
@@ -83,7 +83,7 @@ type names may follow repository conventions while preserving these contracts:
 | Boundary | Inputs | Output and ownership |
 | --- | --- | --- |
 | Profile construction | Provisioned material, validated policy parameters, local clock capability | `Arc<PortalTrustProfile>` or a construction error |
-| Board provider construction | `BoardConfig`, `Arc<PortalTrustProfile>` | `BoardRendezvousProvider::from_config` retaining the exact profile snapshot |
+| Dropspot community provider construction | `DropspotCommunityConfig`, `Arc<PortalTrustProfile>` | `DropspotRendezvousProvider::from_config` retaining the exact profile snapshot |
 | Session construction | Discovery provider, selected channel grant, same profile snapshot | Session whose role/handoff checks use that grant |
 | Announcement | Local bootstrap and intended operator grant | `PortalSession::announce` returning a `PublicationHandle`; the session retains its owner through expiry or explicit retirement while dispatch runs independently |
 | Discovery | Selected endpoint/channel policy | `PortalSession::discover` returning one `AuthenticatedDiscovery` handle retaining `B` and the verified peer-policy association |
@@ -278,17 +278,17 @@ before attempting packet decryption. The endpoint announces its own bootstrap
 to the authorized operator's X25519 public key. The operator uses its own
 X25519 private key and that endpoint's provisioned Ed25519 public key.
 
-For one round on one logical board endpoint, define:
+For one round on one Dropspot, define:
 
 ```text
 D = Text("portal.discovery.context.v2") || Text(channel_domain)
     || Text(channel_id) || endpoint_identity_digest || operator_identity_digest
     || endpoint_ed25519_public_key || operator_x25519_public_key
-M = U8(board_endpoint_index) || U64(generation) || U64(round) || V(B)
+M = U8(dropspot_endpoint_index) || U64(generation) || U64(round) || V(B)
 S = Ed25519.Sign(endpoint_discovery_signing_key,
                  Text("portal.discovery.signature.v2") || V(D) || V(M))
 P = V(M) || S || Z
-|P| = L = BOARD_PACKET_BYTES - 4 - 32 - 4 - 16 = 65480
+|P| = L = DROPSPOT_PACKET_BYTES - 4 - 32 - 4 - 16 = 65480
 Z = zero bytes filling the remainder of P
 info = SHA256(Text("portal.discovery.hpke.v2") || V(D))
 enc, ct = HPKE.SealBase(operator_x25519_public_key, info, empty_aad, P)
@@ -306,7 +306,7 @@ input validation, including rejection of all-zero X25519 DH output.
 
 This profile's maximum bootstrap is 312 bytes (IPv6 and a 253-byte name),
 and maximum `M` is 333 bytes; these remain parse limits inside the fixed-size
-packet. The sealed packet is exactly `BOARD_PACKET_BYTES` (65536) bytes.
+packet. The sealed packet is exactly `DROPSPOT_PACKET_BYTES` (65536) bytes.
 Reject a packet whose length is not 65536 before HPKE open. The receiver opens
 HPKE, parses `P` and `M` exactly, requires every byte of `Z` to be zero, and
 verifies the Ed25519 signature with strict canonical encoding and small-order-
@@ -319,11 +319,11 @@ connect. On the announcing side the handoff retains the intended operator grant.
 
 Quorum grouping uses verified plaintext `B` and the channel/peer-policy context,
 never ciphertext or signatures. This allows independently randomized packets
-to agree on the same bootstrap across rounds. The existing board contiguous
-round and distinct-endpoint requirements apply within that context. Invalid
+to agree on the same bootstrap across rounds. The existing Dropspot
+contiguous-round and distinct-endpoint requirements apply within that context. Invalid
 packets contribute no candidate and cannot advance committed state.
 
-Generation/start-round ordering uses the board contract's selection rule over
+Generation/start-round ordering uses the Dropspot contract's selection rule over
 buffered authenticated candidates. Numeric generation preference is scoped to
 that rule. Deduplicate the same authenticated endpoint/generation/round/B tuple
 while buffered; resource caps produce explicit local capacity failures.
@@ -536,7 +536,7 @@ plaintext.padding = zero bytes after V(M) || S, authenticated inside HPKE
 
 | Case | Required result | Trust obligation |
 | --- | --- | --- |
-| Authority services denied; board and direct peer reachable | Full discovery, time exchange, and action round trip succeed; verification makes zero authority-service requests | T1 |
+| Authority services denied; Dropspot and direct peer reachable | Full discovery, time exchange, and action round trip succeed; verification makes zero authority-service requests | T1 |
 | Valid chain from another portal under the same root | Reject exact identity/role mismatch | T2, T4 |
 | Tampered route/name/nonce/round/endpoint, wrong recipient, or forged sender | No authenticated discovery candidate | T3, T7 |
 | Same valid bootstrap with randomized HPKE across endpoints | Matching plaintext quorum can complete; duplicate tuples add no evidence | T3 |

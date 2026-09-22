@@ -1,6 +1,6 @@
 # Portal Vocabulary
 
-This is the canonical vocabulary for Portal lifecycle and board announcement
+This is the canonical vocabulary for Portal lifecycle and dropspot announcement
 contracts.
 
 ## Objects
@@ -8,40 +8,36 @@ contracts.
 - **Portal**: a software participant that owns a provisioned identity, trust
   profile, channel grants, publications, and direct tunnels. A Portal is a
   peer in the Portal protocol.
-- **Board**: the fleet of rendezvous postboxes and delivery services. A Board
-  accepts opaque fixed-size packet writes and returns postbox snapshots. It is
-  not a Portal and does not authenticate, decrypt, or authorize Portal peers.
-- **Postbox**: one numbered logical read/write namespace within a Board,
-  represented by `BoardEndpoint`. The standard Board has postboxes `0..15`;
-  each postbox owns its own slots and discovery addresses postboxes
-  independently. The postbox index is Board-local routing identity; Portal
+- **Dropspot**: one rendezvous endpoint with its own slots. It accepts opaque
+  fixed-size packet writes and returns snapshots of its slots. It is not a
+  Portal and does not authenticate, decrypt, or authorize Portal peers.
+- **Community**: the configured collection of dropspots used by discovery.
+  The standard community has 16 dropspots, indexed `0..15` by
+  `DropspotEndpoint`. This index routes requests within the community; Portal
   identity uses Portal trust credentials and the Portal hash.
-- **Board endpoint**: the transport endpoint serving one assigned postbox.
-- **Board server target**: the transport configuration entry mapped to one
-  assigned postbox. Its address identifies the reference process that carries
-  that postbox's requests. Each target is one member of the Board fleet and
-  one Board fault domain.
-- **Board fleet**: the configured collection of Board server targets used by
-  discovery. The standard fleet has 16 targets.
-- **Board fault domain**: one Board server target, its listener, and its
+- **Dropspot endpoint**: the transport endpoint serving one dropspot.
+- **Dropspot server target**: the transport configuration entry mapped to one
+  dropspot. Its address identifies the reference process that carries that
+  dropspot's requests. Each target is one community member and one fault domain.
+- **Dropspot fault domain**: one Dropspot server target, its listener, and its
   storage state. A fault-domain failure removes that target while the other
-  fleet members remain available.
-- **Board slot**: one replaceable storage position owned by a postbox. The
-  standard Board has 16 slots per postbox. A write selects one slot at random
-  on the Board side; a read returns all occupied slots for that postbox.
-- **Board packet**: one opaque fixed-size value stored in a Board slot. The
+  community members remain available.
+- **Slot**: one replaceable storage cell owned by a dropspot. Each standard
+  dropspot has 16 slots. A write selects one slot at random on the dropspot side;
+  a read currently returns all occupied slots for that dropspot.
+- **Dropspot packet**: one opaque fixed-size value stored in a Dropspot slot. The
   standard packet size is 64 KiB.
-- **Board snapshot**: the complete set of occupied Board slots returned for
-  one postbox.
+- **Dropspot snapshot**: the complete set of occupied Dropspot slots returned for
+  one dropspot.
 - **Quorum**: the authenticated set of contiguous discovery rounds whose
-  observations use distinct Board endpoints and agree on the protected
+  observations use distinct Dropspot endpoints and agree on the protected
   rendezvous payload.
 
 ## Handoffs
 
 - **Local publication handoff**: `announce` registers and returns a
-  `PublicationHandle`, dispatches the local `RendezvousContext` to the board
-  in parallel, and completes at the dispatch boundary. Runtime-owned execution
+  `PublicationHandle`, dispatches the local `RendezvousContext` to the community's
+  dropspots in parallel, and completes at the dispatch boundary. Runtime-owned execution
   carries the writes through completion; per-write outcomes are publication
   telemetry. Handle retirement or final-owner drop retires the nonce.
 - **Peer handoff**: `discover` produces an `AuthenticatedDiscovery` retaining
@@ -62,7 +58,7 @@ Phase-owned handoffs carry operational authority.
 
 ## Terms
 
-- **Dispatch boundary**: the point at which all intended board writes have
+- **Dispatch boundary**: the point at which all intended dropspot writes have
   been launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch
   boundary, with write outcomes retained as telemetry.

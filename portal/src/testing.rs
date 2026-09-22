@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::mint::{MintedPortal, MintedRoot};
 use crate::{
-    BoardEndpoint, BoardPacket, ChannelGrant, PortalChannelCodec, PortalTrustProfile,
+    ChannelGrant, DropspotEndpoint, DropspotPacket, PortalChannelCodec, PortalTrustProfile,
     RendezvousContext,
 };
 
@@ -41,11 +41,11 @@ pub fn channel_grant(
 pub fn seal_discovery_packet(
     profile: Arc<PortalTrustProfile>,
     grant: ChannelGrant,
-    endpoint: BoardEndpoint,
+    endpoint: DropspotEndpoint,
     generation: u64,
     round: u64,
     rendezvous: &RendezvousContext,
-) -> BoardPacket {
+) -> DropspotPacket {
     PortalChannelCodec::for_endpoint(profile, grant)
         .expect("test endpoint codec")
         .seal(endpoint, generation, round, rendezvous)

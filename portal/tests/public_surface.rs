@@ -1,22 +1,24 @@
 mod common;
 
 use portal::{
-    ActionValidity, BoardConfig, BoardRendezvousProvider, BoardServerTarget, ChannelError,
-    ClockRole, PortalChannel, PortalChannelCodec, PortalClientSession, PortalServerRequest,
-    PortalServerSession, QuorumAccumulator, RendezvousContext, WakeTimeAgreement,
-    BOARD_ENDPOINT_COUNT, BOARD_SLOT_COUNT, MAX_QUORUM_WIDTH,
+    ActionValidity, ChannelError, ClockRole, DropspotCommunityConfig, DropspotRendezvousProvider,
+    DropspotServerTarget, PortalChannel, PortalChannelCodec, PortalClientSession,
+    PortalServerRequest, PortalServerSession, QuorumAccumulator, RendezvousContext,
+    WakeTimeAgreement, DROPSPOT_COMMUNITY_SIZE, DROPSPOT_SLOT_COUNT, MAX_QUORUM_WIDTH,
 };
 
 #[test]
 fn stable_surface_constructs_the_shared_portal_path() {
-    let servers = (0..BOARD_ENDPOINT_COUNT)
-        .map(|index| BoardServerTarget::new(format!("board-{index:02}"), "127.0.0.1:4646"))
+    let servers = (0..DROPSPOT_COMMUNITY_SIZE)
+        .map(|index| DropspotServerTarget::new(format!("dropspot-{index:02}"), "127.0.0.1:4646"))
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let board = BoardConfig::new(servers).unwrap();
+    let community = DropspotCommunityConfig::new(servers).unwrap();
     let (channel, endpoint_profile, operator_profile, grant, peer) =
         common::public_surface_fixture();
-    let endpoint = portal::BoardProfile::standard().endpoint(0).unwrap();
+    let endpoint = portal::DropspotCommunityProfile::standard()
+        .endpoint(0)
+        .unwrap();
     let rendezvous =
         RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x44; 32]).unwrap();
     let packet = PortalChannelCodec::for_endpoint(endpoint_profile, grant.clone())
@@ -59,7 +61,7 @@ fn stable_surface_constructs_the_shared_portal_path() {
         .unwrap();
 
     let (profile, selector) = common::public_tunnel_profile();
-    let provider = BoardRendezvousProvider::from_config(&board, profile.clone()).unwrap();
+    let provider = DropspotRendezvousProvider::from_config(&community, profile.clone()).unwrap();
     let session_channel = PortalChannel::new("target-a", "portal.wake.v1", [0x11; 32], 3).unwrap();
     let session = portal::PortalSession::new(provider, session_channel, profile, selector).unwrap();
     assert_eq!(session.state(), portal::PortalSessionState::Ready);
@@ -70,8 +72,8 @@ fn stable_surface_constructs_the_shared_portal_path() {
 }
 
 #[test]
-fn public_quorum_width_boundaries_follow_board_scale() {
-    assert_eq!(MAX_QUORUM_WIDTH, BOARD_SLOT_COUNT / 4);
+fn public_quorum_width_boundaries_follow_dropspot_scale() {
+    assert_eq!(MAX_QUORUM_WIDTH, DROPSPOT_SLOT_COUNT / 4);
     let channel = |width| PortalChannel::new("target", "domain", [0x11; 32], width);
     assert_eq!(channel(0), Err(ChannelError::InvalidRequiredRounds));
     assert!(channel(1).is_ok());
@@ -81,13 +83,13 @@ fn public_quorum_width_boundaries_follow_board_scale() {
 
 #[test]
 fn session_rejects_a_provider_with_a_different_profile_arc() {
-    let servers = (0..BOARD_ENDPOINT_COUNT)
-        .map(|index| BoardServerTarget::new(format!("board-{index:02}"), "127.0.0.1:4646"))
+    let servers = (0..DROPSPOT_COMMUNITY_SIZE)
+        .map(|index| DropspotServerTarget::new(format!("dropspot-{index:02}"), "127.0.0.1:4646"))
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let board = BoardConfig::new(servers).unwrap();
+    let community = DropspotCommunityConfig::new(servers).unwrap();
     let (channel, endpoint_profile, operator_profile, grant, _) = common::public_surface_fixture();
-    let provider = BoardRendezvousProvider::from_config(&board, endpoint_profile).unwrap();
+    let provider = DropspotRendezvousProvider::from_config(&community, endpoint_profile).unwrap();
 
     let result = portal::PortalSession::new(
         provider,

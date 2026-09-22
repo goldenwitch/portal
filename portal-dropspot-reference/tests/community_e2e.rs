@@ -9,40 +9,40 @@ use std::{
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use portal::{
-    ActionValidity, BoardConfig, BoardReadState, BoardRendezvousProvider, BoardServerTarget,
-    ChannelGrant, OperatorPolicy, PeerPolicy, PortalChannel, PortalClientSession, PortalListener,
-    PortalSession, PortalTrustProfile, RendezvousContext, SystemClock, TunnelFailure,
-    ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER, ACTION_SEQUENCE_HEADER,
-    BOARD_ENDPOINT_COUNT, SESSION_PROOF_HEADER,
+    ActionValidity, ChannelGrant, DropspotCommunityConfig, DropspotReadState,
+    DropspotRendezvousProvider, DropspotServerTarget, OperatorPolicy, PeerPolicy, PortalChannel,
+    PortalClientSession, PortalListener, PortalSession, PortalTrustProfile, RendezvousContext,
+    SystemClock, TunnelFailure, ACTION_EXPIRES_HEADER, ACTION_ID_HEADER, ACTION_NOT_BEFORE_HEADER,
+    ACTION_SEQUENCE_HEADER, DROPSPOT_COMMUNITY_SIZE, SESSION_PROOF_HEADER,
 };
 use tokio::sync::{oneshot, OwnedMutexGuard};
 
-static FLEET_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
+static COMMUNITY_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 
-struct ReferenceFleet {
+struct ReferenceCommunity {
     _guard: OwnedMutexGuard<()>,
     children: Vec<Child>,
-    config: BoardConfig,
+    config: DropspotCommunityConfig,
     addresses: Vec<String>,
 }
 
-impl ReferenceFleet {
+impl ReferenceCommunity {
     async fn start() -> Self {
-        let guard = FLEET_LOCK
+        let guard = COMMUNITY_LOCK
             .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
             .lock_owned()
             .await;
         let binary = reference_binary();
-        let reserved = (0..BOARD_ENDPOINT_COUNT)
+        let reserved = (0..DROPSPOT_COMMUNITY_SIZE)
             .map(|_| {
-                let socket = UdpSocket::bind("127.0.0.1:0").expect("board socket");
-                socket.local_addr().expect("board address")
+                let socket = UdpSocket::bind("127.0.0.1:0").expect("dropspot socket");
+                socket.local_addr().expect("dropspot address")
             })
             .collect::<Vec<_>>();
-        let mut targets = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
-        let mut children = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
-        let mut addresses = Vec::with_capacity(BOARD_ENDPOINT_COUNT);
+        let mut targets = Vec::with_capacity(DROPSPOT_COMMUNITY_SIZE);
+        let mut children = Vec::with_capacity(DROPSPOT_COMMUNITY_SIZE);
+        let mut addresses = Vec::with_capacity(DROPSPOT_COMMUNITY_SIZE);
         for (index, address) in reserved.iter().enumerate() {
             let child = Command::new(&binary)
                 .arg(address.to_string())
@@ -52,16 +52,16 @@ impl ReferenceFleet {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .expect("reference board process");
+                .expect("reference dropspot process");
             targets.push(
-                BoardServerTarget::new(format!("board-{index:02}"), address.to_string())
-                    .expect("board target"),
+                DropspotServerTarget::new(format!("dropspot-{index:02}"), address.to_string())
+                    .expect("dropspot target"),
             );
             addresses.push(address.to_string());
             children.push(child);
         }
-        let config = BoardConfig::new(targets).expect("board fleet config");
-        wait_for_fleet(&config).await;
+        let config = DropspotCommunityConfig::new(targets).expect("dropspot community config");
+        wait_for_community(&config).await;
         Self {
             _guard: guard,
             children,
@@ -70,11 +70,11 @@ impl ReferenceFleet {
         }
     }
 
-    fn config(&self) -> &BoardConfig {
+    fn config(&self) -> &DropspotCommunityConfig {
         &self.config
     }
 
-    fn route_postbox_one_to_process_zero(&self) -> BoardConfig {
+    fn route_dropspot_one_to_process_zero(&self) -> DropspotCommunityConfig {
         let targets = self
             .addresses
             .iter()
@@ -85,23 +85,23 @@ impl ReferenceFleet {
                 } else {
                     address
                 };
-                BoardServerTarget::new(format!("board-{index:02}"), address.clone())
-                    .expect("misrouted board target")
+                DropspotServerTarget::new(format!("dropspot-{index:02}"), address.clone())
+                    .expect("misrouted dropspot target")
             })
             .collect();
-        BoardConfig::new(targets).expect("misrouted board config")
+        DropspotCommunityConfig::new(targets).expect("misrouted dropspot community config")
     }
 }
 
-async fn wait_for_fleet(config: &BoardConfig) {
+async fn wait_for_community(config: &DropspotCommunityConfig) {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Ok(observations) = portal::probe_board_reads(config).await {
-                if observations.len() == BOARD_ENDPOINT_COUNT
+            if let Ok(observations) = portal::probe_dropspot_reads(config).await {
+                if observations.len() == DROPSPOT_COMMUNITY_SIZE
                     && observations.iter().all(|observation| {
                         matches!(
                             observation.state,
-                            BoardReadState::Empty | BoardReadState::Present { .. }
+                            DropspotReadState::Empty | DropspotReadState::Present { .. }
                         )
                     })
                 {
@@ -112,10 +112,10 @@ async fn wait_for_fleet(config: &BoardConfig) {
         }
     })
     .await
-    .expect("reference fleet readiness timed out");
+    .expect("reference community readiness timed out");
 }
 
-impl Drop for ReferenceFleet {
+impl Drop for ReferenceCommunity {
     fn drop(&mut self) {
         for child in &mut self.children {
             let _ = child.kill();
@@ -125,7 +125,7 @@ impl Drop for ReferenceFleet {
 }
 
 fn reference_binary() -> PathBuf {
-    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_portal-board-reference") {
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_portal-dropspot-reference") {
         return PathBuf::from(path);
     }
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -136,9 +136,9 @@ fn reference_binary() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace.join("target"));
     target.join("debug").join(if cfg!(windows) {
-        "portal-board-reference.exe"
+        "portal-dropspot-reference.exe"
     } else {
-        "portal-board-reference"
+        "portal-dropspot-reference"
     })
 }
 
@@ -206,9 +206,9 @@ fn profiles(required_rounds: u8) -> Profiles {
 }
 
 #[tokio::test]
-async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
-    let fleet = ReferenceFleet::start().await;
-    assert_eq!(fleet.children.len(), BOARD_ENDPOINT_COUNT);
+async fn sixteen_reference_processes_complete_the_dropspot_to_tunnel_journey() {
+    let community = ReferenceCommunity::start().await;
+    assert_eq!(community.children.len(), DROPSPOT_COMMUNITY_SIZE);
     let profiles = profiles(1);
     let listener = Arc::new(
         PortalListener::bind(
@@ -225,7 +225,7 @@ async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
     )
     .expect("rendezvous");
     let mut endpoint_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.endpoint.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.endpoint.clone())
             .expect("endpoint provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.endpoint.clone(),
@@ -233,7 +233,7 @@ async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
     )
     .expect("endpoint session");
     let mut operator_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.operator.clone())
             .expect("operator provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.operator.clone(),
@@ -321,9 +321,12 @@ async fn sixteen_reference_processes_complete_the_board_to_tunnel_journey() {
 }
 
 #[tokio::test]
-async fn one_reference_process_can_exit_while_the_fleet_discovers() {
-    let mut fleet = ReferenceFleet::start().await;
-    let mut stopped = fleet.children.pop().expect("sixteenth reference process");
+async fn one_reference_process_can_exit_while_the_community_discovers() {
+    let mut community = ReferenceCommunity::start().await;
+    let mut stopped = community
+        .children
+        .pop()
+        .expect("sixteenth reference process");
     stopped.kill().expect("stop reference process");
     stopped.wait().expect("reference process exit");
     let profiles = profiles(1);
@@ -331,7 +334,7 @@ async fn one_reference_process_can_exit_while_the_fleet_discovers() {
         RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x77; 32])
             .expect("rendezvous");
     let mut endpoint_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.endpoint.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.endpoint.clone())
             .expect("endpoint provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.endpoint.clone(),
@@ -339,7 +342,7 @@ async fn one_reference_process_can_exit_while_the_fleet_discovers() {
     )
     .expect("endpoint session");
     let mut operator_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.operator.clone())
             .expect("operator provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.operator.clone(),
@@ -354,29 +357,29 @@ async fn one_reference_process_can_exit_while_the_fleet_discovers() {
 }
 
 #[tokio::test]
-async fn reference_process_rejects_a_request_for_another_postbox() {
-    let fleet = ReferenceFleet::start().await;
-    let misrouted = fleet.route_postbox_one_to_process_zero();
-    let observations = portal::probe_board_reads(&misrouted).await.unwrap();
-    let postbox_one = observations
+async fn reference_process_rejects_a_request_for_another_dropspot() {
+    let community = ReferenceCommunity::start().await;
+    let misrouted = community.route_dropspot_one_to_process_zero();
+    let observations = portal::probe_dropspot_reads(&misrouted).await.unwrap();
+    let dropspot_one = observations
         .iter()
         .find(|observation| observation.node.endpoint == 1)
-        .expect("postbox one observation");
+        .expect("dropspot one observation");
     assert!(matches!(
-        postbox_one.state,
-        portal::BoardReadState::Failed { .. }
+        dropspot_one.state,
+        portal::DropspotReadState::Failed { .. }
     ));
 }
 
 #[tokio::test]
 async fn sixteen_reference_processes_recover_a_two_round_publication() {
-    let fleet = ReferenceFleet::start().await;
+    let community = ReferenceCommunity::start().await;
     let profiles = profiles(2);
     let rendezvous =
         RendezvousContext::new_with_nonce("127.0.0.1:4545", "endpoint.test", [0x66; 32])
             .expect("rendezvous");
     let mut endpoint_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.endpoint.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.endpoint.clone())
             .expect("endpoint provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.endpoint.clone(),
@@ -384,7 +387,7 @@ async fn sixteen_reference_processes_recover_a_two_round_publication() {
     )
     .expect("endpoint session");
     let mut operator_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.operator.clone())
             .expect("operator provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.operator.clone(),
@@ -400,8 +403,8 @@ async fn sixteen_reference_processes_recover_a_two_round_publication() {
 }
 
 #[tokio::test]
-async fn rejected_negotiation_leaves_the_process_fleet_for_an_honest_operator() {
-    let fleet = ReferenceFleet::start().await;
+async fn rejected_negotiation_leaves_the_process_community_for_an_honest_operator() {
+    let community = ReferenceCommunity::start().await;
     let profiles = profiles(1);
     let listener = Arc::new(
         PortalListener::bind(
@@ -420,13 +423,13 @@ async fn rejected_negotiation_leaves_the_process_fleet_for_an_honest_operator() 
     let (rejected_sender, rejected_receiver) = oneshot::channel();
     let (ready_sender, ready_receiver) = oneshot::channel();
     let (release_sender, release_receiver) = oneshot::channel();
-    let endpoint_config = fleet.config().clone();
+    let endpoint_config = community.config().clone();
     let endpoint_profile = profiles.endpoint.clone();
     let endpoint_selector = profiles.selector.clone();
     let endpoint_grant = profiles.grant.clone();
     let endpoint_task = tokio::spawn(async move {
         let mut endpoint_session = PortalSession::new(
-            BoardRendezvousProvider::from_config(&endpoint_config, endpoint_profile.clone())
+            DropspotRendezvousProvider::from_config(&endpoint_config, endpoint_profile.clone())
                 .expect("endpoint provider"),
             PortalChannel::from_grant(&endpoint_grant),
             endpoint_profile,
@@ -445,7 +448,7 @@ async fn rejected_negotiation_leaves_the_process_fleet_for_an_honest_operator() 
     });
 
     let mut operator_session = PortalSession::new(
-        BoardRendezvousProvider::from_config(fleet.config(), profiles.operator.clone())
+        DropspotRendezvousProvider::from_config(community.config(), profiles.operator.clone())
             .expect("operator provider"),
         PortalChannel::from_grant(&profiles.grant),
         profiles.operator.clone(),

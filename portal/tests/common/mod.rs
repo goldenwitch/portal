@@ -14,14 +14,14 @@ use h3_quinn::{quinn, Connection as H3Connection, OpenStreams};
 use http::{HeaderMap, Request};
 use portal::{
     build_tunnel_context, client_config, collect_client_body, encode_hex, stage1_fields,
-    stage3_fields, ActionValidity, AuthenticatedDiscovery, BoardEndpoint, BoardPacket,
-    ChannelGrant, ClockError, ClockSample, LifecycleParameters, LocalClock, OperatorPolicy,
-    PeerPolicy, PortalChannel, PortalChannelCodec, PortalClientSession, PortalListener,
-    PortalServerSession, PortalTrustProfile, PublicationRegistry, RendezvousBootstrap,
-    RendezvousContext, SystemClock, TunnelError, TunnelFailure, WakeTimeAgreement,
-    BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER, SESSION_PROOF_HEADER, TIME_CONFIRM_PATH,
-    TIME_ENDPOINT_RECEIVED_HEADER, TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER,
-    TIME_OPERATOR_RECEIVED_HEADER, TIME_OPERATOR_SENT_HEADER, TIME_PATH,
+    stage3_fields, ActionValidity, AuthenticatedDiscovery, ChannelGrant, ClockError, ClockSample,
+    DropspotEndpoint, DropspotPacket, LifecycleParameters, LocalClock, OperatorPolicy, PeerPolicy,
+    PortalChannel, PortalChannelCodec, PortalClientSession, PortalListener, PortalServerSession,
+    PortalTrustProfile, PublicationRegistry, RendezvousBootstrap, RendezvousContext, SystemClock,
+    TunnelError, TunnelFailure, WakeTimeAgreement, BOOTSTRAP_DIGEST_HEADER, SESSION_NONCE_HEADER,
+    SESSION_PROOF_HEADER, TIME_CONFIRM_PATH, TIME_ENDPOINT_RECEIVED_HEADER,
+    TIME_ENDPOINT_SENT_HEADER, TIME_LIFETIME_HEADER, TIME_OPERATOR_RECEIVED_HEADER,
+    TIME_OPERATOR_SENT_HEADER, TIME_PATH,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -421,7 +421,7 @@ pub fn discovery_handle(
     profiles: &Profiles,
     rendezvous: &RendezvousContext,
 ) -> AuthenticatedDiscovery {
-    let endpoint = BoardEndpoint::from_index(0).expect("board endpoint");
+    let endpoint = DropspotEndpoint::from_index(0).expect("dropspot endpoint");
     let packet =
         PortalChannelCodec::for_endpoint(profiles.endpoint.clone(), profiles.grant.clone())
             .expect("endpoint codec")
@@ -748,11 +748,11 @@ pub fn endpoint_packet(
     endpoint: usize,
     generation: u64,
     round: u64,
-) -> BoardPacket {
+) -> DropspotPacket {
     PortalChannelCodec::for_endpoint(fixture.endpoint.clone(), fixture.grant.clone())
         .expect("endpoint codec")
         .seal(
-            BoardEndpoint::from_index(endpoint).expect("endpoint index"),
+            DropspotEndpoint::from_index(endpoint).expect("endpoint index"),
             generation,
             round,
             &fixture.rendezvous,

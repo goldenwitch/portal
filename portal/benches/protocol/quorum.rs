@@ -1,7 +1,7 @@
 use criterion::{black_box, BatchSize, Criterion};
 use portal::{
-    select_contiguous_block, BoardEndpoint, PortalChannelCodec, ProtocolPayload, QuorumAccumulator,
-    RoundCandidate,
+    select_contiguous_block, DropspotEndpoint, PortalChannelCodec, ProtocolPayload,
+    QuorumAccumulator, RoundCandidate,
 };
 
 use super::fixture::fixture;
@@ -22,7 +22,7 @@ pub(crate) fn register(criterion: &mut Criterion) {
     )
     .expect("operator codec");
     let endpoints = (0..4)
-        .map(|index| BoardEndpoint::from_index(index).expect("endpoint"))
+        .map(|index| DropspotEndpoint::from_index(index).expect("endpoint"))
         .collect::<Vec<_>>();
     let packets = endpoints
         .iter()

@@ -2,7 +2,7 @@ use std::{fmt, net::SocketAddr, sync::Arc};
 
 use crate::{
     discovery::packet::{self, PacketCandidate},
-    BoardEndpoint, BoardPacket, ChannelError, ChannelGrant, DiscoveryError, PacketCodec,
+    ChannelError, ChannelGrant, DiscoveryError, DropspotEndpoint, DropspotPacket, PacketCodec,
     PeerPolicy, PortalTrustProfile, ProtocolPayload, RendezvousContext,
 };
 
@@ -69,15 +69,15 @@ impl PortalChannelCodec {
 
     pub fn seal(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         generation: u64,
         round: u64,
         rendezvous: &RendezvousContext,
-    ) -> Result<BoardPacket, DiscoveryError> {
+    ) -> Result<DropspotPacket, DiscoveryError> {
         if !matches!(self.authorization, Authorization::Endpoint) {
             return Err(DiscoveryError::PeerNotAuthorized);
         }
-        Ok(BoardPacket::new(packet::seal(
+        Ok(DropspotPacket::new(packet::seal(
             &self.profile,
             &self.grant,
             endpoint,
@@ -89,8 +89,8 @@ impl PortalChannelCodec {
 
     pub fn decode_with_generation(
         &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
+        endpoint: DropspotEndpoint,
+        packet: &DropspotPacket,
     ) -> Result<Option<AuthenticatedDiscovery>, DiscoveryError> {
         let Authorization::Operator(peer_policy) = &self.authorization else {
             return Err(DiscoveryError::PeerNotAuthorized);
@@ -119,10 +119,10 @@ impl PortalChannelCodec {
 
     fn encode_payload(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         payload: &ProtocolPayload,
-    ) -> Result<BoardPacket, DiscoveryError> {
-        let rendezvous = RendezvousContext::decode_board_payload(payload.as_bytes())
+    ) -> Result<DropspotPacket, DiscoveryError> {
+        let rendezvous = RendezvousContext::decode_dropspot_payload(payload.as_bytes())
             .map_err(|_| DiscoveryError::InvalidMessage)?;
         self.seal(endpoint, self.generation, self.round, &rendezvous)
     }
@@ -167,7 +167,7 @@ impl AuthenticatedDiscovery {
         round: u64,
         peer_policy: PeerPolicy,
     ) -> Self {
-        let payload = ProtocolPayload::new(bootstrap.encode_board_payload());
+        let payload = ProtocolPayload::new(bootstrap.encode_dropspot_payload());
         Self {
             generation,
             round,
@@ -216,16 +216,16 @@ impl PacketCodec for PortalChannelCodec {
 
     fn encode(
         &self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         payload: &ProtocolPayload,
-    ) -> Result<BoardPacket, Self::Error> {
+    ) -> Result<DropspotPacket, Self::Error> {
         self.encode_payload(endpoint, payload)
     }
 
     fn decode(
         &self,
-        endpoint: BoardEndpoint,
-        packet: &BoardPacket,
+        endpoint: DropspotEndpoint,
+        packet: &DropspotPacket,
     ) -> Result<Option<ProtocolPayload>, Self::Error> {
         Ok(self
             .decode_with_generation(endpoint, packet)?

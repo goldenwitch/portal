@@ -1,13 +1,13 @@
 use std::{collections::HashSet, fmt};
 
 use super::{
-    AuthenticatedDiscovery, BoardEndpoint, BoardPacket, DiscoveryError, PortalChannel,
+    AuthenticatedDiscovery, DiscoveryError, DropspotEndpoint, DropspotPacket, PortalChannel,
     PortalChannelCodec, ProtocolPayload,
 };
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct RoundCandidate {
-    pub endpoint: BoardEndpoint,
+    pub endpoint: DropspotEndpoint,
     pub generation: u64,
     pub round: u64,
     pub payload: ProtocolPayload,
@@ -30,7 +30,7 @@ impl fmt::Debug for RoundCandidate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoundAssignment {
     pub round: u64,
-    pub endpoint: BoardEndpoint,
+    pub endpoint: DropspotEndpoint,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -129,11 +129,11 @@ impl QuorumAccumulator {
 
     pub fn inspect_snapshot<I>(
         &mut self,
-        endpoint: BoardEndpoint,
+        endpoint: DropspotEndpoint,
         packets: I,
     ) -> Result<QuorumObservation, DiscoveryError>
     where
-        I: IntoIterator<Item = BoardPacket>,
+        I: IntoIterator<Item = DropspotPacket>,
     {
         let mut authenticated_candidates = 0;
         for packet in packets {
@@ -197,7 +197,7 @@ impl QuorumAccumulator {
     }
 }
 
-fn round_candidate(decoded: AuthenticatedDiscovery, endpoint: BoardEndpoint) -> RoundCandidate {
+fn round_candidate(decoded: AuthenticatedDiscovery, endpoint: DropspotEndpoint) -> RoundCandidate {
     RoundCandidate {
         endpoint,
         generation: decoded.generation,
@@ -285,7 +285,7 @@ pub fn select_contiguous_block(
         }
     }
 
-    // board.md §Authenticated rendezvous: among buffered blocks, choose highest generation then start round; generation is a random tiebreak.
+    // dropspot.md §Authenticated rendezvous: among buffered blocks, choose highest generation then start round; generation is a random tiebreak.
     let best_generation = blocks.iter().map(|block| block.generation).max()?;
     let best_start = blocks
         .iter()
@@ -315,7 +315,10 @@ fn allowed_start(after: Option<(u64, u64)>, generation: u64, start_round: u64) -
     }
 }
 
-fn match_endpoints(rounds: &[u64], options: &[Vec<BoardEndpoint>]) -> Option<Vec<RoundAssignment>> {
+fn match_endpoints(
+    rounds: &[u64],
+    options: &[Vec<DropspotEndpoint>],
+) -> Option<Vec<RoundAssignment>> {
     let mut order = (0..rounds.len()).collect::<Vec<_>>();
     order.sort_by_key(|index| options[*index].len());
     let mut used = HashSet::new();
@@ -337,10 +340,10 @@ fn match_endpoints(rounds: &[u64], options: &[Vec<BoardEndpoint>]) -> Option<Vec
 
 fn match_endpoint_order(
     order: &[usize],
-    options: &[Vec<BoardEndpoint>],
+    options: &[Vec<DropspotEndpoint>],
     position: usize,
-    used: &mut HashSet<BoardEndpoint>,
-    assigned: &mut [Option<BoardEndpoint>],
+    used: &mut HashSet<DropspotEndpoint>,
+    assigned: &mut [Option<DropspotEndpoint>],
 ) -> bool {
     let Some(&round_index) = order.get(position) else {
         return true;
@@ -374,7 +377,7 @@ mod tests {
         payload: &[u8],
     ) -> RoundCandidate {
         RoundCandidate {
-            endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
+            endpoint: DropspotEndpoint::from_index(endpoint).unwrap(),
             generation,
             round,
             payload: ProtocolPayload::new(payload.to_vec()),
@@ -397,15 +400,15 @@ mod tests {
             &[
                 RoundAssignment {
                     round: 10,
-                    endpoint: BoardEndpoint::from_index(2).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(2).unwrap(),
                 },
                 RoundAssignment {
                     round: 11,
-                    endpoint: BoardEndpoint::from_index(9).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(9).unwrap(),
                 },
                 RoundAssignment {
                     round: 12,
-                    endpoint: BoardEndpoint::from_index(7).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(7).unwrap(),
                 },
             ]
         );
@@ -426,15 +429,15 @@ mod tests {
             &[
                 RoundAssignment {
                     round: 10,
-                    endpoint: BoardEndpoint::from_index(1).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(1).unwrap(),
                 },
                 RoundAssignment {
                     round: 11,
-                    endpoint: BoardEndpoint::from_index(0).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(0).unwrap(),
                 },
                 RoundAssignment {
                     round: 12,
-                    endpoint: BoardEndpoint::from_index(2).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(2).unwrap(),
                 },
             ]
         );
@@ -491,7 +494,7 @@ mod tests {
     #[test]
     fn quorum_debug_redacts_payload_and_identity_bytes() {
         let candidate = RoundCandidate {
-            endpoint: BoardEndpoint::from_index(0).expect("endpoint"),
+            endpoint: DropspotEndpoint::from_index(0).expect("endpoint"),
             generation: 1,
             round: 1,
             payload: ProtocolPayload::new(vec![0x44; 32]),

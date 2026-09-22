@@ -1,11 +1,11 @@
 use criterion::{black_box, Criterion};
-use portal::{BoardEndpoint, PortalChannelCodec};
+use portal::{DropspotEndpoint, PortalChannelCodec};
 
 use super::fixture::fixture;
 
 pub(crate) fn register(criterion: &mut Criterion) {
     let fixture = fixture(4);
-    let endpoint = BoardEndpoint::from_index(0).expect("endpoint");
+    let endpoint = DropspotEndpoint::from_index(0).expect("endpoint");
     let endpoint_codec =
         PortalChannelCodec::for_endpoint(fixture.endpoint_profile.clone(), fixture.grant.clone())
             .expect("endpoint codec");

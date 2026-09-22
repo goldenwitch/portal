@@ -51,5 +51,5 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run 16-reference-process board and tunnel scenarios
-        run: cargo test -p portal-board-reference --test fleet_e2e -- --nocapture
+      - name: Run 16-reference-process dropspot and tunnel scenarios
+        run: cargo test -p portal-dropspot-reference --test community_e2e -- --nocapture

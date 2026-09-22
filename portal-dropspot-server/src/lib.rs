@@ -13,45 +13,49 @@ use http::{
     Method, Request, Response, StatusCode,
 };
 use portal::{
-    encode_snapshot, Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket,
-    BoardSlotRecord, SlotSelector, SystemSlotSelector, BOARD_PACKET_BYTES, BOARD_SLOT_COUNT,
+    encode_snapshot, DropspotCommunity, DropspotEndpoint, DropspotEndpointSnapshot, DropspotError,
+    DropspotPacket, DropspotSlotRecord, SlotSelector, SystemSlotSelector, DROPSPOT_PACKET_BYTES,
+    DROPSPOT_SLOT_COUNT,
 };
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::sync::Mutex;
 
-const BOARD_ALPN: &[u8] = b"h3";
-const BOARD_PATH_PREFIX: &str = "/board/v1/endpoint/";
+const DROPSPOT_ALPN: &[u8] = b"h3";
+const DROPSPOT_PATH_PREFIX: &str = "/dropspot/v1/endpoint/";
 
 pub type ServerError = Box<dyn Error + Send + Sync>;
 
-pub async fn run(listen: SocketAddr, assigned_endpoint: BoardEndpoint) -> Result<(), ServerError> {
+pub async fn run(
+    listen: SocketAddr,
+    assigned_endpoint: DropspotEndpoint,
+) -> Result<(), ServerError> {
     let endpoint = Endpoint::server(server_config()?, listen)?;
     serve_with_endpoint(
         endpoint,
-        ReferencePostbox::new(assigned_endpoint),
+        ReferenceDropspot::new(assigned_endpoint),
         Some(assigned_endpoint),
     )
     .await
 }
 
 #[cfg(test)]
-async fn serve<B>(endpoint: Endpoint, board: B) -> Result<(), ServerError>
+async fn serve<B>(endpoint: Endpoint, dropspot: B) -> Result<(), ServerError>
 where
-    B: Board,
+    B: DropspotCommunity,
 {
-    serve_with_endpoint(endpoint, board, None).await
+    serve_with_endpoint(endpoint, dropspot, None).await
 }
 
 async fn serve_with_endpoint<B>(
     endpoint: Endpoint,
-    board: B,
-    assigned_endpoint: Option<BoardEndpoint>,
+    dropspot: B,
+    assigned_endpoint: Option<DropspotEndpoint>,
 ) -> Result<(), ServerError>
 where
-    B: Board,
+    B: DropspotCommunity,
 {
-    let state = Arc::new(Mutex::new(board));
+    let state = Arc::new(Mutex::new(dropspot));
     while let Some(incoming) = endpoint.accept().await {
         let state = state.clone();
         tokio::spawn(async move {
@@ -67,10 +71,10 @@ where
 async fn serve_connection<B>(
     connection: quinn::Connection,
     state: Arc<Mutex<B>>,
-    assigned_endpoint: Option<BoardEndpoint>,
+    assigned_endpoint: Option<DropspotEndpoint>,
 ) -> Result<(), ServerError>
 where
-    B: Board,
+    B: DropspotCommunity,
 {
     let mut h3_connection = h3::server::Connection::new(H3Connection::new(connection)).await?;
     while let Some(resolver) = h3_connection.accept().await? {
@@ -89,17 +93,17 @@ async fn handle_request<B, S>(
     request: Request<()>,
     stream: &mut h3::server::RequestStream<S, Bytes>,
     state: Arc<Mutex<B>>,
-    assigned_endpoint: Option<BoardEndpoint>,
+    assigned_endpoint: Option<DropspotEndpoint>,
 ) -> Result<(), ServerError>
 where
-    B: Board,
+    B: DropspotCommunity,
     S: h3::quic::BidiStream<Bytes>,
 {
     if request.method() != Method::POST {
         return send_response(stream, StatusCode::METHOD_NOT_ALLOWED, None).await;
     }
 
-    let Some(suffix) = request.uri().path().strip_prefix(BOARD_PATH_PREFIX) else {
+    let Some(suffix) = request.uri().path().strip_prefix(DROPSPOT_PATH_PREFIX) else {
         return send_response(stream, StatusCode::BAD_REQUEST, None).await;
     };
     let Some((index_text, operation)) = suffix.split_once('/') else {
@@ -108,7 +112,7 @@ where
     let Ok(index) = index_text.parse::<usize>() else {
         return send_response(stream, StatusCode::BAD_REQUEST, None).await;
     };
-    let Some(endpoint) = BoardEndpoint::from_index(index) else {
+    let Some(endpoint) = DropspotEndpoint::from_index(index) else {
         return send_response(stream, StatusCode::BAD_REQUEST, None).await;
     };
     if assigned_endpoint.is_some_and(|assigned| assigned != endpoint) {
@@ -129,12 +133,12 @@ where
                     return send_response(stream, StatusCode::BAD_REQUEST, None).await;
                 }
             };
-            let status = match state.lock().await.post(endpoint, BoardPacket::new(body)) {
+            let status = match state.lock().await.post(endpoint, DropspotPacket::new(body)) {
                 Ok(_) => StatusCode::NO_CONTENT,
-                Err(BoardError::WrongPacketSize { actual, expected }) if actual > expected => {
+                Err(DropspotError::WrongPacketSize { actual, expected }) if actual > expected => {
                     StatusCode::PAYLOAD_TOO_LARGE
                 }
-                Err(BoardError::WrongPacketSize { .. }) => StatusCode::BAD_REQUEST,
+                Err(DropspotError::WrongPacketSize { .. }) => StatusCode::BAD_REQUEST,
                 Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             send_response(stream, status, None).await
@@ -156,15 +160,15 @@ where
     }
 }
 
-struct ReferencePostbox {
-    endpoint: BoardEndpoint,
-    slots: [Option<BoardSlotRecord>; BOARD_SLOT_COUNT],
+struct ReferenceDropspot {
+    endpoint: DropspotEndpoint,
+    slots: [Option<DropspotSlotRecord>; DROPSPOT_SLOT_COUNT],
     selector: SystemSlotSelector,
     next_revision: u64,
 }
 
-impl ReferencePostbox {
-    fn new(endpoint: BoardEndpoint) -> Self {
+impl ReferenceDropspot {
+    fn new(endpoint: DropspotEndpoint) -> Self {
         Self {
             endpoint,
             slots: std::array::from_fn(|_| None),
@@ -173,40 +177,44 @@ impl ReferencePostbox {
         }
     }
 
-    fn snapshot(&self) -> BoardEndpointSnapshot {
-        BoardEndpointSnapshot::new(
+    fn snapshot(&self) -> DropspotEndpointSnapshot {
+        DropspotEndpointSnapshot::new(
             self.endpoint,
             self.slots.iter().filter_map(Clone::clone).collect(),
         )
-        .expect("reference postbox slots are valid")
+        .expect("reference dropspot slots are valid")
     }
 }
 
-impl Board for ReferencePostbox {
-    fn post(&mut self, endpoint: BoardEndpoint, packet: BoardPacket) -> Result<usize, BoardError> {
+impl DropspotCommunity for ReferenceDropspot {
+    fn post(
+        &mut self,
+        endpoint: DropspotEndpoint,
+        packet: DropspotPacket,
+    ) -> Result<usize, DropspotError> {
         if endpoint != self.endpoint {
-            return Err(BoardError::EndpointMismatch {
+            return Err(DropspotError::EndpointMismatch {
                 actual: endpoint.index(),
                 expected: self.endpoint.index(),
             });
         }
-        if packet.as_bytes().len() != BOARD_PACKET_BYTES {
-            return Err(BoardError::WrongPacketSize {
+        if packet.as_bytes().len() != DROPSPOT_PACKET_BYTES {
+            return Err(DropspotError::WrongPacketSize {
                 actual: packet.as_bytes().len(),
-                expected: BOARD_PACKET_BYTES,
+                expected: DROPSPOT_PACKET_BYTES,
             });
         }
         let slot = self.selector.choose_slot()?;
         self.next_revision = self.next_revision.saturating_add(1);
-        self.slots[slot] = Some(BoardSlotRecord::new(slot, self.next_revision, packet)?);
+        self.slots[slot] = Some(DropspotSlotRecord::new(slot, self.next_revision, packet)?);
         Ok(slot)
     }
 
-    fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
+    fn read(&self, endpoint: DropspotEndpoint) -> DropspotEndpointSnapshot {
         if endpoint == self.endpoint {
             self.snapshot()
         } else {
-            BoardEndpointSnapshot::new(endpoint, Vec::new()).expect("valid endpoint")
+            DropspotEndpointSnapshot::new(endpoint, Vec::new()).expect("valid endpoint")
         }
     }
 }
@@ -223,19 +231,19 @@ async fn read_limited_body<S>(
 where
     S: h3::quic::RecvStream,
 {
-    let mut body = Vec::with_capacity(BOARD_PACKET_BYTES);
+    let mut body = Vec::with_capacity(DROPSPOT_PACKET_BYTES);
     while let Some(chunk) = stream
         .recv_data()
         .await
         .map_err(|_| BodyLimitError::Stream)?
     {
-        if body.len().saturating_add(chunk.remaining()) > BOARD_PACKET_BYTES {
+        if body.len().saturating_add(chunk.remaining()) > DROPSPOT_PACKET_BYTES {
             stream.stop_sending(Code::H3_REQUEST_CANCELLED);
             return Err(BodyLimitError::TooLarge);
         }
         body.extend_from_slice(chunk.chunk());
     }
-    if body.len() != BOARD_PACKET_BYTES {
+    if body.len() != DROPSPOT_PACKET_BYTES {
         return Err(BodyLimitError::TooShort);
     }
     Ok(body)
@@ -266,7 +274,7 @@ where
 }
 
 fn server_config() -> Result<quinn::ServerConfig, ServerError> {
-    let certified = generate_simple_self_signed(vec!["board".to_owned()])?;
+    let certified = generate_simple_self_signed(vec!["dropspot".to_owned()])?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls_config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -277,7 +285,7 @@ fn server_config() -> Result<quinn::ServerConfig, ServerError> {
                 certified.signing_key.serialize_der(),
             )),
         )?;
-    tls_config.alpn_protocols = vec![BOARD_ALPN.to_vec()];
+    tls_config.alpn_protocols = vec![DROPSPOT_ALPN.to_vec()];
     tls_config.max_early_data_size = 0;
     tls_config.send_tls13_tickets = 0;
     tls_config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
@@ -297,7 +305,8 @@ mod tests {
         Connection as H3Connection, OpenStreams,
     };
     use portal::{
-        Board, BoardEndpoint, BoardEndpointSnapshot, BoardError, BoardPacket, InMemoryBoard,
+        DropspotCommunity, DropspotEndpoint, DropspotEndpointSnapshot, DropspotError,
+        DropspotPacket, InMemoryDropspotCommunity,
     };
     use rcgen::generate_simple_self_signed;
     use rustls::{
@@ -327,7 +336,7 @@ mod tests {
         async fn connect(address: SocketAddr) -> Result<Self, ServerError> {
             let endpoint = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
             let connection = endpoint
-                .connect_with(test_client_config()?, address, "board.invalid")?
+                .connect_with(test_client_config()?, address, "dropspot.invalid")?
                 .await?;
             let (mut driver, send_request) =
                 h3::client::new(H3Connection::new(connection.clone())).await?;
@@ -357,7 +366,7 @@ mod tests {
         ) -> Result<(StatusCode, Vec<u8>), ServerError> {
             let request = Request::builder()
                 .method(method)
-                .uri(format!("https://board.invalid{path}"))
+                .uri(format!("https://dropspot.invalid{path}"))
                 .body(())?;
             let mut stream = self.send_request.send_request(request).await?;
             if !body.is_empty() {
@@ -430,14 +439,14 @@ mod tests {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(TestVerifier))
             .with_no_client_auth();
-        tls_config.alpn_protocols = vec![BOARD_ALPN.to_vec()];
+        tls_config.alpn_protocols = vec![DROPSPOT_ALPN.to_vec()];
         Ok(quinn::ClientConfig::new(Arc::new(
             QuicClientConfig::try_from(tls_config)?,
         )))
     }
 
     fn test_server_config(alpn: &[u8]) -> Result<quinn::ServerConfig, ServerError> {
-        let certified = generate_simple_self_signed(vec!["arbitrary-board".to_owned()])?;
+        let certified = generate_simple_self_signed(vec!["arbitrary-dropspot".to_owned()])?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut tls_config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -456,79 +465,81 @@ mod tests {
         )))
     }
 
-    fn spawn_board_server<B: Board>(board: B) -> (SocketAddr, JoinHandle<Result<(), ServerError>>) {
+    fn spawn_dropspot_server<B: DropspotCommunity>(
+        dropspot: B,
+    ) -> (SocketAddr, JoinHandle<Result<(), ServerError>>) {
         let endpoint = Endpoint::server(
-            test_server_config(BOARD_ALPN).unwrap(),
+            test_server_config(DROPSPOT_ALPN).unwrap(),
             "127.0.0.1:0".parse().unwrap(),
         )
         .unwrap();
         let address = endpoint.local_addr().unwrap();
-        let server = tokio::spawn(serve(endpoint, board));
+        let server = tokio::spawn(serve(endpoint, dropspot));
         (address, server)
     }
 
-    struct ObservingBoard {
-        board: InMemoryBoard,
+    struct ObservingDropspot {
+        dropspot: InMemoryDropspotCommunity,
         successful_endpoints: HashSet<usize>,
         outcomes: mpsc::UnboundedSender<(usize, bool)>,
     }
 
-    impl ObservingBoard {
+    impl ObservingDropspot {
         fn new(
             successful_endpoints: impl IntoIterator<Item = usize>,
             outcomes: mpsc::UnboundedSender<(usize, bool)>,
         ) -> Self {
             Self {
-                board: InMemoryBoard::new(),
+                dropspot: InMemoryDropspotCommunity::new(),
                 successful_endpoints: successful_endpoints.into_iter().collect(),
                 outcomes,
             }
         }
     }
 
-    impl Board for ObservingBoard {
+    impl DropspotCommunity for ObservingDropspot {
         fn post(
             &mut self,
-            endpoint: BoardEndpoint,
-            packet: BoardPacket,
-        ) -> Result<usize, BoardError> {
+            endpoint: DropspotEndpoint,
+            packet: DropspotPacket,
+        ) -> Result<usize, DropspotError> {
             let endpoint_index = endpoint.index();
             if !self.successful_endpoints.contains(&endpoint_index) {
                 let _ = self.outcomes.send((endpoint_index, false));
-                return Err(BoardError::RandomnessUnavailable);
+                return Err(DropspotError::RandomnessUnavailable);
             }
-            let result = self.board.post(endpoint, packet);
+            let result = self.dropspot.post(endpoint, packet);
             let _ = self.outcomes.send((endpoint_index, result.is_ok()));
             result
         }
 
-        fn read(&self, endpoint: BoardEndpoint) -> BoardEndpointSnapshot {
-            self.board.read(endpoint)
+        fn read(&self, endpoint: DropspotEndpoint) -> DropspotEndpointSnapshot {
+            self.dropspot.read(endpoint)
         }
     }
 
     #[tokio::test]
     async fn plain_http_round_trips_opaque_packet_bytes() {
-        let (address, server) = spawn_board_server(InMemoryBoard::new());
+        let (address, server) = spawn_dropspot_server(InMemoryDropspotCommunity::new());
         let mut client = TestClient::connect(address).await.unwrap();
-        let packet = Bytes::from(vec![0x00; BOARD_PACKET_BYTES]);
+        let packet = Bytes::from(vec![0x00; DROPSPOT_PACKET_BYTES]);
         let (status, _) = client
-            .request("/board/v1/endpoint/03/post", packet.clone())
+            .request("/dropspot/v1/endpoint/03/post", packet.clone())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::NO_CONTENT);
 
         let (status, snapshot) = client
-            .request("/board/v1/endpoint/03/read", Bytes::new())
+            .request("/dropspot/v1/endpoint/03/read", Bytes::new())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::OK);
         let snapshot =
-            portal::decode_snapshot(BoardEndpoint::from_index(3).unwrap(), &snapshot).unwrap();
+            portal::decode_snapshot(DropspotEndpoint::from_index(3).unwrap(), &snapshot).unwrap();
         assert_eq!(snapshot.slots().len(), 1);
         assert_eq!(
             snapshot.slots()[0].packet().as_bytes().len(),
-            BOARD_PACKET_BYTES
+            DROPSPOT_PACKET_BYTES
         );
         assert_eq!(snapshot.slots()[0].packet().as_bytes(), packet.as_ref());
 
@@ -536,11 +547,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_accepts_arbitrary_self_signed_board_certificate() {
-        let (address, server) = spawn_board_server(InMemoryBoard::new());
+    async fn client_accepts_arbitrary_self_signed_dropspot_certificate() {
+        let (address, server) = spawn_dropspot_server(InMemoryDropspotCommunity::new());
         let mut client = TestClient::connect(address).await.unwrap();
         let (status, body) = client
-            .request("/board/v1/endpoint/00/read", Bytes::new())
+            .request("/dropspot/v1/endpoint/00/read", Bytes::new())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::NO_CONTENT);
@@ -551,7 +562,7 @@ mod tests {
     #[tokio::test]
     async fn client_rejects_non_h3_alpn() {
         let endpoint = Endpoint::server(
-            test_server_config(b"board-not-h3").unwrap(),
+            test_server_config(b"dropspot-not-h3").unwrap(),
             "127.0.0.1:0".parse().unwrap(),
         )
         .unwrap();
@@ -563,7 +574,7 @@ mod tests {
         });
         let client_endpoint = Endpoint::client("0.0.0.0:0".parse().unwrap()).unwrap();
         let result = client_endpoint
-            .connect_with(test_client_config().unwrap(), address, "board.invalid")
+            .connect_with(test_client_config().unwrap(), address, "dropspot.invalid")
             .unwrap()
             .await;
         assert!(result.is_err());
@@ -571,17 +582,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversize_post_is_rejected_before_board_receives_the_packet() {
+    async fn oversize_post_is_rejected_before_dropspot_receives_the_packet() {
         let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
-        let (address, server) = spawn_board_server(ObservingBoard::new(
-            0..portal::BOARD_ENDPOINT_COUNT,
+        let (address, server) = spawn_dropspot_server(ObservingDropspot::new(
+            0..portal::DROPSPOT_COMMUNITY_SIZE,
             outcome_sender,
         ));
         let mut client = TestClient::connect(address).await.unwrap();
         let (status, _) = client
             .request(
-                "/board/v1/endpoint/00/post",
-                Bytes::from(vec![0x5a; portal::BOARD_PACKET_BYTES + 1]),
+                "/dropspot/v1/endpoint/00/post",
+                Bytes::from(vec![0x5a; portal::DROPSPOT_PACKET_BYTES + 1]),
             )
             .await
             .unwrap();
@@ -591,17 +602,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undersize_post_is_rejected_before_board_receives_the_packet() {
+    async fn undersize_post_is_rejected_before_dropspot_receives_the_packet() {
         let (outcome_sender, mut outcome_receiver) = mpsc::unbounded_channel();
-        let (address, server) = spawn_board_server(ObservingBoard::new(
-            0..portal::BOARD_ENDPOINT_COUNT,
+        let (address, server) = spawn_dropspot_server(ObservingDropspot::new(
+            0..portal::DROPSPOT_COMMUNITY_SIZE,
             outcome_sender,
         ));
         let mut client = TestClient::connect(address).await.unwrap();
         let (status, _) = client
             .request(
-                "/board/v1/endpoint/00/post",
-                Bytes::from(vec![0x5a; portal::BOARD_PACKET_BYTES - 1]),
+                "/dropspot/v1/endpoint/00/post",
+                Bytes::from(vec![0x5a; portal::DROPSPOT_PACKET_BYTES - 1]),
             )
             .await
             .unwrap();
@@ -611,24 +622,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn board_rejects_other_paths_and_methods() {
-        let (address, server) = spawn_board_server(InMemoryBoard::new());
+    async fn dropspot_rejects_other_paths_and_methods() {
+        let (address, server) = spawn_dropspot_server(InMemoryDropspotCommunity::new());
         let mut client = TestClient::connect(address).await.unwrap();
 
         let (status, _) = client
-            .request_with_method(Method::GET, "/board/v1/endpoint/00/read", Bytes::new())
+            .request_with_method(Method::GET, "/dropspot/v1/endpoint/00/read", Bytes::new())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
         let (status, _) = client
-            .request("/board/v1/endpoint/00/delete", Bytes::new())
+            .request("/dropspot/v1/endpoint/00/delete", Bytes::new())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
         let (status, _) = client
-            .request("/not-a-board-path", Bytes::new())
+            .request("/not-a-dropspot-path", Bytes::new())
             .await
             .unwrap();
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -636,12 +647,12 @@ mod tests {
     }
 
     #[test]
-    fn board_sources_have_no_production_output_macros() {
+    fn dropspot_sources_have_no_production_output_macros() {
         let server_source =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs")).unwrap();
         let reference_source = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../portal-board-reference/src/main.rs"),
+                .join("../portal-dropspot-reference/src/main.rs"),
         )
         .unwrap();
         for source in [
