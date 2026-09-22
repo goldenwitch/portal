@@ -6,7 +6,7 @@
 
 This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared endpoints, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
 
-The companion [Portal knock proposal](Portal%20knock%20proposal.md) specifies authenticated direct contact before a tunnel handshake.
+The companion [Portal knock proposal](Portal%20knock%20proposal.md) specifies authenticated direct contact before a tunnel handshake. The [Dropspot binding proposal](Dropspot%20binding%20proposal.md) specifies how a pitch is tied to the dropspot it is written to.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -38,7 +38,7 @@ The pitcher only ever writes to dropspots and the catcher only ever reads from t
 | Pitcher | The portal that wants to be found. It writes to dropspots and never reads them. |
 | Catcher | The portal that looks for a pitcher. It reads dropspots and never writes to them. |
 | Pitch | One sealed message from a pitcher, exactly one slot in size. |
-| Round | One numbered emission by a pitcher: the same round's pitch written once to every dropspot in the community. |
+| Round | One numbered emission by a pitcher: one pitch for that round written to each dropspot in the community, each bound to the dropspot it is written to. |
 | Poll | One read of every slot of every dropspot in the community by a catcher. |
 | Observed round | A round whose pitch the catcher has opened from at least a quorum of dropspots. |
 | Contiguous run | A sequence of observed rounds that satisfies the contiguity rule. |
@@ -77,7 +77,7 @@ Every portal using a community MUST use the same values for that community's par
 
 The parameters are: the list of N dropspots, slots per dropspot M, slot size S, quorum width q, contiguous rounds P, round period, gap limit, and the catcher poll schedule. Their bounds are in the Parameters section.
 
-Multiple communities are expected, run by different people. A reference community will be hosted alongside this specification, with its source, deployment pipeline and deployed locations public. How a community publishes its parameters, and how changes to them roll out, are open items.
+Multiple communities are expected, run by different people. A reference community will be hosted alongside this specification, with its source, deployment pipeline and deployed locations public. How a community publishes its parameters, and how changes to them roll out, are open items. The [Community manifest proposal](Community%20manifest%20proposal.md) proposes a versioned manifest for these and every other fixed value.
 
 ## The pitch
 
@@ -104,11 +104,15 @@ A separate direct-connection proposal may require additional material inside the
 
 A catcher finds pitches by trying to open every slot it reads. A slot that fails to open is ignored, and failure carries no meaning.
 
+**Dropspot binding**
+
+Each pitch MUST be bound to the one dropspot it is written to, as specified in the [Dropspot binding proposal](Dropspot%20binding%20proposal.md). The pitcher seals with that dropspot's index and the catcher opens with the index it read from, so a pitch copied to another dropspot fails to open there. Without binding, anyone who reads one dropspot could bring a round to quorum on the others.
+
 ## Pitcher behaviour
 
 A pitcher emits one round per round period for as long as it wants to be found, and never reads anything back.
 
-- In each round the pitcher MUST write that round's pitch once to every dropspot in the community.
+- In each round the pitcher MUST write one pitch to every dropspot in the community, each bound to the dropspot it is written to.
 - Writes are fire and forget. The pitcher MUST NOT retransmit a round. If a round is lost, the next round takes its place.
 - The pitcher MUST NOT read from any dropspot. No input from a dropspot ever reaches the pitcher, so a hostile dropspot has no channel into it.
 - Round numbers MUST strictly increase. Witnessed times MUST strictly increase with them.
@@ -176,7 +180,7 @@ No value is fixed here. Each parameter has hard bounds, and the relations below 
 N \left(1 - \frac{1}{M}\right)^{K} > \lceil qN \rceil
 ```
 
-3. Capture floors. Presenting a recorded run to a catcher takes at least ceil(q x N) colluding dropspots. Blocking every round by withholding takes at least N - ceil(q x N) + 1. The two floors always sum to N + 1, so raising one lowers the other.
+3. Capture floors. Presenting a recorded run to a catcher takes at least ceil(q x N) colluding dropspots. This floor rests on dropspot binding; without it, one reader of one dropspot suffices. Blocking every round by withholding takes at least N - ceil(q x N) + 1. The two floors always sum to N + 1, so raising one lowers the other.
 4. Pitcher cost is N x S bytes per round.
 5. Catcher cost is N x M x S bytes per poll.
 6. Dropspot egress is (number of catchers) x M x S / L bytes per second, independent of N.
@@ -205,6 +209,7 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 - A dropspot cannot tell which slots hold pitches, whose they are, or which slot any reader cares about.
 - A catcher writes nothing, so no dropspot holds anything that ties a catcher to a pitcher.
 - A pitcher accepts no input from dropspots, so a hostile dropspot cannot attack it through the protocol.
+- A pitch copied from one dropspot into another fails to open at the second, so it cannot help a round reach quorum.
 - A recorded run re-presented later needs at least ceil(q x N) colluding dropspots. Rejection of a stale direct connection attempt belongs to the connection protocol, not to discovery alone.
 
 **Not claimed at core level**
