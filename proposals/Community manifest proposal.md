@@ -21,7 +21,7 @@ The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Open items car
 A manifest is one complete set of values under one version identifier.
 
 - Code MUST NOT fix a value the manifest covers. It obtains the value from a loaded manifest. A reference manifest ships with the code.
-- A manifest version identifies exactly one set of values. Changing any value makes a new version.
+- A manifest version identifies exactly one set of values. Changing any value makes a new version. Versions use semantic versioning.
 - A community's manifest is fixed when the community is minted. A community never changes version; a new version means minting a new community.
 - Each value has a type and hard bounds. Each relation between values, such as the relations in the Dropspot core specification, is checked when the manifest loads.
 - A derived value is computed from the values it depends on and never listed separately.
@@ -32,7 +32,7 @@ Each value has one scope:
 | Scope | Meaning |
 | --- | --- |
 | Community | MUST be identical for every portal and dropspot in a community. A difference is a fingerprint. |
-| Protocol | MUST be identical for two portals to interoperate. Fixed by the protocol version the manifest names. |
+| Protocol | MUST be identical for two portals to interoperate. Fixed by the community's version. |
 | Local | A portal MAY choose its own value within the manifest's bounds. The value is not observable by others, or the manifest accepts that it is. |
 
 ## Inventory
@@ -53,7 +53,7 @@ The scope column is a first draft.
 | Port 80 for a well-known host | `DropspotCommunityConfig::well_known_host` | Community |
 | Target names `dropspot-00`..`dropspot-15` | `well_known_host_at` | Community |
 | SNI `dropspot.invalid` for IP literals | `DROPSPOT_IP_SNI`, `portal/src/transport/h3.rs` | Community |
-| Paths `/dropspot/v1/{index}/write` and `/read` | client and `portal-dropspot-server` | Community |
+| Paths `/dropspot/v1/endpoint/{n}/post` and `/read` | client and `portal-dropspot-server` | Community |
 | Snapshot framing widths: U8 count, U8 slot, U64 revision, U32 length | `portal/src/transport/dropspot_wire.rs` | Community |
 | ALPN `h3` | dropspot client and server, tunnel | Protocol |
 
@@ -98,12 +98,12 @@ The scope column is a first draft.
 | q, P, T, G, L and the poll noise | Dropspot core specification | Community |
 | The ordered list of dropspots; a position in it is the dropspot index of the [Dropspot binding proposal](Dropspot%20binding%20proposal.md) | Dropspot core specification | Community |
 | Knock nonce lifetime (G) and the live nonce bound ceil(G / T) | Portal knock proposal | Community |
-| Dial-address limit per pitch | spec/authentication.md | Community |
+| Dial-address limit per pitch | spec/steps/04-publish.md | Community |
 
 ## Open items
 
 - [ ] How a manifest is published and authenticated, and how a portal learns which manifest a community uses.
-- [ ] Whether protocol-scope values, such as labels and suite identifiers, are listed in the manifest or fixed by the protocol version the manifest names.
+- [ ] Whether protocol-scope values, such as labels and suite identifiers, are listed in the manifest or fixed by the community's version.
 - [ ] Whether local-scope lifetimes that are visible on the wire, such as connection lifetime, must become community scope.
 - [ ] Whether pitches bind to the manifest version, so that a pitch made under one manifest cannot be counted under another.
 - [ ] Manifest encoding, and whether the reference manifest is embedded or loaded.

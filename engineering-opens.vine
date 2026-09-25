@@ -7,6 +7,7 @@ Decisions: Proposal decisions are recorded here as they are made; each leaf reco
 -> dropspot-binding
 -> extension-room
 -> outer-encoding
+-> round-continuity
 -> versioning
 > Decision 2026-09-22: where AGENTS.md hard invariants conflict with the proposals, the proposals win. A per-round quorum of ceil(q x N) dropspots replaces the quarter-of-slots cap; q has no fixed floor and is chosen through the capture, flood-cost and feasibility relations; the >= 16 slot and >= 16 dropspot minimums give way to the proposal's bounds and relations.
 > Decision 2026-09-22: dropspot storage follows the proposal. Slots start as random bytes, a read returns all M slots, reads carry no revision counter, and slot choice is uniform for any M.
@@ -30,8 +31,8 @@ Question: How does a catcher find out which version a slot uses, and how does a 
 Candidate shapes: Bind the version into key derivation or the HPKE info, so that a pitch of another version fails to open, with trial opening per supported version; carry the version inside the sealed payload; let the community manifest name exactly one version.
 Cost: Trial opening multiplies catcher work by the number of versions accepted during a rollout.
 Accept: A chosen mechanism with no cleartext marker, a stated rollout rule, and the matching open item closed in the Dropspot core specification or the Community manifest proposal.
-> Decision 2026-09-22 (spec/authentication.md): the v3 labels in D, the signature input, and the HPKE info bind the profile version into the sealing context, so a pitch of another version fails to open.
-> Decision 2026-09-22: versioning happens only when a community is minted. A community's manifest, including its profile version, never changes; a new version means a new community, so no rollout exists and a catcher tries exactly one version.
+> Decision 2026-09-22: versioning happens only when a community is minted. A community's manifest never changes; a new version means a new community, so no rollout exists and a catcher tries exactly one version.
+> Decision 2026-09-25: no message, label, path, or schema carries a version marker. The community's version rules alone and uses semantic versioning. Whether the community's identity enters the sealing context is an open item of the binding proposal.
 ---
 [outer-encoding] Make every pitch byte indistinguishable from random (planning)
 Evidence: Source-only. The packet is PDP2 || raw X25519 enc || U32 ciphertext length || ciphertext (portal/src/discovery/packet.rs seal). X25519 public keys are not uniform bytes, and the magic and length are fixed values.
@@ -47,7 +48,7 @@ Do: Remove the index from M, add it to the sealing context (HPKE info or AEAD as
 Accept: A pitch copied to another dropspot fails to open there; the pitch carries no index bytes.
 -> versioning
 > Decision 2026-09-22: the dropspot index, defined by the community manifest and used to address the write, goes into the pitch's authenticated sealing context rather than into the pitch bytes. A copied pitch fails to open at any other dropspot.
-> Decision 2026-09-22 (spec/authentication.md): the index enters X = D || U16(i), which feeds both the HPKE info and the Ed25519 signature input.
+> Decision 2026-09-25: the index enters as U16(i) appended to the channel context, X = D || U16(i), which feeds both the HPKE info and the Ed25519 signature input. The binding proposal's construction open items are closed.
 @guidance text/markdown ./proposals/Dropspot binding proposal.md
 ---
 [extension-room] Reserve room for later levels (reviewing)
@@ -57,3 +58,11 @@ Question: Where does reserved room live, and how does a parser tell reserved-but
 Accept: Each of the three messages has a stated extension rule and tests for accepted and rejected extensions.
 -> versioning
 > Decision 2026-09-22: no message reserves room for additions. A later protocol level mints a new community, as a new version does, so strict canonical parsing stays.
+---
+[round-continuity] Make rounds contiguity-only and publication-scoped (reviewing)
+Evidence: Source-only. The Dropspot core specification requires round numbers to strictly increase for a given pitcher, and a catcher ignores any pitch whose round is not higher than the highest it has observed from that pitcher. Today's publisher starts every publication at round 0 (portal/src/transport/provider.rs publish_window).
+Risk: A pitcher that restarts, or starts a new publication, with a lower round is ignored by every catcher that observed it before.
+Accept: The run model and position representation are written into the core proposal and spec/steps/04-publish.md and 09-observe-and-hand-off.md; a test shows a restarted pitcher is discovered again and lingering old pitches never break a current run.
+> Decision 2026-09-25: the catcher does not care about absolute round positions, only whether the rounds it collects are contiguous. Rounds are scoped to a publication (identified by its session nonce); a portal may run parallel publications. The catcher keeps a set of runs per publication instead of a highest-round rule, prunes runs whose last witnessed time is more than G behind the newest seen from that pitcher, and hands off the most recent pitch of the first run to reach P, breaking ties by latest witnessed time.
+> Decision 2026-09-25: the buffered-candidate cap (max_buffered_discovery_candidates, CapacityExceeded) is removed; G-window pruning bounds catcher state.
+> Decision 2026-09-25: each publication is an independent axis. A round's number is its U64 coordinate on that axis, starting at 0 and stepping by one; a publication ends before 2^64 rounds. The catcher's per-pitcher state is the vector of its axes. No pitch mixes publications, and a restart begins a new axis, so no counter survives a restart.

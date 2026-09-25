@@ -41,15 +41,19 @@ index), and board (now Dropspot).
 - **Pitch**: one sealed message from a pitcher, exactly one slot in size and
   bound to one Dropspot index. Every byte is indistinguishable from random to
   anyone without the keys.
-- **Round**: one numbered emission by a pitcher: one pitch per Dropspot, each
-  bound to the Dropspot it is written to, sharing one round number and one
-  witnessed time.
+- **Publication**: one sequence of rounds from a pitcher, with one bootstrap and
+  one session nonce. Each publication is an independent axis; a pitcher may run
+  several in parallel, and a restart begins a new one.
+- **Round**: one numbered emission within a publication: one pitch per
+  Dropspot, each bound to the Dropspot it is written to, sharing one round
+  number and one witnessed time. The round number is the round's coordinate on
+  its publication's axis, starting at 0.
 - **Poll**: one read of every Dropspot in the community by a catcher.
 - **Quorum**: ceil(q x N) distinct Dropspots.
 - **Observed round**: a round whose pitch the catcher has opened from at least
   a quorum of distinct Dropspots.
-- **Contiguous run**: a sequence of observed rounds that satisfies the
-  contiguity rule.
+- **Contiguous run**: a sequence of observed rounds of one publication that
+  satisfies the contiguity rule. A catcher keeps a set of runs per publication.
 - **Knock**: the first packet a catcher sends directly to a pitcher. The dial
   is the knock and the pitcher's reply.
 
@@ -137,4 +141,4 @@ Phase-owned handoffs carry operational authority.
   identity selector.
 
 The [trust contract](trust.md) owns these roles' security requirements; the
-[authentication profile](authentication.md) defines their concrete realization.
+[steps](index.md#process) define their concrete realization.

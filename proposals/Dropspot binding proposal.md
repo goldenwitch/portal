@@ -8,7 +8,7 @@ This proposal specifies how a pitch is tied to the one dropspot it is written to
 
 Binding asks nothing new of a dropspot. It is carried entirely by how the pitcher seals a pitch and how the catcher opens one. Dropspot indexes come from the community's parameters, which the [Community manifest proposal](Community%20manifest%20proposal.md) proposes to publish as a versioned manifest.
 
-The concrete sealing construction is not chosen here, because the construction of the pitch itself is still an open item of the core specification. This proposal fixes what any construction must achieve.
+The pitch construction itself is defined in the Portal specifications. This proposal fixes what that construction must achieve and where the index enters it.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Open items carry no normative weight.
 
@@ -29,12 +29,10 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 ## Sealing
 
 - The pitcher MUST seal each pitch with the index it writes that pitch to as part of the pitch's authenticated context.
+- The index enters as `U16(i)` appended to the channel context, and that combined context feeds both the encryption's key derivation and the pitcher's signature input.
 - The index MUST NOT appear in the pitch bytes, inside or outside the encryption.
-- The index MUST enter the context in an unambiguous fixed-width encoding.
 - Opening MUST fail whenever the index used to open differs from the index used to seal.
 - The pitcher seals one pitch per dropspot per round. A round therefore produces N different pitches.
-
-For an AEAD the index can be associated data. For HPKE it can be part of the info string or the associated data. These are examples, not requirements.
 
 ## Opening
 
@@ -58,12 +56,10 @@ For an AEAD the index can be associated data. For HPKE it can be part of the inf
 
 **Not claimed**
 
-- Preventing a dropspot from re-presenting its own earlier pitches. The core specification's highest-round rule and the [Portal knock proposal](Portal%20knock%20proposal.md) cover that.
+- Preventing a dropspot from re-presenting its own earlier pitches. The core specification's run rules and the [Portal knock proposal](Portal%20knock%20proposal.md) cover that.
 - Detecting a host that routes writes or reads for one index to another. Pitches then fail to open, which costs availability but never counts a pitch at the wrong dropspot.
 - Hiding the index from a dropspot or the network path. Indexes are public community parameters.
 
 ## Open items
 
-- [ ] Which context input carries the index, decided together with the pitch construction.
-- [ ] Whether the manifest version also enters the sealing context, so that a pitch sealed under one set of parameters fails to open under another.
-- [ ] Width of the index encoding, and whether the manifest sets it.
+- [ ] Whether the community's identity also enters the sealing context, so that a pitch sealed for one community fails to open in another.

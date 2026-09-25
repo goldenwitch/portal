@@ -38,12 +38,13 @@ The pitcher only ever writes to dropspots and the catcher only ever reads from t
 | Pitcher | The portal that wants to be found. It writes to dropspots and never reads them. |
 | Catcher | The portal that looks for a pitcher. It reads dropspots and never writes to them. |
 | Pitch | One sealed message from a pitcher, exactly one slot in size. |
-| Round | One numbered emission by a pitcher: one pitch for that round written to each dropspot in the community, each bound to the dropspot it is written to. |
+| Publication | One sequence of rounds from a pitcher, with one bootstrap and one identifier. Each publication is an independent axis; a pitcher may run several in parallel. |
+| Round | One numbered emission within a publication: one pitch for that round written to each dropspot in the community, each bound to the dropspot it is written to. |
 | Poll | One read of every slot of every dropspot in the community by a catcher. |
 | Observed round | A round whose pitch the catcher has opened from at least a quorum of dropspots. |
-| Contiguous run | A sequence of observed rounds that satisfies the contiguity rule. |
+| Contiguous run | A sequence of observed rounds of one publication that satisfies the contiguity rule. |
 | Discovery handoff | The most recent pitch in a qualifying contiguous run, made available for a subsequent direct connection attempt. |
-| Preshared trust | Whatever key material the two portals hold in advance. Its form is an open item. |
+| Preshared trust | The key material the two portals hold in advance: X.509 identities under a shared root, an X25519 key each pitch is sealed to, an Ed25519 key each pitch is signed with, and a channel secret. The Portal specifications define it in full. |
 
 ## The dropspot
 
@@ -96,7 +97,8 @@ Inside the encryption, a pitch carries at least:
 
 | Field | Requirement |
 | --- | --- |
-| Round number | Strictly increasing for a given pitcher. |
+| Publication | The identifier of the publication the round belongs to. |
+| Round number | The round's coordinate on its publication's axis: an unsigned 64-bit value, 0 for the first round and one more for each round after it. |
 | Witnessed time | The pitcher's own clock at the moment of writing. No agreement with any other clock is assumed. |
 | Dial addresses | One or more addresses where the pitcher can be reached. They MUST be literal IP addresses and ports, never names that need resolving. |
 
@@ -115,7 +117,8 @@ A pitcher emits one round per round period for as long as it wants to be found, 
 - In each round the pitcher MUST write one pitch to every dropspot in the community, each bound to the dropspot it is written to.
 - Writes are fire and forget. The pitcher MUST NOT retransmit a round. If a round is lost, the next round takes its place.
 - The pitcher MUST NOT read from any dropspot. No input from a dropspot ever reaches the pitcher, so a hostile dropspot has no channel into it.
-- Round numbers MUST strictly increase. Witnessed times MUST strictly increase with them.
+- Within a publication, the first round's number MUST be 0 and each later round's number MUST be one more than the previous. Witnessed times MUST strictly increase with them. A publication MUST end before 2^64 rounds.
+- Publications are independent axes. A pitcher MAY run several publications in parallel, and a pitcher that restarts begins a new publication.
 
 A dropspot sees the network address a pitcher writes from, and can associate that address with the bytes written. This is accepted at core level.
 
@@ -134,21 +137,29 @@ A catcher reads everything on a schedule that depends on nothing it sees, and ma
 
 - The quorum is ceil(q x N) dropspots.
 - A round is observed when the catcher has opened that round's pitch from at least a quorum of distinct dropspots.
-- Per pitcher, the catcher MUST keep the highest round number it has observed and MUST ignore any pitch whose round number is not higher. Old pitches linger on honest dropspots by chance, and this rule makes them harmless.
+
+**Runs**
+
+The catcher does not care what a round's number is, only whether the rounds it collects are contiguous.
+
+- Round numbers are compared only within one publication. Each publication is an independent axis.
+- Per publication, the catcher keeps a set of runs. An observed round extends the run it follows under the contiguity rule; otherwise it starts a new run of length one. It never breaks or discards another run.
+- Old pitches linger on honest dropspots by chance. They can only form or extend old runs, never disturb a current one.
+- The catcher drops a run once its last witnessed time is more than the gap limit behind the newest witnessed time it has observed from that pitcher. Both times come from the pitcher's clock.
 
 **Contiguity**
 
 An observed round extends a run only if all of these hold:
 
-1. Its round number is exactly one more than the previous observed round from that pitcher.
-2. Its witnessed time is later than the previous observed round's witnessed time.
+1. It belongs to the run's publication, and its round number is exactly one more than the run's last round.
+2. Its witnessed time is later than the run's last witnessed time.
 3. The difference between those two witnessed times is no more than the gap limit.
 
-Both times in the comparison come from the pitcher's clock, so the catcher's own clock plays no part and no clocks need to agree. The first observed round from a pitcher starts a run of length one. Any observed round that fails the rule starts a new run of length one.
+Both times in the comparison come from the pitcher's clock, so the catcher's own clock plays no part and no clocks need to agree.
 
 **Discovery handoff**
 
-When a run reaches P rounds, the catcher MAY make the most recent pitch in the run available for a direct connection attempt, including its dial addresses and any additional sealed connection material. This handoff does not establish that the pitcher is currently reachable or authorize a tunnel. Direct authentication belongs to the separate connection protocol.
+When a run reaches P rounds, the catcher MAY make the most recent pitch in the run available for a direct connection attempt, including its dial addresses and any additional sealed connection material. If several runs reach P together, the one whose most recent pitch has the latest witnessed time goes first. This handoff does not establish that the pitcher is currently reachable or authorize a tunnel. Direct authentication belongs to the separate connection protocol.
 
 ## Parameters
 
@@ -229,7 +240,6 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 
 Nothing in this section is normative. Each item is a decision still to be made, with the options raised so far.
 
-- [ ] Form of the preshared trust, and whether the pitch uses a hybrid public-key step or symmetric keys only.
 - [ ] The noise on the poll schedule. Exponentially distributed gaps remove any persistent phase, at the cost of longer worst-case waits than a fixed interval with jitter.
 - [ ] Whether a round counts as observed only within a single poll, or may accumulate across polls while its pitches linger. The cost model assumes a single poll.
 - [ ] What P is for. In the current model a larger P only delays the discovery handoff and lowers flood cost, so its benefit needs stating in a form that can be checked.
