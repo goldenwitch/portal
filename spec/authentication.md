@@ -14,13 +14,13 @@ and conformance cases below.
 | Direct transport | QUIC with TLS 1.3, ALPN `h3`, mutual certificate authentication |
 | TLS key exchange | X25519 or secp256r1 ephemeral key exchange |
 | TLS cipher suites | TLS_AES_128_GCM_SHA256 or TLS_CHACHA20_POLY1305_SHA256 |
-| Discovery encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003` |
+| Discovery encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; the encapsulated key is carried in a uniform encoding |
 | Discovery sender authentication | RFC 8032 Ed25519 signatures, using a dedicated keypair |
 | Portal authorization | HMAC-SHA256 keyed by the provisioned channel key, bound to a TLS exporter |
 | Digests | SHA-256 |
 
-The **endpoint** is the announcing TLS server. The **operator** is the
-discovering TLS client. Those role names have that ordering on both peers.
+The **pitcher** is the TLS server and the **catcher** is the TLS client, on
+both peers.
 Each peer owns separate identity-signing, discovery-decryption, and
 discovery-signing keys. Each TLS connection uses a new leaf-signing keypair in
 each direction and the TLS library's ephemeral key exchange.
@@ -35,14 +35,14 @@ fields are:
 - The local canonical name, X25519 discovery private key, and Ed25519 discovery
   signing key; the corresponding public keys are checked on construction.
 - Peer policy records indexed by canonical `server_name`. Each record contains
-  the expected endpoint identity certificate portal hash, its X25519 encryption and
+  the expected pitcher identity certificate portal hash, its X25519 encryption and
   Ed25519 verification keys, and permitted channel/role relationships.
-- For accepting roles, records mapping permitted operator identity certificate
+- For pitchers, records mapping permitted catcher identity certificate
   digests to their canonical names, discovery public keys, and channel grants.
-- Channel grants containing id, domain, 32-byte secret, quorum width in
-  `1..=4` (`DROPSPOT_SLOT_COUNT / 4` for the standard Dropspot), and the authorized
-  ordered operator/endpoint identity pair. A secret is provisioned for that
-  pair and grant; grant selection uses local policy.
+- Channel grants containing id, domain, 32-byte secret, and the authorized
+  ordered catcher/pitcher identity pair. A secret is provisioned for that
+  pair and grant; grant selection uses local policy. Quorum width and
+  contiguous rounds are community parameters, not grant fields.
 - Explicit lifecycle and resource parameters described below, and a local clock
   interface that can report an unavailable or untrusted time sample.
 
@@ -50,8 +50,8 @@ A canonical name is an ASCII lowercase DNS name of 1..253 bytes, with labels
 of 1..63 letters, digits, or hyphens; labels start and end with a letter or
 digit. The final label contains a letter. Provisioning rejects wildcard,
 trailing-dot, IP-literal, and noncanonical forms. Such names are local identity
-selectors and need not be resolved through DNS. The separate route is a socket
-address. A portal may have permitted roles in multiple records, but each
+selectors and need not be resolved through DNS. The separate route is one or
+more literal IP socket addresses. A portal may have permitted roles in multiple records, but each
 selected channel and role resolves to one expected identity/key mapping.
 
 The `Arc<PortalTrustProfile>` used by discovery, session, and the associated
@@ -61,19 +61,18 @@ publication state and protocol state belong to their respective runtime owners.
 Secret-bearing objects provide redacted diagnostics and expose signing,
 decryption, or MAC capabilities to consumers with the necessary scope.
 
-`server_name` is the sole bootstrap identity selector. For the client it selects
-the expected server policy, supplies SNI, and is checked against the server SAN.
-For the server SNI selects the local service identity. The client identity is
-independently checked from the authenticated client chain against the local
-operator grant. Both roles then check their selected grant against the bootstrap
+`server_name` is the sole bootstrap identity selector. For the catcher it selects
+the expected pitcher policy, supplies SNI, and is checked against the pitcher's SAN.
+For the pitcher SNI selects the local service identity. The catcher identity is
+independently checked from the authenticated catcher chain against the local
+catcher grant. Both roles then check their selected grant against the bootstrap
 and connection. Certificate digests used internally are derived evidence;
 the bootstrap contains no additional peer identifier.
 
 Provisioning validates key/certificate matches, chain and delegation constraints,
-unique mappings, matching root, explicit policy parameters, and quorum width in
-`1..=4`, bounded by `DROPSPOT_SLOT_COUNT / 4`. Ambiguous mappings or unsupported
-cryptography produce
-`InvalidTrustProfile` before network activity.
+unique mappings, matching root, and explicit policy parameters. Ambiguous
+mappings or unsupported cryptography produce `InvalidTrustProfile` before
+network activity.
 
 ### API ownership
 
@@ -85,11 +84,11 @@ type names may follow repository conventions while preserving these contracts:
 | Profile construction | Provisioned material, validated policy parameters, local clock capability | `Arc<PortalTrustProfile>` or a construction error |
 | Dropspot community provider construction | `DropspotCommunityConfig`, `Arc<PortalTrustProfile>` | `DropspotRendezvousProvider::from_config` retaining the exact profile snapshot |
 | Session construction | Discovery provider, selected channel grant, same profile snapshot | Session whose role/handoff checks use that grant |
-| Announcement | Local bootstrap and intended operator grant | `PortalSession::announce` returning a `PublicationHandle`; the session retains its owner through expiry or explicit retirement while dispatch runs independently |
-| Discovery | Selected endpoint/channel policy | `PortalSession::discover` returning one `AuthenticatedDiscovery` handle retaining `B` and the verified peer-policy association |
-| Listener construction | Profile snapshot and local canonical service name | Listener owning per-handshake issuance, client-certificate validation, and admission limits |
-| Outbound connection | `AuthenticatedDiscovery`, channel grant, profile snapshot | `PortalClientSession::connect` consuming the handle for one connection attempt with its own client credential and expected endpoint policy |
-| Accepted connection | Listener-issued incoming handle plus the selected publication/grant | Server session after peer/grant checks and the opening exchange |
+| Publication | Local bootstrap and intended catcher grant | `PortalSession::announce` returning a `PublicationHandle`; the session retains its owner through expiry or explicit retirement while emission runs independently, one round every T |
+| Discovery | Selected pitcher/channel policy | `PortalSession::discover` returning one `AuthenticatedDiscovery` handle for the most recent pitch of a qualifying run, retaining `B`, its knock material, and the verified peer-policy association |
+| Listener construction | Profile snapshot and local canonical service name | Listener owning knock verification, per-handshake issuance, client-certificate validation, and admission limits |
+| Outbound connection | `AuthenticatedDiscovery`, channel grant, profile snapshot | `PortalClientSession::connect` consuming the handle for one knock and connection attempt with its own client credential and expected pitcher policy |
+| Accepted connection | Listener-issued incoming handle, admitted only after a valid knock, plus the selected publication/grant | Server session after peer/grant checks and the opening exchange |
 
 `PeerDiscovery::profile` reports the provider's retained profile when one is
 available. `PortalSession::new` requires that reported `Arc` to satisfy
@@ -102,7 +101,7 @@ The currently exposed `PublicationRegistry` is cloneable; its clones share one
 nonce-keyed publication map and profile snapshot. `new` creates the registry;
 `register`/`register_at` add or return an owning `PublicationHandle` for an
 identical publication;
-`lookup`/`lookup_at` authorize an operator against a live nonce and return a
+`lookup`/`lookup_at` authorize a catcher against a live nonce and return a
 publication snapshot;
 `retire` removes one nonce; `retire_expired`/`retire_expired_at` sweep expired
 entries; `retire_all` clears the map; `replace_profile` installs a profile and
@@ -121,10 +120,10 @@ Ephemeral signing capabilities belong to the individual attempt/connection;
 the shared profile retains only provisioning-lifetime secrets.
 
 The configured listener may serve several active publications. The first
-request's nonce and authenticated client identity resolve the particular
+request's nonce and authenticated catcher identity resolve the particular
 publication. The global client-certificate verifier enforces the allowed
-operator set; the publication check then enforces its exact operator/channel
-grant. SNI selects the local service, and never supplies a claimed client identity.
+catcher set; the publication check then enforces its exact catcher/channel
+grant. SNI selects the local service, and never supplies a claimed catcher identity.
 
 ## Certificate profile
 
@@ -144,9 +143,9 @@ this runtime root through an external provisioning ceremony.
 
 Every leaf has a fresh P-256 public key, a positive random serial with at least
 128 random bits and at most 20 encoded octets, critical `CA=false`, and critical
-key usage `digitalSignature`. Its EKU is exactly `serverAuth` for the endpoint
-or `clientAuth` for the operator. Its sole DNS SAN is respectively the selected
-`server_name` or the provisioned operator name. All other standard path/name
+key usage `digitalSignature`. Its EKU is exactly `serverAuth` for the pitcher
+or `clientAuth` for the catcher. Its sole DNS SAN is respectively the selected
+`server_name` or the provisioned catcher name. All other standard path/name
 constraints and critical extensions are validated. Unsupported critical
 extensions fail verification.
 
@@ -156,8 +155,8 @@ The leaf signature is checked with the validated, authorized intermediate key;
 TLS CertificateVerify and Finished establish live key possession and transcript
 integrity. The root trust store is restricted to the provisioned root.
 
-The client supplies its fresh leaf via configuration scoped to one connection
-attempt. The accepting side resolves a fresh server credential for each new
+The catcher supplies its fresh leaf via configuration scoped to one connection
+attempt. The pitcher resolves a fresh server credential for each new
 handshake. A concurrent listener may use rustls `ResolvesServerCert` or
 connection-specific server configuration; issued credentials must remain
 associated with their handshake, without a mutable shared "last certificate."
@@ -165,7 +164,7 @@ An issuance failure aborts that handshake. A failed attempt retires its issued
 key; a subsequent attempt issues a new one. A TLS handshake retry within the
 same connection follows the TLS library's credential/transcript rules.
 
-The server requires a client certificate. Both peers use full TLS handshakes:
+The pitcher requires a client certificate. Both peers use full TLS handshakes:
 client resumption storage, server session storage/tickets, and 0-RTT are
 disabled. QUIC connection migration retains an existing authenticated connection
 and its credentials. Reconnect creates a new connection and fresh credentials.
@@ -206,10 +205,10 @@ of `max_connection_seconds` and `upper + skew - now` for both the local and
 peer paths at that sampled local time. A zero or negative remaining duration
 rejects authentication. Handshake processing has
 its own monotonic budget. Recheck credential validity before releasing each
-action; close on expiry, deadline, or clock failure. The client also performs
+action; close on expiry, deadline, or clock failure. The catcher also performs
 this live check after verifying the stage-4 acknowledgement and before
 returning the established session. A lifecycle failure from action-proof
-creation or request submission closes the client transport before returning
+creation or request submission closes the catcher's transport before returning
 the typed error. The application time agreement is subject to these outer
 limits.
 
@@ -255,87 +254,110 @@ as fixed-length bytes using constant-time MAC verification.
 `RendezvousBootstrap` has exactly this representation:
 
 ```text
-"PRB2" || U8(address_family) || address_octets || U16(port)
-       || Text(server_name) || session_nonce
+Address = U8(address_family) || address_octets || U16(port)
+B = "PRB3" || U8(address_count) || Address x address_count
+    || Text(server_name) || session_nonce
 ```
 
-`address_family` is 4 or 6 with respectively 4 or 16 network-order address
-octets. The port is 1..65535. IPv6 uses scope id zero; IPv4-mapped IPv6 is
-rejected to preserve one representation. The public address accessor formats
-this typed socket address. The name follows the provisioning grammar. The
-nonce is generated from 32 bytes of secure entropy for a new publication.
-Retries of the same publication reuse its bootstrap verbatim. `B` denotes
-these canonical bytes and `BH = SHA256(B)`.
+`address_count` is at least 1 and at most the community's dial-address limit,
+and the addresses are distinct literal IP socket addresses in the pitcher's
+order of preference. Each `address_family` is 4 or 6 with respectively 4 or 16
+network-order address octets. The port is 1..65535. IPv6 uses scope id zero;
+IPv4-mapped IPv6 is rejected to preserve one representation. The public
+addresses accessor formats these typed socket addresses in order. The name
+follows the provisioning grammar. The nonce is generated from 32 bytes of
+secure entropy for a new publication. Every round of a publication carries its
+bootstrap verbatim. `B` denotes these canonical bytes and `BH = SHA256(B)`.
 
-Profile-v2 parsing accepts only these schemas and version literals. Other
-versions and legacy certificate-bearing payloads produce
-`UnsupportedVersion` or `InvalidMessage`. There is one v2 implementation path.
+Parsing accepts only these schemas and version literals. Other versions and
+legacy certificate-bearing payloads produce `UnsupportedVersion` or
+`InvalidMessage`. There is one implementation path.
 
-## Discovery packet
+## Pitch
 
-A discovery operation selects a provisioned channel and expected endpoint policy
-before attempting packet decryption. The endpoint announces its own bootstrap
-to the authorized operator's X25519 public key. The operator uses its own
-X25519 private key and that endpoint's provisioned Ed25519 public key.
+A discovery operation selects a provisioned channel and expected pitcher policy
+before attempting to open any slot. The pitcher seals its bootstrap to the
+authorized catcher's X25519 public key. The catcher opens with its own X25519
+private key and that pitcher's provisioned Ed25519 public key.
 
-For one round on one Dropspot, define:
+For one round sealed to Dropspot index `i`, define:
 
 ```text
-D = Text("portal.discovery.context.v2") || Text(channel_domain)
-    || Text(channel_id) || endpoint_identity_digest || operator_identity_digest
-    || endpoint_ed25519_public_key || operator_x25519_public_key
-M = U8(dropspot_endpoint_index) || U64(generation) || U64(round) || V(B)
-S = Ed25519.Sign(endpoint_discovery_signing_key,
-                 Text("portal.discovery.signature.v2") || V(D) || V(M))
-P = V(M) || S || Z
-|P| = L = DROPSPOT_PACKET_BYTES - 4 - 32 - 4 - 16 = 65480
+D = Text("portal.discovery.context.v3") || Text(channel_domain)
+    || Text(channel_id) || pitcher_identity_digest || catcher_identity_digest
+    || pitcher_ed25519_public_key || catcher_x25519_public_key
+X = D || U16(i)
+M = U64(round) || I64(witnessed_ms) || V(B) || V(K)
+SIG = Ed25519.Sign(pitcher_discovery_signing_key,
+                   Text("portal.discovery.signature.v3") || V(X) || V(M))
+P = V(M) || SIG || Z
 Z = zero bytes filling the remainder of P
-info = SHA256(Text("portal.discovery.hpke.v2") || V(D))
-enc, ct = HPKE.SealBase(operator_x25519_public_key, info, empty_aad, P)
-packet = "PDP2" || enc || V(ct)
+info = SHA256(Text("portal.discovery.hpke.v3") || V(X))
+enc, ct = HPKE.SealBase(catcher_x25519_public_key, info, empty_aad, P)
+pitch = E(enc) || ct
 ```
 
 Identity digests are SHA-256 of the exact provisioned identity certificate DER;
 these digests are the [portal hashes](vocabulary.md#tunnel-identity) used by
-the trust policy;
-raw Ed25519 and X25519 public keys are each 32 bytes. `S` is 64 bytes and `enc`
-is 32 bytes. Each packet uses a fresh single-shot HPKE context at sequence zero.
-Retransmission may reuse the identical packet bytes; changed plaintext requires
-a new HPKE encapsulation. The implementation uses an RFC 9180 library with KEM
-input validation, including rejection of all-zero X25519 DH output.
+the trust policy. Raw Ed25519 and X25519 public keys are each 32 bytes, and
+`SIG` is 64 bytes.
 
-This profile's maximum bootstrap is 312 bytes (IPv6 and a 253-byte name),
-and maximum `M` is 333 bytes; these remain parse limits inside the fixed-size
-packet. The sealed packet is exactly `DROPSPOT_PACKET_BYTES` (65536) bytes.
-Reject a packet whose length is not 65536 before HPKE open. The receiver opens
-HPKE, parses `P` and `M` exactly, requires every byte of `Z` to be zero, and
-verifies the Ed25519 signature with strict canonical encoding and small-order-
-key rejection.
-It then checks the actual read endpoint equals the signed index in `0..15`,
-validates `B`, and checks `server_name` equals the selected policy's name.
-Only then may `(generation, round, B, authenticated peer policy)` enter quorum
-selection. The peer-policy association stays with the resolved handoff through
-connect. On the announcing side the handoff retains the intended operator grant.
+- `i` is the [Dropspot index](dropspot.md#community-parameters) the pitch is
+  written to. It enters the HPKE info and the signature input through `X`, and
+  never appears in the pitch bytes, so a pitch copied to another Dropspot fails
+  to open there.
+- `round` strictly increases across a publication's rounds. `witnessed_ms` is
+  the pitcher's own clock in milliseconds when it emits the round, and strictly
+  increases with `round`. All N pitches of one round share `round`,
+  `witnessed_ms`, `B`, and `K`.
+- `K` is the knock material of the round: the round key and the knock nonce the
+  [knock](#knock) requires. Its encoding follows the knock construction.
+- `E(enc)` encodes the 32-byte encapsulated key so that it is indistinguishable
+  from uniform random bytes. The pitch has no magic, version, or length field:
+  `|pitch|` is exactly the slot size S, so `|ct| = S - |E(enc)|` and
+  `|P| = |ct| - 16`.
+- The version labels in `D`, `SIG`, and `info` bind the profile version into
+  the sealing context, so a pitch of another version fails to open.
+- Each pitch uses a fresh single-shot HPKE context at sequence zero. A round
+  produces N distinct seals, one per index, and no pitch is retransmitted. The
+  implementation uses an RFC 9180 library with KEM input validation, including
+  rejection of all-zero X25519 DH output.
 
-Quorum grouping uses verified plaintext `B` and the channel/peer-policy context,
-never ciphertext or signatures. This allows independently randomized packets
-to agree on the same bootstrap across rounds. The existing Dropspot
-contiguous-round and distinct-endpoint requirements apply within that context. Invalid
-packets contribute no candidate and cannot advance committed state.
+The maximum `B` and `M` follow from the dial-address limit, the 253-byte name,
+and the size of `K`; they remain parse limits inside the fixed-size pitch.
 
-Generation/start-round ordering uses the Dropspot contract's selection rule over
-buffered authenticated candidates. Numeric generation preference is scoped to
-that rule. Deduplicate the same authenticated endpoint/generation/round/B tuple
-while buffered; resource caps produce explicit local capacity failures.
+The catcher opens a slot read from index `i` by decoding `E(enc)`, opening HPKE
+with the info computed for `i`, parsing `P` and `M` exactly, requiring every
+byte of `Z` to be zero, and verifying `SIG` with strict canonical encoding and
+small-order-key rejection. It then validates `B` and checks that `server_name`
+equals the selected policy's name. Any failure leaves the slot ignored. Only
+then may `(i, round, witnessed_ms, B, K, authenticated peer policy)` enter
+observation. The peer-policy association stays with the resolved handoff
+through connect. On the pitcher the publication retains the intended catcher
+grant.
+
+Observation groups pitches by their verified plaintext and channel/peer-policy
+context, never by ciphertext or signatures. The quorum, highest-round, and
+contiguity rules are those of the [Dropspot contract](dropspot.md#catcher).
+Pitches that do not open contribute no candidate and cannot advance observed
+state. A second pitch for the same index and round adds no evidence; resource
+caps produce explicit local capacity failures.
+
+The profile version is fixed when the community is minted, so every pitch in a
+community uses one version.
+
+Pending: the uniform encoding `E` follows the outer-encoding task in
+[engineering-opens.vine](../engineering-opens.vine).
 
 ### Publication and replay lifetime
 
-Before dispatching, the endpoint registers an active local publication containing
-`B`, its authorized operator/channel grant, and a monotonic expiry. The
-registration survives provider-task dispatch and remains owned by the session
-or an explicit publication owner. It is retired at expiry, owner close/drop, or
-profile replacement; process restart begins with an empty active registry and
-fresh publication nonces.
+Before its first round, the pitcher registers an active local publication
+containing `B`, its authorized catcher/channel grant, and a monotonic expiry.
+The registration survives provider-task dispatch and remains owned by the
+session or an explicit publication owner. Emission continues while the
+registration is active. It is retired at expiry, owner close/drop, or profile
+replacement; process restart begins with an empty active registry and fresh
+publication nonces.
 
 A nonce identifies one `B` and grant within a profile snapshot. Registration
 rejects a collision with different content or grant. Re-dispatching the same
@@ -345,22 +367,33 @@ closes pending negotiations using it; application-ready connections retain
 their own credential/connection deadlines. Session close additionally closes
 its active tunnel as specified by the session contract.
 
-On the endpoint, the application-ready commit atomically checks the active
+On the pitcher, the application-ready commit atomically checks the active
 snapshot and publication registration, its monotonic expiry, and the connection
 deadlines, then promotes that pending negotiation to a ready connection.
 Publication retirement and this commit are serialized: retirement first rejects
 the negotiation; readiness first makes it subject to the ready-connection
 lifetime. The final acknowledgement must have been sent successfully before
-this commit. The client applies its own active-snapshot and connection-deadline
+this commit. The catcher applies its own active-snapshot and connection-deadline
 checks when committing readiness after verifying that acknowledgement.
 
-A discovery packet can be observed repeatedly while its publication is active.
-Across separate resolves, the same valid bootstrap can be returned for reconnect.
-The endpoint checks the first connection-bound request against its active
-publication and expected operator. Replaying a retired announcement therefore
-cannot authorize a tunnel. An uncontacted or suppressed route may still prevent
-progress. This profile's discovery replay guarantee is active-publication
-authorization, plus duplicate-resistant quorum evidence within each resolve.
+A catcher ignores any pitch whose round is not higher than the highest it has
+observed from that pitcher, so a re-presented old pitch never produces a new
+handoff. A stale handoff that still reaches a live pitcher produces a knock the
+pitcher rejects, because each knock nonce is accepted at most once and only
+within G by the pitcher's clock. The pitcher also checks the first
+connection-bound request against its active publication and expected catcher,
+so replaying a retired publication's pitch cannot authorize a tunnel. An uncontacted
+or suppressed route may still prevent progress.
+
+## Knock
+
+The knock and reply satisfy the [direct contact](tunnel.md#direct-contact)
+requirements. The round key and knock nonce travel in `K` of the round they
+belong to. The opening exchange below begins only after a valid reply.
+
+Pending: the knock and reply construction, including the encoding of `K`,
+follows the open items of the
+[Portal knock proposal](../proposals/Portal%20knock%20proposal.md).
 
 ## Exporter-bound authorization
 
@@ -371,8 +404,8 @@ the locally retained or authenticated discovered bootstrap:
 ```text
 C = Text("portal.tunnel.context.v2") || BH || Text(server_name) || session_nonce
     || Text(channel_domain) || Text(channel_id)
-    || operator_identity_digest || endpoint_identity_digest
-    || Text("operator") || Text("endpoint")
+    || catcher_identity_digest || pitcher_identity_digest
+    || Text("catcher") || Text("pitcher")
 E = TLS-Exporter("EXPORTER-Portal-Authorization-v2", SHA256(C), 32)
 Proof(stage, fields) = HMAC-SHA256(channel_key,
     Text("portal.tunnel.proof.v2") || E || SHA256(C)
@@ -383,10 +416,10 @@ Proof(stage, fields) = HMAC-SHA256(channel_key,
 label bytes, the 32-byte context value, and 32-byte output length. With quinn,
 these are passed directly to `Connection::export_keying_material`; exporter
 failure aborts authorization. Digests come from the verified identity path,
-matched to provisioning, and role order is always operator then endpoint.
-The active endpoint registry supplies `B`; raw client input selects an entry
+matched to provisioning, and role order is always catcher then pitcher.
+The pitcher's active publication registry supplies `B`; raw catcher input selects an entry
 but does not replace it. Both peers use the received authenticated bootstrap
-address, rather than a socket address observed after NAT or QUIC migration.
+`B`, rather than a socket address observed after NAT or QUIC migration.
 
 This retains the provisioned channel secret as a session-authorization factor
 alongside mutual TLS. The exporter is local connection evidence and stays out
@@ -395,11 +428,11 @@ direction and phase:
 
 | Stage | Sender and meaning | `fields` |
 | --- | --- | --- |
-| 1 | Operator time request | `I64(operator_sent_ms)` |
-| 2 | Endpoint time response | `I64(operator_sent_ms) || I64(endpoint_received_ms) || I64(endpoint_sent_ms) || I64(lifetime_ms)` |
-| 3 | Operator confirmation | The four exchange timestamps, ordered operator-sent, endpoint-received, endpoint-sent, operator-received, each `I64`, followed by `I64(chosen_lifetime_ms)` |
-| 4 | Endpoint confirmation acknowledgement | The same four timestamps and chosen lifetime in the same order |
-| 5 | Operator action | `Text(action_id) || U64(sequence) || I64(not_before_ms) || I64(expires_ms)` |
+| 1 | Catcher time request | `I64(catcher_sent_ms)` |
+| 2 | Pitcher time response | `I64(catcher_sent_ms) || I64(pitcher_received_ms) || I64(pitcher_sent_ms) || I64(lifetime_ms)` |
+| 3 | Catcher confirmation | The four exchange timestamps, ordered catcher-sent, pitcher-received, pitcher-sent, catcher-received, each `I64`, followed by `I64(chosen_lifetime_ms)` |
+| 4 | Pitcher confirmation acknowledgement | The same four timestamps and chosen lifetime in the same order |
+| 5 | Catcher action | `Text(action_id) || U64(sequence) || I64(not_before_ms) || I64(expires_ms)` |
 
 The stage identifies the operation and role. HTTP/3 integrity binds the complete
 request/response, including method, path, and body, on the authenticated
@@ -415,24 +448,24 @@ The opening HTTP/3 requests use `/portal.v2.Portal/Time` and
 - `portal-session-nonce`: the publication nonce in lowercase hex;
 - `portal-bootstrap-digest`: `BH` in lowercase hex;
 - `portal-session-proof`: stage-1 proof in lowercase hex;
-- `portal-time-operator-sent-ms`: canonical signed decimal i64.
+- `portal-time-catcher-sent-ms`: canonical signed decimal i64.
 
-the server selects the active publication by nonce and authenticated operator
+The pitcher selects the active publication by nonce and authenticated catcher
 grant, checks the digest, request authority, method `POST`, exact path, and
-proof, and retains the initial timestamp. Endpoint timestamps, the positive
+proof, and retains the initial timestamp. Pitcher timestamps, the positive
 remaining connection lifetime offer, and the stage-2 proof over all four fields
 are returned in a `200 OK` response using the tunnel contract's time headers.
 
-The operator verifies stage 2 using its stored initial timestamp, samples the
+The catcher verifies stage 2 using its stored initial timestamp, samples the
 receive time, takes the minimum of its own remaining connection lifetime and the
-endpoint offer, and sends a POST confirmation with the four timestamps, the
-chosen lifetime, and stage-3 proof. The server requires all three previously
+pitcher's offer, and sends a POST confirmation with the four timestamps, the
+chosen lifetime, and stage-3 proof. The pitcher requires all three previously
 known timestamps to match exactly, requires `0 < chosen_lifetime_ms <=
 offered_lifetime_ms`, checks stage 3, computes the same agreement, and returns
-`200 OK` with the chosen lifetime and stage-4 proof. The client checks stage 4
-before connect returns. The server exposes its session only after confirmation
+`200 OK` with the chosen lifetime and stage-4 proof. The catcher checks stage 4
+before connect returns. The pitcher exposes its session only after confirmation
 is validated and its acknowledgement is sent successfully. Peer receipt of an
-acknowledgement is an asynchronous delivery event; the client remains gated
+acknowledgement is an asynchronous delivery event; the catcher remains gated
 until it verifies it.
 
 Each recognized security header occurs exactly once. Decimal integers use the
@@ -444,7 +477,7 @@ requests carry stage-5 proofs and the existing action-validity headers.
 
 The receiver processes the time requests in order and exposes no application
 request before the exchange completes. Speculative arrival is rejected while
-the confirmation gate is closed; the server applies the confirmation request
+the confirmation gate is closed; the pitcher applies the confirmation request
 shape to that next stream, and it cannot bypass the gate. A negotiation failure
 closes the connection with QUIC application code `0x100` and reason
 `tunnel negotiation failed`, retires its private resources, and returns a typed
@@ -455,20 +488,22 @@ local error.
 Useful local failure categories are `InvalidTrustProfile`, `ClockUnavailable`,
 `UnsupportedVersion`, `InvalidMessage`, `DiscoveryAuthenticationFailed`,
 `PeerNotAuthorized`, `CredentialInvalid`, `PublicationInactive`,
-`ChannelBindingFailed`, `InvalidNegotiation`, `CapacityExceeded`, and
-`DeadlineExceeded`. These describe semantics rather than frozen Rust enum names.
-Errors and telemetry redact secrets, decrypted bootstrap bodies, and proofs.
+`ChannelBindingFailed`, `InvalidNegotiation`, `KnockRejected`,
+`CapacityExceeded`, and `DeadlineExceeded`. These describe semantics rather
+than frozen Rust enum names. A pitcher reports a rejected knock only locally;
+it sends nothing to the knocker. Errors and telemetry redact secrets, decrypted
+bootstrap bodies, knock material, and proofs.
 
 The security state machine is:
 
 ```text
-Provisioned -> DiscoveryAuthenticated -> PeerTlsAuthenticated
-            -> OperatorAuthorized -> EndpointAuthorized
+Provisioned -> DiscoveryAuthenticated -> KnockAnswered -> PeerTlsAuthenticated
+            -> CatcherAuthorized -> PitcherAuthorized
             -> ConfirmationValidated -> ApplicationReady -> Closed
 ```
 
-The accepting side uses its registered publication in place of received
-discovery. Each peer records only transitions justified by its received and
+The pitcher uses its registered publication in place of received
+discovery, and a valid knock in place of a received reply. Each peer records only transitions justified by its received and
 verified evidence; the two views progress asynchronously. Discovery handoffs,
 verified TLS peers, and application-ready sessions should be distinct types or
 private construction boundaries. Arbitrary caller-supplied `quinn::Connection`
@@ -481,56 +516,11 @@ preserves existing authenticated state and produces an explicit local result.
 
 ## Conformance and proof
 
-Implementations must produce deterministic test vectors for `B`, `D`, `M`,
-signature input, HPKE `info`, `C`, and each proof stage. Cryptographic vectors
-use fixed test-only key material and HPKE ephemeral randomness. First verify
-the HPKE implementation against RFC 9180 Appendix A.2 and Ed25519 against
-RFC 8032 vectors, then verify Portal framing/composition with independent
-encoding calculations. Production entropy remains supplied by the system.
-
-### Framing and MAC fixture
-
-Use address `127.0.0.1:4545`, name `endpoint.test`, nonce `44` repeated 32
-times, domain `portal.test`, and channel id `audit`. The channel key is `11`
-repeated 32 times, operator identity digest is `22` repeated 32 times, and
-endpoint identity digest is `33` repeated 32 times. Inject exporter bytes `55`
-repeated 32 times into the pure proof function and use operator-sent time 1000.
-These synthetic digests/exporter values isolate encoding and MAC evaluation;
-real-handshake tests obtain them from validated certificates and the exporter.
-
-```text
-B.length = 60
-B.hex = 50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
-SHA256(B) = 8a19cf8867afb89ce3ead5e2560d23a6137126e1da2c44ebf669f06e238f40b3
-C.length = 221
-SHA256(C) = eb79cbda90250bc1d55567b0c51311907183b9cf01bbc8f41c35bb2b2b02c5d4
-stage1.fields.hex = 00000000000003e8
-stage1.proof.hex = a5bb67e6fbe2b3a94ab1dac03a4bbd43b8fe9929d8d6fe2530a3027a5b0c48d7
-```
-
-### Discovery fixture
-
-The PDP2 fixture uses channel id `audit`, domain `portal.test`, endpoint and
-operator identity digests `33` and `22` repeated 32 times, endpoint discovery
-signing bytes `66` repeated 32 times, operator X25519 public bytes `77`
-repeated 32 times, endpoint index 3, generation 7, round 11, and the PRB2
-bootstrap from the framing fixture. The implementation uses RustCrypto
-`hpke` version `0.12.0`: its public Base-mode setup API is exercised against
-RFC 9180 Appendix A.2, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, and
-ChaCha20Poly1305 matching this profile.
-
-```text
-D.length = 183
-D.hex = 0000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e746573740000000561756469743333333333333333333333333333333333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222266666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777
-M.length = 81
-M.hex = 030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
-signature_input.length = 305
-signature_input.hex = 0000001d706f7274616c2e646973636f766572792e7369676e61747572652e7632000000b70000001b706f7274616c2e646973636f766572792e636f6e746578742e76320000000b706f7274616c2e74657374000000056175646974333333333333333333333333333333333333333333333333333333333333333322222222222222222222222222222222222222222222222222222222222222226666666666666666666666666666666666666666666666666666666666666666777777777777777777777777777777777777777777777777777777777777777700000051030000000000000007000000000000000b0000003c50524232047f00000111c10000000d656e64706f696e742e746573744444444444444444444444444444444444444444444444444444444444444444
-info.hex = 898cd8fba8f2a266b99fa55c9137a468cc3af9e88bbfbb5489a1c78a64f17f56
-packet.length = 65536
-plaintext.length = 65480
-plaintext.padding = zero bytes after V(M) || S, authenticated inside HPKE
-```
+Verify the HPKE implementation against RFC 9180 Appendix A.2 and Ed25519
+against RFC 8032. Portal's own encodings (`B`, `D`, `X`, `M`, the signature
+input, HPKE `info`, `C`, and each proof stage) are checked by round-trip,
+tamper, and rejection tests rather than by recorded byte vectors. Production
+entropy remains supplied by the system.
 
 ### Acceptance matrix
 
@@ -538,20 +528,24 @@ plaintext.padding = zero bytes after V(M) || S, authenticated inside HPKE
 | --- | --- | --- |
 | Authority services denied; Dropspot and direct peer reachable | Full discovery, time exchange, and action round trip succeed; verification makes zero authority-service requests | T1 |
 | Valid chain from another portal under the same root | Reject exact identity/role mismatch | T2, T4 |
-| Tampered route/name/nonce/round/endpoint, wrong recipient, or forged sender | No authenticated discovery candidate | T3, T7 |
-| Same valid bootstrap with randomized HPKE across endpoints | Matching plaintext quorum can complete; duplicate tuples add no evidence | T3 |
-| Copied announcement after publisher retirement/restart | No application-ready tunnel | T3, T4 |
-| Two sequential and two concurrent connections on one listener | Distinct client and server leaf public keys; valid role-specific chains | T5 |
-| Missing client leaf, wrong EKU, invalid delegation/path, or credential outside the skew-bounded validity interval | Reject before application release | T2, T4 |
+| Tampered addresses/name/nonce/round/witnessed time, wrong recipient, or forged sender | No authenticated discovery candidate | T3, T7 |
+| One round's pitches opened from ceil(q x N) distinct Dropspots | Observed round; a second pitch from the same Dropspot adds no evidence | T3 |
+| Pitch copied from one Dropspot to another | Fails to open at the second; no candidate | T3, T9 |
+| Pitch whose round is not higher than the highest observed | Ignored; no new handoff | T3 |
+| Sealed pitches compared with random slots | Indistinguishable under the stated statistical check | T7 |
+| Knock with failed authentication, a stale or reused nonce, or a wrong destination | Pitcher sends nothing | T10 |
+| Pitch replayed after its publication retires or its pitcher restarts | No application-ready tunnel | T3, T4 |
+| Two sequential and two concurrent connections on one listener | Distinct catcher and pitcher leaf public keys; valid role-specific chains | T5 |
+| Missing catcher leaf, wrong EKU, invalid delegation/path, or credential outside the skew-bounded validity interval | Reject before application release | T2, T4 |
 | Valid mutual TLS with wrong channel key or unauthorized publication grant | Opening exchange fails | T2, T4 |
 | Publication expires between stages 1 and 3, or nonce registration conflicts | No application-ready tunnel from the failed negotiation | T3, T4 |
 | Snapshot retirement races with readiness or action release | Operations committed after retirement fail, including when an old profile `Arc` remains live | T2, T6, T8 |
-| Publication retirement races with the endpoint readiness commit | Retirement first rejects; readiness first preserves the established connection's separate deadline | T3, T4 |
+| Publication retirement races with the pitcher's readiness commit | Retirement first rejects; readiness first preserves the established connection's separate deadline | T3, T4 |
 | Proof copied to another QUIC connection or opposite direction | MAC validation fails | T4 |
 | Changed initial timestamp in confirmation, duplicate header, wrong method/path/order, or wrong final proof | Opening exchange fails; zero released actions | T4, T6 |
 | Same connection, same binding inputs at both peers | Equal exporter and stage proof bytes | T4 |
 | Exporter context changes name, nonce, grant, identity, or bootstrap | Prior proof fails | T4 |
-| Old wire version, certificate-bearing payload, trailing bytes, oversized length | Typed parse/version failure | T7, T8 |
+| Pitch sealed under another profile version, or malformed plaintext after opening | No candidate | T7, T8 |
 | Untrusted clock, profile replacement, credential deadline, entropy failure, or resource cap | Explicit failure/close with gated application state | T5, T8 |
 
 For formal modeling, authentication correspondence is conditional on the
@@ -565,7 +559,7 @@ and erasure properties separately.
 
 VALE verification must select the tool/version and code target, name imported
 primitive and TLS guarantees, and prove the exact encoding/state predicates
-mapped to T1-T8. Conformance vectors, adversarial integration tests, primitive
+mapped to T1-T10. Encoding tests, adversarial integration tests, primitive
 proofs, and end-to-end protocol proofs are separately recorded artifacts.
 
 ## References

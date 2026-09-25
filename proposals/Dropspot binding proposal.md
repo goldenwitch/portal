@@ -24,7 +24,7 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 
 - The community's parameters list its dropspots in order. A dropspot's index is its position in that list.
 - A write is addressed to exactly one index. A write request SHOULD carry the index it is addressed to, so that a host serving several dropspots can route it and a dropspot can refuse a write meant for another.
-- An index has meaning only within one set of community parameters. Reordering the list is a change of parameters.
+- An index has meaning only within one community. The list is fixed when the community is minted.
 
 ## Sealing
 

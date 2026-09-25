@@ -51,26 +51,43 @@ policy.
 
 ## Discovery
 
-The Dropspot is hostile storage and delivery. Its operator can inspect ciphertext
-and traffic metadata, inject, modify, replay, reorder, or suppress packets, and
-advertise routes under adversarial control. Discovery acceptance relies on
-cryptographic verification and local policy. Dropspot community availability
-remains a delivery assumption for community-backed discovery.
+The Dropspot is hostile storage and delivery. Whoever runs it can inspect slot
+contents and traffic metadata, and can drop, replace, replay, reorder, or
+withhold slot contents, or present different contents to different readers.
+Discovery acceptance relies on cryptographic verification and local policy.
+Dropspot community availability remains a delivery assumption for
+community-backed discovery.
 
-An announcement is encrypted to its intended recipient's public encryption
-key. The recipient decrypts it using its private decryption capability. The
-discovery construction also authenticates the sender: signatures, where used,
-are generated with a sender's private signing key and verified with public
-verification material authorized by the recipient's policy.
+Within a rendezvous, a pitcher writes to Dropspots and accepts no input from
+them, so a hostile Dropspot has no channel into its pitching. A catcher reads
+Dropspots and writes nothing to them, so no Dropspot holds anything that ties a
+catcher to a pitcher. A portal may pitch in one rendezvous and catch in
+another, but never both in the same rendezvous.
+
+A pitch is sealed to its intended catcher's public encryption key. The catcher
+opens it using its private decryption capability. The discovery construction
+also authenticates the pitcher: signatures are generated with the pitcher's
+private signing key and verified with public verification material authorized
+by the catcher's policy.
 
 An authenticated discovery handoff requires recipient, integrity, sender
 authorization, and discovery replay-policy checks. Its protected content binds
-the route, peer selection, and session nonce as one bootstrap context. The
+the dial addresses, peer selection, and session nonce as one bootstrap context. The
 chosen construction defines canonical encoding and cryptographic composition.
 
-The Dropspot payload carries the bootstrap fields defined by the Portal contract
-inside the profile's authenticated discovery framing. Certificates travel in
-the direct handshake. Private credentials remain with their owning portal.
+Every pitch is bound to the Dropspot index it is written to and opens only
+when read from that index, so a copy written to another Dropspot contributes
+nothing. Every byte of a pitch is indistinguishable from random to anyone
+without the keys, so a Dropspot cannot tell which slots hold pitches.
+
+Direct contact begins with a knock that proves the preshared trust. A pitcher
+sends nothing in response to contact that does not, and a catcher dials only
+literal addresses taken from a pitch. The tunnel handshake follows only a
+valid reply.
+
+A pitch carries the bootstrap fields defined by the Portal contract inside its
+authenticated sealing. Certificates travel in the direct handshake. Private
+credentials remain with their owning portal.
 
 ## Tunnel credentials
 
@@ -91,13 +108,14 @@ issuance scope is a tunnel: two new tunnels accepted on one listener receive
 independently generated keypairs and distinct certificates. The lifecycle
 profile defines reconnect, resumption, validity, retirement, and destruction.
 
-The discovering portal validates the presented credential against its local
-trust and expected peer policy. Acceptance requires all of these conditions:
+The catcher validates the pitcher's presented credential against its local
+trust and expected pitcher policy, and the pitcher validates the catcher's
+against its catcher grants. Acceptance requires all of these conditions:
 
 1. The signature/path, algorithms, usages, and delegation constraints are valid.
 2. The certified identity and role are authorized for the discovery handoff.
 3. The credential satisfies the locally applied lifecycle and clock policy.
-4. The remote endpoint proves possession of its ephemeral private key in the
+4. The remote peer proves possession of its ephemeral private key in the
    live TLS handshake.
 5. Portal authorization binds the discovery context, session nonce, peer/role,
    and the particular authenticated transport connection.
@@ -122,6 +140,7 @@ lifecycle enum.
 | --- | --- | --- |
 | Mint | Authenticated provisioning bundle and consistent policy | Locally usable identity, discovery credentials, and peer trust |
 | Accept discovery | Recipient, integrity, sender authorization, and replay-policy checks | Bootstrap associated with locally authorized peer policy |
+| Accept knock | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; tunnel handshake permitted |
 | Issue tunnel credential | Local signing permission and fresh key generation | Per-tunnel credential and locally retained private key |
 | Authenticate tunnel | Credential validation, live possession, and connection-bound Portal authorization | Authenticated connection associated with its discovery context and peer/role |
 | Agree time | Authenticated time exchange on that connection | Time basis usable for action validation |
@@ -178,8 +197,10 @@ pending handshakes, authenticated connections, and released actions separately.
 | T4 Tunnel binding | Every authenticated tunnel has valid delegated credentials, live private-key possession, and matching peer/role, bootstrap context, and connection-bound authorization. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys under the entropy assumption; key access and retirement satisfy the lifecycle policy. |
 | T6 Action authorization | Every released action has an authorized connection/role and passes the specified action checks against its negotiated basis. |
-| T7 Material placement | Private credentials remain local; Dropspot serialization carries the specified bootstrap and authentication framing; public chain material is exchanged directly. |
-| T8 Adversarial safety | Each reachable state under adversarial discovery/handshake input preserves T2-T7; rejection and loss of availability remain possible outcomes. |
+| T7 Material placement | Private credentials remain local; pitches carry the specified bootstrap and sealing; public chain material is exchanged directly. |
+| T8 Adversarial safety | Each reachable state under adversarial discovery/handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible outcomes. |
+| T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
+| T10 Pitcher silence | A pitcher emits nothing in response to direct contact that does not prove the preshared trust. |
 
 Each proof must state its algorithms, encodings, compromise assumptions, clock
 and storage model, and imported TLS/QUIC guarantees. Discovery replay, live
@@ -194,7 +215,8 @@ have their own evidence and trusted components.
 
 Acceptance tests exercise local verification with a reachable Dropspot and direct
 peer while authority and trust-service access is denied and attempts are
-observable. Fixtures cover certificate-free Dropspot payloads, two handshakes on
+observable. Fixtures cover certificate-free Dropspot payloads, pitches copied
+between Dropspots, knocks that fail any check, two handshakes on
 one listener, wrong peers under a common root, unauthorized delegation, missing
 chain data, tampered bootstrap, and cross-connection substitution. Lifecycle
 and replay tests use the selected profile. Test results and formal proofs are

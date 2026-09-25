@@ -1,11 +1,15 @@
 # Portal Specifications
 
 This index is the entry point for the Portal contracts and canonical vocabulary.
+Numeric values stated in the contracts, such as sizes, deadlines, and
+uncertainties, are those of the reference community's manifest; every fixed
+value comes from a community's manifest.
 
 ## Vocabulary
 
-- [Portal vocabulary](vocabulary.md) defines the Portal, Dropspot, endpoint, and
-  slot objects together with lifecycle handoffs and trust terms.
+- [Portal vocabulary](vocabulary.md) defines the Portal, pitcher, catcher,
+  Dropspot, community, slot, pitch, and round objects together with lifecycle
+  handoffs and trust terms.
 
 ## Contracts
 
@@ -15,11 +19,23 @@ This index is the entry point for the Portal contracts and canonical vocabulary.
   policy, discovery wire encoding, mutual TLS, connection-bound proofs, and
   the conformance matrix implementing the trust contract.
 - [Portal contract](portal.md) defines the public API, lifecycle, rendezvous,
-  channel, and continuous decryption behavior.
-- [Dropspot contract](dropspot.md) defines opaque Dropspot storage, HTTP transport, and
-  rendezvous quorum behavior.
-- [Tunnel contract](tunnel.md) defines QUIC/HTTP/3 negotiation, time
-  agreement, authenticated actions, and streams.
+  channel, and contiguous-run behavior.
+- [Dropspot contract](dropspot.md) defines Dropspot storage, community
+  parameters, HTTP/3 transport, and pitcher and catcher behavior.
+- [Tunnel contract](tunnel.md) defines direct contact, QUIC/HTTP/3
+  negotiation, time agreement, authenticated actions, and streams.
+
+## Proposals
+
+The contracts adopt these proposals; their open items are the pending
+decisions the contracts name.
+
+- [Dropspot core specification](../proposals/Dropspot%20core%20specification.md)
+- [Dropspot binding proposal](../proposals/Dropspot%20binding%20proposal.md)
+- [Portal knock proposal](../proposals/Portal%20knock%20proposal.md)
+- [Community manifest proposal](../proposals/Community%20manifest%20proposal.md)
+- [Engineering opens](../engineering-opens.vine) tracks the engineering
+  questions raised while adopting them.
 
 ## Remediation
 

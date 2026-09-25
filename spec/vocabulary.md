@@ -1,67 +1,98 @@
 # Portal Vocabulary
 
-This is the canonical vocabulary for Portal lifecycle and dropspot announcement
-contracts.
+This is the canonical vocabulary for the Portal contracts. The roles are
+pitcher and catcher; no other role names are used. Retired terms: endpoint and
+operator (now pitcher and catcher), announcement (now pitch or publication),
+Dropspot packet (now pitch or slot contents), Dropspot endpoint (now Dropspot
+index), and board (now Dropspot).
 
 ## Objects
 
 - **Portal**: a software participant that owns a provisioned identity, trust
   profile, channel grants, publications, and direct tunnels. A Portal is a
-  peer in the Portal protocol.
-- **Dropspot**: one rendezvous endpoint with its own slots. It accepts opaque
-  fixed-size packet writes and returns snapshots of its slots. It is not a
-  Portal and does not authenticate, decrypt, or authorize Portal peers.
-- **Community**: the configured collection of dropspots used by discovery.
-  The standard community has 16 dropspots, indexed `0..15` by
-  `DropspotEndpoint`. This index routes requests within the community; Portal
-  identity uses Portal trust credentials and the Portal hash.
-- **Dropspot endpoint**: the transport endpoint serving one dropspot.
+  peer in the Portal protocol. It may carry the capabilities of both roles,
+  and acts as exactly one role in any one rendezvous at a time.
+- **Rendezvous**: one pitcher and one catcher finding each other under one
+  channel grant. The grant's ordered identity pair names which portal pitches.
+- **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
+  Dropspots and never reads them. In the tunnel it is the TLS server.
+- **Catcher**: in a rendezvous, the portal that looks for the pitcher. It reads
+  Dropspots and never writes to them. In the tunnel it is the TLS client.
+- **Dropspot**: one shared store holding M slots of S bytes. It supports
+  exactly two operations: write one slot-sized value to a slot it chooses
+  uniformly at random, and read all of its slots. It is not a Portal and does
+  not authenticate, decrypt, or authorize Portal peers.
+- **Community**: the ordered list of N Dropspots that share one set of
+  community parameters.
+- **Community parameters**: the values every portal and Dropspot in a
+  community uses identically: the Dropspot list, M, S, q, P, T, G, L, the
+  poll noise, and the dial-address limit.
+- **Dropspot index**: a Dropspot's position in the community's list. Requests
+  are addressed to an index, and pitches are bound to one.
 - **Dropspot server target**: the transport configuration entry mapped to one
-  dropspot. Its address identifies the reference process that carries that
-  dropspot's requests. Each target is one community member and one fault domain.
+  Dropspot index. Its address identifies the reference process that carries
+  that Dropspot's requests. Each target is one fault domain.
 - **Dropspot fault domain**: one Dropspot server target, its listener, and its
   storage state. A fault-domain failure removes that target while the other
   community members remain available.
-- **Slot**: one replaceable storage cell owned by a dropspot. Each standard
-  dropspot has 16 slots. A write selects one slot at random on the dropspot side;
-  a read currently returns all occupied slots for that dropspot.
-- **Dropspot packet**: one opaque fixed-size value stored in a Dropspot slot. The
-  standard packet size is 64 KiB.
-- **Dropspot snapshot**: the complete set of occupied Dropspot slots returned for
-  one dropspot.
-- **Quorum**: the authenticated set of contiguous discovery rounds whose
-  observations use distinct Dropspot endpoints and agree on the protected
-  rendezvous payload.
+- **Slot**: one S-byte cell of a Dropspot. Every slot starts as random bytes,
+  so a written slot cannot be told apart from an unwritten one.
+- **Dropspot snapshot**: the M slots returned by one read, in slot order.
+- **Pitch**: one sealed message from a pitcher, exactly one slot in size and
+  bound to one Dropspot index. Every byte is indistinguishable from random to
+  anyone without the keys.
+- **Round**: one numbered emission by a pitcher: one pitch per Dropspot, each
+  bound to the Dropspot it is written to, sharing one round number and one
+  witnessed time.
+- **Poll**: one read of every Dropspot in the community by a catcher.
+- **Quorum**: ceil(q x N) distinct Dropspots.
+- **Observed round**: a round whose pitch the catcher has opened from at least
+  a quorum of distinct Dropspots.
+- **Contiguous run**: a sequence of observed rounds that satisfies the
+  contiguity rule.
+- **Knock**: the first packet a catcher sends directly to a pitcher. The dial
+  is the knock and the pitcher's reply.
 
 ## Handoffs
 
 - **Local publication handoff**: `announce` registers and returns a
-  `PublicationHandle`, dispatches the local `RendezvousContext` to the community's
-  dropspots in parallel, and completes at the dispatch boundary. Runtime-owned execution
-  carries the writes through completion; per-write outcomes are publication
-  telemetry. Handle retirement or final-owner drop retires the nonce.
-- **Peer handoff**: `discover` produces an `AuthenticatedDiscovery` retaining
-  the canonical bootstrap `B` and verified peer-policy evidence; `connect`
-  consumes that handle.
-- **Active tunnel handoff**: `connect` or `accept` produces the active client
-  or server tunnel used by request operations. `close` completes the tunnel
+  `PublicationHandle` and starts emission: one round every T while the
+  publication is active. It completes at the dispatch boundary of the first
+  round. Runtime-owned execution carries the writes through completion;
+  per-write outcomes are publication telemetry. Handle retirement or
+  final-owner drop retires the publication and stops emission.
+- **Peer handoff**: `discover` produces an `AuthenticatedDiscovery` for the
+  most recent pitch of a qualifying contiguous run, retaining the canonical
+  bootstrap `B`, its knock material, and verified peer-policy evidence;
+  `connect` consumes that handle.
+- **Direct contact**: `connect` sends the knock and begins the tunnel
+  handshake only after a valid reply. The pitcher answers only a valid knock.
+- **Active tunnel handoff**: `connect` or `accept` produces the active catcher
+  or pitcher tunnel used by request operations. `close` completes the tunnel
   lifecycle.
 
-The local and peer handoffs are independent and may coexist. Each operation
+The local handoff belongs to the pitcher of a rendezvous and the peer handoff to
+its catcher; a portal never holds both for the same rendezvous. Each operation
 owns one handoff boundary and passes its result to the next operation.
 
 ## State
 
 `PortalSessionState` is a compatibility summary with the variants `Ready`,
-`Announced`, `Discovered`, `Connected(Client | Server)`, and `Closed`.
+`Announced`, `Discovered`, `Connected(Catcher | Pitcher)`, and `Closed`.
 Phase-owned handoffs carry operational authority.
 
 ## Terms
 
-- **Dispatch boundary**: the point at which all intended dropspot writes have
-  been launched in parallel.
+- **Dispatch boundary**: the point at which all N writes of a round have been
+  launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch
-  boundary, with write outcomes retained as telemetry.
+  boundary, with write outcomes retained as telemetry and no retransmission.
+- **Witnessed time**: the pitcher's own clock when it emits a round. It is
+  compared only with other witnessed times from the same pitcher.
+- **Gap limit**: G, the largest allowed difference between the witnessed
+  times of two consecutive rounds in a contiguous run.
+- **Discovery handoff**: the most recent pitch in a run of P contiguous
+  observed rounds, made available for a knock.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
@@ -90,13 +121,13 @@ Phase-owned handoffs carry operational authority.
   for its public key, signed by the portal's identity private signing key.
   The private key remains portal-local.
 - **Channel grant**: locally provisioned authorization for an ordered
-  operator/endpoint identity pair, channel secret, id/domain, and quorum width.
+  catcher/pitcher identity pair, channel secret, and id/domain.
 - **Active publication**: locally owned bootstrap and intended peer grant,
   registered before dispatch and retained for its authorization lifetime.
 - **TLS exporter**: connection-specific keying material derived by the TLS
   implementation from a completed handshake and an application label/context.
-- **Rendezvous bootstrap**: the route, identity selection, and session nonce
-  needed to begin a direct tunnel.
+- **Rendezvous bootstrap**: the dial addresses, identity selection, and session
+  nonce needed to begin a direct tunnel.
 - **Connection binding**: verifiable association of Portal authorization and
   discovery context with a particular authenticated transport connection.
 - **Runtime trust independence**: local verification of discovery, tunnel

@@ -4,7 +4,7 @@
 
 ## Scope and status
 
-This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared endpoints, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
+This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared stores, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
 
 The companion [Portal knock proposal](Portal%20knock%20proposal.md) specifies authenticated direct contact before a tunnel handshake. The [Dropspot binding proposal](Dropspot%20binding%20proposal.md) specifies how a pitch is tied to the dropspot it is written to.
 
@@ -31,10 +31,10 @@ The pitcher only ever writes to dropspots and the catcher only ever reads from t
 
 | Term | Meaning |
 | --- | --- |
-| Dropspot | A shared endpoint holding a fixed number of equal-sized slots. Formerly called a board. |
+| Dropspot | A shared store holding a fixed number of equal-sized slots. Formerly called a board. |
 | Slot | One fixed-size cell of a dropspot. It always holds bytes that look like noise. |
 | Community | A set of N dropspots that share one set of parameters. |
-| Portal | An endpoint of the tunnel being set up. A portal acts as a pitcher or a catcher for a given peering. |
+| Portal | One end of the tunnel being set up. A portal acts as a pitcher or a catcher for a given peering. |
 | Pitcher | The portal that wants to be found. It writes to dropspots and never reads them. |
 | Catcher | The portal that looks for a pitcher. It reads dropspots and never writes to them. |
 | Pitch | One sealed message from a pitcher, exactly one slot in size. |
@@ -77,7 +77,7 @@ Every portal using a community MUST use the same values for that community's par
 
 The parameters are: the list of N dropspots, slots per dropspot M, slot size S, quorum width q, contiguous rounds P, round period, gap limit, and the catcher poll schedule. Their bounds are in the Parameters section.
 
-Multiple communities are expected, run by different people. A reference community will be hosted alongside this specification, with its source, deployment pipeline and deployed locations public. How a community publishes its parameters, and how changes to them roll out, are open items. The [Community manifest proposal](Community%20manifest%20proposal.md) proposes a versioned manifest for these and every other fixed value.
+Multiple communities are expected, run by different people. A reference community will be hosted alongside this specification, with its source, deployment pipeline and deployed locations public. A community's parameters are fixed when it is minted; changing any of them means minting a new community. A later protocol level likewise means a new community, so no message reserves room for additions. How a community publishes its parameters is an open item. The [Community manifest proposal](Community%20manifest%20proposal.md) proposes a versioned manifest for these and every other fixed value.
 
 ## The pitch
 
@@ -218,7 +218,7 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 
 **Not claimed at core level**
 
-- Protection against flooding. Relation 8 sets the cost, and at small slot sizes that cost is within reach of a single ordinary connection. An operator MAY limit writes per network address as an operational measure.
+- Protection against flooding. Relation 8 sets the cost, and at small slot sizes that cost is within reach of a single ordinary connection. A Dropspot's host MAY limit writes per network address as an operational measure.
 - That a dropspot chooses slots uniformly. A dropspot could skew the choice, hold a slot indefinitely, or show different readers different contents, and nothing at this level detects it.
 - Hiding that a pitcher or catcher uses a community. Dropspots see the network addresses of writers and readers and the times they appear.
 - Authentication, freshness, or metadata protection of a subsequent direct exchange. These are outside dropspot core; the [Portal knock proposal](Portal%20knock%20proposal.md) addresses that boundary.
@@ -235,8 +235,7 @@ Nothing in this section is normative. Each item is a decision still to be made, 
 - [ ] What P is for. In the current model a larger P only delays the discovery handoff and lowers flood cost, so its benefit needs stating in a form that can be checked.
 - [ ] The capture floor and flood cost a community must reach, which together set q, and whether they differ between a curated community and one with open admission.
 - [ ] Whether portals must use a community as a whole, to stop the set of dropspots a peering touches from identifying it.
-- [ ] How a community publishes its parameters, whether pitches bind to them, and how a change of membership rolls out.
+- [ ] How a community publishes its parameters, and whether pitches bind to them.
 - [ ] Whether each pitcher writes to all N dropspots every round or to a span of them derived from the preshared trust and the round number.
 - [ ] Pitchers that cannot accept inbound connections. The core level assumes the pitcher is dialable.
-- [ ] Reserved room in the write request, the read response and the pitch payload so that later levels are additive.
 - [ ] Formal treatment: the contiguity rule and capture floors in a proof assistant, and the attacker claims in a symbolic protocol verifier.
