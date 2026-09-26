@@ -1,13 +1,16 @@
 [workspace]
 members = [
     "portal",
-    "portal-board-reference",
-    "portal-board-server",
+    "portal-community-cli",
+    "portal-dropspot-reference",
+    "portal-dropspot-server",
 ]
 resolver = "2"
 
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive"] }
+semver = "1.0"
+toml = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

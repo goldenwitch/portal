@@ -8,23 +8,32 @@ path = "src/lib.rs"
 
 [dependencies]
 bytes = "1"
-chacha20poly1305 = "0.10.1"
 futures = "0.3"
 getrandom = "0.4.3"
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hpke = "0.12.0"
 http = "1"
-hkdf = "0.12.4"
 hmac = "0.12.1"
-prost = "0.14.4"
+p256 = { version = "0.13.2", features = ["ecdsa", "pkcs8"] }
 quinn = "0.11.11"
-rcgen = "0.14.10"
+rcgen = { version = "0.14.10", features = ["x509-parser"] }
 rustls = { version = "0.23.40", features = ["ring"] }
 sha2 = "0.10.9"
-tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+subtle = "2.6.1"
+time = "0.3"
+tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
+ed25519-dalek = { version = "2.1.1", features = ["pkcs8"] }
+x509-parser = { version = "0.18.1", features = ["verify"] }
+
+[dev-dependencies]
+criterion = "0.5"
+tokio = { version = "1.53.1", features = ["test-util"] }
+
+[[bench]]
+name = "protocol"
+harness = false
 
 [lints]
 workspace = true

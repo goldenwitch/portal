@@ -1,0 +1,52 @@
+# Portal encoding
+
+These rules apply to every byte string the steps define.
+
+## Canonical encoding
+
+All cryptographic inputs are octet strings. `||` is concatenation. `U8`, `U16`,
+`U32`, and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
+fixed-width signed two's-complement big-endian. `V(bytes)` is
+`U32(length) || bytes`, and `Text` is a `V` of its stated ASCII or UTF-8
+encoding. Literals are their exact ASCII bytes with no terminator. Hashes and
+nonces are 32 bytes. The schemas fix field order.
+
+Use `Text` for a label or string explicitly wrapped in `Text(...)`. A protocol
+label passed directly as a byte-string input, such as a TLS exporter label, is
+its exact ASCII literal and is not length-prefixed.
+
+Parsers consume the whole input, reject trailing, truncated, or oversized data
+and arithmetic overflow, and enforce canonical representation before any
+cryptographic or state acceptance. They accept only the schemas defined here;
+anything else is `InvalidMessage`. No schema carries a version marker or
+reserves room for additions: the community's version decides every schema.
+
+Channel id and domain are nonempty UTF-8 strings of at most 255 bytes, compared
+byte for byte. An action id is a nonempty UTF-8 value of at most 255 bytes that
+also satisfies HTTP header-value constraints. Binary values in HTTP headers are
+exactly 64 lowercase hexadecimal characters for 32 bytes, and proofs are
+compared as fixed-length bytes in constant time.
+
+## Bootstrap
+
+The bootstrap `B` is:
+
+```text
+Address = U8(address_family) || address_octets || U16(port)
+B = U8(address_count) || Address x address_count
+    || Text(server_name) || publication_nonce
+```
+
+- `address_count` is at least 1 and at most the community's dial-address limit,
+  and the addresses are distinct.
+- `address_family` is 4 or 6, with respectively 4 or 16 network-order octets.
+  The port is 1..65535. IPv6 uses scope id zero, and IPv4-mapped IPv6 is
+  rejected so every address has one representation.
+- `server_name` follows the [canonical name grammar](steps/02-mint-portal.md#canonical-names).
+- Every round of a publication carries its `B` verbatim. `BH = SHA256(B)`.
+
+## Tests
+
+Portal's encodings are checked by round-trip, tamper, and rejection tests, not
+by recorded byte vectors. The HPKE and Ed25519 libraries are checked against
+RFC 9180 Appendix A.2 and RFC 8032.

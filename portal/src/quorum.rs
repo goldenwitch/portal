@@ -1,27 +1,58 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt};
 
-use super::{BoardEndpoint, BoardPacket, ProtocolPayload};
+use super::{
+    AuthenticatedDiscovery, DiscoveryError, DropspotEndpoint, DropspotPacket, PortalChannel,
+    PortalChannelCodec, ProtocolPayload,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RoundCandidate {
-    pub endpoint: BoardEndpoint,
+    pub endpoint: DropspotEndpoint,
     pub generation: u64,
     pub round: u64,
     pub payload: ProtocolPayload,
+    pub endpoint_identity_digest: [u8; 32],
+}
+
+impl fmt::Debug for RoundCandidate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RoundCandidate")
+            .field("endpoint", &self.endpoint)
+            .field("generation", &self.generation)
+            .field("round", &self.round)
+            .field("payload", &self.payload)
+            .field("endpoint_identity_digest", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoundAssignment {
     pub round: u64,
-    pub endpoint: BoardEndpoint,
+    pub endpoint: DropspotEndpoint,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ContiguousBlock {
     generation: u64,
     start_round: u64,
     payload: ProtocolPayload,
+    endpoint_identity_digest: [u8; 32],
     assignments: Vec<RoundAssignment>,
+}
+
+impl fmt::Debug for ContiguousBlock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContiguousBlock")
+            .field("generation", &self.generation)
+            .field("start_round", &self.start_round)
+            .field("payload", &self.payload)
+            .field("endpoint_identity_digest", &"<redacted>")
+            .field("assignments", &self.assignments)
+            .finish()
+    }
 }
 
 impl ContiguousBlock {
@@ -42,10 +73,20 @@ impl ContiguousBlock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QuorumObservation {
     authenticated_candidates: usize,
     block: Option<ContiguousBlock>,
+}
+
+impl fmt::Debug for QuorumObservation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("QuorumObservation")
+            .field("authenticated_candidates", &self.authenticated_candidates)
+            .field("block", &self.block)
+            .finish()
+    }
 }
 
 impl QuorumObservation {
@@ -64,16 +105,19 @@ impl QuorumObservation {
 
 #[derive(Debug, Clone)]
 pub struct QuorumAccumulator {
-    channel: super::PortalChannel,
+    codec: PortalChannelCodec,
     decryption: super::ContinuousDecryption,
     candidates: Vec<RoundCandidate>,
 }
 
 impl QuorumAccumulator {
-    pub fn new(channel: super::PortalChannel) -> Result<Self, super::ChannelError> {
+    pub fn new(
+        channel: PortalChannel,
+        codec: PortalChannelCodec,
+    ) -> Result<Self, super::ChannelError> {
         let decryption = super::ContinuousDecryption::new(channel.required_rounds())?;
         Ok(Self {
-            channel,
+            codec,
             decryption,
             candidates: Vec::new(),
         })
@@ -83,31 +127,37 @@ impl QuorumAccumulator {
         &self.decryption
     }
 
-    pub fn inspect_snapshot<I>(&mut self, endpoint: BoardEndpoint, packets: I) -> QuorumObservation
+    pub fn inspect_snapshot<I>(
+        &mut self,
+        endpoint: DropspotEndpoint,
+        packets: I,
+    ) -> Result<QuorumObservation, DiscoveryError>
     where
-        I: IntoIterator<Item = BoardPacket>,
+        I: IntoIterator<Item = DropspotPacket>,
     {
-        let codec = self.channel.codec(0);
         let mut authenticated_candidates = 0;
         for packet in packets {
-            let Ok(decoded) = codec.decode_with_generation(endpoint, &packet) else {
+            let Ok(Some(decoded)) = self.codec.decode_with_generation(endpoint, &packet) else {
                 continue;
             };
-            let Some((generation, round, payload)) = decoded else {
+            if self.candidates.iter().any(|candidate| {
+                candidate.endpoint == endpoint
+                    && candidate.generation == decoded.generation
+                    && candidate.round == decoded.round
+                    && candidate.payload == decoded.payload
+            }) {
                 continue;
-            };
+            }
+            if self.candidates.len() >= self.codec.max_buffered_candidates() as usize {
+                return Err(DiscoveryError::CapacityExceeded);
+            }
             authenticated_candidates += 1;
-            self.candidates.push(RoundCandidate {
-                endpoint,
-                generation,
-                round,
-                payload,
-            });
+            self.candidates.push(round_candidate(decoded, endpoint));
         }
-        QuorumObservation {
+        Ok(QuorumObservation {
             authenticated_candidates,
             block: self.take_continuity_block(),
-        }
+        })
     }
 
     pub fn commit(&mut self, block: &ContiguousBlock) -> bool {
@@ -123,6 +173,11 @@ impl QuorumAccumulator {
         self.candidates.clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn buffered_candidate_count(&self) -> usize {
+        self.candidates.len()
+    }
+
     fn take_continuity_block(&mut self) -> Option<ContiguousBlock> {
         let block = select_contiguous_block(
             &self.candidates,
@@ -135,9 +190,20 @@ impl QuorumAccumulator {
                     && current.round == assignment.round
                     && current.payload == block.payload
                     && current.endpoint == assignment.endpoint
+                    && current.endpoint_identity_digest == block.endpoint_identity_digest
             })
         });
         Some(block)
+    }
+}
+
+fn round_candidate(decoded: AuthenticatedDiscovery, endpoint: DropspotEndpoint) -> RoundCandidate {
+    RoundCandidate {
+        endpoint,
+        generation: decoded.generation,
+        round: decoded.round,
+        payload: decoded.payload,
+        endpoint_identity_digest: *decoded.peer_policy.endpoint_identity_digest(),
     }
 }
 
@@ -151,14 +217,17 @@ pub fn select_contiguous_block(
     }
     let width_delta = u64::try_from(width - 1).ok()?;
 
-    let mut groups: Vec<(u64, ProtocolPayload, Vec<&RoundCandidate>)> = Vec::new();
+    let mut groups: Vec<(u64, ProtocolPayload, [u8; 32], Vec<&RoundCandidate>)> = Vec::new();
     for candidate in candidates {
-        let Some((_, _, group)) = groups.iter_mut().find(|(generation, payload, _)| {
-            *generation == candidate.generation && *payload == candidate.payload
+        let Some((_, _, _, group)) = groups.iter_mut().find(|(generation, payload, policy, _)| {
+            *generation == candidate.generation
+                && *payload == candidate.payload
+                && *policy == candidate.endpoint_identity_digest
         }) else {
             groups.push((
                 candidate.generation,
                 candidate.payload.clone(),
+                candidate.endpoint_identity_digest,
                 vec![candidate],
             ));
             continue;
@@ -167,7 +236,7 @@ pub fn select_contiguous_block(
     }
 
     let mut blocks = Vec::new();
-    for (generation, payload, group) in groups {
+    for (generation, payload, endpoint_identity_digest, group) in groups {
         let mut starts = group
             .iter()
             .map(|candidate| candidate.round)
@@ -210,11 +279,13 @@ pub fn select_contiguous_block(
                 generation,
                 start_round,
                 payload: payload.clone(),
+                endpoint_identity_digest,
                 assignments,
             });
         }
     }
 
+    // dropspot.md §Authenticated rendezvous: among buffered blocks, choose highest generation then start round; generation is a random tiebreak.
     let best_generation = blocks.iter().map(|block| block.generation).max()?;
     let best_start = blocks
         .iter()
@@ -227,7 +298,10 @@ pub fn select_contiguous_block(
         .collect::<Vec<_>>();
     let first = best.first()?.clone();
     best.iter()
-        .all(|block| block.payload == first.payload)
+        .all(|block| {
+            block.payload == first.payload
+                && block.endpoint_identity_digest == first.endpoint_identity_digest
+        })
         .then_some(first)
 }
 
@@ -241,7 +315,10 @@ fn allowed_start(after: Option<(u64, u64)>, generation: u64, start_round: u64) -
     }
 }
 
-fn match_endpoints(rounds: &[u64], options: &[Vec<BoardEndpoint>]) -> Option<Vec<RoundAssignment>> {
+fn match_endpoints(
+    rounds: &[u64],
+    options: &[Vec<DropspotEndpoint>],
+) -> Option<Vec<RoundAssignment>> {
     let mut order = (0..rounds.len()).collect::<Vec<_>>();
     order.sort_by_key(|index| options[*index].len());
     let mut used = HashSet::new();
@@ -263,10 +340,10 @@ fn match_endpoints(rounds: &[u64], options: &[Vec<BoardEndpoint>]) -> Option<Vec
 
 fn match_endpoint_order(
     order: &[usize],
-    options: &[Vec<BoardEndpoint>],
+    options: &[Vec<DropspotEndpoint>],
     position: usize,
-    used: &mut HashSet<BoardEndpoint>,
-    assigned: &mut [Option<BoardEndpoint>],
+    used: &mut HashSet<DropspotEndpoint>,
+    assigned: &mut [Option<DropspotEndpoint>],
 ) -> bool {
     let Some(&round_index) = order.get(position) else {
         return true;
@@ -290,11 +367,21 @@ mod tests {
     use super::*;
 
     fn candidate(endpoint: usize, round: u64, payload: &[u8]) -> RoundCandidate {
+        candidate_with_generation(1, endpoint, round, payload)
+    }
+
+    fn candidate_with_generation(
+        generation: u64,
+        endpoint: usize,
+        round: u64,
+        payload: &[u8],
+    ) -> RoundCandidate {
         RoundCandidate {
-            endpoint: BoardEndpoint::from_index(endpoint).unwrap(),
-            generation: 1,
+            endpoint: DropspotEndpoint::from_index(endpoint).unwrap(),
+            generation,
             round,
             payload: ProtocolPayload::new(payload.to_vec()),
+            endpoint_identity_digest: [0x11; 32],
         }
     }
 
@@ -313,15 +400,15 @@ mod tests {
             &[
                 RoundAssignment {
                     round: 10,
-                    endpoint: BoardEndpoint::from_index(2).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(2).unwrap(),
                 },
                 RoundAssignment {
                     round: 11,
-                    endpoint: BoardEndpoint::from_index(9).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(9).unwrap(),
                 },
                 RoundAssignment {
                     round: 12,
-                    endpoint: BoardEndpoint::from_index(7).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(7).unwrap(),
                 },
             ]
         );
@@ -342,15 +429,15 @@ mod tests {
             &[
                 RoundAssignment {
                     round: 10,
-                    endpoint: BoardEndpoint::from_index(1).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(1).unwrap(),
                 },
                 RoundAssignment {
                     round: 11,
-                    endpoint: BoardEndpoint::from_index(0).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(0).unwrap(),
                 },
                 RoundAssignment {
                     round: 12,
-                    endpoint: BoardEndpoint::from_index(2).unwrap(),
+                    endpoint: DropspotEndpoint::from_index(2).unwrap(),
                 },
             ]
         );
@@ -364,5 +451,69 @@ mod tests {
             candidate(0, 11, b"wake"),
         ];
         assert!(select_contiguous_block(&candidates, 3, None).is_none());
+    }
+
+    #[test]
+    fn different_peer_policies_do_not_group() {
+        let mut candidates = vec![candidate(0, 10, b"wake"), candidate(1, 11, b"wake")];
+        candidates[1].endpoint_identity_digest = [0x22; 32];
+        assert!(select_contiguous_block(&candidates, 2, None).is_none());
+    }
+
+    #[test]
+    fn competing_buffered_generations_choose_the_highest_generation() {
+        let candidates = vec![
+            candidate_with_generation(3, 0, 10, b"older"),
+            candidate_with_generation(3, 1, 11, b"older"),
+            candidate_with_generation(99, 2, 40, b"newer"),
+            candidate_with_generation(99, 3, 41, b"newer"),
+        ];
+
+        let block = select_contiguous_block(&candidates, 2, None).unwrap();
+
+        assert_eq!(block.generation(), 99);
+        assert_eq!(block.start_round(), 40);
+        assert_eq!(block.payload(), &ProtocolPayload::new(b"newer".to_vec()));
+    }
+
+    #[test]
+    fn competing_starts_in_one_generation_choose_the_highest_start_round() {
+        let candidates = vec![
+            candidate_with_generation(7, 0, 10, b"same"),
+            candidate_with_generation(7, 1, 11, b"same"),
+            candidate_with_generation(7, 2, 20, b"same"),
+            candidate_with_generation(7, 3, 21, b"same"),
+        ];
+
+        let block = select_contiguous_block(&candidates, 2, None).unwrap();
+
+        assert_eq!(block.generation(), 7);
+        assert_eq!(block.start_round(), 20);
+    }
+
+    #[test]
+    fn quorum_debug_redacts_payload_and_identity_bytes() {
+        let candidate = RoundCandidate {
+            endpoint: DropspotEndpoint::from_index(0).expect("endpoint"),
+            generation: 1,
+            round: 1,
+            payload: ProtocolPayload::new(vec![0x44; 32]),
+            endpoint_identity_digest: [0x11; 32],
+        };
+        let block = select_contiguous_block(std::slice::from_ref(&candidate), 1, None)
+            .expect("contiguous block");
+        let observation = QuorumObservation {
+            authenticated_candidates: 1,
+            block: Some(block),
+        };
+
+        for debug in [
+            format!("{candidate:?}"),
+            format!("{:?}", observation.block()),
+            format!("{observation:?}"),
+        ] {
+            assert!(!debug.contains("44".repeat(32).as_str()));
+            assert!(!debug.contains("11".repeat(32).as_str()));
+        }
     }
 }
