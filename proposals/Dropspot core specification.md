@@ -107,10 +107,11 @@ Inside the encryption, a pitch carries at least:
 | --- | --- |
 | Publication | The identifier of the publication the round belongs to. |
 | Round number | The round's coordinate on its publication's axis: an unsigned 64-bit value, 0 for the first round and one more for each round after it. |
-| Witnessed time | The pitcher's own clock at the moment of writing. No agreement with any other clock is assumed. |
+| Witnessed time | One value from the pitcher's own clock for the round, shared by all N pitches. No agreement with any other clock is assumed. |
 | Dial addresses | One or more addresses where the pitcher can be reached. They MUST be literal IP addresses and ports, never names that need resolving. |
+| Knock material share | One of N index-specific shares of the round's `KM`. A quorum of `ceil(q x N)` distinct indexes reconstructs `KM`; fewer shares reveal no information about it. |
 
-A separate direct-connection proposal may require additional material inside the sealed payload. Its meaning and lifecycle belong to that proposal, not to dropspot storage or observation rules.
+`KM` contains the round key and knock nonce. Its threshold sharing and use in a contiguous run are defined by the Portal specifications.
 
 A catcher finds pitches by trying to open every slot it reads. A slot that fails to open is ignored, and failure carries no meaning.
 
@@ -144,7 +145,7 @@ A catcher reads everything on a schedule that depends on nothing it sees, and ma
 **Observed rounds**
 
 - The quorum is ceil(q x N) dropspots.
-- A round is observed when the catcher has opened that round's pitch from at least a quorum of distinct dropspots.
+- A round is observed when the catcher has correctly opened and verified at least `ceil(q x N)` index-specific `KM` shares from distinct Dropspots, and those shares reconstruct that round's `KM`.
 
 **Runs**
 
@@ -167,7 +168,7 @@ Both times in the comparison come from the pitcher's clock, so the catcher's own
 
 **Discovery handoff**
 
-When a run reaches P rounds, the catcher MAY make the most recent pitch in the run available for a direct connection attempt, including its dial addresses and any additional sealed connection material. If several runs reach P together, the one whose most recent pitch has the latest witnessed time goes first. This handoff does not establish that the pitcher is currently reachable or authorize a tunnel. Direct authentication belongs to the separate connection protocol.
+When a run reaches P rounds, the catcher MAY make the most recent pitch in the run available for a direct connection attempt, including its dial addresses and any additional sealed connection material. For the Portal session, the discovery handoff also carries the P-round quorum-share block required by [step 12](../spec/steps/12-authorize-and-agree-time.md); the pitcher verifies correct opening of every pitch in the block before the session becomes ready. If several runs reach P together, the one whose most recent pitch has the latest witnessed time goes first. This handoff does not establish that the pitcher is currently reachable or authorize a tunnel. Direct authentication belongs to the separate connection protocol.
 
 ## Parameters
 
@@ -181,7 +182,7 @@ configured separately.
 | `M` | [`slots_per_dropspot`](../spec/index.md#core-parameter-mapping) | Slots per Dropspot | Integer, M >= 2, and large enough to satisfy relation 2 |
 | `S` | [`slot_size_bytes`](../spec/index.md#core-parameter-mapping) | Slot size, equal to pitch size | 4 KiB <= S <= 64 KiB; identical across the community |
 | `q` | [`quorum_fraction`](../spec/index.md#core-parameter-mapping) | Fraction used to choose the per-round quorum | 0 < q <= 1, with no fixed floor; `quorum_dropspot_count = ceil(q x N)` |
-| `P` | [`required_contiguous_rounds`](../spec/index.md#core-parameter-mapping) | Contiguous observed rounds before discovery handoff | Integer, P >= 1 |
+| `P` | [`required_contiguous_rounds`](../spec/index.md#core-parameter-mapping) | Contiguous observed rounds required for discovery and the readiness proof | Integer, P >= 1 |
 | `T` | [`round_period`](../spec/index.md#core-parameter-mapping) | Round period | 0 < T < G |
 | `G` | [`round_gap_limit`](../spec/index.md#core-parameter-mapping) | Maximum witnessed-time gap between consecutive rounds | G > T; the five-minute value used in analysis is an example, not a selected setting |
 | `L` | [`mean_poll_interval`](../spec/index.md#core-parameter-mapping) | Mean interval between a catcher's polls | L > 0; identical for every catcher in the community |
@@ -254,7 +255,6 @@ Nothing in this section is normative. Each item is a decision still to be made, 
 
 - [ ] The noise on the poll schedule. Exponentially distributed gaps remove any persistent phase, at the cost of longer worst-case waits than a fixed interval with jitter.
 - [ ] Whether a round counts as observed only within a single poll, or may accumulate across polls while its pitches linger. The cost model assumes a single poll.
-- [ ] What P is for. In the current model a larger P only delays the discovery handoff and lowers flood cost, so its benefit needs stating in a form that can be checked.
 - [ ] The capture floor and flood cost a community must reach, which together set q, and whether they differ between a curated community and one with open admission.
 - [ ] Whether portals must use a community as a whole, to stop the set of dropspots a peering touches from identifying it.
 - [ ] How a community publishes its parameters, and whether pitches bind to them.

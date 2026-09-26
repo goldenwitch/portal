@@ -46,13 +46,15 @@ pitcher and catcher; no other role names are used.
   several in parallel, and a restart begins a new one.
 - **Round**: one numbered emission within a publication: one pitch per
   Dropspot, each bound to the Dropspot it is written to, sharing one round
-  number and one witnessed time. The round number is the round's coordinate on
-  its publication's axis, starting at 0.
+  number and one witnessed time. Each pitch carries its index-specific share
+  of that round's `KM`; a quorum of distinct shares reconstructs `KM`. The
+  round number is the round's coordinate on its publication's axis, starting
+  at 0.
 - **Poll**: one read of every Dropspot in the community by a catcher.
 - **Quorum**: ceil(q x N) distinct Dropspot indices, where q is the community's
   quorum fraction.
-- **Observed round**: a round whose pitch the catcher has opened from at least
-  a quorum of distinct Dropspots.
+- **Observed round**: a round whose `KM` the catcher has reconstructed from
+  correctly opened pitches at a quorum of distinct Dropspot indexes.
 - **Contiguous run**: a sequence of observed rounds of one publication that
   satisfies the contiguity rule. A catcher keeps a set of runs per publication.
 - **Knock**: the first packet a catcher sends directly to a pitcher. The dial
@@ -68,9 +70,10 @@ pitcher and catcher; no other role names are used.
   final-owner drop retires the publication and stops emission.
 - **Discovery handoff**: the most recent pitch in a run of P contiguous
   observed rounds, made available for a knock. `discover` produces an
-  `AuthenticatedDiscovery` for it, retaining the canonical
-  bootstrap `B`, its knock material, and verified peer-policy evidence;
-  `connect` consumes that handle.
+  `AuthenticatedDiscovery` for the final round, retaining its canonical
+  bootstrap `B`, reconstructed `KM`, and verified peer-policy evidence, plus
+  the quorum shares and signatures for the P-round suffix. `connect` consumes
+  that handle and sends the contiguous share block for pitcher verification.
 - **Direct contact**: `connect` sends the knock and begins the tunnel
   handshake only after a valid reply. The pitcher answers only a valid knock.
 - **Active tunnel handoff**: `connect` or `accept` produces the active catcher

@@ -12,7 +12,8 @@ A catcher, as knocker, and the pitcher.
 | Setting | Scope | Used for |
 | --- | --- | --- |
 | G, gap limit | Community | Knock nonce lifetime |
-| T, round period | Community | At most ceil(G / T) live nonces |
+| T, round period | Community | Per-publication live nonce bound |
+| `max_active_publications` | Local | Aggregate live nonce bound |
 
 ## Requirements
 
@@ -25,18 +26,22 @@ the catcher trusts a key, never an address.
   handshake is never the first packet, because a standard handshake names its
   target in a form an on-path observer can read.
 - The knock is authenticated under keys derived from the preshared trust,
-  bound to the knock nonce carried in `KM` of an observed round, and bound to
-  the destination address it is sent to.
+  bound to the nonce in the `KM` reconstructed from the final round of the
+  discovery handoff, and bound to the destination address it is sent to.
 - The pitcher remembers each knock nonce it has issued until it is older than G
   by the pitcher's own clock, and accepts each nonce at most once.
+- With one round every T and retention through age G, at most
+  `floor(G / T) + 1` nonces are live per publication. Across all active
+  publications, the total is at most
+  `max_active_publications x (floor(G / T) + 1)`.
 - The pitcher checks the knock's authentication, the nonce's age and prior use,
   and that the bound destination is the address the knock arrived at. If any
   check fails, the pitcher sends nothing in response and records
   `KnockRejected` only locally.
 - The pitcher's tunnel listener answers only a source whose knock it accepted.
-- The reply proves possession of the round key carried in `KM` and is bound to a
-  fresh value carried in the knock. The catcher abandons the dial unless a
-  valid reply arrives, whatever else the address sends.
+- The reply proves possession of the round key in that same reconstructed `KM`
+  and is bound to a fresh value carried in the knock. The catcher abandons the
+  dial unless a valid reply arrives, whatever else the address sends.
 
 ## Hands on
 
@@ -50,6 +55,7 @@ Nonce lifetime.
 
 ## Pending
 
-- The knock and reply construction, including the encoding of `KM`.
+- The knock and reply construction, including the encoding of `KM` and its
+  threshold shares.
 - How destination binding applies when the pitcher is behind address
   translation.

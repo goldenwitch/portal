@@ -11,6 +11,8 @@ The catcher and the pitcher.
 
 | Setting | Scope | Used for |
 | --- | --- | --- |
+| q and N | Community | Threshold for each round's `KM` shares |
+| P, contiguous rounds | Community | Number of round records in `km_share_block` |
 | Tunnel labels and exporter label | Protocol | `C`, exporter, proofs |
 | Opening paths and `portal-*` headers | Protocol | The two opening requests |
 | Clock uncertainty (250 ms) | Protocol | Time agreement |
@@ -21,10 +23,11 @@ The catcher and the pitcher.
 
 **Connection-bound proofs**
 
-Both peers finish mutual TLS and check the selected peer identity and grant
-before computing any proof. From the connection and the bootstrap `B` (the
-pitcher's registered publication supplies it; catcher input only selects the
-entry):
+Both peers finish mutual TLS and check the selected peer identity and grant.
+The catcher also proves the contiguous `KM` share block described below before
+the pitcher sends the stage-2 response. From the connection and the bootstrap
+`B` (the pitcher's registered publication supplies it; catcher input only
+selects the entry):
 
 ```text
 C = Text("portal.tunnel.context") || BH || Text(server_name) || publication_nonce
@@ -46,7 +49,7 @@ out of headers and diagnostics.
 
 | Stage | Sender and meaning | `fields` |
 | --- | --- | --- |
-| 1 | Catcher time request | `I64(catcher_sent_ms)` |
+| 1 | Catcher time request and `km_share_block` | `I64(catcher_sent_ms) || SHA256(km_share_block)` |
 | 2 | Pitcher time response | `I64(catcher_sent_ms) || I64(pitcher_received_ms) || I64(pitcher_sent_ms) || I64(lifetime_ms)` |
 | 3 | Catcher confirmation | The four timestamps (catcher-sent, pitcher-received, pitcher-sent, catcher-received) as `I64`, then `I64(chosen_lifetime_ms)` |
 | 4 | Pitcher acknowledgement | The same four timestamps and chosen lifetime |
@@ -54,15 +57,52 @@ out of headers and diagnostics.
 
 A proof cannot move to another connection or the opposite direction.
 
+**Contiguous `KM` share block**
+
+- The catcher MUST send exactly P round records, in round-number order. They
+   MUST belong to one publication, end at the round whose `KM` nonce was used
+   for the knock, and satisfy step 9's witnessed-time contiguity rule. Each
+   record after the first MUST have a round number exactly one greater than its
+   predecessor; the block MUST contain no skipped or duplicate rounds.
+- Within each record, every opened pitch MUST agree on the publication, round
+   number, witnessed time, and `B`. The final record's reconstructed `KM` nonce
+   MUST equal the nonce accepted in the knock, and its `B` MUST equal the
+   pitcher's registered bootstrap.
+- Each record MUST contain exactly `ceil(q x N)` distinct index-bound pitches.
+  For each pitch, it MUST include the exact S-byte sealed pitch, the opened
+  contents (including its `KM` share and pitch signature), and a cryptographic
+  proof that the provisioned catcher private decryption key correctly opens
+  that pitch to those contents. The catcher MAY use a different quorum of
+  indexes for each round. Shares MUST reconstruct that round's `KM` under the
+  scheme in [step 5](05-seal-pitches.md); shares from different rounds MUST NOT
+  be combined.
+- Each opening proof MUST bind the exact sealed pitch bytes, Dropspot index,
+  and expected catcher public key for this grant. The proof MUST NOT reveal the
+  catcher's private decryption key. The pitcher MUST verify each opening proof,
+   pitch signature, and index binding; reconstruct every round's `KM`; and
+   verify the publication, round, witnessed time, and bootstrap against the
+   signed contents. Signatures or plaintext shares alone are insufficient
+   because the pitcher created them and already knows the shares. A block that
+   is missing, malformed, not contiguous, fails an opening proof, or has fewer
+   than a quorum of distinct indexes for any round MUST be rejected.
+- The stage-1 connection-bound proof MUST cover `SHA256(km_share_block)`. The
+   catcher sends the block in the stage-1 body. The pitcher MUST verify the
+   block before returning the stage-2 time response; without a valid block, the
+   session MUST NOT become ready.
+- The block proves correct opening of the included sealed pitches, not that a
+   particular physical Dropspot delivered them; Dropspots provide no trusted
+   read receipts.
+
 **Opening exchange**
 
 1. The catcher sends `POST /portal.Portal/Time` with authority
    `server_name`, carrying `portal-publication-nonce`,
    `portal-bootstrap-digest` (`BH`), `portal-session-proof` (stage 1), and
-   `portal-time-catcher-sent-ms`.
+   `portal-time-catcher-sent-ms`; its body is `km_share_block`.
 2. The pitcher selects the active publication by nonce and authenticated
-   catcher grant, checks the digest, authority, method, path, and proof, and
-   returns `200 OK` with `portal-time-pitcher-received-ms`,
+   catcher grant, checks the digest, authority, method, and path, and verifies
+   the stage-1 proof and `km_share_block`. Only then does it return `200 OK`
+   with `portal-time-pitcher-received-ms`,
    `portal-time-pitcher-sent-ms`, `portal-time-lifetime-ms` (its remaining
    connection lifetime), and the stage-2 proof.
 3. The catcher verifies stage 2, samples its receive time, chooses the minimum
@@ -77,12 +117,13 @@ A proof cannot move to another connection or the opposite direction.
    credentials and deadline, and only then returns from `connect`.
 
 Each recognized header occurs exactly once; decimal integers use the shortest
-base-10 form; bodies are empty; query strings, unexpected requests, and
-out-of-order requests fail the exchange. The pitcher processes the requests in
-order, rejects any speculative stream while the confirmation gate is closed,
-and exposes no application request before the exchange completes. A
-connection binds one bootstrap and one grant. Any failure closes the connection
-with the negotiation close code and reason and returns a typed local error.
+base-10 form; the stage-1 body is the canonical `km_share_block`, and all other
+bodies are empty. Query strings, unexpected requests, and out-of-order requests
+fail the exchange. The pitcher processes the requests in order,
+rejects any speculative stream while the confirmation gate is closed, and
+exposes no application request before the exchange completes. A connection
+binds one bootstrap and one grant. Any failure closes the connection with the
+negotiation close code and reason and returns a typed local error.
 
 **Readiness**
 
@@ -99,8 +140,9 @@ Both peers compute a `WakeTimeAgreement` from the four timestamps, the clock
 uncertainty, and the chosen lifetime.
 
 - The agreement is negotiated once as a symmetric offset and stays valid for
-  the tunnel's life: `valid_until_shared_millis` is the chosen connection
-  lifetime, not a separate policy.
+   the tunnel's life. `valid_until_shared_millis` is its shared-time expiry,
+   established at the agreed shared time plus the chosen connection lifetime;
+   there is no separate agreement lifetime.
 - It stores the catcher and pitcher offsets, the uncertainty, and the shared
   establishment and expiry times. For either role, the window derived from a
   local sample contains the true shared instant.
@@ -119,3 +161,8 @@ The session exposes them through `agreement` and `publication_nonce`.
 ## Source
 
 Not covered by the proposals.
+
+## Pending
+
+- The threshold-sharing scheme, cryptographic correct-opening proof, and
+   canonical encodings of `KM` shares and `km_share_block`.

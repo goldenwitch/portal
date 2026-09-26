@@ -12,6 +12,7 @@ A pitcher.
 | Setting | Scope | Used for |
 | --- | --- | --- |
 | N and the Dropspot list | Community | One pitch per index |
+| q | Community | `KM` sharing threshold, `ceil(q x N)` |
 | S, slot size | Community | Exact pitch size |
 | Index encoding (`U16`) | Protocol | Binding in `X` |
 | Discovery labels | Protocol | `D`, `SIG`, `info` |
@@ -26,7 +27,7 @@ D = Text("portal.discovery.context") || Text(channel_domain)
     || Text(channel_id) || pitcher_identity_digest || catcher_identity_digest
     || pitcher_ed25519_public_key || catcher_x25519_public_key
 X = D || U16(i)
-R = U64(round) || I64(witnessed_ms) || V(B) || V(KM)
+R = U64(round) || I64(witnessed_ms) || V(B) || V(KM_share_i)
 SIG = Ed25519.Sign(pitcher_discovery_signing_key,
                    Text("portal.discovery.signature") || V(X) || V(R))
 PT = V(R) || SIG || Z
@@ -44,11 +45,17 @@ public keys are each 32 bytes, and `SIG` is 64 bytes.
   appears in the pitch bytes. A pitch copied to another Dropspot therefore
   fails to open there.
 - `round`, `witnessed_ms`, and `B` come from [step 4](04-publish.md). The
-  publication nonce inside `B` identifies the publication, so each pitch carries
-  one point on one publication's axis. All N pitches of one round share
-  `round`, `witnessed_ms`, `B`, and `KM`.
-- `KM` is the round's knock material: the round key and the knock nonce that
-  [step 10](10-knock.md) uses.
+  publication nonce inside `B` identifies the publication, so each pitch
+  carries one point on one publication's axis. All N pitches of one round
+  share `round`, `witnessed_ms`, and `B`; each carries its own
+  `KM_share_i` for index `i`.
+- `KM` is the round's knock material: the round key and knock nonce that
+  [step 10](10-knock.md) uses. The pitcher splits it into N index-specific
+  shares at threshold `ceil(q x N)`. Any quorum reconstructs `KM`; fewer than
+  a quorum reveal no information about it. The exact sharing scheme and share
+  encoding remain open.
+- The signature authenticates `KM_share_i` under the index-specific context
+  `X`, so a share cannot be moved to a different Dropspot index.
 - `U(enc)` encodes the 32-byte encapsulated key so that it is indistinguishable
   from uniform random bytes. The pitch has no magic, version, or length field:
   `|pitch|` is exactly S, so `|ct| = S - |U(enc)|` and `|PT| = |ct| - 16`.
@@ -58,7 +65,7 @@ public keys are each 32 bytes, and `SIG` is 64 bytes.
 - The HPKE library performs KEM input validation, including rejection of an
   all-zero X25519 shared secret.
 - The largest `B` and `R` follow from the dial-address limit, the 253-byte
-  name, and the size of `KM`, and remain parse limits inside the pitch.
+  name, and the size of `KM_share_i`, and remain parse limits inside the pitch.
 
 ## Hands on
 
@@ -74,4 +81,7 @@ Sealing.
 ## Pending
 
 - The uniform encoding `U`.
-- The encoding of `KM`, which follows the knock construction.
+- The threshold-sharing scheme for `KM` and canonical encoding of each share.
+- The `KM` and `KM_share_i` encodings, coordinated with the knock construction.
+- The statistical test and acceptance threshold for comparing sealed pitches
+  with random slots.

@@ -10,6 +10,7 @@ A pitcher session.
 
 | Setting | Scope | Used for |
 | --- | --- | --- |
+| q and N | Community | `KM` share threshold and number of index-specific shares |
 | T, round period | Community | One round every T |
 | Round coordinate (`U64`, starting at 0) | Protocol | Round numbers within a publication |
 | Dial-address limit | Community | Maximum addresses in the bootstrap |
@@ -63,7 +64,12 @@ bytes that also satisfy the constructor invariants and otherwise returns
   A round's number is its `U64` coordinate on that axis: 0 for the first round
   and one more for each round after it. A publication ends before 2^64 rounds.
 - Each round takes one witnessed time from the pitcher's own clock, strictly
-  increasing with the round number and shared by every pitch of that round.
+  increasing with the round number.
+- Before sealing each round, the pitcher MUST generate fresh `KM` containing a
+  round key and a knock nonce, as specified in [step 10](10-knock.md). It MUST
+  split `KM` into N index-specific shares with threshold `ceil(q x N)`: any
+  quorum of distinct shares reconstructs `KM`, and fewer shares reveal no
+  information about it. Each pitch carries only its Dropspot's share.
 - A pitcher may run several publications in parallel, up to
   `max_active_publications`. A restarted pitcher begins a new publication with
   a fresh publication nonce, so no round counter survives a restart.
@@ -73,15 +79,13 @@ bytes that also satisfy the constructor invariants and otherwise returns
 
 ## Hands on
 
-Each round's number, witnessed time, `B`, and knock material `KM`, to
-[step 5](05-seal-pitches.md).
+Each round's number, witnessed time, `B`, and the N index-specific shares of
+`KM`, to [step 5](05-seal-pitches.md).
 
 ## Source
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 Pitcher behaviour, The pitch (Payload).
 
-## Pending
-
-- Whether all N pitches of a round share one witnessed time, or each takes the
-  pitcher's clock at the moment of its write.
+All N pitches carry the same round timestamp; the catcher compares these values
+under [step 9](09-observe-and-hand-off.md).

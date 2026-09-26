@@ -33,9 +33,9 @@ Arc<PortalTrustProfile>)`, is the only production provider. The tunnel is a
 separate transport.
 
 `PortalChannel` holds a nonempty channel id and domain of at most 255 UTF-8
-bytes each and a 32-byte key. `new` accepts an already-derived key;
-`from_grant` wraps the provisioned grant's id, domain, and secret without
-deriving anything.
+bytes each and a 32-byte key. `new` accepts a caller-supplied 32-byte key and
+does not derive it; `from_grant` wraps the provisioned grant's id, domain, and
+secret without deriving anything.
 
 **Roles**
 
@@ -58,6 +58,8 @@ connect(&mut self, AuthenticatedDiscovery)
   -> Result<(), PortalSessionError<D::Error>>                       (catcher, steps 10-12)
 accept(&mut self, IncomingPortalConnection)
   -> Result<(), PortalSessionError<D::Error>>                       (pitcher, steps 10-12)
+retire(&mut self)                                                   (pitcher, step 14)
+agreement() / publication_nonce()                                   (step 12, connected)
 send_request / next_request / action_proof_hex                      (step 13)
 close(&mut self)                                                    (step 14)
 ```
@@ -79,7 +81,7 @@ handoffs, not the summary, carry operational authority.
 | Provider construction | `DropspotCommunityConfig`, `Arc<PortalTrustProfile>` | `DropspotRendezvousProvider` retaining the exact profile snapshot |
 | Session construction | Provider, selected grant, same profile snapshot | Session whose role and handoff checks use that grant |
 | Publication | Local bootstrap and intended catcher grant | `PublicationHandle`; the session retains its owner while emission runs |
-| Discovery | Selected pitcher and channel policy | One `AuthenticatedDiscovery` for the most recent pitch of a qualifying run |
+| Discovery | Selected pitcher and channel policy | One `AuthenticatedDiscovery` carrying the `km_share_block` for the qualifying P-round run |
 | Listener construction | Profile snapshot and local canonical service name | Listener owning knock verification, per-handshake issuance, certificate validation, and admission limits |
 | Outbound connection | `AuthenticatedDiscovery`, grant, profile snapshot | `PortalClientSession::connect` consuming the handle for one knock and connection attempt |
 | Accepted connection | Listener-issued incoming handle, admitted only after a valid knock, plus the selected publication and grant | `PortalServerSession` after peer and grant checks and the opening exchange |

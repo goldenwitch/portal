@@ -67,13 +67,13 @@ Community parameters are exactly the settings marked Community in this table.
 | Setting | Scope | Reference value | Steps |
 | --- | --- | --- | --- |
 | Community version | Community | Semantic version, fixed at minting | 1 |
-| Dropspot list: N and index order | Community | 16 Dropspots | 1, 5, 6, 7, 9 |
+| Dropspot list: N and index order | Community | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | M, slots per Dropspot | Community | 16 | 1, 6, 7 |
 | S, slot size | Community | 65536 bytes | 1, 5, 6, 7, 8 |
-| q, quorum fraction; quorum is `ceil(q x N)` | Community | Pending | 1, 9 |
-| P, contiguous rounds | Community | Pending | 1, 9 |
+| q, quorum fraction; quorum is `ceil(q x N)` | Community | Pending | 1, 4, 5, 9, 12 |
+| P, contiguous rounds for discovery and readiness proof | Community | Pending | 1, 9, 12 |
 | T, round period | Community | Pending | 1, 4, 10 |
-| Round coordinate | Protocol | `U64` per publication, starting at 0 | 4, 5, 9 |
+| Round coordinate | Protocol | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | G, gap limit and knock nonce lifetime | Community | Pending | 1, 9, 10 |
 | L, mean poll interval | Community | Pending | 1, 7 |
 | Poll noise | Community | Pending | 1, 7 |
@@ -85,6 +85,7 @@ Community parameters are exactly the settings marked Community in this table.
 | Discovery and tunnel labels | Protocol | `portal.discovery.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 5, 8, 12 |
 | Pitch cryptography | Protocol | HPKE `0x0020`/`0x0001`/`0x0003`, Ed25519 | 2, 5, 8 |
 | Index encoding | Protocol | `U16` | 5, 8 |
+| `KM` threshold shares, correct-opening proof, and `km_share_block` schema | Protocol | Quorum shares per round; proof of opening; canonical encodings pending | 4, 5, 8, 9, 12 |
 | Bootstrap schema and nonce width | Protocol | Address list, name, 32-byte nonce | 4, 5, 8, 12 |
 | Canonical name limits | Protocol | 253-byte name, 63-byte label | 2, 4 |
 | Channel id and domain limit, channel secret | Protocol | 255 bytes, 32 bytes | 2, 3 |
@@ -115,13 +116,13 @@ and formulas are defined in the [Dropspot core parameters](../proposals/Dropspot
 | `N` | [`dropspot_count`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Mint the community](steps/01-mint-community.md) |
 | `M` | [`slots_per_dropspot`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Write and store](steps/06-write-and-store.md) |
 | `S` | [`slot_size_bytes`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Seal pitches](steps/05-seal-pitches.md); [write and store](steps/06-write-and-store.md) |
-| `q` | [`quorum_fraction`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md) |
-| `P` | [`required_contiguous_rounds`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md) |
+| `q` | [`quorum_fraction`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Publish](steps/04-publish.md); [seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
+| `P` | [`required_contiguous_rounds`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
 | `T` | [`round_period`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Publish](steps/04-publish.md) |
 | `G` | [`round_gap_limit`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md); [knock](steps/10-knock.md) |
 | `L` | [`mean_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Poll](steps/07-poll.md) |
 | n/a | `poll_schedule_noise` | Community setting | [Poll](steps/07-poll.md) |
-| n/a | `quorum_dropspot_count` | Derived: `ceil(quorum_fraction x dropspot_count)` | [Observe and hand off](steps/09-observe-and-hand-off.md) |
+| n/a | `quorum_dropspot_count` | Derived: `ceil(quorum_fraction x dropspot_count)` | [Seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
 | `K` | [`expected_writes_per_dropspot_per_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Derived: `active_pitcher_count x mean_poll_interval / round_period` | [Dropspot core parameters](../proposals/Dropspot%20core%20specification.md#parameters) |
 
 ## Proposals
