@@ -7,11 +7,10 @@ metadata, never identities, channels, or bootstrap content.
 
 The repository owns the Portal product runtime and Dropspot community service.[^mint][^rescue]
 
-The Portal library ships hosted adapters today (Tokio, quinn, OS sockets,
-system entropy); bare-metal integration is the downstream rescue kernel's
-responsibility. The [platform boundary](spec/trust.md#platform-boundary)
-separates its protocol and verification contracts from that kernel's platform
-services.
+The Portal protocol and verification contracts are independent of a particular
+runtime. A platform implementation supplies execution and timers, QUIC,
+networking, secure entropy, and a clock through its adapters. The
+[platform boundary](spec/trust.md#platform-boundary) describes this contract.
 
 ## Quickstart
 

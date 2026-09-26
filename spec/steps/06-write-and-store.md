@@ -73,9 +73,11 @@ method or operation returns `405 Method Not Allowed`.
 
 One logical request has a single deadline shared by DNS resolution, every
 sequential QUIC connect attempt, HTTP/3 request setup, and response collection.
-A deadline error names the phase in which it expired. DNS names are resolved
-and used as the QUIC SNI; IP literals are connected to directly with the fixed
-unverified SNI.
+A deadline error names the phase in which it expired. A target host is either
+a canonical DNS name, dotted IPv4 literal, or bracketed IPv6 literal. The host
+contains no scheme, userinfo, port, path, query, or fragment; DNS names are
+lowercase and have no trailing dot. DNS names are resolved and used as the QUIC
+SNI; IP literals are connected to directly with the fixed unverified SNI.
 
 Network metadata (caller addresses, timing, request sizes) is visible to the
 Dropspot and to the path. The Dropspot learns no identity, channel, or pitch

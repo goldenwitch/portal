@@ -25,12 +25,12 @@ The catcher, as sender, and the pitcher, as receiver.
   portal-action-expires-ms
   ```
 
-- `ActionValidity::new` rejects an empty or non-header-safe action id longer
-  than 255 bytes, a non-32-byte nonce, and an expiry earlier than
-  `not-before`.
-- An action is valid only when its nonce matches the agreement, its expiry does
-  not exceed the agreement's, and the pitcher's clock window is contained by
-  the action's window.
+- `ActionValidity::new` rejects an empty action id, an action id longer than
+  255 bytes, an action id that violates HTTP header-value constraints, a
+  non-32-byte publication nonce, and an expiry earlier than `not-before`.
+- An action is valid only when its publication nonce matches the one bound into
+  the agreement, its expiry does not exceed the agreement's, and the pitcher's
+  clock window is contained by the action's window.
 - Before releasing each action, and before the catcher creates a proof or sends
   a request, each side rechecks its credentials and the connection deadline,
   and closes on expiry, deadline, or clock failure.

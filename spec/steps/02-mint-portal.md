@@ -115,5 +115,4 @@ TLS configuration in every later step.
 
 ## Source
 
-Not covered by the proposals. This profile is Portal's answer to the core
-specification's open item on the form of the preshared trust.
+This profile defines the preshared trust used by discovery and direct contact.

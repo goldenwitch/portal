@@ -11,6 +11,10 @@ fixed-width signed two's-complement big-endian. `V(bytes)` is
 encoding. Literals are their exact ASCII bytes with no terminator. Hashes and
 nonces are 32 bytes. The schemas fix field order.
 
+Use `Text` for a label or string explicitly wrapped in `Text(...)`. A protocol
+label passed directly as a byte-string input, such as a TLS exporter label, is
+its exact ASCII literal and is not length-prefixed.
+
 Parsers consume the whole input, reject trailing, truncated, or oversized data
 and arithmetic overflow, and enforce canonical representation before any
 cryptographic or state acceptance. They accept only the schemas defined here;
