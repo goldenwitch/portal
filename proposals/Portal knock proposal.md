@@ -4,11 +4,11 @@
 
 ## Scope and status
 
-This proposal specifies authenticated direct contact between two portals that already share trust, before their tunnel handshake. It separates the knock and reply requirements from the [Dropspot core specification](Dropspot%20core%20specification.md).
+This proposal specifies authenticated direct contact between two portals that already share trust, before their tunnel handshake. It builds on the [Dropspot core specification](Dropspot%20core%20specification.md).
 
 Dropspot discovery supplies a qualifying pitch. This proposal owns the additional pitch material needed for the knock, its retention and acceptance rules, and the gate before tunnel establishment. It does not specify dropspot storage, quorum or polling, or replace the tunnel's own authentication and clock agreement.
 
-The requirements below are carried over from the dropspot proposal. The concrete cryptographic construction remains undecided, so this is not yet an implementable wire specification. Open items carry no normative weight.
+The concrete cryptographic construction remains undecided, so this is not yet an implementable wire specification. Open items carry no normative weight.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -68,19 +68,19 @@ The knock does not define the subsequent tunnel protocol. Portal's HTTP/3-over-Q
 
 ## Nonce lifetime
 
-For the dropspot composition, the nonce lifetime remains equal to the community's gap limit G. This preserves the original proposal's relationship without making nonce acceptance part of dropspot core conformance. Age is checked solely against the pitcher's own clock.
+For the dropspot composition, the nonce lifetime equals the community's gap limit G. Nonce acceptance is not part of dropspot core conformance. Age is checked solely against the pitcher's own clock.
 
-The original proposal gives the retained-state bound as at most ceil(G / T) live knock nonces, where T is the round period. This bound belongs to the direct-contact lifecycle, not to dropspot storage.
+The pitcher retains at most ceil(G / T) live knock nonces, where T is the round period. This bound belongs to the direct-contact lifecycle, not to dropspot storage.
 
 ## Security properties
 
-These claims depend on a construction satisfying the requirements above; separating the documents does not provide a cryptographic proof.
+These claims depend on a construction satisfying the requirements above and are not a cryptographic proof.
 
 **Claimed**
 
 - A pitcher's dial address answers only a knock that proves the preshared trust. To everyone else it is silent.
 - A catcher sent to the wrong address, for example by a captured network, reveals its own network address and one opaque packet, and nothing about the pitcher.
-- A stale recorded discovery run leads to a knock that a live pitcher rejects as stale or that reaches nobody. The number of colluding dropspots needed to present that run is a discovery property, specified separately.
+- A stale recorded discovery run leads to a knock that a live pitcher rejects as stale or that reaches nobody. The number of colluding Dropspot indices needed to present that run is a discovery property, specified separately.
 
 **Not claimed**
 

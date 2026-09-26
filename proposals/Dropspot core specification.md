@@ -31,7 +31,7 @@ The pitcher only ever writes to dropspots and the catcher only ever reads from t
 
 | Term | Meaning |
 | --- | --- |
-| Dropspot | A shared store holding a fixed number of equal-sized slots. Formerly called a board. |
+| Dropspot | A shared store holding a fixed number of equal-sized slots. |
 | Slot | One fixed-size cell of a dropspot. It always holds bytes that look like noise. |
 | Community | A set of N dropspots that share one set of parameters. |
 | Portal | One end of the tunnel being set up. A portal acts as a pitcher or a catcher for a given peering. |
@@ -72,13 +72,21 @@ This specification requires uniform choice and does not say how a dropspot achie
 
 Overwrites are expected. A pitch that is replaced before any catcher reads it is simply lost, and the pitcher's next round serves as the retry.
 
-## Community parameters
+## Core parameters
 
-Every portal using a community MUST use the same values for that community's parameters. A value that differs between users is a fingerprint, so none of them is a per-user setting.
+Community parameters are all settings marked Community in the [Portal Settings
+table](../spec/index.md#settings). This specification defines the core subset
+used by its discovery model: the ordered list of N Dropspots, slots per
+Dropspot M, slot size S, quorum fraction q, contiguous rounds P, round period
+T, gap limit G, mean poll interval L, and poll-schedule noise.
 
-The parameters are: the list of N dropspots, slots per dropspot M, slot size S, quorum width q, contiguous rounds P, round period, gap limit, and the catcher poll schedule. Their bounds are in the Parameters section.
-
-Multiple communities are expected, run by different people. A reference community will be hosted alongside this specification, with its source, deployment pipeline and deployed locations public. A community's parameters are fixed when it is minted; changing any of them means minting a new community. A later protocol level likewise means a new community, so no message reserves room for additions. How a community publishes its parameters is an open item. The [Community manifest proposal](Community%20manifest%20proposal.md) proposes a versioned manifest for these and every other fixed value.
+Different communities may choose different valid settings. A community's
+manifest is fixed when it is minted; changing a scope assignment, a Community
+or Protocol value, a Local bound, or a supported protocol level requires a new
+version and community. No message reserves room for additions or carries a
+version marker. How a community publishes and authenticates its manifest
+remains open. The [Community manifest proposal](Community%20manifest%20proposal.md)
+defines the manifest model.
 
 ## The pitch
 
@@ -163,19 +171,23 @@ When a run reaches P rounds, the catcher MAY make the most recent pitch in the r
 
 ## Parameters
 
-No value is fixed here. Each parameter has hard bounds, and the relations below them constrain the choices jointly. A community picks values inside these limits.
+Community inputs have hard bounds, and the relations below constrain their
+choices jointly. Derived quantities are computed from the inputs and are not
+configured separately.
 
-| Symbol | Meaning | Bounds |
-| --- | --- | --- |
-| N | Dropspots in the community | Integer, N >= 1 |
-| M | Slots per dropspot | Integer, M >= 2, and large enough to satisfy relation 2 |
-| S | Slot size, equal to pitch size | 4 KiB <= S <= 64 KiB, identical across the community |
-| q | Quorum width | 0 < q <= 1, with no fixed floor. Chosen through the relations below. The quorum is ceil(q x N) |
-| P | Contiguous observed rounds before discovery handoff | Integer, P >= 1 |
-| T | Round period | 0 < T < G |
-| G | Gap limit between consecutive witnessed times | G > T. All analysis so far used 5 minutes |
-| L | Mean interval between a catcher's polls | L > 0, identical for every catcher |
-| K | Writes landing on one dropspot during one mean poll interval | Derived, not chosen: active pitchers x L / T |
+| Symbol | Canonical name | Meaning | Bounds or derivation |
+| --- | --- | --- | --- |
+| `N` | [`dropspot_count`](../spec/index.md#core-parameter-mapping) | Dropspots in the community | Integer, N >= 1; list order defines each index |
+| `M` | [`slots_per_dropspot`](../spec/index.md#core-parameter-mapping) | Slots per Dropspot | Integer, M >= 2, and large enough to satisfy relation 2 |
+| `S` | [`slot_size_bytes`](../spec/index.md#core-parameter-mapping) | Slot size, equal to pitch size | 4 KiB <= S <= 64 KiB; identical across the community |
+| `q` | [`quorum_fraction`](../spec/index.md#core-parameter-mapping) | Fraction used to choose the per-round quorum | 0 < q <= 1, with no fixed floor; `quorum_dropspot_count = ceil(q x N)` |
+| `P` | [`required_contiguous_rounds`](../spec/index.md#core-parameter-mapping) | Contiguous observed rounds before discovery handoff | Integer, P >= 1 |
+| `T` | [`round_period`](../spec/index.md#core-parameter-mapping) | Round period | 0 < T < G |
+| `G` | [`round_gap_limit`](../spec/index.md#core-parameter-mapping) | Maximum witnessed-time gap between consecutive rounds | G > T; the five-minute value used in analysis is an example, not a selected setting |
+| `L` | [`mean_poll_interval`](../spec/index.md#core-parameter-mapping) | Mean interval between a catcher's polls | L > 0; identical for every catcher in the community |
+| `n/a` | [`poll_schedule_noise`](../spec/index.md#core-parameter-mapping) | Community-wide variation applied to poll timing | Distribution is pending; see [step 7](../spec/steps/07-poll.md) |
+| `n/a` | [`quorum_dropspot_count`](../spec/index.md#core-parameter-mapping) | Distinct Dropspot indices required for one observed round | Derived: `ceil(q x N)` |
+| `K` | [`expected_writes_per_dropspot_per_poll_interval`](../spec/index.md#core-parameter-mapping) | Expected writes landing on one Dropspot during one mean poll interval | Derived: `active_pitcher_count x L / T` |
 
 **Relations**
 
@@ -191,7 +203,7 @@ No value is fixed here. Each parameter has hard bounds, and the relations below 
 N \left(1 - \frac{1}{M}\right)^{K} > \lceil qN \rceil
 ```
 
-3. Capture floors. Presenting a recorded run to a catcher takes at least ceil(q x N) colluding dropspots. This floor rests on dropspot binding; without it, one reader of one dropspot suffices. Blocking every round by withholding takes at least N - ceil(q x N) + 1. The two floors always sum to N + 1, so raising one lowers the other.
+3. Capture floors. Presenting a recorded run to a catcher takes at least ceil(q x N) distinct Dropspot indices. This floor rests on Dropspot binding; without it, one reader of one Dropspot suffices. Blocking every round by withholding takes at least N - ceil(q x N) + 1 distinct indices. These are index counts, not fault-domain counts: one fault domain may control multiple indices. The two floors always sum to N + 1, so raising one lowers the other.
 4. Pitcher cost is N x S bytes per round.
 5. Catcher cost is N x M x S bytes per poll.
 6. Dropspot egress is (number of catchers) x M x S / L bytes per second, independent of N.
@@ -225,7 +237,7 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 - A catcher writes nothing, so no dropspot holds anything that ties a catcher to a pitcher.
 - A pitcher accepts no input from dropspots, so a hostile dropspot cannot attack it through the protocol.
 - A pitch copied from one dropspot into another fails to open at the second, so it cannot help a round reach quorum.
-- A recorded run re-presented later needs at least ceil(q x N) colluding dropspots. Rejection of a stale direct connection attempt belongs to the connection protocol, not to discovery alone.
+- A recorded run re-presented later needs at least ceil(q x N) colluding Dropspot indices. Rejection of a stale direct connection attempt belongs to the connection protocol, not to discovery alone.
 
 **Not claimed at core level**
 

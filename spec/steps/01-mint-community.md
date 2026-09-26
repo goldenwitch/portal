@@ -9,57 +9,59 @@ Whoever mints the community, and every portal and Dropspot that later joins it.
 
 ## Settings
 
-Every [community-scope setting](../index.md#settings) is fixed at this step.
+Every [Community-scope setting](../index.md#settings) is fixed at this step.
+The community version also fixes its Protocol-scope values and Local-scope
+bounds. Each Portal chooses its Local values within those bounds.
 
 ## Requirements
 
-- A community is an ordered list of N Dropspots together with M, S, q, P, T, G,
-  L, the poll noise, the dial-address limit, and the community's version.
-- Every portal and Dropspot in a community uses identical values. A value that
-  differs between users is a fingerprint, so none of them is a per-user,
-  per-channel, or per-grant setting.
-- The values satisfy the bounds and relations of the
+- A community consists of an ordered list of N Dropspots and one versioned
+  manifest. The [Settings table](../index.md#settings) defines every setting
+  and its scope.
+- Community parameters are exactly the settings marked Community in that
+  table. The Dropspot core parameters are the subset N, M, S, q, P, T, G, L,
+  and the poll-schedule noise.
+- Every Portal and Dropspot in the community uses identical Community values.
+  Interoperating Portals use the Protocol values fixed by the community
+  version. Local values may differ by Portal, but MUST be within the bounds in
+  the manifest; they are not per-channel or per-grant settings.
+- Each Portal and Dropspot MUST validate the manifest's completeness, setting
+  types, bounds, and cross-setting relations before operating. Derived values
+  are computed from their inputs, not independently configured. An invalid
+  manifest MUST be rejected, and a Portal MUST reject any Local value outside
+  its manifest bounds.
+- The core parameters satisfy the bounds and relations of the
   [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md#parameters).
-  q has no fixed floor: a higher q raises the capture floor (relation 3), a
-  lower q raises the flood cost (relations 7 and 8), and relation 2 must hold.
+  q is a fraction with no fixed floor; the quorum is `ceil(q x N)`. A higher q
+  raises the capture floor (relation 3), a lower q raises the flood cost
+  (relations 7 and 8), and relation 2 must hold.
 - A Dropspot's index is its position in the community's list.
-- The list, every parameter, and the community's version are fixed when the
-  community is minted. Changing any of them, or moving to a later protocol
-  level, means minting a new community. No message reserves room for additions
-  or carries a version marker.
-- A community's version uses semantic versioning.
-- The values come from the community's manifest, as proposed in the
-  [Community manifest proposal](../../proposals/Community%20manifest%20proposal.md).
-  Until the manifest exists, the reference community fixes N = 16, M = 16, and
-  S = 65536.
+- The list, scope assignments, Community and Protocol values, Local bounds, and
+  semantic version are fixed when the community is minted. Changing any of
+  them, or moving to a later protocol level, requires a new version and
+  community. No message reserves room for additions or carries a version
+  marker. Changing a Portal's Local value within its bounds does not change the
+  community version.
 
-**Community configuration**
+**Dropspot targets and fault domains**
 
-- Each Dropspot is one server target and one fault domain: it owns its
-  listener and storage state.
-- `DropspotServerTarget::new` rejects an empty id or address.
-  `DropspotCommunityConfig::new` requires exactly N targets, one per index in
-  list order, and rejects duplicate server ids.
-- Production exposure uses `portal-dropspot-reference` processes, each serving
-  one assigned index. Storage injection belongs to internal transport tests.
-- `well_known_host` accepts a canonical DNS name (the
-  [provisioning grammar](02-mint-portal.md#canonical-names), lowercase only) or
-  an IP literal (dotted IPv4 or bracketed IPv6) and expands one origin to N
-  logical targets named `dropspot-00` onward on port 80. `well_known_host_at`
-  provides an explicit port. Whitespace, scheme, userinfo, port, path, query,
-  fragment, and trailing dots are rejected with a typed error.
-- Targets expanded from one origin share one host and one fault domain, so the
-  capture and withholding floors count them as a single Dropspot. One origin
-  suits local and test deployments only.
+- Each entry in the ordered list identifies one Dropspot index, server target,
+  and storage state. Targets SHOULD be placed in separate fault domains.
+- Targets in one fault domain remain distinct Dropspot indices: N, quorum, and
+  the capture and withholding floors count indices, not domains. A common
+  failure or control point can affect every index in its domain; the quorum
+  formulas do not by themselves establish a minimum number of independent
+  fault domains.
 
 ## Hands on
 
-The community parameters and the Dropspot list, to every later step.
+The community manifest version and ordered Dropspot list, which fixes every
+index, to every later step.
 
 ## Source
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Community parameters, Parameters.
+Core parameters, Parameters.
 [Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
 The dropspot index.
 [Community manifest proposal](../../proposals/Community%20manifest%20proposal.md):

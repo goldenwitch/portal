@@ -1,10 +1,7 @@
 # Portal Vocabulary
 
 This is the canonical vocabulary for the Portal contracts. The roles are
-pitcher and catcher; no other role names are used. Retired terms: endpoint and
-operator (now pitcher and catcher), announcement (now pitch or publication),
-Dropspot packet (now pitch or slot contents), Dropspot endpoint (now Dropspot
-index), and board (now Dropspot).
+pitcher and catcher; no other role names are used.
 
 ## Objects
 
@@ -14,6 +11,8 @@ index), and board (now Dropspot).
   and acts as exactly one role in any one rendezvous at a time.
 - **Rendezvous**: one pitcher and one catcher finding each other under one
   channel grant. The grant's ordered identity pair names which portal pitches.
+- **Community manifest**: the versioned setting definition for one community.
+  It supplies Community and Protocol values and bounds for Local values.
 - **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
   Dropspots and never reads them. In the tunnel it is the TLS server.
 - **Catcher**: in a rendezvous, the portal that looks for the pitcher. It reads
@@ -22,19 +21,20 @@ index), and board (now Dropspot).
   exactly two operations: write one slot-sized value to a slot it chooses
   uniformly at random, and read all of its slots. It is not a Portal and does
   not authenticate, decrypt, or authorize Portal peers.
-- **Community**: the ordered list of N Dropspots that share one set of
-  community parameters.
-- **Community parameters**: the values every portal and Dropspot in a
-  community uses identically: the Dropspot list, M, S, q, P, T, G, L, the
-  poll noise, and the dial-address limit.
+- **Community**: the ordered list of N Dropspots governed by one community
+  manifest.
+- **Community parameters**: exactly the settings marked Community in the
+  [Settings table](index.md#settings); every Portal and Dropspot in the
+  community uses them identically. The Dropspot core specification defines a
+  subset for discovery.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
-- **Dropspot server target**: the transport configuration entry mapped to one
-  Dropspot index. Its address identifies the reference process that carries
-  that Dropspot's requests. Each target is one fault domain.
-- **Dropspot fault domain**: one Dropspot server target, its listener, and its
-  storage state. A fault-domain failure removes that target while the other
-  community members remain available.
+- **Dropspot server target**: one network target mapped to one Dropspot index
+  and its storage. Targets SHOULD be placed in separate fault domains.
+- **Dropspot fault domain**: one or more targets subject to a common failure or
+  control point. A failure removes every index in that domain, and a controller
+  can act across those indices. Targets in one domain remain distinct Dropspot
+  indices; quorum counts indices, not domains.
 - **Slot**: one S-byte cell of a Dropspot. Every slot starts as random bytes,
   so a written slot cannot be told apart from an unwritten one.
 - **Dropspot snapshot**: the M slots returned by one read, in slot order.
@@ -42,14 +42,15 @@ index), and board (now Dropspot).
   bound to one Dropspot index. Every byte is indistinguishable from random to
   anyone without the keys.
 - **Publication**: one sequence of rounds from a pitcher, with one bootstrap and
-  one session nonce. Each publication is an independent axis; a pitcher may run
+  one publication nonce. Each publication is an independent axis; a pitcher may run
   several in parallel, and a restart begins a new one.
 - **Round**: one numbered emission within a publication: one pitch per
   Dropspot, each bound to the Dropspot it is written to, sharing one round
   number and one witnessed time. The round number is the round's coordinate on
   its publication's axis, starting at 0.
 - **Poll**: one read of every Dropspot in the community by a catcher.
-- **Quorum**: ceil(q x N) distinct Dropspots.
+- **Quorum**: ceil(q x N) distinct Dropspot indices, where q is the community's
+  quorum fraction.
 - **Observed round**: a round whose pitch the catcher has opened from at least
   a quorum of distinct Dropspots.
 - **Contiguous run**: a sequence of observed rounds of one publication that
@@ -65,8 +66,9 @@ index), and board (now Dropspot).
   round. Runtime-owned execution carries the writes through completion;
   per-write outcomes are publication telemetry. Handle retirement or
   final-owner drop retires the publication and stops emission.
-- **Peer handoff**: `discover` produces an `AuthenticatedDiscovery` for the
-  most recent pitch of a qualifying contiguous run, retaining the canonical
+- **Discovery handoff**: the most recent pitch in a run of P contiguous
+  observed rounds, made available for a knock. `discover` produces an
+  `AuthenticatedDiscovery` for it, retaining the canonical
   bootstrap `B`, its knock material, and verified peer-policy evidence;
   `connect` consumes that handle.
 - **Direct contact**: `connect` sends the knock and begins the tunnel
@@ -75,7 +77,7 @@ index), and board (now Dropspot).
   or pitcher tunnel used by request operations. `close` completes the tunnel
   lifecycle.
 
-The local handoff belongs to the pitcher of a rendezvous and the peer handoff to
+The local handoff belongs to the pitcher of a rendezvous and the discovery handoff to
 its catcher; a portal never holds both for the same rendezvous. Each operation
 owns one handoff boundary and passes its result to the next operation.
 
@@ -95,8 +97,6 @@ Phase-owned handoffs carry operational authority.
   compared only with other witnessed times from the same pitcher.
 - **Gap limit**: G, the largest allowed difference between the witnessed
   times of two consecutive rounds in a contiguous run.
-- **Discovery handoff**: the most recent pitch in a run of P contiguous
-  observed rounds, made available for a knock.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
@@ -130,8 +130,8 @@ Phase-owned handoffs carry operational authority.
   registered before dispatch and retained for its authorization lifetime.
 - **TLS exporter**: connection-specific keying material derived by the TLS
   implementation from a completed handshake and an application label/context.
-- **Rendezvous bootstrap**: the dial addresses, identity selection, and session
-  nonce needed to begin a direct tunnel.
+- **Bootstrap** (`B`): the dial addresses, identity selection, and
+  publication nonce needed to begin a direct tunnel.
 - **Connection binding**: verifiable association of Portal authorization and
   discovery context with a particular authenticated transport connection.
 - **Runtime trust independence**: local verification of discovery, tunnel

@@ -51,7 +51,7 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 **Claimed**
 
 - A pitch copied to another dropspot fails to open there, so it cannot help any round reach quorum.
-- Presenting a recorded round at quorum takes ceil(q x N) dropspots that each hold a pitch sealed to their own index. This is what lets relation 3 of the core specification count colluding dropspots.
+- Presenting a recorded round at quorum takes ceil(q x N) distinct Dropspot indices, each holding a pitch sealed to its own index. This is what lets relation 3 of the core specification count colluding indices.
 - The bytes of one round's pitches do not link them across dropspots.
 
 **Not claimed**

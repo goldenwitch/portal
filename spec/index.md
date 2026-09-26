@@ -2,9 +2,7 @@
 
 These specifications follow one rendezvous from minting to close, one file per
 step. Each step states who acts, which settings it uses, what it requires, and
-what it hands to the next step. The [proposals](#proposals) are the desired
-path; where the specifications differ from them, the difference is listed
-under [Alignment with the proposals](#alignment-with-the-proposals).
+what it hands to the next step.
 
 ## Process
 
@@ -44,13 +42,27 @@ flowchart TD
 
 ## Settings
 
-Every fixed value comes from the community's manifest, as proposed in the
-[Community manifest proposal](../proposals/Community%20manifest%20proposal.md).
-Values shown are the reference community's. Scopes follow that proposal:
-Community values are identical for every member of a community, Protocol values
-are fixed by the community's version, and Local values are each portal's own
-choice within its bounds. A community's version uses semantic versioning and is
-fixed when the community is minted; no message carries a version marker.
+The [community manifest](../proposals/Community%20manifest%20proposal.md)
+supplies a value for every Community- and Protocol-scope setting and bounds
+for every Local-scope setting. This table is the authoritative inventory of
+settings and their scopes.
+
+Community values are identical for every Portal and Dropspot in a community.
+Protocol values are identical for interoperating Portals and fixed by the
+community's version. Each Portal chooses Local values within the manifest's
+bounds; they may differ by Portal, but are not per-channel or per-grant settings.
+An observable Local value must be explicitly accepted as observable by the
+manifest; otherwise, other community members must not be able to observe it.
+The Reference value column gives reference values for Community and Protocol
+settings and defaults for Local settings; a Local default is not a bound.
+
+A community's manifest is fixed when the community is minted and uses semantic
+versioning. Changing a scope assignment, Community or Protocol value, Local
+bound, or supported protocol level requires a new manifest version and
+community. A Portal may change a Local value within its bounds without changing
+the manifest or community version. No message carries a version marker.
+
+Community parameters are exactly the settings marked Community in this table.
 
 | Setting | Scope | Reference value | Steps |
 | --- | --- | --- | --- |
@@ -58,7 +70,7 @@ fixed when the community is minted; no message carries a version marker.
 | Dropspot list: N and index order | Community | 16 Dropspots | 1, 5, 6, 7, 9 |
 | M, slots per Dropspot | Community | 16 | 1, 6, 7 |
 | S, slot size | Community | 65536 bytes | 1, 5, 6, 7, 8 |
-| q, quorum width | Community | Pending | 1, 9 |
+| q, quorum fraction; quorum is `ceil(q x N)` | Community | Pending | 1, 9 |
 | P, contiguous rounds | Community | Pending | 1, 9 |
 | T, round period | Community | Pending | 1, 4, 10 |
 | Round coordinate | Protocol | `U64` per publication, starting at 0 | 4, 5, 9 |
@@ -92,25 +104,25 @@ fixed when the community is minted; no message carries a version marker.
 | `max_active_publications` | Local | 64 | 4 |
 | `max_pending_verifications` | Local | 256 | 11 |
 
-## Alignment with the proposals
+## Core parameter mapping
 
-Every normative statement of the proposals appears in the step it governs. The
-specifications refine or go beyond the proposals in these places:
+The canonical names below identify the core-model quantities; equations retain
+their symbols. Scope is defined by the [Settings table](#settings). Core bounds
+and formulas are defined in the [Dropspot core parameters](../proposals/Dropspot%20core%20specification.md#parameters).
 
-| # | Proposal | Specifications | Status |
+| Symbol | Canonical name | Kind | Further definition |
 | --- | --- | --- | --- |
-| 1 | Witnessed time is the pitcher's clock "at the moment of writing". | One witnessed time per round, shared by its N pitches, so pitches of a round agree ([step 4](steps/04-publish.md)). | To discuss. |
-| 2 | The proposals end at the knock. | Steps 11 to 14 specify the tunnel, time agreement, actions, and close. | Beyond the proposals' scope, and intended. |
-
-## Pending decisions
-
-- The uniform encoding `U` ([step 5](steps/05-seal-pitches.md)).
-- The poll-noise distribution ([step 7](steps/07-poll.md)).
-- Single-poll or accumulated observation, and what P is for ([step 9](steps/09-observe-and-hand-off.md)).
-- The knock construction, the encoding of `K`, and destination binding behind
-  address translation ([step 10](steps/10-knock.md)).
-- Manifest publication, the reference community's pending values, and the
-  capture floor and flood cost that set q ([step 1](steps/01-mint-community.md)).
+| `N` | [`dropspot_count`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Mint the community](steps/01-mint-community.md) |
+| `M` | [`slots_per_dropspot`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Write and store](steps/06-write-and-store.md) |
+| `S` | [`slot_size_bytes`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Seal pitches](steps/05-seal-pitches.md); [write and store](steps/06-write-and-store.md) |
+| `q` | [`quorum_fraction`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md) |
+| `P` | [`required_contiguous_rounds`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md) |
+| `T` | [`round_period`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Publish](steps/04-publish.md) |
+| `G` | [`round_gap_limit`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md); [knock](steps/10-knock.md) |
+| `L` | [`mean_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Poll](steps/07-poll.md) |
+| n/a | `poll_schedule_noise` | Community setting | [Poll](steps/07-poll.md) |
+| n/a | `quorum_dropspot_count` | Derived: `ceil(quorum_fraction x dropspot_count)` | [Observe and hand off](steps/09-observe-and-hand-off.md) |
+| `K` | [`expected_writes_per_dropspot_per_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Derived: `active_pitcher_count x mean_poll_interval / round_period` | [Dropspot core parameters](../proposals/Dropspot%20core%20specification.md#parameters) |
 
 ## Proposals
 
@@ -118,12 +130,3 @@ specifications refine or go beyond the proposals in these places:
 - [Dropspot binding proposal](../proposals/Dropspot%20binding%20proposal.md)
 - [Portal knock proposal](../proposals/Portal%20knock%20proposal.md)
 - [Community manifest proposal](../proposals/Community%20manifest%20proposal.md)
-- [Engineering opens](../engineering-opens.vine) tracks the engineering
-  questions raised while adopting them.
-
-## Remediation
-
-- [Remediation plan](../remediation.vine) records audit evidence, decisions,
-  ownership, and acceptance criteria.
-- [Dropspot community remediation](../dropspot-community-remediation.vine)
-  records the follow-on process and community work.
