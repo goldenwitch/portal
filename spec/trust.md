@@ -28,7 +28,7 @@ Dropspot availability remains a delivery assumption.
   another, never both in the same rendezvous.
 - A pitch is sealed to its catcher's public encryption key and signed with the
   pitcher's private signing key. Its protected content binds the dial
-  addresses, peer selection, and session nonce as one bootstrap context.
+  addresses, peer selection, and publication nonce as one bootstrap context.
 - Every pitch is bound to the Dropspot index it is written to and opens only
   when read from that index.
 - Every byte of a pitch is indistinguishable from random to anyone without the
@@ -91,17 +91,15 @@ or decryption where possible, and no transition depends on logging.
 ## Platform boundary
 
 Bare-metal execution means execution without an operating system. This
-repository ships hosted adapters today: Tokio supplies execution and timers,
-quinn supplies QUIC, operating-system sockets supply networking, and system
-entropy supplies randomness. The clock is the only capability trait currently
-exposed by the library. This is not evidence that the current adapters execute
-without an operating system.
+repository ships hosted adapters: Tokio supplies execution and timers, quinn
+supplies QUIC, operating-system sockets supply networking, and system entropy
+supplies randomness. The hosted adapters require an operating system. The
+clock is the only capability trait the library exposes.
 
 This repository owns Portal protocol behavior and cryptographic verification,
 credential and session state, and the hosted adapter composition. The
 downstream rescue kernel owns boot, hardware drivers, scheduling, and platform
-integration. Further capability boundaries are designed when that kernel
-states what it can supply.
+integration.
 
 ## Environment
 

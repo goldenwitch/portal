@@ -57,8 +57,7 @@ as the retry.
 
 **Transport**
 
-The native `portal-dropspot-server` adapter carries each Dropspot over
-QUIC/HTTP/3 with TLS 1.3 and ALPN `h3`. Callers do not verify its certificate:
+Each Dropspot is carried over QUIC/HTTP/3 with TLS 1.3 and ALPN `h3`. Callers do not verify its certificate:
 the Dropspot is hostile storage by contract. It requests no client
 certificate, and resumption and 0-RTT are disabled.
 
