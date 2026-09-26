@@ -11,8 +11,16 @@ protocol settings, and bounds for Local choices.
 
 The Settings table is authoritative for setting names and scopes. This
 proposal defines how those settings form a manifest; it does not choose
-pending reference values or specify how a manifest is encoded, published, or
+pending reference values or specify how a manifest is published or
 authenticated.
+
+The initial community configuration and local manifest representation is TOML.
+It is a single document containing the ordered Dropspot list, all
+Community- and Protocol-scope values, and bounds for every Local-scope value.
+Derived values are calculated from their inputs and are not configuration
+fields. The TOML document is not, by itself, an authenticated publication.
+If future requirements outgrow TOML, define an ABNF grammar before replacing
+this format.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Open items
 carry no normative weight.
@@ -54,4 +62,3 @@ within those bounds; those choices do not change the manifest.
   Local when the manifest accepts that observability, or must use Community or
   Protocol scope.
 - [ ] Whether pitches bind to the manifest version, so that a pitch made under one manifest cannot be counted under another.
-- [ ] Manifest encoding, and whether the reference manifest is embedded or loaded.

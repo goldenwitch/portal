@@ -1,0 +1,17 @@
+[package]
+name = "portal-community-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "portal-community"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+semver.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

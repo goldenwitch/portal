@@ -17,7 +17,9 @@ bounds. Each Portal chooses its Local values within those bounds.
 
 - A community consists of an ordered list of N Dropspots and one versioned
   manifest. The [Settings table](../index.md#settings) defines every setting
-  and its scope.
+  and its scope. One TOML community document is the input to minting and the
+  configuration passed to later steps; it contains the ordered list, all
+  Community and Protocol values, and bounds for every Local setting.
 - Community parameters are exactly the settings marked Community in that
   table. The Dropspot core parameters are the subset N, M, S, q, P, T, G, L,
   and the poll-schedule noise.
@@ -57,6 +59,10 @@ bounds. Each Portal chooses its Local values within those bounds.
 
 The community manifest version and ordered Dropspot list, which fixes every
 index, to every later step.
+
+`portal-community init` creates the TOML draft, `portal-community validate`
+checks completeness and relations, and `portal-community mint` freezes a
+complete document. Minting a local document does not publish or authenticate it.
 
 ## Source
 

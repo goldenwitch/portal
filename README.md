@@ -14,6 +14,23 @@ networking, secure entropy, and a clock through its adapters. The
 
 ## Quickstart
 
+### Mint a community
+
+Create the single TOML community document, fill in the unresolved settings,
+and validate or mint it:
+
+```powershell
+cargo run -p portal-community-cli -- init community.toml
+cargo run -p portal-community-cli -- validate community.toml
+cargo run -p portal-community-cli -- mint community.toml
+```
+
+The initializer labels reference values and leaves unresolved decisions blank.
+Minting validates and marks the document locally; it does not publish or
+authenticate the manifest.
+
+### Open a tunnel
+
 The v2 setup uses a provisioned trust profile and a selected channel grant.
 The endpoint and operator use profiles minted from the same root:
 
