@@ -16,8 +16,8 @@ A catcher, as knocker, and the pitcher.
 
 ## Requirements
 
-The purpose of the knock is that neither the catcher nor the pitcher exposes the
-other's address.
+The pitcher stays silent to everyone who cannot prove the preshared trust, and
+the catcher trusts a key, never an address.
 
 - The catcher dials only literal IP addresses taken from the handoff's `B`, and
   performs no name lookup.
@@ -25,7 +25,7 @@ other's address.
   handshake is never the first packet, because a standard handshake names its
   target in a form an on-path observer can read.
 - The knock is authenticated under keys derived from the preshared trust,
-  bound to the knock nonce carried in `K` of an observed round, and bound to
+  bound to the knock nonce carried in `KM` of an observed round, and bound to
   the destination address it is sent to.
 - The pitcher remembers each knock nonce it has issued until it is older than G
   by the pitcher's own clock, and accepts each nonce at most once.
@@ -34,7 +34,7 @@ other's address.
   check fails, the pitcher sends nothing in response and records
   `KnockRejected` only locally.
 - The pitcher's tunnel listener answers only a source whose knock it accepted.
-- The reply proves possession of the round key carried in `K` and is bound to a
+- The reply proves possession of the round key carried in `KM` and is bound to a
   fresh value carried in the knock. The catcher abandons the dial unless a
   valid reply arrives, whatever else the address sends.
 
@@ -50,6 +50,6 @@ Nonce lifetime.
 
 ## Pending
 
-- The knock and reply construction, including the encoding of `K`.
+- The knock and reply construction, including the encoding of `KM`.
 - How destination binding applies when the pitcher is behind address
   translation.

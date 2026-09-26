@@ -35,7 +35,7 @@ separate transport.
 `PortalChannel` holds a nonempty channel id and domain of at most 255 UTF-8
 bytes each and a 32-byte key. `new` accepts an already-derived key;
 `from_grant` wraps the provisioned grant's id, domain, and secret without
-deriving anything. A channel carries no round width and no generation.
+deriving anything.
 
 **Roles**
 

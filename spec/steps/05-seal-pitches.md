@@ -26,13 +26,13 @@ D = Text("portal.discovery.context") || Text(channel_domain)
     || Text(channel_id) || pitcher_identity_digest || catcher_identity_digest
     || pitcher_ed25519_public_key || catcher_x25519_public_key
 X = D || U16(i)
-M = U64(round) || I64(witnessed_ms) || V(B) || V(K)
+R = U64(round) || I64(witnessed_ms) || V(B) || V(KM)
 SIG = Ed25519.Sign(pitcher_discovery_signing_key,
-                   Text("portal.discovery.signature") || V(X) || V(M))
-P = V(M) || SIG || Z
-Z = zero bytes filling the remainder of P
+                   Text("portal.discovery.signature") || V(X) || V(R))
+PT = V(R) || SIG || Z
+Z = zero bytes filling the remainder of PT
 info = SHA256(Text("portal.discovery.hpke") || V(X))
-enc, ct = HPKE.SealBase(catcher_x25519_public_key, info, empty_aad, P)
+enc, ct = HPKE.SealBase(catcher_x25519_public_key, info, empty_aad, PT)
 pitch = U(enc) || ct
 ```
 
@@ -44,21 +44,21 @@ public keys are each 32 bytes, and `SIG` is 64 bytes.
   appears in the pitch bytes. A pitch copied to another Dropspot therefore
   fails to open there.
 - `round`, `witnessed_ms`, and `B` come from [step 4](04-publish.md). The
-  session nonce inside `B` identifies the publication, so each pitch carries
+  publication nonce inside `B` identifies the publication, so each pitch carries
   one point on one publication's axis. All N pitches of one round share
-  `round`, `witnessed_ms`, `B`, and `K`.
-- `K` is the round's knock material: the round key and the knock nonce that
+  `round`, `witnessed_ms`, `B`, and `KM`.
+- `KM` is the round's knock material: the round key and the knock nonce that
   [step 10](10-knock.md) uses.
 - `U(enc)` encodes the 32-byte encapsulated key so that it is indistinguishable
   from uniform random bytes. The pitch has no magic, version, or length field:
-  `|pitch|` is exactly S, so `|ct| = S - |U(enc)|` and `|P| = |ct| - 16`.
+  `|pitch|` is exactly S, so `|ct| = S - |U(enc)|` and `|PT| = |ct| - 16`.
 - Each pitch uses a fresh single-shot HPKE context at sequence zero, so the N
   pitches of a round share no bytes. No pitch is ever resealed or
   retransmitted.
 - The HPKE library performs KEM input validation, including rejection of an
   all-zero X25519 shared secret.
-- The largest `B` and `M` follow from the dial-address limit, the 253-byte
-  name, and the size of `K`, and remain parse limits inside the pitch.
+- The largest `B` and `R` follow from the dial-address limit, the 253-byte
+  name, and the size of `KM`, and remain parse limits inside the pitch.
 
 ## Hands on
 
@@ -73,6 +73,5 @@ Sealing.
 
 ## Pending
 
-- The uniform encoding `U`: the outer-encoding task in
-  [engineering-opens.vine](../../engineering-opens.vine).
-- The encoding of `K`, which follows the knock construction.
+- The uniform encoding `U`.
+- The encoding of `KM`, which follows the knock construction.

@@ -25,12 +25,12 @@ compared as fixed-length bytes in constant time.
 
 ## Bootstrap
 
-`RendezvousBootstrap` is:
+The bootstrap `B` is:
 
 ```text
 Address = U8(address_family) || address_octets || U16(port)
 B = U8(address_count) || Address x address_count
-    || Text(server_name) || session_nonce
+    || Text(server_name) || publication_nonce
 ```
 
 - `address_count` is at least 1 and at most the community's dial-address limit,

@@ -64,8 +64,7 @@ logical fields are:
   canonical name, discovery public keys, and permitted grants;
 - channel grants, each holding an id, a domain, a 32-byte secret, and the
   ordered catcher/pitcher identity pair it authorizes. The pair names which
-  portal pitches in the grant's rendezvous. Quorum width and contiguous rounds
-  are community parameters, not grant fields;
+  portal pitches in the grant's rendezvous;
 - the lifecycle parameters and resource caps listed below, and a local clock
   interface that can report an unavailable or untrusted time sample.
 

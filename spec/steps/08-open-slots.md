@@ -22,7 +22,7 @@ A catcher.
 - The catcher opens each slot using the index its read was addressed to, never
   an index taken from the response.
 - Opening decodes `U(enc)`, opens HPKE with the `info` computed for that index,
-  parses `P` and `M` exactly, requires every byte of `Z` to be zero, and
+  parses `PT` and `R` exactly, requires every byte of `Z` to be zero, and
   verifies `SIG` with strict canonical encoding and small-order-key rejection,
   as [step 5](05-seal-pitches.md) defines them.
 - The catcher then validates `B` and checks that its `server_name` equals the
@@ -32,8 +32,9 @@ A catcher.
 
 ## Hands on
 
-For each pitch that opens: its index, publication (the session nonce in `B`),
-round number, witnessed time, `B`, `K`, and the verified pitcher policy, to
+For each pitch that opens: its index, publication (the publication nonce in
+`B`), round number, witnessed time, `B`, `KM`, and the verified pitcher policy,
+to
 [step 9](09-observe-and-hand-off.md).
 
 ## Source

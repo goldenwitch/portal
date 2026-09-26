@@ -27,7 +27,7 @@ pitcher's registered publication supplies it; catcher input only selects the
 entry):
 
 ```text
-C = Text("portal.tunnel.context") || BH || Text(server_name) || session_nonce
+C = Text("portal.tunnel.context") || BH || Text(server_name) || publication_nonce
     || Text(channel_domain) || Text(channel_id)
     || catcher_identity_digest || pitcher_identity_digest
     || Text("catcher") || Text("pitcher")
@@ -57,7 +57,7 @@ A proof cannot move to another connection or the opposite direction.
 **Opening exchange**
 
 1. The catcher sends `POST /portal.Portal/Time` with authority
-   `server_name`, carrying `portal-session-nonce` (the publication nonce),
+   `server_name`, carrying `portal-publication-nonce`,
    `portal-bootstrap-digest` (`BH`), `portal-session-proof` (stage 1), and
    `portal-time-catcher-sent-ms`.
 2. The pitcher selects the active publication by nonce and authenticated
@@ -107,14 +107,14 @@ uncertainty, and the chosen lifetime.
 - Every remainder discarded by integer halving (odd offset numerator, odd
   offset, odd catcher midpoint, odd network delay) adds one millisecond to the
   reported uncertainty.
-- Negotiation rejects a non-32-byte session nonce, a non-positive or over-offer
+- Negotiation rejects a non-32-byte publication nonce, a non-positive or over-offer
   lifetime, reversed timestamp pairs, a negative network delay, and arithmetic
   overflow.
 
 ## Hands on
 
 A ready tunnel and its `WakeTimeAgreement`, to [step 13](13-carry-actions.md).
-The session exposes them through `agreement` and `session_nonce`.
+The session exposes them through `agreement` and `publication_nonce`.
 
 ## Source
 

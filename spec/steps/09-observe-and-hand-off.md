@@ -24,7 +24,7 @@ A catcher.
 - The quorum is ceil(q x N) distinct Dropspots. A round is observed when the
   catcher has opened its pitch from at least a quorum of distinct Dropspots.
 - Pitches count together only when their verified publication, round number,
-  witnessed time, `B`, and `K` agree. A second pitch from the same index for
+  witnessed time, `B`, and `KM` agree. A second pitch from the same index for
   the same round adds no evidence.
 
 **Runs**
@@ -55,7 +55,7 @@ Both times come from the pitcher's clock, so no clocks need to agree.
 
 When a run reaches P rounds, `PortalSession::discover` returns an
 `AuthenticatedDiscovery` for the most recent pitch in the run, carrying its
-`B`, `K`, round and witnessed-time evidence, and the verified pitcher policy.
+`B`, `KM`, round and witnessed-time evidence, and the verified pitcher policy.
 If several runs reach P together, the one whose most recent pitch has the
 latest witnessed time goes first. The handoff does not establish that the
 pitcher is reachable and does not authorize a tunnel; a stale run's knock
