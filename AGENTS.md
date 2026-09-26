@@ -1,7 +1,7 @@
 # Portal
 Portal is a library that enables point to point peer tunneling without needing to announce your identity publicly.
 
-Prefer reading files yourself.
+Prefer reading files yourself and prefer reading the whole file to guessing the line count.
 
 ## Hard Invariants
 - Tunneling MUST be http/3 over QUIC.
@@ -23,3 +23,4 @@ Prefer reading files yourself.
 - When attempting to discover a peer, portals SHOULD perform all of the rendezvouz operations in parallel.
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
 - Each portal MUST have a verifiable hash.
+- The pitcher MUST be able to verify that the catcher has consumed the correct number of contiguous rounds.
