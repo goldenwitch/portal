@@ -3,7 +3,20 @@
 The catcher makes first direct contact with a knock. A knock that reaches the
 wrong location reveals only the catcher's own network address and one opaque
 packet. The pitcher silently reads every knock and responds only to a valid
-one.
+one. Once the tunnel is up, an on-path observer sees the two addresses
+connect.
+
+```mermaid
+sequenceDiagram
+    participant C as Catcher
+    participant P as Pitcher
+    Note over C: Discovery handoff
+    C->>P: knock
+    Note over P: Verify authentication, nonce, age and destination
+    P->>C: reply proving the round key
+    Note over C: Verify reply and fresh-value binding
+    Note over C,P: Tunnel handshake may begin
+```
 
 ## Who
 
@@ -31,8 +44,9 @@ the catcher trusts a key, never an address.
   target in a form an on-path observer can read.
 - The knock is authenticated under keys derived from the preshared trust,
   bound to the nonce in the `KM` reconstructed from the final round of the
-  discovery handoff, and bound to the destination address it is sent to. The
-  destination enters only the knock's keyed authentication.
+  discovery handoff, and bound to the destination address it is sent to, so a
+  captured knock verifies only at that address. The destination enters only
+  the knock's keyed authentication.
 - The pitcher remembers each knock nonce it has issued until it is older than G
   by the pitcher's own clock, and accepts each nonce at most once.
 - With one round every T and retention through age G, at most
@@ -47,16 +61,13 @@ the catcher trusts a key, never an address.
 - The reply proves possession of the round key in that same reconstructed `KM`
   and is bound to a fresh value carried in the knock. The catcher abandons the
   dial unless a valid reply arrives, whatever else the address sends.
+- A recorded run replayed after its nonces expire leads to a knock that a live
+  pitcher rejects, or that reaches no pitcher.
 
 ## Hands on
 
 A valid reply, after which the catcher may start the QUIC handshake to that
 address in [step 11](11-handshake.md).
-
-## Source
-
-[Portal knock proposal](../../proposals/Portal%20knock%20proposal.md): The dial,
-Nonce lifetime.
 
 ## Pending
 

@@ -6,7 +6,7 @@
 
 This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared stores, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
 
-The companion [Portal knock proposal](Portal%20knock%20proposal.md) specifies authenticated direct contact before a tunnel handshake. The [Dropspot binding proposal](Dropspot%20binding%20proposal.md) specifies how a pitch is tied to the dropspot it is written to.
+The [knock step](../spec/steps/10-knock.md) specifies authenticated direct contact before a tunnel handshake. The [Dropspot binding proposal](Dropspot%20binding%20proposal.md) specifies how a pitch is tied to the dropspot it is written to.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -251,7 +251,7 @@ Secrecy and authentication at core level rest on the preshared trust alone and n
 - Protection against flooding. Relation 8 sets the cost, and at small slot sizes that cost is within reach of a single ordinary connection. A Dropspot's host MAY limit writes per network address as an operational measure.
 - That a dropspot chooses slots uniformly. A dropspot could skew the choice, hold a slot indefinitely, or show different readers different contents, and nothing at this level detects it.
 - Hiding that a pitcher or catcher uses a community. Dropspots see the network addresses of writers and readers and the times they appear.
-- Authentication, freshness, or metadata protection of a subsequent direct exchange. These are outside dropspot core; the [Portal knock proposal](Portal%20knock%20proposal.md) addresses that boundary.
+- Authentication, freshness, or metadata protection of a subsequent direct exchange. These are outside dropspot core; the [knock step](../spec/steps/10-knock.md) addresses that boundary.
 - Protection of past dial addresses if the preshared trust is later stolen. Anyone holding it can open recorded pitches.
 - That a published deployment is what is running. Public source and a public deployment pipeline show what is meant to run. They do not prove what a given host executes or what it logs outside the program.
 

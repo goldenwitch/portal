@@ -57,7 +57,7 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 
 **Not claimed**
 
-- Preventing a dropspot from re-presenting its own earlier pitches. The core specification's run rules and the [Portal knock proposal](Portal%20knock%20proposal.md) cover that.
+- Preventing a dropspot from re-presenting its own earlier pitches. The core specification's run rules and the [knock step](../spec/steps/10-knock.md) cover that.
 - Detecting a host that routes writes or reads for one index to another. Pitches then fail to open, which costs availability but never counts a pitch at the wrong dropspot.
 - Hiding the index from a dropspot or the network path. Indexes are public community parameters.
 
