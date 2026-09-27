@@ -5,6 +5,9 @@ use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
 use super::{syntax, Host, ManifestSettings, MAX_DROPSPOTS};
 
+/// The bound on every `uint`, 2^63 - 1.
+pub(super) const MAX_UINT: u64 = i64::MAX as u64;
+
 pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     let mut violations = Vec::new();
     let mut require = |holds: bool, message: &str| {
@@ -72,7 +75,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
                     .iter()
                     .flat_map(|(_, bound)| [bound.minimum, bound.maximum]),
             )
-            .all(|number| number <= syntax::MAX_UINT),
+            .all(|number| number <= MAX_UINT),
         "every integer must be at most 2^63 - 1",
     );
 

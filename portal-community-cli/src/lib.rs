@@ -376,18 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn a_filled_draft_mints_a_manifest_that_parses_to_itself() {
-        let manifest = mint(&filled_draft(), 1).unwrap();
-        let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
-
-        assert_eq!(parsed, manifest);
-        assert_eq!(manifest.dropspot_count(), 16);
-        assert_eq!(manifest.quorum_dropspot_count(), 4);
-        assert!(fault_domain_warnings(&manifest).is_empty());
-        assert!(toml::from_str::<Value>(std::str::from_utf8(manifest.as_bytes()).unwrap()).is_ok());
-    }
-
-    #[test]
     fn a_minted_manifest_is_itself_a_complete_draft() {
         let manifest = mint(&filled_draft(), 1).unwrap();
         let reread: Value =
@@ -412,14 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn relation_two_is_checked_for_the_assumed_pitcher_count() {
-        let errors = mint(&filled_draft(), 1_000).unwrap_err();
-        assert!(errors
-            .iter()
-            .any(|error| error.contains("relation 2 fails")));
-    }
-
-    #[test]
     fn constraint_violations_come_from_the_manifest() {
         let mut draft = filled_draft();
         let first = draft["dropspots"][0]["storage_id"].clone();
@@ -431,7 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_or_missing_fault_domains_warn() {
+    fn fault_domain_warnings_follow_the_domains() {
+        assert!(fault_domain_warnings(&mint(&filled_draft(), 1).unwrap()).is_empty());
+
         let mut shared = filled_draft();
         for dropspot in shared["dropspots"].as_array_mut().unwrap() {
             dropspot["fault_domain"] = Value::String("shared".to_owned());

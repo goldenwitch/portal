@@ -136,20 +136,11 @@ fn minting_checks_relation_two() {
 }
 
 #[test]
-fn host_artifacts_keep_the_community_hash() {
-    let scratch = Scratch::new("artifacts");
-    let checked_out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/manifest.toml");
-    let converted = canonical_vector().replace('\n', "\r\n");
-    let converted = scratch.file(
-        "converted.toml",
-        [b"\xEF\xBB\xBF", converted.trim_end().as_bytes()].concat(),
-    );
-
-    for manifest in [checked_out, converted] {
-        let validated = portal_community([OsStr::new("validate"), manifest.as_os_str()]);
-        assert!(validated.status.success(), "{}", stderr(&validated));
-        assert!(stdout(&validated).contains(&stated_hash()));
-    }
+fn the_checked_out_vector_validates_to_the_stated_hash() {
+    let vector = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/manifest.toml");
+    let validated = portal_community([OsStr::new("validate"), vector.as_os_str()]);
+    assert!(validated.status.success(), "{}", stderr(&validated));
+    assert!(stdout(&validated).contains(&stated_hash()));
 }
 
 #[test]

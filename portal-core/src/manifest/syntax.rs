@@ -5,11 +5,15 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::{Host, Version};
 
-pub(super) const MAX_UINT: u64 = i64::MAX as u64;
-
 /// `uint`: no sign, no leading zeros, at most 19 digits.
 pub(super) fn uint(text: &str) -> Option<u64> {
-    let canonical = text == "0" || (text.len() <= 19 && decimal_without_leading_zero(text));
+    let bytes = text.as_bytes();
+    let canonical = text == "0"
+        || (bytes.len() <= 19
+            && bytes
+                .first()
+                .is_some_and(|byte| (b'1'..=b'9').contains(byte))
+            && bytes.iter().all(u8::is_ascii_digit));
     canonical.then(|| text.parse::<u64>().ok()).flatten()
 }
 
@@ -94,12 +98,4 @@ pub(super) fn dropspot_path(text: &str) -> bool {
 
 fn lower_alnum(byte: u8) -> bool {
     byte.is_ascii_lowercase() || byte.is_ascii_digit()
-}
-
-fn decimal_without_leading_zero(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes
-        .first()
-        .is_some_and(|byte| (b'1'..=b'9').contains(byte))
-        && bytes.iter().all(u8::is_ascii_digit)
 }
