@@ -90,8 +90,3 @@ handoffs, not the summary, carry operational authority.
 
 A session with a fixed role for one rendezvous: a pitcher continues at
 [step 4](04-publish.md), a catcher at [step 7](07-poll.md).
-
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Terms (Portal, Pitcher, Catcher).

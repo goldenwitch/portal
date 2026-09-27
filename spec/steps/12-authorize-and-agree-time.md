@@ -161,10 +161,6 @@ uncertainty, and the chosen lifetime.
 A ready tunnel and its `WakeTimeAgreement`, to [step 13](13-carry-actions.md).
 The session exposes them through `agreement` and `publication_nonce`.
 
-## Source
-
-Not covered by the proposals.
-
 ## Pending
 
 - The threshold-sharing scheme, cryptographic correct-opening proof, and

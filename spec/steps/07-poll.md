@@ -42,11 +42,8 @@ One poll costs N x M x S bytes.
 The M slots of each Dropspot, each tagged with the index the read was addressed
 to, to [step 8](08-open-slots.md).
 
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Catcher behaviour (Polling).
-
 ## Pending
 
-- The distribution of the poll noise.
+- The distribution of the poll noise. Exponentially distributed gaps remove any
+  persistent phase, at the cost of longer worst-case waits than a fixed
+  interval with jitter.

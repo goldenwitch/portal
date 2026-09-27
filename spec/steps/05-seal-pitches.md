@@ -80,11 +80,6 @@ It is included in the context before the channel and peer fields.
 
 N pitches, each tagged with its index, to [step 6](06-write-and-store.md).
 
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-The pitch.
-
 ## Pending
 
 - The uniform encoding `U`.

@@ -3,8 +3,7 @@
 The catcher makes first direct contact with a knock. A knock that reaches the
 wrong location reveals only the catcher's own network address and one opaque
 packet. The pitcher silently reads every knock and responds only to a valid
-one. Once the tunnel is up, an on-path observer sees the two addresses
-connect.
+one.
 
 ```mermaid
 sequenceDiagram
@@ -75,3 +74,5 @@ address in [step 11](11-handshake.md).
   threshold shares.
 - How destination binding applies when the pitcher is behind address
   translation.
+- Pitchers that cannot accept inbound connections; the dial assumes the
+  pitcher is dialable.

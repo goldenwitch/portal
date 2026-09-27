@@ -126,6 +126,4 @@ TLS configuration in every later step. Discovery pitches and tunnel exporter
 contexts bind the verified community hash; profiles from different manifest
 contents therefore cannot interoperate as the same community.
 
-## Source
-
 This profile defines the preshared trust used by discovery and direct contact.

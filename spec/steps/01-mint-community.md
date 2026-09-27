@@ -15,8 +15,8 @@ bounds. Each Portal chooses its Local values within those bounds.
 
 ## Requirements
 
-- A community consists of an ordered list of N Dropspots and one versioned
-  manifest. The [Settings table](../index.md#settings) defines every setting
+- A community is one versioned manifest: an agreed set of parameters that
+  includes the ordered list of N Dropspots. The [Settings table](../index.md#settings) defines every setting
   and its scope. One TOML community document is the input to minting and the
   configuration passed to later steps; it contains the ordered list, all
   Community and Protocol values, and bounds for every Local setting.
@@ -37,12 +37,11 @@ bounds. Each Portal chooses its Local values within those bounds.
 - Every Portal and Dropspot obtains each value the manifest covers from its
   verified manifest.
 - The core parameters satisfy the bounds and relations of the
-  [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md#parameters).
+  [core parameters](../index.md#core-parameters).
   q is a fraction with no fixed floor; the quorum is `ceil(q x N)`. A higher q
   raises the capture floor (relation 3), a lower q raises the flood cost
   (relations 7 and 8), and relation 2 must hold.
-- A Dropspot's index is its position in the community's list. Indexes are
-  public community parameters.
+- A Dropspot's index is its position in the community's list.
 - The list, scope assignments, Community and Protocol values, Local bounds, and
   semantic version are fixed when the community is minted. Changing any of
   them, or moving to a later protocol level, requires a new version and
@@ -80,11 +79,6 @@ checks completeness and relations, and `portal-community mint` validates a
 complete document and records derived values such as the quorum count and the
 frozen community hash. The resulting manifest is the required input to Portal minting in
 [step 2](02-mint-portal.md).
-
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Core parameters, Parameters.
 
 ## Pending
 

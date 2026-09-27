@@ -51,7 +51,3 @@ The catcher and the pitcher.
   exporter/MAC key references and clears mutable secret buffers where
   supported. Memory-erasure claims require evidence about library-owned copies
   and allocator behavior.
-
-## Source
-
-Not covered by the proposals.

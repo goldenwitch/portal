@@ -78,11 +78,6 @@ nonce fails at [step 10](10-knock.md).
 
 One `AuthenticatedDiscovery`, to [step 10](10-knock.md).
 
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Catcher behaviour (Observed rounds, Contiguity, Discovery handoff).
-
 ## Pending
 
 - Whether a round counts as observed only within a single poll or may
