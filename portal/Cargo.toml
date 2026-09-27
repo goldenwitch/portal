@@ -7,8 +7,8 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
+portal-core = { path = "../portal-core" }
 semver.workspace = true
-sha2 = "0.10.9"
 toml.workspace = true
 
 [lints]

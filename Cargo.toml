@@ -2,6 +2,7 @@
 members = [
     "portal",
     "portal-community-cli",
+    "portal-core",
 ]
 resolver = "2"
 

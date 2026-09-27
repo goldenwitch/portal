@@ -3,7 +3,8 @@
 use std::{error::Error, fs, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use portal_community_cli::{mint_document, validate_document, DRAFT_TEMPLATE};
+use portal::{validate_manifest, ValidationReport};
+use portal_community_cli::{mint_document, DRAFT_TEMPLATE};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -73,7 +74,7 @@ fn load(path: &std::path::Path) -> Result<toml::Value, Box<dyn Error>> {
     Ok(toml::from_str(&source)?)
 }
 
-fn print_report(report: &portal_community_cli::ValidationReport) {
+fn print_report(report: &ValidationReport) {
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
     }
@@ -84,7 +85,7 @@ fn print_report(report: &portal_community_cli::ValidationReport) {
 
 fn validate(path: &std::path::Path) -> Result<(), Box<dyn Error>> {
     let document = load(path)?;
-    let report = validate_document(&document);
+    let report = validate_manifest(&document);
     print_report(&report);
     if !report.is_valid() {
         return Err(format!(
@@ -151,19 +152,37 @@ mod tests {
             document["manifest"]["community_hash"].as_str(),
             Some(summary.community_hash.as_str())
         );
-        assert!(portal::CommunityManifestIdentity::verify(&document).is_ok());
         assert_eq!(
             document["derived"]["quorum_dropspot_count"].as_integer(),
             Some(4)
         );
-        assert!(portal_community_cli::validate_document(&document).is_valid());
+        assert!(validate_manifest(&document).is_valid());
+        assert!(mint_document(&mut document).is_err());
     }
 
     #[test]
-    fn portal_mint_input_is_the_community_manifest() {
+    fn portal_mint_input_is_the_minted_community_manifest() {
         let mut document: toml::Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
         fill_valid_document(&mut document);
-        assert!(portal_community_cli::validate_document(&document).is_valid());
+        assert!(portal::CommunityManifest::from_toml(&document).is_err());
+
+        let summary = mint_document(&mut document).unwrap();
+        let manifest = portal::CommunityManifest::from_toml(&document).unwrap();
+
+        assert_eq!(manifest.identity().hash_hex(), summary.community_hash);
+        assert_eq!(manifest.dropspot_count(), 16);
+        assert_eq!(manifest.quorum_dropspot_count(), 4);
+        assert_eq!(manifest.required_contiguous_rounds(), 3);
+        assert_eq!(manifest.round_period_ms(), 1_000);
+        assert_eq!(manifest.ip_literal_sni(), "dropspot.invalid");
+        assert_eq!(
+            manifest.local_bound("clock_skew_seconds"),
+            Some(portal::LocalBound {
+                minimum: 0,
+                maximum: 3_600,
+                observable: false,
+            })
+        );
     }
 
     #[test]
@@ -173,7 +192,7 @@ mod tests {
         mint_document(&mut document).unwrap();
         document["community"]["slot_size_bytes"] = toml::Value::Integer(32768);
 
-        let report = portal_community_cli::validate_document(&document);
+        let report = validate_manifest(&document);
         assert!(report
             .errors
             .iter()
@@ -194,7 +213,7 @@ mod tests {
             .unwrap()
             .insert("storage_id".to_owned(), first_storage_id);
 
-        let report = portal_community_cli::validate_document(&document);
+        let report = validate_manifest(&document);
         assert!(report
             .errors
             .iter()
@@ -212,7 +231,7 @@ mod tests {
         dropspots[0]["name"] = toml::Value::String("primary-east".to_owned());
         dropspots[1]["name"] = toml::Value::String("backup-west".to_owned());
 
-        let report = portal_community_cli::validate_document(&document);
+        let report = validate_manifest(&document);
         assert!(report.is_valid(), "{:?}", report.errors);
     }
 
@@ -227,7 +246,7 @@ mod tests {
             );
         }
 
-        let report = portal_community_cli::validate_document(&document);
+        let report = validate_manifest(&document);
         assert!(report.errors.is_empty());
         assert!(report
             .warnings

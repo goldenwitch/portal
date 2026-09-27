@@ -31,8 +31,11 @@ contexts. A changed setting requires a new community version and identity.
 
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
-- [`portal`](portal/Cargo.toml) is the core Rust library; it owns the canonical
-	community manifest identity.
+- [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
+	`no_std` functions with no I/O, starting with the canonical community
+	manifest hash.
+- [`portal`](portal/Cargo.toml) is the core Rust library; it validates
+	community manifests and exposes their verified settings.
 - [`portal-community-cli`](portal-community-cli/README.md) defines, validates,
 	and mints community manifests.
 
