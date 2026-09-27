@@ -1,4 +1,4 @@
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
@@ -84,6 +84,21 @@ fn line_of(text: &str, needle: &str) -> usize {
         .expect("needle is in the manifest")
 }
 
+fn specification() -> String {
+    // Checkouts may convert the specification to CRLF line endings.
+    include_str!("../../../spec/manifest.md").replace("\r\n", "\n")
+}
+
+/// The first fenced block that opens with `fence`.
+fn specification_block(fence: &str) -> String {
+    specification()
+        .split(fence)
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .map(String::from)
+        .expect("the specification has the block")
+}
+
 #[test]
 fn settings_and_bytes_round_trip() {
     let manifest = Manifest::new(settings()).unwrap();
@@ -96,14 +111,62 @@ fn settings_and_bytes_round_trip() {
 
 #[test]
 fn the_protocol_block_matches_the_specification() {
-    // Checkouts may convert the specification to CRLF line endings.
-    let specification = include_str!("../../../spec/manifest.md").replace("\r\n", "\n");
-    let block = specification
-        .split("```toml\n")
-        .nth(1)
-        .and_then(|rest| rest.split("```").next())
-        .expect("the specification has a TOML Protocol block");
+    let block = specification_block("```toml\n");
     assert_eq!(block, PROTOCOL_BLOCK);
+}
+
+#[test]
+fn the_test_vector_parses_to_the_stated_hash() {
+    let vector = include_bytes!("../../../spec/vectors/manifest.toml");
+    let manifest = Manifest::parse(vector).unwrap();
+    assert_eq!(manifest, Manifest::new(settings()).unwrap());
+
+    let specification = specification();
+    let stated = specification
+        .split("## Test vector")
+        .nth(1)
+        .and_then(|rest| rest.split("```text\n").nth(1))
+        .and_then(|rest| rest.lines().next())
+        .expect("the specification states the vector's hash");
+    let hash: String = manifest
+        .community_hash()
+        .iter()
+        .map(|byte| alloc::format!("{byte:02x}"))
+        .collect();
+    assert_eq!(hash, stated);
+}
+
+#[test]
+fn the_grammar_names_every_table_and_key_the_manifest_holds() {
+    let grammar = specification_block("```abnf\n");
+    let named: BTreeSet<&str> = grammar
+        .split("%s\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|literal| literal.starts_with('[') || literal.ends_with(" = "))
+        .collect();
+
+    let text = manifest_text().replace(PROTOCOL_BLOCK, "");
+    let held: BTreeSet<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.find(" = ") {
+            Some(end) if !line.starts_with('[') => &line[..end + 3],
+            _ => line,
+        })
+        .collect();
+    assert_eq!(named, held);
+}
+
+#[test]
+fn tunneling_is_http3_over_quic() {
+    let tls = PROTOCOL_BLOCK
+        .split("[protocol.tls]\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\n").next())
+        .expect("the Protocol block has a TLS table");
+    assert!(tls.lines().any(|line| line == "alpn = \"h3\""));
+    assert!(tls.lines().any(|line| line == "version = \"1.3\""));
 }
 
 #[test]

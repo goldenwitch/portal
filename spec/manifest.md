@@ -210,3 +210,12 @@ community_hash = SHA256(U32(|L|) || L || U64(|M|) || M)
 The hash is the community's identity and is not stored in the manifest. Any
 change to `M`, including only the version, makes a new community. The
 discovery and tunnel contexts bind this hash.
+
+## Test vector
+
+[vectors/manifest.toml](vectors/manifest.toml) is a manifest in canonical
+form. Its community hash is:
+
+```text
+863a4e7686394f2eeea6c8c93c9947f078cfa85db839ead112380ffc3ef63b0b
+```
