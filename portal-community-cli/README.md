@@ -14,20 +14,24 @@ cargo run -p portal-community-cli -- validate community.toml
 cargo run -p portal-community-cli -- mint community.toml
 ```
 
-`init` refuses to overwrite an existing file unless `--force` is supplied.
+`manifest.version` is the only Portal community/protocol version. `init` creates
+the draft; pass `--force` when replacing an existing file.
 `validate` reports missing decisions as well as invalid bounds and relations.
-`mint` only accepts a complete draft, changes its status to `minted`, and adds
-computed values such as the quorum count in the same document. A minted
-community is immutable; changes require a new community version.
-
-Minting is local document generation only. Publishing or authenticating the
-manifest is not part of this CLI. Presence of a protocol choice does not prove
-that a runtime implements it; open cryptographic choices must be resolved and
-supported before deploying the minted manifest.
+`mint` validates a complete community manifest and records derived values such
+as the quorum count and frozen community hash in the same document. A
+community's SemVer version and settings are fixed at minting; changing them
+requires a new community version. `validate` verifies a stored hash, so edits
+to a minted document are reported as a hash mismatch; the CLI will not remint
+an already-frozen document in place.
+The minted document is the required community input to the subsequent
+Portal-minting step. Resolve open cryptographic choices and verify runtime
+support before deploying the manifest.
 
 ## TOML structure
 
-- `[manifest]` identifies the document schema and semantic community version.
+- `[manifest]` contains the semantic community version, `hash_strategy`, and
+  `community_hash`; `version` must be SemVer. The initializer leaves the hash
+  empty, and `mint` fills it using Portal's shared canonical SHA-256 helper.
 - `[[dropspots]]` entries are ordered; their positions are the protocol indexes.
   Each entry names its storage state and target.
   `fault_domain` is optional when unknown; validation warns when independence
@@ -37,10 +41,12 @@ supported before deploying the minted manifest.
   numerator/denominator.
 - `[protocol]` holds the fixed protocol values and the protocol decisions that
   remain open, including `KM` sharing and the correct-opening proof.
+- TLS key-exchange and cipher-suite arrays are treated as unordered sets of
+  allowed alternatives.
 - `[local_bounds.<setting>]` gives each Local setting's minimum, maximum, and
   whether its observability is accepted by the manifest.
 - `[analysis]` records the assumed active-pitcher count used to check relation 2.
-  It is a planning assumption, not a Community or Protocol setting.
+  It supplies the active-pitcher load estimate for the core feasibility check.
 
-The initializer pre-fills only documented reference/fixed values. Empty strings
-and zero bounds are deliberate draft placeholders and cannot be minted.
+The initializer pre-fills documented reference values. Replace every empty
+string and zero-bound placeholder with the community's choices before minting.

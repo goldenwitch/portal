@@ -2,8 +2,6 @@
 members = [
     "portal",
     "portal-community-cli",
-    "portal-dropspot-reference",
-    "portal-dropspot-server",
 ]
 resolver = "2"
 

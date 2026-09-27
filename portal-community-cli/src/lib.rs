@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 
-use semver::Version;
+use portal::CommunityManifestIdentity;
 use toml::Value;
 
 pub const DRAFT_TEMPLATE: &str = include_str!("../examples/community.toml");
-pub const FORMAT_VERSION: i64 = 1;
 
 const LOCAL_BOUNDS: &[(&str, bool)] = &[
     ("leaf_lifetime_seconds", false),
@@ -80,6 +79,7 @@ const FIXED_STRINGS: &[(&str, &str)] = &[
         "/portal.Portal/Time/Confirm",
     ),
     ("protocol.opening.header_prefix", "portal-"),
+    ("protocol.actions.header_prefix", "portal-action-"),
 ];
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -99,6 +99,7 @@ impl ValidationReport {
 #[derive(Debug, PartialEq, Eq)]
 pub struct MintSummary {
     pub community_version: String,
+    pub community_hash: String,
     pub dropspot_count: usize,
     pub quorum_dropspot_count: u64,
     pub warnings: Vec<String>,
@@ -107,27 +108,19 @@ pub struct MintSummary {
 pub fn validate_document(document: &Value) -> ValidationReport {
     let mut report = ValidationReport::default();
 
-    match required_integer(document, "manifest.format_version", &mut report.errors) {
-        Some(FORMAT_VERSION) => {}
-        Some(actual) => report.errors.push(format!(
-            "manifest.format_version must be {FORMAT_VERSION}, found {actual}"
-        )),
-        None => {}
+    if let Err(error) = CommunityManifestIdentity::calculate(document) {
+        report.errors.push(error.to_string());
     }
-
-    if required_string(document, "manifest.version", &mut report.errors)
-        .is_some_and(|version| Version::parse(version).is_err())
-    {
-        report
+    match value_at(document, "manifest.community_hash") {
+        Some(Value::String(hash)) if hash.is_empty() => {}
+        Some(Value::String(_)) => {
+            if let Err(error) = CommunityManifestIdentity::verify(document) {
+                report.errors.push(error.to_string());
+            }
+        }
+        Some(_) => report
             .errors
-            .push("manifest.version must be a semantic version".to_owned());
-    }
-
-    match required_string(document, "manifest.status", &mut report.errors) {
-        Some(status) if status == "draft" || status == "minted" => {}
-        Some(status) => report.errors.push(format!(
-            "manifest.status must be `draft` or `minted`, found `{status}`"
-        )),
+            .push("manifest.community_hash must be a string".to_owned()),
         None => {}
     }
 
@@ -147,11 +140,12 @@ pub fn mint_document(document: &mut Value) -> Result<MintSummary, Vec<String>> {
         return Err(report.errors);
     }
 
-    let status = required_string(document, "manifest.status", &mut Vec::new())
-        .expect("validation requires a status");
-    if status != "draft" {
+    if value_at(document, "manifest.community_hash")
+        .and_then(Value::as_str)
+        .is_some_and(|hash| !hash.is_empty())
+    {
         return Err(vec![
-            "this community is already minted; changes require a new version and community"
+            "community manifest is already minted; create a new SemVer community to change it"
                 .to_owned(),
         ]);
     }
@@ -159,6 +153,8 @@ pub fn mint_document(document: &mut Value) -> Result<MintSummary, Vec<String>> {
     let community_version = required_string(document, "manifest.version", &mut Vec::new())
         .expect("validation requires a community version")
         .to_owned();
+    let identity =
+        CommunityManifestIdentity::calculate(document).map_err(|error| vec![error.to_string()])?;
     let quorum_dropspot_count = report
         .quorum_dropspot_count
         .expect("validation derives a quorum count");
@@ -174,15 +170,18 @@ pub fn mint_document(document: &mut Value) -> Result<MintSummary, Vec<String>> {
         "quorum_dropspot_count".to_owned(),
         Value::Integer(quorum_dropspot_count as i64),
     );
-
     let manifest = document
         .get_mut("manifest")
         .and_then(Value::as_table_mut)
         .expect("validation requires the manifest table");
-    manifest.insert("status".to_owned(), Value::String("minted".to_owned()));
+    manifest.insert(
+        "community_hash".to_owned(),
+        Value::String(identity.hash_hex()),
+    );
 
     Ok(MintSummary {
         community_version,
+        community_hash: identity.hash_hex(),
         dropspot_count: report.dropspot_count,
         quorum_dropspot_count,
         warnings: report.warnings,
@@ -200,7 +199,6 @@ pub fn quorum_count(numerator: u64, denominator: u64, dropspot_count: u64) -> Op
 }
 
 fn validate_dropspots(document: &Value, report: &mut ValidationReport) {
-    let prefix = required_string(document, "community.target_name_prefix", &mut report.errors);
     let Some(dropspots) = value_at(document, "dropspots").and_then(Value::as_array) else {
         report
             .errors
@@ -251,14 +249,6 @@ fn validate_dropspots(document: &Value, report: &mut ValidationReport) {
                 report
                     .errors
                     .push(format!("duplicate Dropspot name `{name}`"));
-            }
-            if let Some(prefix) = prefix {
-                let expected = format!("{prefix}{index:02}");
-                if name != expected {
-                    report.errors.push(format!(
-                        "{path}.name must be `{expected}` for its list position"
-                    ));
-                }
             }
         } else {
             report.errors.push(format!("{path}.name is required"));
@@ -474,32 +464,6 @@ fn validate_protocol(document: &Value, errors: &mut Vec<String>) {
         &[4, 6],
         errors,
     );
-    expect_string_array(
-        document,
-        "protocol.opening.headers",
-        &[
-            "portal-publication-nonce",
-            "portal-bootstrap-digest",
-            "portal-session-proof",
-            "portal-time-catcher-sent-ms",
-            "portal-time-pitcher-received-ms",
-            "portal-time-pitcher-sent-ms",
-            "portal-time-lifetime-ms",
-        ],
-        errors,
-    );
-    expect_string_array(
-        document,
-        "protocol.actions.headers",
-        &[
-            "portal-action-id",
-            "portal-action-sequence",
-            "portal-action-not-before-ms",
-            "portal-action-expires-ms",
-        ],
-        errors,
-    );
-
     for field in [
         "threshold_sharing_scheme",
         "share_encoding",
@@ -508,16 +472,6 @@ fn validate_protocol(document: &Value, errors: &mut Vec<String>) {
     ] {
         required_string(document, &format!("protocol.km.{field}"), errors);
     }
-    required_bool(
-        document,
-        "protocol.km.pitches_bind_manifest_version",
-        errors,
-    );
-    required_bool(
-        document,
-        "protocol.km.pitches_bind_community_identity",
-        errors,
-    );
 }
 
 fn validate_local_bounds(document: &Value, errors: &mut Vec<String>) {
@@ -571,7 +525,8 @@ fn validate_capacity(document: &Value, report: &mut ValidationReport) {
 }
 
 fn validate_derived(document: &Value, report: &mut ValidationReport) {
-    if required_string(document, "manifest.status", &mut Vec::new()) != Some("minted") {
+    let has_derived_quorum = value_at(document, "derived.quorum_dropspot_count").is_some();
+    if !has_derived_quorum {
         return;
     }
     let Some(quorum) = report.quorum_dropspot_count else {
@@ -725,8 +680,12 @@ fn expect_string_array(root: &Value, path: &str, expected: &[&str], errors: &mut
         errors.push(format!("{path} is required and must be an array"));
         return;
     };
-    let actual: Option<Vec<_>> = actual.iter().map(Value::as_str).collect();
-    if actual.as_deref() != Some(expected) {
+    let values: Option<Vec<_>> = actual.iter().map(Value::as_str).collect();
+    let expected_set: BTreeSet<_> = expected.iter().copied().collect();
+    if values.as_ref().is_none_or(|values| {
+        values.len() != expected.len()
+            || values.iter().copied().collect::<BTreeSet<_>>() != expected_set
+    }) {
         errors.push(format!("{path} must be [{}]", expected.join(", ")));
     }
 }
@@ -737,8 +696,12 @@ fn expect_integer_array(root: &Value, path: &str, expected: &[i64], errors: &mut
         errors.push(format!("{path} is required and must be an array"));
         return;
     };
-    let actual: Option<Vec<_>> = actual.iter().map(Value::as_integer).collect();
-    if actual.as_deref() != Some(expected) {
+    let values: Option<Vec<_>> = actual.iter().map(Value::as_integer).collect();
+    let expected_set: BTreeSet<_> = expected.iter().copied().collect();
+    if values.as_ref().is_none_or(|values| {
+        values.len() != expected.len()
+            || values.iter().copied().collect::<BTreeSet<_>>() != expected_set
+    }) {
         errors.push(format!(
             "{path} must be [{}]",
             expected
@@ -775,6 +738,10 @@ mod tests {
         assert!(report
             .errors
             .iter()
+            .any(|error| error.contains("local_bounds.leaf_lifetime_seconds.observable")));
+        assert!(report
+            .errors
+            .iter()
             .any(|error| error.contains("protocol.km.threshold_sharing_scheme")));
         assert!(!report
             .errors
@@ -787,6 +754,21 @@ mod tests {
     }
 
     #[test]
+    fn community_version_must_be_semver() {
+        let mut document: Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
+        document["manifest"]
+            .as_table_mut()
+            .unwrap()
+            .insert("version".to_owned(), Value::String("1".to_owned()));
+
+        let report = validate_document(&document);
+        assert!(report
+            .errors
+            .iter()
+            .any(|error| error.contains("manifest.version must be a semantic version")));
+    }
+
+    #[test]
     fn validates_lowercase_dns_and_bracketed_ipv6_targets() {
         assert!(valid_host("dropspot.example.test"));
         assert!(valid_host("127.0.0.1"));
@@ -794,5 +776,34 @@ mod tests {
         assert!(!valid_host("Dropspot.example.test"));
         assert!(!valid_host("dropspot.example.test:80"));
         assert!(!valid_host("dropspot.example.test/path"));
+    }
+
+    #[test]
+    fn protocol_alternative_arrays_do_not_impose_order() {
+        let mut document: Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
+        document["protocol"]["tls"]["key_exchange"] = Value::Array(vec![
+            Value::String("secp256r1".to_owned()),
+            Value::String("X25519".to_owned()),
+        ]);
+        document["protocol"]["tls"]["cipher_suites"] = Value::Array(vec![
+            Value::String("TLS_CHACHA20_POLY1305_SHA256".to_owned()),
+            Value::String("TLS_AES_128_GCM_SHA256".to_owned()),
+        ]);
+        document["protocol"]["bootstrap_address_families"] =
+            Value::Array(vec![Value::Integer(6), Value::Integer(4)]);
+
+        let report = validate_document(&document);
+        assert!(!report
+            .errors
+            .iter()
+            .any(|error| error.contains("protocol.tls.key_exchange")));
+        assert!(!report
+            .errors
+            .iter()
+            .any(|error| error.contains("protocol.tls.cipher_suites")));
+        assert!(!report
+            .errors
+            .iter()
+            .any(|error| error.contains("protocol.bootstrap_address_families")));
     }
 }

@@ -2,12 +2,13 @@
 # Empty strings and zeros are placeholders, not defaults. Fill every unresolved field.
 
 [manifest]
-format_version = 1
 version = ""
-status = "draft"
+hash_strategy = "sha256-portal-manifest"
+community_hash = ""
 
 # Position in this ordered list is the Dropspot index. Add or remove entries
-# when the community chooses its Dropspot count. IDs use the configured prefix.
+# when the community chooses its Dropspot count. Names identify the target;
+# list position defines the Dropspot index.
 # `fault_domain` is optional when unknown; minting reports that independence
 # cannot be assessed.
 [[dropspots]]
@@ -109,13 +110,13 @@ fault_domain = ""
 [community]
 slots_per_dropspot = 16
 slot_size_bytes = 65536
+required_contiguous_rounds = 0
 round_period_ms = 0
 round_gap_limit_ms = 0
 mean_poll_interval_ms = 0
 dial_address_limit = 0
 request_deadline_ms = 5000
 well_known_port = 80
-target_name_prefix = "dropspot-"
 ip_literal_sni = "dropspot.invalid"
 write_path = "/dropspot/{index}/write"
 read_path = "/dropspot/{index}/read"
@@ -195,67 +196,60 @@ zero_rtt_disabled = true
 time_path = "/portal.Portal/Time"
 confirm_path = "/portal.Portal/Time/Confirm"
 header_prefix = "portal-"
-headers = [
-	"portal-publication-nonce",
-	"portal-bootstrap-digest",
-	"portal-session-proof",
-	"portal-time-catcher-sent-ms",
-	"portal-time-pitcher-received-ms",
-	"portal-time-pitcher-sent-ms",
-	"portal-time-lifetime-ms",
-]
 
 [protocol.actions]
-headers = [
-	"portal-action-id",
-	"portal-action-sequence",
-	"portal-action-not-before-ms",
-	"portal-action-expires-ms",
-]
+header_prefix = "portal-action-"
 
 [protocol.km]
 threshold_sharing_scheme = ""
 share_encoding = ""
 correct_opening_proof = ""
 share_block_encoding = ""
-pitches_bind_manifest_version = ""
-pitches_bind_community_identity = ""
 
 [local_bounds.leaf_lifetime_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_peer_leaf_span_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.publication_lifetime_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.handshake_budget_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_connection_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.clock_skew_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_concurrent_handshakes]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_active_publications]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_pending_verifications]
 minimum = 0
 maximum = 0
+observable = ""
 
 [analysis]
 assumed_active_pitcher_count = 0
