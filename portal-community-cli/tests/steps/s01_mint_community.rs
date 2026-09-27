@@ -1,4 +1,4 @@
-//! Runs the `portal-community` binary against the specification's test vector.
+//! `spec/steps/01-mint-community.md`, run through the `portal-community` binary.
 
 use std::{
     ffi::OsStr,
@@ -10,8 +10,8 @@ use std::{
 use portal::manifest::PROTOCOL_BLOCK;
 use portal_community_cli::DRAFT_TEMPLATE;
 
-const SPECIFICATION: &str = include_str!("../../spec/manifest.md");
-const VECTOR: &str = include_str!("../../spec/vectors/manifest.toml");
+const SPECIFICATION: &str = include_str!("../../../spec/manifest.md");
+const VECTOR: &str = include_str!("../../../spec/vectors/manifest.toml");
 
 fn stated_hash() -> String {
     SPECIFICATION
