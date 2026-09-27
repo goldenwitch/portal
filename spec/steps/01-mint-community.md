@@ -17,7 +17,7 @@ Portal chooses its Local values within those bounds.
 
 - A community is one versioned manifest: an agreed set of parameters that
   includes the ordered list of N Dropspots. The [Settings table](../index.md#settings) defines every setting
-  and its scope. The [manifest](../manifest.md) is one exact byte string
+  and its scope. The [manifest](../manifest.md) is one canonical byte string
   holding the ordered list, all Community and Protocol values, and bounds for
   every Local setting.
 - Community parameters are exactly the settings marked Community in that
@@ -50,7 +50,7 @@ Portal chooses its Local values within those bounds.
   carries a version marker. Changing a Portal's Local value within its bounds
   leaves the community unchanged.
 - The [community hash](../manifest.md#community-hash) is computed from the
-  manifest's exact bytes. It identifies the community and is not stored in
+  manifest's canonical form. It identifies the community and is not stored in
   the manifest.
 
 **Dropspot targets and fault domains**
@@ -71,7 +71,7 @@ provisioning step. Each Portal minter uses this manifest as a required input.
 `portal-community init` creates an editable draft, `portal-community validate`
 reports what keeps a draft from being a manifest, and `portal-community mint`
 checks relation 2 for an assumed active-pitcher count, writes the manifest's
-exact bytes, and reports its community hash. The resulting manifest is the
+canonical form, and reports its community hash. The resulting manifest is the
 required input to Portal minting in [step 2](02-mint-portal.md).
 
 ## Pending

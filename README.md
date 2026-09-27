@@ -21,7 +21,7 @@ cargo run -p portal-community-cli -- validate draft.toml
 cargo run -p portal-community-cli -- mint draft.toml community.toml --assumed-active-pitchers 100
 ```
 
-The [manifest](spec/manifest.md) is one exact byte string, and its SHA-256
+The [manifest](spec/manifest.md) is one canonical byte string, and its SHA-256
 community hash identifies the community. Portal minting parses the same bytes,
 and discovery and tunnel contexts bind the hash, so any change, including only
 the version, makes a new community.

@@ -21,7 +21,7 @@ pub use protocol::PROTOCOL_BLOCK;
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
 pub const MAX_DROPSPOTS: usize = 65_536;
 
-/// A valid manifest in its canonical bytes, with the community hash of those bytes.
+/// A valid manifest in its canonical form, with the community hash of that form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     settings: ManifestSettings,
@@ -44,12 +44,14 @@ impl Manifest {
         })
     }
 
+    /// Parses a manifest after removing host artifacts; see `spec/manifest.md`.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
-        let manifest = Self::new(parse::parse(bytes)?)?;
-        // The grammar admits one byte form, so rendering reproduces any accepted input.
-        if manifest.bytes != bytes {
+        let canonical = canonical_form(bytes);
+        let manifest = Self::new(parse::parse(&canonical)?)?;
+        // The grammar admits one canonical form, so rendering reproduces any accepted input.
+        if manifest.bytes != canonical {
             return Err(ManifestError::Syntax {
-                line: first_differing_line(&manifest.bytes, bytes),
+                line: first_differing_line(&manifest.bytes, &canonical),
                 expected: String::from("the canonical form"),
             });
         }
@@ -258,14 +260,31 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `SHA256(U32(|L|) || L || U64(|M|) || M)` over manifest bytes `M`.
-pub fn community_hash(manifest_bytes: &[u8]) -> [u8; 32] {
+/// `SHA256(U32(|L|) || L || U64(|M|) || M)` over the canonical form `M`.
+fn community_hash(canonical: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update((HASH_DOMAIN.len() as u32).to_be_bytes());
     hasher.update(HASH_DOMAIN);
-    hasher.update((manifest_bytes.len() as u64).to_be_bytes());
-    hasher.update(manifest_bytes);
+    hasher.update((canonical.len() as u64).to_be_bytes());
+    hasher.update(canonical);
     hasher.finalize().into()
+}
+
+/// Removes host artifacts: a leading UTF-8 byte-order mark, the CR of each CR LF,
+/// and a missing final LF.
+fn canonical_form(bytes: &[u8]) -> Vec<u8> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let mut canonical = Vec::with_capacity(bytes.len() + 1);
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            continue;
+        }
+        canonical.push(*byte);
+    }
+    if canonical.last().is_some_and(|byte| *byte != b'\n') {
+        canonical.push(b'\n');
+    }
+    canonical
 }
 
 fn first_differing_line(expected: &[u8], actual: &[u8]) -> usize {

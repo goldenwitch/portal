@@ -127,9 +127,13 @@ fn byte_level_variants_leave_the_grammar() {
     let text = manifest_text();
     let slots = line_of(&text, "slots_per_dropspot");
 
-    assert_eq!(syntax_line(parse_text(&text.replace('\n', "\r\n"))), 1);
-    assert!(parse_text(text.trim_end_matches('\n')).is_err());
     assert!(parse_text(&alloc::format!("{text}\n")).is_err());
+    assert_eq!(
+        syntax_line(parse_text(
+            &text.replace("[community]\n", "[community]\r\n\r")
+        )),
+        slots
+    );
     assert_eq!(
         syntax_line(parse_text(
             &text.replace("slots_per_dropspot = 16", "slots_per_dropspot = 016")
@@ -155,6 +159,30 @@ fn byte_level_variants_leave_the_grammar() {
 }
 
 #[test]
+fn host_artifacts_do_not_change_the_manifest() {
+    let text = manifest_text();
+    let manifest = parse_text(&text).unwrap();
+    let mixed_endings = text.replacen('\n', "\r\n", 3);
+    for variant in [
+        text.replace('\n', "\r\n"),
+        mixed_endings,
+        alloc::format!("\u{feff}{text}"),
+        String::from(text.trim_end_matches('\n')),
+        alloc::format!(
+            "\u{feff}{}",
+            text.replace('\n', "\r\n").trim_end_matches("\r\n")
+        ),
+    ] {
+        let parsed = parse_text(&variant).unwrap();
+        assert_eq!(parsed, manifest);
+        assert_eq!(parsed.as_bytes(), text.as_bytes());
+    }
+
+    assert!(parse_text(&text.replacen('\n', "\r", 1)).is_err());
+    assert!(parse_text(&text.replacen("[community]", "\u{feff}[community]", 1)).is_err());
+}
+
+#[test]
 fn hosts_have_one_representation() {
     let text = manifest_text();
     for (canonical, variant) in [
@@ -172,6 +200,14 @@ fn hosts_have_one_representation() {
         );
         assert_ne!(changed, text);
         assert!(parse_text(&changed).is_err(), "{variant}");
+    }
+
+    // RFC 5952: compress the first longest zero run, and write IPv4-mapped addresses dotted.
+    for canonical in ["[2001:db8::1:0:0:1]", "[::ffff:192.0.2.1]", "[2001:db8::]"] {
+        assert!(Host::parse(canonical).is_some(), "{canonical}");
+    }
+    for variant in ["[2001:db8:0:0:1::1]", "[::ffff:c000:201]", "[2001:db8:0::]"] {
+        assert!(Host::parse(variant).is_none(), "{variant}");
     }
 }
 

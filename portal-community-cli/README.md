@@ -1,7 +1,7 @@
 # portal-community
 
 `portal-community` turns an editable TOML draft into a
-[community manifest](../spec/manifest.md): one exact byte string whose SHA-256
+[community manifest](../spec/manifest.md): one canonical byte string whose SHA-256
 community hash identifies the community.
 
 ## Workflow
@@ -19,7 +19,7 @@ cargo run -p portal-community-cli -- validate community.toml
   hash. For a draft, it lists every missing, malformed, or unknown setting and
   every broken constraint.
 - `mint` checks relation 2 for the assumed active-pitcher count, writes the
-  manifest's exact bytes, and reports its community hash. It adds the fixed
+  manifest's canonical form, and reports its community hash. It adds the fixed
   Protocol block and computes the quorum count; neither appears in the draft.
 
 The draft holds the manifest version, the ordered Dropspot list, the Community

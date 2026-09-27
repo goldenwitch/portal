@@ -1,17 +1,30 @@
 # Portal community manifest
 
-A community manifest is one exact byte string. The grammar below admits one
-byte form for each community, so a manifest that parses is complete, carries
-only known settings, and needs no normalization before hashing. Every manifest
-is also a valid TOML document.
+A community manifest is one byte string in canonical form. The grammar below
+admits one canonical form for each community, so a manifest that parses is
+complete and carries only known settings. Every manifest is also a valid TOML
+document.
+
+## Host artifacts
+
+Hosts store and move text in ways that change bytes without changing content.
+Before parsing, a reader removes these host artifacts, and the result is the
+canonical form:
+
+- a leading UTF-8 byte-order mark (`EF BB BF`);
+- the `CR` of every `CR LF` line ending;
+- a missing `LF` at the end of the last line, which the reader supplies.
+
+The grammar applies to the canonical form, and the community hash covers it.
+Every other byte, including a lone `CR`, must match the grammar.
 
 ## Grammar
 
 The grammar uses ABNF (RFC 5234) with case-sensitive strings (`%s`, RFC
 7405). `ALPHA`, `DIGIT`, `DQUOTE`, `HEXDIG`, and `LF` are the RFC 5234 core
-rules; `IPv6address` is from RFC 3986. The manifest is ASCII, every line ends
-in `LF`, one empty line precedes each table after the first, and the manifest
-ends with the `LF` of its last line.
+rules; `IPv6address` is from RFC 3986. The canonical form is ASCII, every line
+ends in `LF`, one empty line precedes each table after the first, and the
+manifest ends with the `LF` of its last line.
 
 ```abnf
 manifest          = manifest-table 1*65536dropspot community-table
@@ -161,7 +174,7 @@ choices, enter the grammar when they are decided.
 
 A manifest that matches the grammar is valid when it also satisfies:
 
-- Every `uint` is at most 2^63 - 1.
+- Every `uint` and every `number` of the version is at most 2^63 - 1.
 - `dns-name` is at most 253 bytes, and its final label contains a letter.
 - `IPv6address` is in its RFC 5952 canonical text form.
 - Dropspot names are distinct, and storage ids are distinct.
@@ -184,7 +197,7 @@ computed, never stored.
 
 ## Community hash
 
-Let `M` be the manifest bytes and `L` the ASCII bytes of
+Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 `portal.community.manifest`:
 
 ```text
