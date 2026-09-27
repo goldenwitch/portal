@@ -46,9 +46,9 @@ community-table   = LF %s"[community]" LF
                     %s"round_period_ms = " uint LF
                     %s"round_gap_limit_ms = " uint LF
                     %s"mean_poll_interval_ms = " uint LF
-                    %s"dial_address_limit = " uint LF
+                    %s"dial_address_limit = " dec-octet LF
                     %s"request_deadline_ms = " uint LF
-                    %s"well_known_port = " uint LF
+                    %s"well_known_port = " port-number LF
                     %s"ip_literal_sni = " DQUOTE dns-name DQUOTE LF
                     %s"write_path = " DQUOTE dropspot-path DQUOTE LF
                     %s"read_path = " DQUOTE dropspot-path DQUOTE LF
@@ -73,9 +73,11 @@ bound             = %s"minimum = " uint LF
                     %s"maximum = " uint LF
                     %s"observable = " boolean LF
 
-version           = number "." number "." number
-number            = "0" / %x31-39 *DIGIT
+version           = uint "." uint "." uint
 uint              = "0" / %x31-39 *18DIGIT
+port-number       = DIGIT / %x31-39 1*3DIGIT / %x31-35 4DIGIT
+                  / "6" %x30-34 3DIGIT / "65" %x30-34 2DIGIT
+                  / "655" %x30-32 DIGIT / "6553" %x30-35
 boolean           = %s"true" / %s"false"
 
 identifier        = lower-alnum [ *61( lower-alnum / "-" ) lower-alnum ]
@@ -174,7 +176,7 @@ choices, enter the grammar when they are decided.
 
 A manifest that matches the grammar is valid when it also satisfies:
 
-- Every `uint` and every `number` of the version is at most 2^63 - 1.
+- Every `uint` is at most 2^63 - 1.
 - `dns-name` is at most 253 bytes, and its final label contains a letter.
 - `IPv6address` is in its RFC 5952 canonical text form.
 - Dropspot names are distinct, and storage ids are distinct.
@@ -183,7 +185,7 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `required_contiguous_rounds`, `round_period_ms`, `mean_poll_interval_ms`,
   and `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
   `round_period_ms`.
-- `dial_address_limit` is in 1..255, and `well_known_port` is in 1..65535.
+- `dial_address_limit` and `well_known_port` are positive.
 - `numerator` and `denominator` are positive, and `numerator` is at most
   `denominator`.
 - `write_path` and `read_path` each contain exactly one `{index}` segment, and
@@ -198,7 +200,8 @@ computed, never stored.
 ## Community hash
 
 Let `M` be the manifest's canonical form and `L` the ASCII bytes of
-`portal.community.manifest`:
+`portal.community.manifest`, with `U32` and `U64` as in
+[encoding.md](encoding.md):
 
 ```text
 community_hash = SHA256(U32(|L|) || L || U64(|M|) || M)

@@ -16,9 +16,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
         .ok()
         .filter(|text| text.is_ascii())
         .ok_or_else(|| syntax_error(1, "ASCII text"))?;
-    let body = text
-        .strip_suffix('\n')
-        .ok_or_else(|| syntax_error(text.split('\n').count(), "LF after the last line"))?;
+    // Only empty input lacks the final LF, which the canonical form supplies otherwise.
+    let body = text.strip_suffix('\n').unwrap_or(text);
     let mut lines = Lines {
         lines: body.split('\n').collect(),
         next: 0,
@@ -186,7 +185,7 @@ impl<'a> Lines<'a> {
     }
 
     fn uint(&mut self, key: &str) -> Result<u64, ManifestError> {
-        self.value(key, "an integer in 0..2^63-1", syntax::uint)
+        self.value(key, "an integer of at most 19 digits", syntax::uint)
     }
 
     fn quoted(

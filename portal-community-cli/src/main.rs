@@ -94,10 +94,12 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
         Err(syntax) => syntax,
     };
 
-    let Ok(draft) = std::str::from_utf8(&bytes)
-        .map_err(|error| error.to_string())
-        .and_then(|text| toml::from_str(text).map_err(|error| error.to_string()))
-    else {
+    // Drafts never hold the Protocol block, so a file with one is a manifest.
+    let draft = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(text).ok())
+        .filter(|draft| draft.get("protocol").is_none());
+    let Some(draft) = draft else {
         return fail(vec![format!("not a community manifest: {syntax_error}")]);
     };
     let manifest = settings_from_draft(&draft)

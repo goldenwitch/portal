@@ -156,6 +156,37 @@ fn byte_level_variants_leave_the_grammar() {
     assert!(parse_text(&text.replace("version = \"1.0.0\"", "version = \"01.0.0\"")).is_err());
     assert!(parse_text(&text.replace("alpn = \"h3\"", "alpn = \"h2\"")).is_err());
     assert!(parse_text(&text.replace("[4, 6]", "[6, 4]")).is_err());
+    assert!(parse_text(&text.replace("well_known_port = 80", "well_known_port = 65536")).is_err());
+    assert_eq!(
+        parse_text(""),
+        Err(ManifestError::Syntax {
+            line: 1,
+            expected: String::from("`[manifest]`")
+        })
+    );
+}
+
+#[test]
+fn integers_above_the_bound_break_a_constraint() {
+    let text = manifest_text();
+    for (from, to) in [
+        (
+            "slots_per_dropspot = 16",
+            "slots_per_dropspot = 9223372036854775808",
+        ),
+        (
+            "version = \"1.0.0\"",
+            "version = \"1.9223372036854775808.0\"",
+        ),
+    ] {
+        assert!(
+            matches!(
+                parse_text(&text.replace(from, to)),
+                Err(ManifestError::Constraints(_))
+            ),
+            "{to}"
+        );
+    }
 }
 
 #[test]

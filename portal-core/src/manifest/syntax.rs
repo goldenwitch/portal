@@ -7,13 +7,10 @@ use super::{Host, Version};
 
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
 
-/// `uint`: no sign, no leading zeros, at most 2^63 - 1.
+/// `uint`: no sign, no leading zeros, at most 19 digits.
 pub(super) fn uint(text: &str) -> Option<u64> {
     let canonical = text == "0" || (text.len() <= 19 && decimal_without_leading_zero(text));
-    canonical
-        .then(|| text.parse::<u64>().ok())
-        .flatten()
-        .filter(|value| *value <= MAX_UINT)
+    canonical.then(|| text.parse::<u64>().ok()).flatten()
 }
 
 pub(super) fn boolean(text: &str) -> Option<bool> {
@@ -32,11 +29,7 @@ pub(super) fn quoted(text: &str) -> Option<&str> {
 }
 
 pub(super) fn version(text: &str) -> Option<Version> {
-    let mut numbers = text.split('.').map(|number| {
-        (number == "0" || decimal_without_leading_zero(number))
-            .then(|| number.parse::<u64>().ok())
-            .flatten()
-    });
+    let mut numbers = text.split('.').map(uint);
     let version = Version {
         major: numbers.next()??,
         minor: numbers.next()??,

@@ -106,11 +106,11 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     );
     require(
         community.dial_address_limit > 0,
-        "dial_address_limit must be in 1..255",
+        "dial_address_limit must be positive",
     );
     require(
         community.well_known_port > 0,
-        "well_known_port must be in 1..65535",
+        "well_known_port must be positive",
     );
     require(
         syntax::dns_name(&community.ip_literal_sni),
