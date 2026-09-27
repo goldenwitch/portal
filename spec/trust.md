@@ -26,9 +26,11 @@ Dropspot availability remains a delivery assumption.
   Dropspots and writes nothing to them, so no Dropspot holds anything that ties
   a catcher to a pitcher. A portal may pitch in one rendezvous and catch in
   another, never both in the same rendezvous.
-- A pitch is sealed to its catcher's public encryption key and signed with the
-  pitcher's private signing key. Its protected content binds the dial
-  addresses, peer selection, and publication nonce as one bootstrap context.
+- A pitch is HPKE-sealed to its catcher's public encryption key and signed with
+  the pitcher's private signing key. Its cryptographic context binds the
+  community hash, channel grant, portal identities and discovery keys, and
+  Dropspot index. Its encrypted payload carries the bootstrap `B`, round,
+  witnessed time, and index-specific `KM` share as defined in [step 5](steps/05-seal-pitches.md).
 - Each pitch carries one index-specific share of its round's `KM`. A round's
   `KM` is reconstructable only from a quorum of distinct index shares; shares
   from different rounds never combine toward one round's quorum.
@@ -41,9 +43,11 @@ Dropspot availability remains a delivery assumption.
 
 ## Direct contact and tunnels
 
-- Direct contact begins with a knock that proves the preshared trust. A pitcher
-  sends nothing in response to contact that does not, and a catcher dials only
-  literal addresses taken from a pitch.
+- Direct contact begins with a knock that proves the preshared trust. A knock
+  that reaches the wrong location reveals only the catcher's own address and
+  one opaque packet. A pitcher silently reads every knock and replies only to
+  one that proves the preshared trust, and a catcher dials only literal
+  addresses taken from a pitch.
 - Before a session becomes ready, the pitcher verifies a connection-bound
   block containing exactly P contiguous round records. Each record has a
   quorum of distinct index-bound pitches and proof that the catcher correctly
@@ -127,7 +131,7 @@ claims state their delivery and scheduling assumptions separately.
 | T7 Material placement | Private credentials remain local; pitches carry the specified bootstrap and sealing; public chain material is exchanged directly. |
 | T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
 | T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
-| T10 Pitcher silence | A pitcher emits nothing in response to direct contact that does not prove the preshared trust. |
+| T10 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
 | T11 Run authorization | Every ready session has a pitcher-verified block of P contiguous rounds, with a quorum of distinct index-bound pitches and catcher-key opening proofs for each round, bound to the knock, publication, grant, identities, bootstrap, and connection. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
@@ -154,6 +158,7 @@ Tests and proofs are separate artifacts.
 | Missing, malformed, noncontiguous, or subquorum `km_share_block` | No ready session | 12 | T11 |
 | P contiguous records, each with a quorum of distinct pitches and correct-opening proofs | Pitcher verifies the block before authorization proceeds | 12 | T11 |
 | Knock with failed authentication, a stale or reused nonce, or a wrong destination | Pitcher sends nothing | 10 | T10 |
+| Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T10 |
 | Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |
 | Valid chain from another portal under the same root | Rejected | 11 | T2, T4 |
 | Missing catcher leaf, wrong EKU, invalid path, or credential outside the skew-bounded interval | Rejected before release | 11 | T2, T4 |

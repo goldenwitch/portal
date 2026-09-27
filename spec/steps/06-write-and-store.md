@@ -43,8 +43,8 @@ operations, write and read, and nothing else.
 A write cannot target a slot, so a flooder who wants to displace a pitch must
 overwrite broadly, while a pitcher needs one write per Dropspot per round. If
 slot choice were deterministic, caller-supplied, or predictable, one
-adversarial write per honest write would suffice. The core specification's
-relations 1, 7, and 8 quantify the survival of a pitch and the cost of
+adversarial write per honest write would suffice. [Relations](../index.md#relations)
+1, 7, and 8 quantify the survival of a pitch and the cost of
 flooding. A pitcher may overwrite its own earlier pitch; the next round serves
 as the retry.
 
@@ -87,10 +87,3 @@ content.
 
 Each pitch sits in a random slot of its Dropspot until overwritten, for
 [step 7](07-poll.md) to read.
-
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-The dropspot, Pitcher behaviour.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-The dropspot index.

@@ -1,15 +1,13 @@
-# Draft created by `portal-community init`.
-# Empty strings and zeros are placeholders, not defaults. Fill every unresolved field.
+# Community draft created by `portal-community init`.
+# Empty strings and zeros are placeholders. Fill every one, then run
+# `portal-community mint <draft> <manifest> --assumed-active-pitchers <count>`.
+# Protocol values are fixed by the manifest grammar and are added by `mint`.
 
 [manifest]
-format_version = 1
 version = ""
-status = "draft"
 
-# Position in this ordered list is the Dropspot index. Add or remove entries
-# when the community chooses its Dropspot count. IDs use the configured prefix.
-# `fault_domain` is optional when unknown; minting reports that independence
-# cannot be assessed.
+# Position in this list is the Dropspot index. Names, storage ids, and fault
+# domains are lowercase identifiers; an empty fault_domain means unknown.
 [[dropspots]]
 name = "dropspot-00"
 storage_id = "storage-00"
@@ -109,13 +107,13 @@ fault_domain = ""
 [community]
 slots_per_dropspot = 16
 slot_size_bytes = 65536
+required_contiguous_rounds = 0
 round_period_ms = 0
 round_gap_limit_ms = 0
 mean_poll_interval_ms = 0
 dial_address_limit = 0
 request_deadline_ms = 5000
 well_known_port = 80
-target_name_prefix = "dropspot-"
 ip_literal_sni = "dropspot.invalid"
 write_path = "/dropspot/{index}/write"
 read_path = "/dropspot/{index}/read"
@@ -124,138 +122,47 @@ read_path = "/dropspot/{index}/read"
 numerator = 0
 denominator = 0
 
-[community.poll_schedule_noise]
-distribution = ""
-parameters = {}
-
-[protocol]
-round_coordinate_encoding = "u64-big-endian"
-index_encoding = "u16-big-endian"
-bootstrap_address_count_encoding = "u8"
-bootstrap_address_family_encoding = "u8"
-bootstrap_port_encoding = "u16-big-endian"
-bootstrap_nonce_bytes = 32
-canonical_name_max_bytes = 253
-canonical_label_max_bytes = 63
-channel_text_max_bytes = 255
-channel_secret_bytes = 32
-clock_uncertainty_ms = 250
-negotiation_close_code = 256
-negotiation_close_reason = "tunnel negotiation failed"
-action_id_max_bytes = 255
-cleartext_version_marker = false
-reserves_extension_space = false
-tunnel_authorization = "HMAC-SHA256 keyed by the channel secret and bound to a TLS exporter"
-digest_algorithm = "SHA-256"
-bootstrap_ipv6_scope_id = 0
-bootstrap_address_families = [4, 6]
-reject_ipv4_mapped_ipv6 = true
-proof_comparison_constant_time = true
-
-[protocol.encoding]
-variable_length_prefix = "u32-big-endian"
-fixed_integer_endianness = "big-endian"
-signed_integer_encoding = "i64-twos-complement-big-endian"
-binary_header_encoding = "lowercase-hex-32-bytes"
-
-[protocol.labels]
-discovery_context = "portal.discovery.context"
-discovery_signature = "portal.discovery.signature"
-discovery_hpke = "portal.discovery.hpke"
-tunnel_context = "portal.tunnel.context"
-tunnel_proof = "portal.tunnel.proof"
-tls_exporter = "EXPORTER-Portal-Authorization"
-
-[protocol.pitch_crypto]
-hpke_mode = "base"
-hpke_kem = "DHKEM(X25519, HKDF-SHA256)"
-hpke_kem_id = "0x0020"
-hpke_kdf = "HKDF-SHA256"
-hpke_kdf_id = "0x0001"
-hpke_aead = "ChaCha20Poly1305"
-hpke_aead_id = "0x0003"
-signature = "Ed25519"
-
-[protocol.certificates]
-version = "X.509 v3"
-identity_key = "P-256"
-identity_signature = "ECDSA-SHA256"
-tunnel_leaf_serial_random_bytes = 16
-
-[protocol.tls]
-version = "1.3"
-key_exchange = ["X25519", "secp256r1"]
-cipher_suites = ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256"]
-alpn = "h3"
-mutual_certificate_authentication = true
-resumption_disabled = true
-zero_rtt_disabled = true
-
-[protocol.opening]
-time_path = "/portal.Portal/Time"
-confirm_path = "/portal.Portal/Time/Confirm"
-header_prefix = "portal-"
-headers = [
-	"portal-publication-nonce",
-	"portal-bootstrap-digest",
-	"portal-session-proof",
-	"portal-time-catcher-sent-ms",
-	"portal-time-pitcher-received-ms",
-	"portal-time-pitcher-sent-ms",
-	"portal-time-lifetime-ms",
-]
-
-[protocol.actions]
-headers = [
-	"portal-action-id",
-	"portal-action-sequence",
-	"portal-action-not-before-ms",
-	"portal-action-expires-ms",
-]
-
-[protocol.km]
-threshold_sharing_scheme = ""
-share_encoding = ""
-correct_opening_proof = ""
-share_block_encoding = ""
-pitches_bind_manifest_version = ""
-pitches_bind_community_identity = ""
-
 [local_bounds.leaf_lifetime_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_peer_leaf_span_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.publication_lifetime_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.handshake_budget_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_connection_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.clock_skew_seconds]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_concurrent_handshakes]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_active_publications]
 minimum = 0
 maximum = 0
+observable = ""
 
 [local_bounds.max_pending_verifications]
 minimum = 0
 maximum = 0
-
-[analysis]
-assumed_active_pitcher_count = 0
+observable = ""

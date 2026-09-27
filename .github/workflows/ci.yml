@@ -1,3 +1,5 @@
+# Branch protection on main requires the job names "Rust workspace" and
+# "Portal end-to-end"; renaming either blocks merges until protection follows.
 name: CI
 
 on:
@@ -14,17 +16,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Code agrees with spec/: the Protocol block, grammar keys, and test vector
+  # hash are read from the spec itself.
   rust:
     name: Rust workspace
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: thumbv7em-none-eabi
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -41,15 +46,28 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
+      # portal-core stays no_std: a bare-metal target has no std to fall back on.
+      - name: Build portal-core without std
+        run: cargo build -p portal-core --target thumbv7em-none-eabi
+
+  # A manifest keeps its community hash on a host that rewrites line endings.
   e2e:
     name: Portal end-to-end
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     steps:
+      # Spec files and the test vector check out with CRLF; keep eol rules for
+      # spec/ out of .gitattributes.
+      - name: Convert checkouts to CRLF line endings
+        run: git config --global core.autocrlf true
+
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run 16-reference-process dropspot and tunnel scenarios
-        run: cargo test -p portal-dropspot-reference --test community_e2e -- --nocapture
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run the specification vectors and community CLI on a CRLF checkout
+        run: cargo test -p portal-core -p portal-community-cli --all-targets

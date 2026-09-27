@@ -1,9 +1,17 @@
 #![forbid(unsafe_code)]
 
-use std::{error::Error, fs, path::PathBuf, process::ExitCode};
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::{Parser, Subcommand};
-use portal_community_cli::{mint_document, validate_document, DRAFT_TEMPLATE};
+use portal::manifest::{Manifest, ManifestError};
+use portal_community_cli::{
+    DRAFT_TEMPLATE, error_messages, fault_domain_warnings, hex, mint, settings_from_draft,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -17,22 +25,29 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create a single TOML draft for the community.
+    /// Create an editable TOML draft for a community.
     Init {
-        #[arg(value_name = "PATH", default_value = "community.toml")]
+        #[arg(value_name = "DRAFT", default_value = "community.toml")]
         path: PathBuf,
         #[arg(long)]
         force: bool,
     },
-    /// Check a TOML draft or minted manifest.
+    /// Check a community manifest, or report what keeps a draft from being one.
     Validate {
-        #[arg(value_name = "MANIFEST")]
+        #[arg(value_name = "FILE")]
         path: PathBuf,
     },
-    /// Validate and mint a complete TOML document in place.
+    /// Write the manifest for a complete draft and report its community hash.
     Mint {
+        #[arg(value_name = "DRAFT")]
+        draft: PathBuf,
         #[arg(value_name = "MANIFEST")]
-        path: PathBuf,
+        manifest: PathBuf,
+        /// Active pitchers the community is minted for; relation 2 must hold for them.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        assumed_active_pitchers: u64,
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -50,11 +65,88 @@ fn run() -> Result<(), Box<dyn Error>> {
     match Arguments::parse().command {
         Command::Init { path, force } => initialize(&path, force),
         Command::Validate { path } => validate(&path),
-        Command::Mint { path } => mint(&path),
+        Command::Mint {
+            draft,
+            manifest,
+            assumed_active_pitchers,
+            force,
+        } => mint_manifest(&draft, &manifest, assumed_active_pitchers, force),
     }
 }
 
-fn initialize(path: &std::path::Path, force: bool) -> Result<(), Box<dyn Error>> {
+fn initialize(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {
+    refuse_overwrite(path, force)?;
+    fs::write(path, DRAFT_TEMPLATE)?;
+    println!("Created community draft {}", path.display());
+    Ok(())
+}
+
+fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
+    let bytes = fs::read(path)?;
+    let syntax_error = match Manifest::parse(&bytes) {
+        Ok(manifest) => {
+            report_manifest("Community manifest", &manifest);
+            return Ok(());
+        }
+        Err(constraints @ ManifestError::Constraints(_)) => {
+            return fail(error_messages(constraints));
+        }
+        Err(syntax) => syntax,
+    };
+
+    // Drafts never hold the Protocol block, so a file with one is a manifest.
+    let draft = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(text).ok())
+        .filter(|draft| draft.get("protocol").is_none());
+    let Some(draft) = draft else {
+        return fail(vec![format!("not a community manifest: {syntax_error}")]);
+    };
+    let manifest = settings_from_draft(&draft)
+        .and_then(|settings| Manifest::new(settings).map_err(error_messages));
+    match manifest {
+        Ok(_) => {
+            println!(
+                "{} is a complete draft; run `portal-community mint` to write its manifest",
+                path.display()
+            );
+            Ok(())
+        }
+        Err(errors) => fail(errors),
+    }
+}
+
+fn mint_manifest(
+    draft_path: &Path,
+    manifest_path: &Path,
+    assumed_active_pitchers: u64,
+    force: bool,
+) -> Result<(), Box<dyn Error>> {
+    let draft = toml::from_str(&fs::read_to_string(draft_path)?)?;
+    let manifest = match mint(&draft, assumed_active_pitchers) {
+        Ok(manifest) => manifest,
+        Err(errors) => return fail(errors),
+    };
+    refuse_overwrite(manifest_path, force)?;
+    fs::write(manifest_path, manifest.as_bytes())?;
+    report_manifest("Minted community", &manifest);
+    Ok(())
+}
+
+fn report_manifest(label: &str, manifest: &Manifest) {
+    for warning in fault_domain_warnings(manifest) {
+        eprintln!("warning: {warning}");
+    }
+    println!(
+        "{label} v{}: {} Dropspots, quorum {}, community hash {}",
+        manifest.settings().version,
+        manifest.dropspot_count(),
+        manifest.quorum_dropspot_count(),
+        hex(manifest.community_hash())
+    );
+}
+
+fn refuse_overwrite(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {
     if path.exists() && !force {
         return Err(format!(
             "{} already exists; pass --force to replace it",
@@ -62,284 +154,12 @@ fn initialize(path: &std::path::Path, force: bool) -> Result<(), Box<dyn Error>>
         )
         .into());
     }
-    fs::write(path, DRAFT_TEMPLATE)?;
-    println!("Created draft community document at {}", path.display());
-    println!("Fill every placeholder, then run `portal-community validate`.");
     Ok(())
 }
 
-fn load(path: &std::path::Path) -> Result<toml::Value, Box<dyn Error>> {
-    let source = fs::read_to_string(path)?;
-    Ok(toml::from_str(&source)?)
-}
-
-fn print_report(report: &portal_community_cli::ValidationReport) {
-    for warning in &report.warnings {
-        eprintln!("warning: {warning}");
-    }
-    for error in &report.errors {
+fn fail(errors: Vec<String>) -> Result<(), Box<dyn Error>> {
+    for error in &errors {
         eprintln!("error: {error}");
     }
-}
-
-fn validate(path: &std::path::Path) -> Result<(), Box<dyn Error>> {
-    let document = load(path)?;
-    let report = validate_document(&document);
-    print_report(&report);
-    if !report.is_valid() {
-        return Err(format!(
-            "community document is incomplete or invalid ({} issue(s))",
-            report.errors.len()
-        )
-        .into());
-    }
-    let status = document["manifest"]["status"].as_str().unwrap_or("unknown");
-    println!(
-        "Valid {status} community v{}: {} Dropspots, quorum {}",
-        document["manifest"]["version"].as_str().unwrap_or_default(),
-        report.dropspot_count,
-        report.quorum_dropspot_count.unwrap_or_default()
-    );
-    Ok(())
-}
-
-fn mint(path: &std::path::Path) -> Result<(), Box<dyn Error>> {
-    let mut document = load(path)?;
-    let summary = match mint_document(&mut document) {
-        Ok(summary) => summary,
-        Err(errors) => {
-            for error in &errors {
-                eprintln!("error: {error}");
-            }
-            return Err(
-                format!("community is not ready to mint ({} issue(s))", errors.len()).into(),
-            );
-        }
-    };
-    let output = toml::to_string_pretty(&document)?;
-    fs::write(path, output)?;
-    for warning in &summary.warnings {
-        eprintln!("warning: {warning}");
-    }
-    println!(
-        "Minted community v{} locally: {} Dropspots, quorum {}",
-        summary.community_version, summary.dropspot_count, summary.quorum_dropspot_count
-    );
-    println!("This file has not been published or authenticated.");
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_mint_changes_status_and_records_derived_quorum() {
-        let mut document: toml::Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
-        fill_valid_document(&mut document);
-
-        let summary = mint_document(&mut document).unwrap();
-
-        assert_eq!(summary.dropspot_count, 16);
-        assert_eq!(summary.quorum_dropspot_count, 4);
-        assert_eq!(document["manifest"]["status"].as_str(), Some("minted"));
-        assert_eq!(
-            document["derived"]["quorum_dropspot_count"].as_integer(),
-            Some(4)
-        );
-        assert!(portal_community_cli::validate_document(&document).is_valid());
-    }
-
-    #[test]
-    fn duplicate_storage_state_ids_are_rejected() {
-        let mut document: toml::Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
-        fill_valid_document(&mut document);
-        let dropspots = document
-            .get_mut("dropspots")
-            .and_then(toml::Value::as_array_mut)
-            .unwrap();
-        let first_storage_id = dropspots[0]["storage_id"].clone();
-        dropspots[1]
-            .as_table_mut()
-            .unwrap()
-            .insert("storage_id".to_owned(), first_storage_id);
-
-        let report = portal_community_cli::validate_document(&document);
-        assert!(report
-            .errors
-            .iter()
-            .any(|error| error.contains("duplicate storage state id")));
-    }
-
-    #[test]
-    fn shared_fault_domains_warn_without_blocking_mint() {
-        let mut document: toml::Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
-        fill_valid_document(&mut document);
-        for dropspot in document["dropspots"].as_array_mut().unwrap() {
-            dropspot.as_table_mut().unwrap().insert(
-                "fault_domain".to_owned(),
-                toml::Value::String("shared".to_owned()),
-            );
-        }
-
-        let report = portal_community_cli::validate_document(&document);
-        assert!(report.errors.is_empty());
-        assert!(report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("share fault domains")));
-    }
-
-    fn fill_valid_document(document: &mut toml::Value) {
-        set(
-            document,
-            "manifest.version",
-            toml::Value::String("1.0.0".to_owned()),
-        );
-        set(
-            document,
-            "community.round_period_ms",
-            toml::Value::Integer(1_000),
-        );
-        set(
-            document,
-            "community.round_gap_limit_ms",
-            toml::Value::Integer(5_000),
-        );
-        set(
-            document,
-            "community.mean_poll_interval_ms",
-            toml::Value::Integer(1_000),
-        );
-        set(
-            document,
-            "community.dial_address_limit",
-            toml::Value::Integer(8),
-        );
-        set(
-            document,
-            "community.quorum.numerator",
-            toml::Value::Integer(1),
-        );
-        set(
-            document,
-            "community.quorum.denominator",
-            toml::Value::Integer(4),
-        );
-        set(
-            document,
-            "community.required_contiguous_rounds",
-            toml::Value::Integer(3),
-        );
-        set(
-            document,
-            "community.poll_schedule_noise.distribution",
-            toml::Value::String("exponential".to_owned()),
-        );
-        set(
-            document,
-            "analysis.assumed_active_pitcher_count",
-            toml::Value::Integer(1),
-        );
-        set(
-            document,
-            "protocol.km.threshold_sharing_scheme",
-            toml::Value::String("test-scheme".to_owned()),
-        );
-        set(
-            document,
-            "protocol.km.share_encoding",
-            toml::Value::String("test-share-encoding".to_owned()),
-        );
-        set(
-            document,
-            "protocol.km.correct_opening_proof",
-            toml::Value::String("test-opening-proof".to_owned()),
-        );
-        set(
-            document,
-            "protocol.km.share_block_encoding",
-            toml::Value::String("test-block-encoding".to_owned()),
-        );
-        set(
-            document,
-            "protocol.km.pitches_bind_manifest_version",
-            toml::Value::Boolean(true),
-        );
-        set(
-            document,
-            "protocol.km.pitches_bind_community_identity",
-            toml::Value::Boolean(true),
-        );
-
-        for setting in [
-            "leaf_lifetime_seconds",
-            "max_peer_leaf_span_seconds",
-            "publication_lifetime_seconds",
-            "handshake_budget_seconds",
-            "max_connection_seconds",
-            "clock_skew_seconds",
-            "max_concurrent_handshakes",
-            "max_active_publications",
-            "max_pending_verifications",
-        ] {
-            let minimum = if setting == "clock_skew_seconds" {
-                0
-            } else {
-                1
-            };
-            set(
-                document,
-                &format!("local_bounds.{setting}.minimum"),
-                toml::Value::Integer(minimum),
-            );
-            set(
-                document,
-                &format!("local_bounds.{setting}.maximum"),
-                toml::Value::Integer(3_600),
-            );
-            set(
-                document,
-                &format!("local_bounds.{setting}.observable"),
-                toml::Value::Boolean(false),
-            );
-        }
-
-        if let Some(dropspots) = document
-            .get_mut("dropspots")
-            .and_then(toml::Value::as_array_mut)
-        {
-            for (index, dropspot) in dropspots.iter_mut().enumerate() {
-                set(
-                    dropspot,
-                    "host",
-                    toml::Value::String("dropspots.example.test".to_owned()),
-                );
-                set(
-                    dropspot,
-                    "fault_domain",
-                    toml::Value::String(format!("domain-{index}")),
-                );
-            }
-        }
-    }
-
-    fn set(root: &mut toml::Value, path: &str, value: toml::Value) {
-        let mut components = path.split('.').peekable();
-        let mut current = root;
-        while let Some(component) = components.next() {
-            if components.peek().is_none() {
-                current
-                    .as_table_mut()
-                    .unwrap()
-                    .insert(component.to_owned(), value);
-                return;
-            }
-            current = current
-                .as_table_mut()
-                .unwrap()
-                .entry(component.to_owned())
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-        }
-    }
+    Err(format!("{} issue(s)", errors.len()).into())
 }

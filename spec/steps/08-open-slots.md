@@ -36,10 +36,3 @@ For each pitch that opens: the exact S-byte sealed pitch, its index,
 publication (the publication nonce in `B`), round number, witnessed time, `B`,
 `KM_share_i`, `SIG`, and the verified pitcher policy, to
 [step 9](09-observe-and-hand-off.md).
-
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-The pitch.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-Opening.

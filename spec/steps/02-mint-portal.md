@@ -7,6 +7,14 @@ actions locally, without reaching any authority at runtime.
 
 Whoever provisions the portal, and the portal that receives the profile.
 
+Portal minting MUST take the complete minted community manifest from
+[step 1](01-mint-community.md) as input. The portal minter chooses Local values
+within the manifest's bounds; Community and Protocol values come from the
+manifest and are not overridden per Portal. It accepts only a
+[manifest](../manifest.md) and computes the community hash from its canonical
+form before generating Portal credentials. Given an expected community hash, it
+rejects a manifest with any other hash.
+
 ## Settings
 
 | Setting | Scope | Used for |
@@ -15,7 +23,7 @@ Whoever provisions the portal, and the portal that receives the profile.
 | Discovery keys (X25519, Ed25519) | Protocol | Pitch encryption and signing keys |
 | Canonical name limits (253-byte name, 63-byte label) | Protocol | Local and peer names |
 | Channel id and domain limit (255 bytes) and 32-byte channel secret | Protocol | Channel grants |
-| Lifecycle parameters and resource caps | Local | Supplied here, used from [step 4](04-publish.md) on |
+| Lifecycle parameters and resource caps | Local | Supplied here within the manifest's bounds; used from [step 4](04-publish.md) on |
 
 ## Requirements
 
@@ -27,7 +35,7 @@ Whoever provisions the portal, and the portal that receives the profile.
 | Direct transport | QUIC with TLS 1.3, ALPN `h3`, mutual certificate authentication |
 | TLS key exchange | X25519 or secp256r1 ephemeral key exchange |
 | TLS cipher suites | TLS_AES_128_GCM_SHA256 or TLS_CHACHA20_POLY1305_SHA256 |
-| Pitch encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; the encapsulated key is carried in a uniform encoding |
+| Pitch encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; `U(enc)` carries the encapsulated key as required by [step 5](05-seal-pitches.md) |
 | Pitch authentication | RFC 8032 Ed25519 signatures, using a dedicated keypair |
 | Tunnel authorization | HMAC-SHA256 keyed by the provisioned channel key, bound to a TLS exporter |
 | Digests | SHA-256 |
@@ -50,8 +58,9 @@ portal retains its own private credentials.
 
 ### `PortalTrustProfile`
 
-`PortalTrustProfile` is an immutable, validated local configuration. Its
-logical fields are:
+`PortalTrustProfile` is an immutable, validated local configuration minted
+against the required community manifest. It retains the verified manifest,
+including its version and 32-byte community hash. Its logical fields are:
 
 - one root trust anchor and the local CA-capable portal identity certificate
   with its matching private signing capability;
@@ -97,7 +106,7 @@ Provisioning supplies positive `leaf_lifetime_seconds`,
 `handshake_budget_seconds`, and `max_connection_seconds`, a nonnegative
 `clock_skew_seconds`, and positive caps for concurrent handshakes, active
 publications, and pending verifications. All
-are bounded integers validated against local limits.
+are bounded integers validated against the manifest's Local bounds.
 
 ### Validation
 
@@ -111,8 +120,8 @@ necessary scope.
 ## Hands on
 
 One `Arc<PortalTrustProfile>`, shared unchanged by the session, discovery, and
-TLS configuration in every later step.
-
-## Source
+TLS configuration in every later step. Discovery and tunnel contexts bind the
+verified community hash, so a portal minted in one community cannot open
+pitches from another.
 
 This profile defines the preshared trust used by discovery and direct contact.

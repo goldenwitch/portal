@@ -81,11 +81,3 @@ bytes that also satisfy the constructor invariants and otherwise returns
 
 Each round's number, witnessed time, `B`, and the N index-specific shares of
 `KM`, to [step 5](05-seal-pitches.md).
-
-## Source
-
-[Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
-Pitcher behaviour, The pitch (Payload).
-
-All N pitches carry the same round timestamp; the catcher compares these values
-under [step 9](09-observe-and-hand-off.md).

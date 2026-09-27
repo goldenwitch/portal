@@ -1,752 +1,327 @@
-use std::collections::BTreeSet;
-
-use semver::Version;
-use toml::Value;
+use portal::manifest::{
+    Bound, Community, Dropspot, Host, LocalBounds, Manifest, ManifestError, ManifestSettings,
+    Quorum, Version,
+};
+use toml::{Table, Value};
 
 pub const DRAFT_TEMPLATE: &str = include_str!("../examples/community.toml");
-pub const FORMAT_VERSION: i64 = 1;
 
-const LOCAL_BOUNDS: &[(&str, bool)] = &[
-    ("leaf_lifetime_seconds", false),
-    ("max_peer_leaf_span_seconds", false),
-    ("publication_lifetime_seconds", false),
-    ("handshake_budget_seconds", false),
-    ("max_connection_seconds", false),
-    ("clock_skew_seconds", true),
-    ("max_concurrent_handshakes", false),
-    ("max_active_publications", false),
-    ("max_pending_verifications", false),
+const DROPSPOT_KEYS: [&str; 4] = ["name", "storage_id", "host", "fault_domain"];
+const COMMUNITY_KEYS: [&str; 13] = [
+    "slots_per_dropspot",
+    "slot_size_bytes",
+    "required_contiguous_rounds",
+    "round_period_ms",
+    "round_gap_limit_ms",
+    "mean_poll_interval_ms",
+    "dial_address_limit",
+    "request_deadline_ms",
+    "well_known_port",
+    "ip_literal_sni",
+    "write_path",
+    "read_path",
+    "quorum",
 ];
+const BOUND_KEYS: [&str; 3] = ["minimum", "maximum", "observable"];
 
-const FIXED_STRINGS: &[(&str, &str)] = &[
-    ("protocol.round_coordinate_encoding", "u64-big-endian"),
-    ("protocol.index_encoding", "u16-big-endian"),
-    ("protocol.bootstrap_address_count_encoding", "u8"),
-    ("protocol.bootstrap_address_family_encoding", "u8"),
-    ("protocol.bootstrap_port_encoding", "u16-big-endian"),
-    ("protocol.encoding.variable_length_prefix", "u32-big-endian"),
-    ("protocol.encoding.fixed_integer_endianness", "big-endian"),
-    (
-        "protocol.encoding.signed_integer_encoding",
-        "i64-twos-complement-big-endian",
-    ),
-    (
-        "protocol.encoding.binary_header_encoding",
-        "lowercase-hex-32-bytes",
-    ),
-    (
-        "protocol.labels.discovery_context",
-        "portal.discovery.context",
-    ),
-    (
-        "protocol.labels.discovery_signature",
-        "portal.discovery.signature",
-    ),
-    ("protocol.labels.discovery_hpke", "portal.discovery.hpke"),
-    ("protocol.labels.tunnel_context", "portal.tunnel.context"),
-    ("protocol.labels.tunnel_proof", "portal.tunnel.proof"),
-    (
-        "protocol.labels.tls_exporter",
-        "EXPORTER-Portal-Authorization",
-    ),
-    ("protocol.pitch_crypto.hpke_mode", "base"),
-    (
-        "protocol.pitch_crypto.hpke_kem",
-        "DHKEM(X25519, HKDF-SHA256)",
-    ),
-    ("protocol.pitch_crypto.hpke_kem_id", "0x0020"),
-    ("protocol.pitch_crypto.hpke_kdf", "HKDF-SHA256"),
-    ("protocol.pitch_crypto.hpke_kdf_id", "0x0001"),
-    ("protocol.pitch_crypto.hpke_aead", "ChaCha20Poly1305"),
-    ("protocol.pitch_crypto.hpke_aead_id", "0x0003"),
-    ("protocol.pitch_crypto.signature", "Ed25519"),
-    ("protocol.certificates.version", "X.509 v3"),
-    ("protocol.certificates.identity_key", "P-256"),
-    ("protocol.certificates.identity_signature", "ECDSA-SHA256"),
-    ("protocol.tls.version", "1.3"),
-    ("protocol.tls.alpn", "h3"),
-    (
-        "protocol.tunnel_authorization",
-        "HMAC-SHA256 keyed by the channel secret and bound to a TLS exporter",
-    ),
-    ("protocol.digest_algorithm", "SHA-256"),
-    (
-        "protocol.negotiation_close_reason",
-        "tunnel negotiation failed",
-    ),
-    ("protocol.opening.time_path", "/portal.Portal/Time"),
-    (
-        "protocol.opening.confirm_path",
-        "/portal.Portal/Time/Confirm",
-    ),
-    ("protocol.opening.header_prefix", "portal-"),
-];
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ValidationReport {
-    pub errors: Vec<String>,
-    pub warnings: Vec<String>,
-    pub dropspot_count: usize,
-    pub quorum_dropspot_count: Option<u64>,
+/// Turns a complete draft into a manifest whose settings satisfy relation 2 for
+/// `assumed_active_pitchers`.
+pub fn mint(draft: &Value, assumed_active_pitchers: u64) -> Result<Manifest, Vec<String>> {
+    let manifest = Manifest::new(settings_from_draft(draft)?).map_err(error_messages)?;
+    check_feasibility(&manifest, assumed_active_pitchers)?;
+    Ok(manifest)
 }
 
-impl ValidationReport {
-    pub fn is_valid(&self) -> bool {
-        self.errors.is_empty()
+/// Reads an editable TOML draft, reporting every missing, malformed, or unknown field.
+pub fn settings_from_draft(draft: &Value) -> Result<ManifestSettings, Vec<String>> {
+    let mut reader = DraftReader::default();
+    match reader.settings(draft) {
+        Some(settings) if reader.errors.is_empty() => Ok(settings),
+        _ => Err(reader.errors),
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct MintSummary {
-    pub community_version: String,
-    pub dropspot_count: usize,
-    pub quorum_dropspot_count: u64,
-    pub warnings: Vec<String>,
+pub fn error_messages(error: ManifestError) -> Vec<String> {
+    match error {
+        ManifestError::Constraints(violations) => violations,
+        syntax @ ManifestError::Syntax { .. } => vec![syntax.to_string()],
+    }
 }
 
-pub fn validate_document(document: &Value) -> ValidationReport {
-    let mut report = ValidationReport::default();
-
-    match required_integer(document, "manifest.format_version", &mut report.errors) {
-        Some(FORMAT_VERSION) => {}
-        Some(actual) => report.errors.push(format!(
-            "manifest.format_version must be {FORMAT_VERSION}, found {actual}"
-        )),
-        None => {}
+/// Relation 2: the expected number of Dropspots still holding a pitch exceeds the quorum.
+pub fn check_feasibility(
+    manifest: &Manifest,
+    assumed_active_pitchers: u64,
+) -> Result<(), Vec<String>> {
+    let community = &manifest.settings().community;
+    let expected_writes = assumed_active_pitchers as f64 * community.mean_poll_interval_ms as f64
+        / community.round_period_ms as f64;
+    let expected_surviving = manifest.dropspot_count() as f64
+        * (1.0 - 1.0 / community.slots_per_dropspot as f64).powf(expected_writes);
+    let quorum = manifest.quorum_dropspot_count();
+    if expected_surviving > quorum as f64 {
+        return Ok(());
     }
-
-    if required_string(document, "manifest.version", &mut report.errors)
-        .is_some_and(|version| Version::parse(version).is_err())
-    {
-        report
-            .errors
-            .push("manifest.version must be a semantic version".to_owned());
-    }
-
-    match required_string(document, "manifest.status", &mut report.errors) {
-        Some(status) if status == "draft" || status == "minted" => {}
-        Some(status) => report.errors.push(format!(
-            "manifest.status must be `draft` or `minted`, found `{status}`"
-        )),
-        None => {}
-    }
-
-    validate_dropspots(document, &mut report);
-    validate_community(document, &mut report);
-    validate_protocol(document, &mut report.errors);
-    validate_local_bounds(document, &mut report.errors);
-    validate_capacity(document, &mut report);
-    validate_derived(document, &mut report);
-
-    report
+    Err(vec![format!(
+        "relation 2 fails for {assumed_active_pitchers} active pitchers: expected {expected_surviving:.3} Dropspots to retain a pitch, which must exceed quorum {quorum}"
+    )])
 }
 
-pub fn mint_document(document: &mut Value) -> Result<MintSummary, Vec<String>> {
-    let report = validate_document(document);
-    if !report.errors.is_empty() {
-        return Err(report.errors);
-    }
-
-    let status = required_string(document, "manifest.status", &mut Vec::new())
-        .expect("validation requires a status");
-    if status != "draft" {
-        return Err(vec![
-            "this community is already minted; changes require a new version and community"
-                .to_owned(),
-        ]);
-    }
-
-    let community_version = required_string(document, "manifest.version", &mut Vec::new())
-        .expect("validation requires a community version")
-        .to_owned();
-    let quorum_dropspot_count = report
-        .quorum_dropspot_count
-        .expect("validation derives a quorum count");
-    let derived = document
-        .as_table_mut()
-        .expect("root TOML value is a table")
-        .entry("derived")
-        .or_insert_with(|| Value::Table(toml::map::Map::new()));
-    let derived = derived
-        .as_table_mut()
-        .expect("derived TOML value is a table");
-    derived.insert(
-        "quorum_dropspot_count".to_owned(),
-        Value::Integer(quorum_dropspot_count as i64),
-    );
-
-    let manifest = document
-        .get_mut("manifest")
-        .and_then(Value::as_table_mut)
-        .expect("validation requires the manifest table");
-    manifest.insert("status".to_owned(), Value::String("minted".to_owned()));
-
-    Ok(MintSummary {
-        community_version,
-        dropspot_count: report.dropspot_count,
-        quorum_dropspot_count,
-        warnings: report.warnings,
-    })
-}
-
-pub fn quorum_count(numerator: u64, denominator: u64, dropspot_count: u64) -> Option<u64> {
-    if numerator == 0 || denominator == 0 || numerator > denominator {
-        return None;
-    }
-    numerator
-        .checked_mul(dropspot_count)?
-        .checked_add(denominator - 1)
-        .map(|rounded| rounded / denominator)
-}
-
-fn validate_dropspots(document: &Value, report: &mut ValidationReport) {
-    let prefix = required_string(document, "community.target_name_prefix", &mut report.errors);
-    let Some(dropspots) = value_at(document, "dropspots").and_then(Value::as_array) else {
-        report
-            .errors
-            .push("dropspots must be an ordered array of tables".to_owned());
-        return;
-    };
-    report.dropspot_count = dropspots.len();
-    if dropspots.is_empty() {
-        report
-            .errors
-            .push("dropspots must contain at least one target".to_owned());
-    }
-    if dropspots.len() > usize::from(u16::MAX) + 1 {
-        report
-            .errors
-            .push("dropspots cannot exceed the U16 index space".to_owned());
-    }
-
-    let mut names = BTreeSet::new();
-    let mut storage_ids = BTreeSet::new();
-    let mut fault_domains = BTreeSet::new();
-    let mut all_fault_domains_present = true;
-    for (index, dropspot) in dropspots.iter().enumerate() {
-        let path = format!("dropspots[{index}]");
-        let Some(table) = dropspot.as_table() else {
-            report.errors.push(format!("{path} must be a table"));
-            continue;
+pub fn fault_domain_warnings(manifest: &Manifest) -> Vec<String> {
+    let dropspots = &manifest.settings().dropspots;
+    let mut domains = Vec::new();
+    for dropspot in dropspots {
+        let Some(domain) = &dropspot.fault_domain else {
+            return vec![
+                "one or more Dropspot fault domains are unspecified; independent failure domains cannot be assessed"
+                    .to_owned(),
+            ];
         };
-        let name = table
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty());
-        let storage_id = table
-            .get("storage_id")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty());
-        let host = table
-            .get("host")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty());
-        let fault_domain = table
-            .get("fault_domain")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty());
+        if !domains.contains(&domain) {
+            domains.push(domain);
+        }
+    }
+    if domains.len() < dropspots.len() {
+        return vec![format!(
+            "{} Dropspot indexes share fault domains; quorum counts indexes, not fault domains",
+            dropspots.len() - domains.len()
+        )];
+    }
+    Vec::new()
+}
 
-        if let Some(name) = name {
-            if !names.insert(name.to_owned()) {
-                report
-                    .errors
-                    .push(format!("duplicate Dropspot name `{name}`"));
-            }
-            if let Some(prefix) = prefix {
-                let expected = format!("{prefix}{index:02}");
-                if name != expected {
-                    report.errors.push(format!(
-                        "{path}.name must be `{expected}` for its list position"
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[derive(Default)]
+struct DraftReader {
+    errors: Vec<String>,
+}
+
+impl DraftReader {
+    fn settings(&mut self, draft: &Value) -> Option<ManifestSettings> {
+        let Some(root) = draft.as_table() else {
+            self.errors
+                .push("the draft must be a TOML table".to_owned());
+            return None;
+        };
+        self.only_keys(
+            root,
+            "",
+            &["manifest", "dropspots", "community", "local_bounds"],
+        );
+
+        let version = self
+            .table(root, "", "manifest", &["version"])
+            .and_then(|manifest| {
+                let text = self.string(manifest, "manifest", "version")?;
+                let version = Version::parse(text);
+                if version.is_none() {
+                    self.errors
+                        .push("manifest.version must be MAJOR.MINOR.PATCH".to_owned());
+                }
+                version
+            });
+        let dropspots = self.dropspots(root);
+        let community = self
+            .table(root, "", "community", &COMMUNITY_KEYS)
+            .and_then(|community| self.community(community));
+        let local_bounds = self
+            .table(root, "", "local_bounds", &LocalBounds::NAMES)
+            .and_then(|bounds| self.local_bounds(bounds));
+
+        Some(ManifestSettings {
+            version: version?,
+            dropspots: dropspots?,
+            community: community?,
+            local_bounds: local_bounds?,
+        })
+    }
+
+    fn dropspots(&mut self, root: &Table) -> Option<Vec<Dropspot>> {
+        let Some(entries) = root.get("dropspots").and_then(Value::as_array) else {
+            self.errors
+                .push("dropspots must be an array of tables".to_owned());
+            return None;
+        };
+        let mut dropspots = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let prefix = format!("dropspots[{index}]");
+            let Some(entry) = entry.as_table() else {
+                self.errors.push(format!("{prefix} must be a table"));
+                continue;
+            };
+            self.only_keys(entry, &prefix, &DROPSPOT_KEYS);
+            let name = self.string(entry, &prefix, "name").map(str::to_owned);
+            let storage_id = self.string(entry, &prefix, "storage_id").map(str::to_owned);
+            let host = self.string(entry, &prefix, "host").and_then(|text| {
+                let host = Host::parse(text);
+                if host.is_none() {
+                    self.errors.push(format!(
+                        "{prefix}.host must be a lowercase DNS name, dotted IPv4 address, or bracketed canonical IPv6 address"
                     ));
                 }
-            }
-        } else {
-            report.errors.push(format!("{path}.name is required"));
-        }
-        if let Some(storage_id) = storage_id {
-            if !storage_ids.insert(storage_id.to_owned()) {
-                report
-                    .errors
-                    .push(format!("duplicate storage state id `{storage_id}`"));
-            }
-        } else {
-            report.errors.push(format!("{path}.storage_id is required"));
-        }
-        match host {
-            Some(host) if valid_host(host) => {}
-            Some(_) => report.errors.push(format!(
-                "{path}.host must be a lowercase DNS name, dotted IPv4, or bracketed IPv6 literal without a port"
-            )),
-            None => report.errors.push(format!("{path}.host is required")),
-        }
-        if let Some(domain) = fault_domain {
-            fault_domains.insert(domain.to_owned());
-        } else {
-            all_fault_domains_present = false;
-        }
-    }
-
-    if !all_fault_domains_present {
-        report.warnings.push(
-            "one or more Dropspot fault domains are unspecified; independent failure domains cannot be assessed"
-                .to_owned(),
-        );
-    } else if !dropspots.is_empty() && fault_domains.len() < dropspots.len() {
-        report.warnings.push(format!(
-            "{} Dropspot indexes share fault domains; quorum counts indexes, not fault domains",
-            dropspots.len() - fault_domains.len()
-        ));
-    }
-}
-
-fn validate_community(document: &Value, report: &mut ValidationReport) {
-    let slots = required_integer(document, "community.slots_per_dropspot", &mut report.errors);
-    if let Some(slots) = slots {
-        if slots < 2 {
-            report
-                .errors
-                .push("community.slots_per_dropspot must be at least 2".to_owned());
-        }
-    }
-
-    let slot_size = required_integer(document, "community.slot_size_bytes", &mut report.errors);
-    if let Some(size) = slot_size {
-        if !(4096..=65536).contains(&size) {
-            report
-                .errors
-                .push("community.slot_size_bytes must be in 4096..=65536".to_owned());
-        }
-    }
-
-    let numerator = required_integer(document, "community.quorum.numerator", &mut report.errors);
-    let denominator =
-        required_integer(document, "community.quorum.denominator", &mut report.errors);
-    let quorum = match (numerator, denominator) {
-        (Some(numerator), Some(denominator)) if numerator > 0 && denominator > 0 => {
-            if numerator > denominator {
-                report
-                    .errors
-                    .push("community.quorum must be in (0, 1]".to_owned());
-                None
-            } else {
-                let count = quorum_count(
-                    numerator as u64,
-                    denominator as u64,
-                    report.dropspot_count as u64,
-                );
-                if count.is_none() {
-                    report
-                        .errors
-                        .push("quorum calculation overflowed".to_owned());
+                host
+            });
+            let fault_domain = match entry.get("fault_domain") {
+                None => None,
+                Some(Value::String(domain)) if domain.is_empty() => None,
+                Some(Value::String(domain)) => Some(domain.clone()),
+                Some(_) => {
+                    self.errors
+                        .push(format!("{prefix}.fault_domain must be a string"));
+                    None
                 }
-                count
+            };
+            if let (Some(name), Some(storage_id), Some(host)) = (name, storage_id, host) {
+                dropspots.push(Dropspot {
+                    name,
+                    storage_id,
+                    host,
+                    fault_domain,
+                });
             }
         }
-        (Some(_), Some(_)) => {
-            report
-                .errors
-                .push("community.quorum numerator and denominator must be positive".to_owned());
-            None
-        }
-        _ => None,
-    };
-    report.quorum_dropspot_count = quorum;
-
-    positive_integer(
-        document,
-        "community.required_contiguous_rounds",
-        &mut report.errors,
-    );
-    let round_period = positive_integer(document, "community.round_period_ms", &mut report.errors);
-    let gap_limit = positive_integer(document, "community.round_gap_limit_ms", &mut report.errors);
-    if let (Some(period), Some(gap)) = (round_period, gap_limit) {
-        if gap <= period {
-            report.errors.push(
-                "community.round_gap_limit_ms must exceed community.round_period_ms".to_owned(),
-            );
-        }
-    }
-    positive_integer(
-        document,
-        "community.mean_poll_interval_ms",
-        &mut report.errors,
-    );
-
-    let noise = value_at(document, "community.poll_schedule_noise");
-    if noise.and_then(|value| value.as_table()).is_none() {
-        report
-            .errors
-            .push("community.poll_schedule_noise must be a table".to_owned());
-    }
-    required_string(
-        document,
-        "community.poll_schedule_noise.distribution",
-        &mut report.errors,
-    );
-    if value_at(document, "community.poll_schedule_noise.parameters")
-        .and_then(Value::as_table)
-        .is_none()
-    {
-        report
-            .errors
-            .push("community.poll_schedule_noise.parameters must be a table".to_owned());
+        (dropspots.len() == entries.len()).then_some(dropspots)
     }
 
-    let address_limit =
-        positive_integer(document, "community.dial_address_limit", &mut report.errors);
-    if address_limit.is_some_and(|limit| limit > 255) {
-        report
-            .errors
-            .push("community.dial_address_limit cannot exceed 255".to_owned());
-    }
-    positive_integer(
-        document,
-        "community.request_deadline_ms",
-        &mut report.errors,
-    );
-    let port = positive_integer(document, "community.well_known_port", &mut report.errors);
-    if port.is_some_and(|port| port > 65535) {
-        report
-            .errors
-            .push("community.well_known_port cannot exceed 65535".to_owned());
-    }
-    if let Some(sni) = required_string(document, "community.ip_literal_sni", &mut report.errors) {
-        if !valid_dns_name(sni) {
-            report
-                .errors
-                .push("community.ip_literal_sni must be a canonical lowercase DNS name".to_owned());
-        }
-    }
-    validate_path(document, "community.write_path", &mut report.errors);
-    validate_path(document, "community.read_path", &mut report.errors);
-}
+    fn community(&mut self, table: &Table) -> Option<Community> {
+        let prefix = "community";
+        let slots_per_dropspot = self.uint(table, prefix, "slots_per_dropspot");
+        let slot_size_bytes = self.uint(table, prefix, "slot_size_bytes");
+        let required_contiguous_rounds = self.uint(table, prefix, "required_contiguous_rounds");
+        let round_period_ms = self.uint(table, prefix, "round_period_ms");
+        let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
+        let mean_poll_interval_ms = self.uint(table, prefix, "mean_poll_interval_ms");
+        let dial_address_limit = self.narrow(table, prefix, "dial_address_limit");
+        let request_deadline_ms = self.uint(table, prefix, "request_deadline_ms");
+        let well_known_port = self.narrow(table, prefix, "well_known_port");
+        let ip_literal_sni = self
+            .string(table, prefix, "ip_literal_sni")
+            .map(str::to_owned);
+        let write_path = self.string(table, prefix, "write_path").map(str::to_owned);
+        let read_path = self.string(table, prefix, "read_path").map(str::to_owned);
+        let quorum = self
+            .table(table, prefix, "quorum", &["numerator", "denominator"])
+            .and_then(|quorum| {
+                let numerator = self.uint(quorum, "community.quorum", "numerator");
+                let denominator = self.uint(quorum, "community.quorum", "denominator");
+                Some(Quorum {
+                    numerator: numerator?,
+                    denominator: denominator?,
+                })
+            });
 
-fn validate_protocol(document: &Value, errors: &mut Vec<String>) {
-    for (path, expected) in FIXED_STRINGS {
-        match required_string(document, path, errors) {
-            Some(actual) if actual == *expected => {}
-            Some(actual) => {
-                errors.push(format!("{path} is fixed at `{expected}`, found `{actual}`"))
-            }
-            None => {}
-        }
+        Some(Community {
+            slots_per_dropspot: slots_per_dropspot?,
+            slot_size_bytes: slot_size_bytes?,
+            required_contiguous_rounds: required_contiguous_rounds?,
+            round_period_ms: round_period_ms?,
+            round_gap_limit_ms: round_gap_limit_ms?,
+            mean_poll_interval_ms: mean_poll_interval_ms?,
+            dial_address_limit: dial_address_limit?,
+            request_deadline_ms: request_deadline_ms?,
+            well_known_port: well_known_port?,
+            ip_literal_sni: ip_literal_sni?,
+            write_path: write_path?,
+            read_path: read_path?,
+            quorum: quorum?,
+        })
     }
-    for (path, expected) in [
-        ("protocol.bootstrap_nonce_bytes", 32),
-        ("protocol.canonical_name_max_bytes", 253),
-        ("protocol.canonical_label_max_bytes", 63),
-        ("protocol.channel_text_max_bytes", 255),
-        ("protocol.channel_secret_bytes", 32),
-        ("protocol.clock_uncertainty_ms", 250),
-        ("protocol.negotiation_close_code", 256),
-        ("protocol.action_id_max_bytes", 255),
-        ("protocol.certificates.tunnel_leaf_serial_random_bytes", 16),
-        ("protocol.bootstrap_ipv6_scope_id", 0),
-    ] {
-        expect_integer(document, path, expected, errors);
-    }
-    for (path, expected) in [
-        ("protocol.cleartext_version_marker", false),
-        ("protocol.reserves_extension_space", false),
-        ("protocol.reject_ipv4_mapped_ipv6", true),
-        ("protocol.proof_comparison_constant_time", true),
-        ("protocol.tls.mutual_certificate_authentication", true),
-        ("protocol.tls.resumption_disabled", true),
-        ("protocol.tls.zero_rtt_disabled", true),
-    ] {
-        expect_boolean(document, path, expected, errors);
-    }
-    expect_string_array(
-        document,
-        "protocol.tls.key_exchange",
-        &["X25519", "secp256r1"],
-        errors,
-    );
-    expect_string_array(
-        document,
-        "protocol.tls.cipher_suites",
-        &["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256"],
-        errors,
-    );
-    expect_integer_array(
-        document,
-        "protocol.bootstrap_address_families",
-        &[4, 6],
-        errors,
-    );
-    expect_string_array(
-        document,
-        "protocol.opening.headers",
-        &[
-            "portal-publication-nonce",
-            "portal-bootstrap-digest",
-            "portal-session-proof",
-            "portal-time-catcher-sent-ms",
-            "portal-time-pitcher-received-ms",
-            "portal-time-pitcher-sent-ms",
-            "portal-time-lifetime-ms",
-        ],
-        errors,
-    );
-    expect_string_array(
-        document,
-        "protocol.actions.headers",
-        &[
-            "portal-action-id",
-            "portal-action-sequence",
-            "portal-action-not-before-ms",
-            "portal-action-expires-ms",
-        ],
-        errors,
-    );
 
-    for field in [
-        "threshold_sharing_scheme",
-        "share_encoding",
-        "correct_opening_proof",
-        "share_block_encoding",
-    ] {
-        required_string(document, &format!("protocol.km.{field}"), errors);
+    fn local_bounds(&mut self, table: &Table) -> Option<LocalBounds> {
+        let bounds: Vec<Option<Bound>> = LocalBounds::NAMES
+            .iter()
+            .map(|name| {
+                let prefix = format!("local_bounds.{name}");
+                let bound = self.table(table, "local_bounds", name, &BOUND_KEYS)?;
+                let minimum = self.uint(bound, &prefix, "minimum");
+                let maximum = self.uint(bound, &prefix, "maximum");
+                let observable = self.boolean(bound, &prefix, "observable");
+                Some(Bound {
+                    minimum: minimum?,
+                    maximum: maximum?,
+                    observable: observable?,
+                })
+            })
+            .collect();
+        let bounds: Vec<Bound> = bounds.into_iter().collect::<Option<_>>()?;
+        Some(LocalBounds::from_ordered(bounds.try_into().ok()?))
     }
-    required_bool(
-        document,
-        "protocol.km.pitches_bind_manifest_version",
-        errors,
-    );
-    required_bool(
-        document,
-        "protocol.km.pitches_bind_community_identity",
-        errors,
-    );
-}
 
-fn validate_local_bounds(document: &Value, errors: &mut Vec<String>) {
-    for (setting, allows_zero) in LOCAL_BOUNDS {
-        let prefix = format!("local_bounds.{setting}");
-        let minimum = required_integer(document, &format!("{prefix}.minimum"), errors);
-        let maximum = required_integer(document, &format!("{prefix}.maximum"), errors);
-        required_bool(document, &format!("{prefix}.observable"), errors);
-        if let (Some(minimum), Some(maximum)) = (minimum, maximum) {
-            let lower_bound = if *allows_zero { 0 } else { 1 };
-            if minimum < lower_bound {
-                errors.push(format!("{prefix}.minimum must be at least {lower_bound}"));
-            }
-            if maximum < minimum {
-                errors.push(format!("{prefix}.maximum must not be less than minimum"));
+    fn table<'a>(
+        &mut self,
+        parent: &'a Table,
+        prefix: &str,
+        key: &str,
+        allowed: &[&str],
+    ) -> Option<&'a Table> {
+        let path = join(prefix, key);
+        let Some(table) = parent.get(key).and_then(Value::as_table) else {
+            self.errors.push(format!("{path} must be a table"));
+            return None;
+        };
+        self.only_keys(table, &path, allowed);
+        Some(table)
+    }
+
+    fn only_keys(&mut self, table: &Table, prefix: &str, allowed: &[&str]) {
+        for key in table.keys() {
+            if !allowed.contains(&key.as_str()) {
+                self.errors
+                    .push(format!("{} is not a manifest setting", join(prefix, key)));
             }
         }
     }
-}
 
-fn validate_capacity(document: &Value, report: &mut ValidationReport) {
-    let active_pitchers = positive_integer(
-        document,
-        "analysis.assumed_active_pitcher_count",
-        &mut report.errors,
-    );
-    let slots = value_at(document, "community.slots_per_dropspot").and_then(Value::as_integer);
-    let period = value_at(document, "community.round_period_ms").and_then(Value::as_integer);
-    let poll = value_at(document, "community.mean_poll_interval_ms").and_then(Value::as_integer);
-    let Some((active, slots, period, poll, quorum)) =
-        active_pitchers.zip(slots).zip(period).zip(poll).and_then(
-            |(((active, slots), period), poll)| {
-                Some((active, slots, period, poll, report.quorum_dropspot_count?))
-            },
-        )
-    else {
-        return;
-    };
-
-    if slots < 2 || period <= 0 || poll <= 0 {
-        return;
-    }
-    let expected_writes = active as f64 * poll as f64 / period as f64;
-    let expected_surviving =
-        report.dropspot_count as f64 * (1.0 - 1.0 / slots as f64).powf(expected_writes);
-    if expected_surviving <= quorum as f64 {
-        report.errors.push(format!(
-            "core feasibility relation fails: expected {expected_surviving:.3} Dropspots to retain a pitch, which must exceed quorum {quorum}"
-        ));
-    }
-}
-
-fn validate_derived(document: &Value, report: &mut ValidationReport) {
-    if required_string(document, "manifest.status", &mut Vec::new()) != Some("minted") {
-        return;
-    }
-    let Some(quorum) = report.quorum_dropspot_count else {
-        return;
-    };
-    match required_integer(
-        document,
-        "derived.quorum_dropspot_count",
-        &mut report.errors,
-    ) {
-        Some(actual) if actual == quorum as i64 => {}
-        Some(actual) => report.errors.push(format!(
-            "derived.quorum_dropspot_count is {actual}, expected {quorum}"
-        )),
-        None => {}
-    }
-}
-
-fn validate_path(document: &Value, path: &str, errors: &mut Vec<String>) {
-    match required_string(document, path, errors) {
-        Some(value) if value.starts_with('/') && !value.contains(['?', '#']) => {}
-        Some(_) => errors.push(format!(
-            "{path} must be an absolute path without a query or fragment"
-        )),
-        None => {}
-    }
-}
-
-fn valid_host(host: &str) -> bool {
-    if host.is_empty()
-        || host.chars().any(char::is_whitespace)
-        || host.contains("://")
-        || host.contains('@')
-        || host.contains('/')
-        || host.contains('?')
-        || host.contains('#')
-        || host.ends_with('.')
-        || host.chars().any(|character| character.is_ascii_uppercase())
-    {
-        return false;
-    }
-    if host.parse::<std::net::Ipv4Addr>().is_ok() {
-        return true;
-    }
-    if let Some(ipv6) = host
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        return ipv6.parse::<std::net::Ipv6Addr>().is_ok();
-    }
-    valid_dns_name(host)
-}
-
-fn valid_dns_name(host: &str) -> bool {
-    if host.is_empty()
-        || host.len() > 253
-        || host.ends_with('.')
-        || host.chars().any(char::is_whitespace)
-        || host.chars().any(|character| character.is_ascii_uppercase())
-        || host.contains(':')
-        || host.starts_with('[')
-        || host.ends_with(']')
-    {
-        return false;
-    }
-    let labels: Vec<_> = host.split('.').collect();
-    labels.iter().all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && label
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            && label
-                .as_bytes()
-                .last()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    }) && labels
-        .last()
-        .is_some_and(|label| label.bytes().any(|byte| byte.is_ascii_lowercase()))
-}
-
-fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.')
-        .try_fold(root, |value, component| value.as_table()?.get(component))
-}
-
-fn required_string<'a>(root: &'a Value, path: &str, errors: &mut Vec<String>) -> Option<&'a str> {
-    match value_at(root, path).and_then(Value::as_str) {
-        Some(value) if !value.trim().is_empty() => Some(value),
-        Some(_) | None => {
-            errors.push(format!("{path} is required and must be a non-empty string"));
-            None
+    fn string<'a>(&mut self, table: &'a Table, prefix: &str, key: &str) -> Option<&'a str> {
+        let value = table
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        if value.is_none() {
+            self.errors.push(format!("{}.{key} is required", prefix));
         }
+        value
     }
-}
 
-fn required_integer(root: &Value, path: &str, errors: &mut Vec<String>) -> Option<i64> {
-    match value_at(root, path).and_then(Value::as_integer) {
-        Some(value) => Some(value),
-        None => {
-            errors.push(format!("{path} is required and must be an integer"));
-            None
+    fn uint(&mut self, table: &Table, prefix: &str, key: &str) -> Option<u64> {
+        let value = table
+            .get(key)
+            .and_then(Value::as_integer)
+            .and_then(|value| u64::try_from(value).ok());
+        if value.is_none() {
+            self.errors
+                .push(format!("{prefix}.{key} must be a non-negative integer"));
         }
+        value
     }
-}
 
-fn required_bool(root: &Value, path: &str, errors: &mut Vec<String>) -> Option<bool> {
-    match value_at(root, path).and_then(Value::as_bool) {
-        Some(value) => Some(value),
-        None => {
-            errors.push(format!("{path} is required and must be true or false"));
-            None
+    fn narrow<T: TryFrom<u64>>(&mut self, table: &Table, prefix: &str, key: &str) -> Option<T> {
+        let value = self.uint(table, prefix, key)?;
+        let narrowed = T::try_from(value).ok();
+        if narrowed.is_none() {
+            self.errors.push(format!("{prefix}.{key} is out of range"));
         }
+        narrowed
     }
-}
 
-fn positive_integer(root: &Value, path: &str, errors: &mut Vec<String>) -> Option<i64> {
-    match required_integer(root, path, errors) {
-        Some(value) if value > 0 => Some(value),
-        Some(_) => {
-            errors.push(format!("{path} must be positive"));
-            None
+    fn boolean(&mut self, table: &Table, prefix: &str, key: &str) -> Option<bool> {
+        let value = table.get(key).and_then(Value::as_bool);
+        if value.is_none() {
+            self.errors
+                .push(format!("{prefix}.{key} must be true or false"));
         }
-        None => None,
+        value
     }
 }
 
-fn expect_integer(root: &Value, path: &str, expected: i64, errors: &mut Vec<String>) {
-    match required_integer(root, path, errors) {
-        Some(actual) if actual == expected => {}
-        Some(actual) => errors.push(format!("{path} is fixed at {expected}, found {actual}")),
-        None => {}
-    }
-}
-
-fn expect_boolean(root: &Value, path: &str, expected: bool, errors: &mut Vec<String>) {
-    match required_bool(root, path, errors) {
-        Some(actual) if actual == expected => {}
-        Some(actual) => errors.push(format!("{path} is fixed at {expected}, found {actual}")),
-        None => {}
-    }
-}
-
-fn expect_string_array(root: &Value, path: &str, expected: &[&str], errors: &mut Vec<String>) {
-    let actual = value_at(root, path).and_then(Value::as_array);
-    let Some(actual) = actual else {
-        errors.push(format!("{path} is required and must be an array"));
-        return;
-    };
-    let actual: Option<Vec<_>> = actual.iter().map(Value::as_str).collect();
-    if actual.as_deref() != Some(expected) {
-        errors.push(format!("{path} must be [{}]", expected.join(", ")));
-    }
-}
-
-fn expect_integer_array(root: &Value, path: &str, expected: &[i64], errors: &mut Vec<String>) {
-    let actual = value_at(root, path).and_then(Value::as_array);
-    let Some(actual) = actual else {
-        errors.push(format!("{path} is required and must be an array"));
-        return;
-    };
-    let actual: Option<Vec<_>> = actual.iter().map(Value::as_integer).collect();
-    if actual.as_deref() != Some(expected) {
-        errors.push(format!(
-            "{path} must be [{}]",
-            expected
-                .iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+fn join(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{prefix}.{key}")
     }
 }
 
@@ -754,45 +329,107 @@ fn expect_integer_array(root: &Value, path: &str, expected: &[i64], errors: &mut
 mod tests {
     use super::*;
 
-    #[test]
-    fn quorum_count_uses_exact_ceiling() {
-        assert_eq!(quorum_count(1, 4, 16), Some(4));
-        assert_eq!(quorum_count(1, 3, 16), Some(6));
-        assert_eq!(quorum_count(0, 4, 16), None);
-        assert_eq!(quorum_count(5, 4, 16), None);
-        assert_eq!(quorum_count(u64::MAX, u64::MAX, u64::MAX), None);
+    fn template() -> Value {
+        toml::from_str(DRAFT_TEMPLATE).unwrap()
+    }
+
+    fn filled_draft() -> Value {
+        let mut draft = template();
+        draft["manifest"]["version"] = Value::String("1.0.0".to_owned());
+        for (index, dropspot) in draft["dropspots"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            dropspot["host"] = Value::String("dropspots.example.test".to_owned());
+            dropspot["fault_domain"] = Value::String(format!("domain-{index}"));
+        }
+        let community = &mut draft["community"];
+        community["required_contiguous_rounds"] = Value::Integer(3);
+        community["round_period_ms"] = Value::Integer(1_000);
+        community["round_gap_limit_ms"] = Value::Integer(5_000);
+        community["mean_poll_interval_ms"] = Value::Integer(1_000);
+        community["dial_address_limit"] = Value::Integer(8);
+        community["quorum"]["numerator"] = Value::Integer(1);
+        community["quorum"]["denominator"] = Value::Integer(4);
+        for name in LocalBounds::NAMES {
+            let bound = &mut draft["local_bounds"][name];
+            let minimum = if name == "clock_skew_seconds" { 0 } else { 1 };
+            bound["minimum"] = Value::Integer(minimum);
+            bound["maximum"] = Value::Integer(3_600);
+            bound["observable"] = Value::Boolean(false);
+        }
+        draft
     }
 
     #[test]
-    fn template_is_parseable_and_reports_unresolved_fields() {
-        let document: Value = toml::from_str(DRAFT_TEMPLATE).unwrap();
-        let report = validate_document(&document);
-        assert!(!report.is_valid());
-        assert!(report
-            .errors
-            .iter()
-            .any(|error| error.contains("manifest.version")));
-        assert!(report
-            .errors
-            .iter()
-            .any(|error| error.contains("protocol.km.threshold_sharing_scheme")));
-        assert!(!report
-            .errors
-            .iter()
-            .any(|error| error.contains("fault_domain")));
-        assert!(report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("fault domains are unspecified")));
+    fn the_template_reports_its_placeholders() {
+        let errors = settings_from_draft(&template()).unwrap_err();
+        for expected in [
+            "manifest.version is required",
+            "dropspots[0].host is required",
+            "local_bounds.leaf_lifetime_seconds.observable must be true or false",
+        ] {
+            assert!(errors.iter().any(|error| error == expected), "{expected}");
+        }
     }
 
     #[test]
-    fn validates_lowercase_dns_and_bracketed_ipv6_targets() {
-        assert!(valid_host("dropspot.example.test"));
-        assert!(valid_host("127.0.0.1"));
-        assert!(valid_host("[2001:db8::1]"));
-        assert!(!valid_host("Dropspot.example.test"));
-        assert!(!valid_host("dropspot.example.test:80"));
-        assert!(!valid_host("dropspot.example.test/path"));
+    fn a_minted_manifest_is_itself_a_complete_draft() {
+        let manifest = mint(&filled_draft(), 1).unwrap();
+        let reread: Value =
+            toml::from_str(std::str::from_utf8(manifest.as_bytes()).unwrap()).unwrap();
+        let errors = settings_from_draft(&reread).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .all(|error| error == "protocol is not a manifest setting")
+        );
+    }
+
+    #[test]
+    fn unknown_draft_settings_are_rejected() {
+        let mut draft = filled_draft();
+        draft["community"]
+            .as_table_mut()
+            .unwrap()
+            .insert("slot_size".to_owned(), Value::Integer(4096));
+        let errors = settings_from_draft(&draft).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "community.slot_size is not a manifest setting")
+        );
+    }
+
+    #[test]
+    fn constraint_violations_come_from_the_manifest() {
+        let mut draft = filled_draft();
+        let first = draft["dropspots"][0]["storage_id"].clone();
+        draft["dropspots"][1]["storage_id"] = first;
+        let errors = mint(&draft, 1).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "Dropspot storage ids must be distinct")
+        );
+    }
+
+    #[test]
+    fn fault_domain_warnings_follow_the_domains() {
+        assert!(fault_domain_warnings(&mint(&filled_draft(), 1).unwrap()).is_empty());
+
+        let mut shared = filled_draft();
+        for dropspot in shared["dropspots"].as_array_mut().unwrap() {
+            dropspot["fault_domain"] = Value::String("shared".to_owned());
+        }
+        let manifest = mint(&shared, 1).unwrap();
+        assert!(fault_domain_warnings(&manifest)[0].contains("share fault domains"));
+
+        let mut missing = filled_draft();
+        missing["dropspots"][0]["fault_domain"] = Value::String(String::new());
+        let manifest = mint(&missing, 1).unwrap();
+        assert!(fault_domain_warnings(&manifest)[0].contains("unspecified"));
     }
 }

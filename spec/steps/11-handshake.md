@@ -104,7 +104,3 @@ a caller cannot substitute a raw connection that lacks it.
 
 An authenticated connection with a deadline, to
 [step 12](12-authorize-and-agree-time.md).
-
-## Source
-
-Not covered by the proposals, which end at the knock.

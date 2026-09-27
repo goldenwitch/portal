@@ -30,22 +30,26 @@ the pitcher sends the stage-2 response. From the connection and the bootstrap
 selects the entry):
 
 ```text
-C = Text("portal.tunnel.context") || BH || Text(server_name) || publication_nonce
+C = Text("portal.tunnel.context") || community_hash || BH
+   || Text(server_name) || publication_nonce
     || Text(channel_domain) || Text(channel_id)
     || catcher_identity_digest || pitcher_identity_digest
     || Text("catcher") || Text("pitcher")
 X_tls = TLS-Exporter("EXPORTER-Portal-Authorization", SHA256(C), 32)
 Proof(stage, fields) = HMAC-SHA256(channel_key,
-    Text("portal.tunnel.proof") || X_tls || SHA256(C)
+   Text("portal.tunnel.proof") || X_tls || SHA256(C)
     || U8(stage) || V(fields))
 ```
 
 `TLS-Exporter` is the TLS 1.3 exporter of RFC 8446 section 7.5; with quinn the
 label and context go directly to `Connection::export_keying_material`, and
 exporter failure aborts authorization. Digests come from the verified identity
-path, and role order is always catcher then pitcher. Both peers use `B`, never
-a socket address observed after NAT or QUIC migration. The exporter value stays
-out of headers and diagnostics.
+path, `community_hash` is the raw 32-byte
+[community hash](../manifest.md#community-hash), and role order is always
+catcher then pitcher. Both peers use `B`,
+never a socket address observed after NAT or QUIC migration. Profiles from
+different community hashes therefore derive different tunnel contexts. The
+exporter value stays out of headers and diagnostics.
 
 | Stage | Sender and meaning | `fields` |
 | --- | --- | --- |
@@ -158,11 +162,7 @@ uncertainty, and the chosen lifetime.
 A ready tunnel and its `WakeTimeAgreement`, to [step 13](13-carry-actions.md).
 The session exposes them through `agreement` and `publication_nonce`.
 
-## Source
-
-Not covered by the proposals.
-
 ## Pending
 
-- The threshold-sharing scheme, cryptographic correct-opening proof, and
-   canonical encodings of `KM` shares and `km_share_block`.
+- The cryptographic correct-opening proof and the canonical encoding of
+  `km_share_block`.

@@ -11,8 +11,9 @@ pitcher and catcher; no other role names are used.
   and acts as exactly one role in any one rendezvous at a time.
 - **Rendezvous**: one pitcher and one catcher finding each other under one
   channel grant. The grant's ordered identity pair names which portal pitches.
-- **Community manifest**: the versioned setting definition for one community.
-  It supplies Community and Protocol values and bounds for Local values.
+- **Community manifest**: the versioned setting definition for one community,
+  one canonical byte string defined by [manifest.md](manifest.md). It supplies
+  Community and Protocol values and bounds for Local values.
 - **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
   Dropspots and never reads them. In the tunnel it is the TLS server.
 - **Catcher**: in a rendezvous, the portal that looks for the pitcher. It reads
@@ -21,12 +22,13 @@ pitcher and catcher; no other role names are used.
   exactly two operations: write one slot-sized value to a slot it chooses
   uniformly at random, and read all of its slots. It is not a Portal and does
   not authenticate, decrypt, or authorize Portal peers.
-- **Community**: the ordered list of N Dropspots governed by one community
-  manifest.
+- **Community**: one agreed set of parameters, fixed by its minted community
+  manifest, including the ordered list of N Dropspots. Anyone who adopts the
+  manifest joins the community.
 - **Community parameters**: exactly the settings marked Community in the
   [Settings table](index.md#settings); every Portal and Dropspot in the
-  community uses them identically. The Dropspot core specification defines a
-  subset for discovery.
+  community uses them identically. The [core parameters](index.md#core-parameters)
+  are the subset used by discovery.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
 - **Dropspot server target**: one network target mapped to one Dropspot index
@@ -111,6 +113,10 @@ Phase-owned handoffs carry operational authority.
 
 - **Minting**: provisioning a portal's own credentials, peer trust, and
   verification policy before runtime operation.
+- **Preshared trust**: the key material two portals hold before a rendezvous:
+  X.509 identities under a shared root, the catcher's X25519 key each pitch is
+  sealed to, the pitcher's Ed25519 key each pitch is signed with, and the
+  channel secret. [Step 2](steps/02-mint-portal.md) provisions it.
 - **Provisioning authority**: an issuer used at minting, whose public trust
   material supports local runtime verification.
 - **Trust anchor**: locally trusted public verification material.

@@ -50,7 +50,3 @@ success.
 ## Hands on
 
 Released requests to the application, until [step 14](14-retire-and-close.md).
-
-## Source
-
-Not covered by the proposals.

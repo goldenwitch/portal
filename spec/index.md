@@ -37,30 +37,34 @@ flowchart TD
 
 - [Vocabulary](vocabulary.md): the canonical terms every step uses.
 - [Encoding](encoding.md): byte rules and the bootstrap schema.
+- [Manifest](manifest.md): the community manifest grammar, its constraints,
+  and the community hash.
 - [Trust contract](trust.md): security requirements across all steps, proof
   obligations, and the acceptance matrix.
 
 ## Settings
 
-The [community manifest](../proposals/Community%20manifest%20proposal.md)
+The [community manifest](manifest.md)
 supplies a value for every Community- and Protocol-scope setting and bounds
 for every Local-scope setting. This table is the authoritative inventory of
 settings and their scopes.
 
 Community values are identical for every Portal and Dropspot in a community.
-Protocol values are identical for interoperating Portals and fixed by the
-community's version. Each Portal chooses Local values within the manifest's
+Protocol values are identical for interoperating Portals and come from the
+manifest like every other value. Each Portal chooses Local values within the manifest's
 bounds; they may differ by Portal, but are not per-channel or per-grant settings.
 An observable Local value must be explicitly accepted as observable by the
 manifest; otherwise, other community members must not be able to observe it.
 The Reference value column gives reference values for Community and Protocol
 settings and defaults for Local settings; a Local default is not a bound.
 
-A community's manifest is fixed when the community is minted and uses semantic
-versioning. Changing a scope assignment, Community or Protocol value, Local
-bound, or supported protocol level requires a new manifest version and
-community. A Portal may change a Local value within its bounds without changing
-the manifest or community version. No message carries a version marker.
+`manifest.version` is the community's semantic version and part of its
+identity. It is an identifier: every Portal schema and value comes from the
+manifest's settings. HTTP/3, TLS 1.3, and X.509 v3 identify external
+standards; Cargo versions identify build artifacts. The manifest is fixed when
+the community is minted. Changing any hashed value, including only the version,
+makes a new community. A Portal may change a Local value within its bounds
+without changing the manifest. No message carries a version marker.
 
 Community parameters are exactly the settings marked Community in this table.
 
@@ -105,29 +109,77 @@ Community parameters are exactly the settings marked Community in this table.
 | `max_active_publications` | Local | 64 | 4 |
 | `max_pending_verifications` | Local | 256 | 11 |
 
-## Core parameter mapping
+## Core parameters
 
-The canonical names below identify the core-model quantities; equations retain
-their symbols. Scope is defined by the [Settings table](#settings). Core bounds
-and formulas are defined in the [Dropspot core parameters](../proposals/Dropspot%20core%20specification.md#parameters).
+The canonical names below identify the core discovery-model quantities;
+equations use their symbols. Scope is defined by the [Settings table](#settings).
+Community inputs have hard bounds, and the [relations](#relations) constrain
+their choices jointly. Derived quantities are computed from their inputs.
 
-| Symbol | Canonical name | Kind | Further definition |
-| --- | --- | --- | --- |
-| `N` | [`dropspot_count`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Mint the community](steps/01-mint-community.md) |
-| `M` | [`slots_per_dropspot`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Write and store](steps/06-write-and-store.md) |
-| `S` | [`slot_size_bytes`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Seal pitches](steps/05-seal-pitches.md); [write and store](steps/06-write-and-store.md) |
-| `q` | [`quorum_fraction`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Publish](steps/04-publish.md); [seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
-| `P` | [`required_contiguous_rounds`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
-| `T` | [`round_period`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Publish](steps/04-publish.md) |
-| `G` | [`round_gap_limit`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Observe and hand off](steps/09-observe-and-hand-off.md); [knock](steps/10-knock.md) |
-| `L` | [`mean_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Community input | [Poll](steps/07-poll.md) |
-| n/a | `poll_schedule_noise` | Community setting | [Poll](steps/07-poll.md) |
-| n/a | `quorum_dropspot_count` | Derived: `ceil(quorum_fraction x dropspot_count)` | [Seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
-| `K` | [`expected_writes_per_dropspot_per_poll_interval`](../proposals/Dropspot%20core%20specification.md#parameters) | Derived: `active_pitcher_count x mean_poll_interval / round_period` | [Dropspot core parameters](../proposals/Dropspot%20core%20specification.md#parameters) |
+| Symbol | Canonical name | Kind | Bounds or derivation | Further definition |
+| --- | --- | --- | --- | --- |
+| `N` | `dropspot_count` | Community input | Integer, N >= 1; list order defines each index | [Mint the community](steps/01-mint-community.md) |
+| `M` | `slots_per_dropspot` | Community input | Integer, M >= 2, large enough to satisfy relation 2 | [Write and store](steps/06-write-and-store.md) |
+| `S` | `slot_size_bytes` | Community input | 4 KiB <= S <= 64 KiB | [Seal pitches](steps/05-seal-pitches.md); [write and store](steps/06-write-and-store.md) |
+| `q` | `quorum_fraction` | Community input | 0 < q <= 1, with no fixed floor | [Publish](steps/04-publish.md); [seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
+| `P` | `required_contiguous_rounds` | Community input | Integer, P >= 1 | [Observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
+| `T` | `round_period` | Community input | 0 < T < G | [Publish](steps/04-publish.md) |
+| `G` | `round_gap_limit` | Community input | G > T | [Observe and hand off](steps/09-observe-and-hand-off.md); [knock](steps/10-knock.md) |
+| `L` | `mean_poll_interval` | Community input | L > 0 | [Poll](steps/07-poll.md) |
+| n/a | `poll_schedule_noise` | Community input | Distribution pending | [Poll](steps/07-poll.md) |
+| n/a | `quorum_dropspot_count` | Derived | `ceil(q x N)` | [Seal pitches](steps/05-seal-pitches.md); [observe and hand off](steps/09-observe-and-hand-off.md); [authorize and agree time](steps/12-authorize-and-agree-time.md) |
+| `K` | `expected_writes_per_dropspot_per_poll_interval` | Derived | `active_pitcher_count x L / T` | [Relations](#relations) |
 
-## Proposals
+### Relations
 
-- [Dropspot core specification](../proposals/Dropspot%20core%20specification.md)
-- [Dropspot binding proposal](../proposals/Dropspot%20binding%20proposal.md)
-- [Portal knock proposal](../proposals/Portal%20knock%20proposal.md)
-- [Community manifest proposal](../proposals/Community%20manifest%20proposal.md)
+1. Survival. If at most K other writes land between a pitch and the next read
+   of that Dropspot, the pitch is still there with probability at least
+
+```latex
+\left(1 - \frac{1}{M}\right)^{K} \approx e^{-K/M}
+```
+
+2. Feasibility. The expected number of Dropspots still holding a pitch MUST
+   exceed the quorum, or rounds fail without any attacker:
+
+```latex
+N \left(1 - \frac{1}{M}\right)^{K} > \lceil qN \rceil
+```
+
+3. Capture floors. Presenting a recorded run to a catcher takes at least
+   `ceil(q x N)` distinct Dropspot indices; this floor rests on
+   [Dropspot binding](steps/05-seal-pitches.md). Blocking every round by
+   withholding takes at least `N - ceil(q x N) + 1` distinct indices. These are
+   index counts, not fault-domain counts. The two floors always sum to N + 1,
+   so raising one lowers the other.
+4. Pitcher cost is N x S bytes per round.
+5. Catcher cost is N x M x S bytes per poll.
+6. Dropspot egress is (number of catchers) x M x S / L bytes per second,
+   independent of N.
+7. Flood cost. The writes per round needed to keep a catcher out approach the
+   following as N grows. At q = 0.25 the measured figure was between 1.35 and
+   1.63 x N x M for N from 8 to 64.
+
+```latex
+W \approx \left(\ln\frac{1}{q} - \frac{K}{M}\right) N M
+```
+
+8. A consequence of 5 and 7: flooding a community costs about ln(1/q) times
+   what one catcher spends reading it, whatever N, M and S are. Only q changes
+   this ratio. Against the pitcher the ratio is about ln(1/q) x M.
+9. A catcher can make a discovery handoff no sooner than (P - 1) x T after the
+   first round it observes.
+
+q trades capture against flooding. A higher q raises the capture floor of
+relation 3; a lower q raises the flood cost of relations 7 and 8. A community
+picks q so that both its required capture floor and its required flood cost are
+met, and relation 2 still holds.
+
+Relations 1 to 6 and 9 follow directly from the definitions. Relations 7 and 8
+are numerical results from a model whose implementation was compared against
+exact rational arithmetic, a direct Markov chain solution, and a literal
+slot-by-slot simulation. A search over uneven flood allocations in 400 random
+configurations found none better for the flooder than an even split. The model
+assumes that every write in a poll interval lands between the pitch and the
+read, that Dropspots fail independently, and that a flooder cannot tell which
+slot holds a pitch.
