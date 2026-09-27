@@ -42,7 +42,7 @@ flowchart TD
 
 ## Settings
 
-The [community manifest](../proposals/Community%20manifest%20proposal.md)
+The [community manifest](steps/01-mint-community.md)
 supplies a value for every Community- and Protocol-scope setting and bounds
 for every Local-scope setting. This table is the authoritative inventory of
 settings and their scopes.
@@ -131,4 +131,3 @@ and formulas are defined in the [Dropspot core parameters](../proposals/Dropspot
 ## Proposals
 
 - [Dropspot core specification](../proposals/Dropspot%20core%20specification.md)
-- [Community manifest proposal](../proposals/Community%20manifest%20proposal.md)

@@ -12,7 +12,8 @@ Portal minting MUST take the complete minted community manifest from
 within the manifest's bounds; Community and Protocol values come from the
 manifest and are not overridden per Portal. It MUST verify
 `manifest.community_hash` with the same canonical identity algorithm used by
-community minting before generating Portal credentials.
+community minting before generating Portal credentials, and rejects a missing,
+unsupported, or mismatched identity.
 
 ## Settings
 

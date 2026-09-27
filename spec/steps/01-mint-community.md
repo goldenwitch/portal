@@ -23,6 +23,8 @@ bounds. Each Portal chooses its Local values within those bounds.
 - Community parameters are exactly the settings marked Community in that
   table. The Dropspot core parameters are the subset N, M, S, q, P, T, G, L,
   and the poll-schedule noise.
+- Separate communities may choose different valid settings; the rules for
+  interpreting a manifest are the same for every community.
 - Every Portal and Dropspot in the community uses identical Community values.
   Interoperating Portals use the Protocol values fixed by the community
   version. Local values may differ by Portal, but MUST be within the bounds in
@@ -48,7 +50,9 @@ bounds. Each Portal chooses its Local values within those bounds.
   marker. Changing a Portal's Local value within its bounds does not change the
   community version.
 - Minting records `manifest.hash_strategy` and `manifest.community_hash` in
-  the same document. The hash covers the canonical manifest and its semantic
+  the same document, computed as defined in
+  [Community manifest identity](../encoding.md#community-manifest-identity).
+  The hash covers the canonical manifest and its semantic
   version; it excludes only planning data, derived values, and the stored hash
   itself. Every Portal minter MUST verify this hash before using the manifest.
   Editing a minted setting without updating the identity is invalid; changing
@@ -81,8 +85,6 @@ frozen community hash. The resulting manifest is the required input to Portal mi
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 Core parameters, Parameters.
-[Community manifest proposal](../../proposals/Community%20manifest%20proposal.md):
-The manifest.
 
 ## Pending
 

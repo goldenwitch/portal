@@ -85,7 +85,7 @@ manifest is fixed when it is minted; changing a scope assignment, a Community
 or Protocol value, a Local bound, or a supported protocol level requires a new
 version and community. No message reserves room for additions or carries a
 version marker. How a community publishes and authenticates its manifest
-remains open. The [Community manifest proposal](Community%20manifest%20proposal.md)
+remains open. [Step 1](../spec/steps/01-mint-community.md)
 defines the manifest model.
 
 ## The pitch
