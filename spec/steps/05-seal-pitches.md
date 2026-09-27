@@ -46,7 +46,11 @@ It is included in the context before the channel and peer fields.
 
 - `i` enters the HPKE info and the signature input through `X`, and never
   appears in the pitch bytes. A pitch copied to another Dropspot therefore
-  fails to open there.
+  fails to open there. This binding is what makes a quorum count distinct
+  Dropspots: anyone can read one Dropspot and write its bytes to another, and
+  such a copy contributes no share, so presenting a recorded round at quorum
+  takes `ceil(q x N)` distinct indices, each holding a pitch sealed to its own
+  index.
 - A profile with a different community hash derives a different discovery
   context, so its catcher cannot open or authenticate this pitch.
 - `round`, `witnessed_ms`, and `B` come from [step 4](04-publish.md). The
@@ -65,8 +69,8 @@ It is included in the context before the channel and peer fields.
   from uniform random bytes. The pitch has no magic, version, or length field:
   `|pitch|` is exactly S, so `|ct| = S - |U(enc)|` and `|PT| = |ct| - 16`.
 - Each pitch uses a fresh single-shot HPKE context at sequence zero, so the N
-  pitches of a round share no bytes. No pitch is ever resealed or
-  retransmitted.
+  pitches of a round share no bytes and colluding Dropspots cannot link them.
+  No pitch is ever resealed or retransmitted.
 - The HPKE library performs KEM input validation, including rejection of an
   all-zero X25519 shared secret.
 - The largest `B` and `R` follow from the dial-address limit, the 253-byte
@@ -80,8 +84,6 @@ N pitches, each tagged with its index, to [step 6](06-write-and-store.md).
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 The pitch.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-Sealing.
 
 ## Pending
 

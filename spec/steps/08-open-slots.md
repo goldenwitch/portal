@@ -29,6 +29,8 @@ A catcher.
   selected pitcher policy's name.
 - Any failure leaves the slot ignored and contributes no candidate. A copied
   pitch, another portal's pitch, and a never-written slot all look the same.
+- A host that routes one index's reads or writes to another costs
+  availability only: those pitches fail to open and count toward no index.
 
 ## Hands on
 
@@ -41,5 +43,3 @@ publication (the publication nonce in `B`), round number, witnessed time, `B`,
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 The pitch.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-Opening.

@@ -39,7 +39,8 @@ bounds. Each Portal chooses its Local values within those bounds.
   q is a fraction with no fixed floor; the quorum is `ceil(q x N)`. A higher q
   raises the capture floor (relation 3), a lower q raises the flood cost
   (relations 7 and 8), and relation 2 must hold.
-- A Dropspot's index is its position in the community's list.
+- A Dropspot's index is its position in the community's list. Indexes are
+  public community parameters.
 - The list, scope assignments, Community and Protocol values, Local bounds, and
   semantic version are fixed when the community is minted. Changing any of
   them, or moving to a later protocol level, requires a new version and
@@ -80,8 +81,6 @@ frozen community hash. The resulting manifest is the required input to Portal mi
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 Core parameters, Parameters.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-The dropspot index.
 [Community manifest proposal](../../proposals/Community%20manifest%20proposal.md):
 The manifest.
 

@@ -6,7 +6,7 @@
 
 This document specifies the core level of the dropspot rendezvous: two portals that already share trust find each other through untrusted shared stores, without announcing who they are. Its scope ends at the discovery handoff; direct contact and tunnel establishment are separate concerns.
 
-The [knock step](../spec/steps/10-knock.md) specifies authenticated direct contact before a tunnel handshake. The [Dropspot binding proposal](Dropspot%20binding%20proposal.md) specifies how a pitch is tied to the dropspot it is written to.
+The [knock step](../spec/steps/10-knock.md) specifies authenticated direct contact before a tunnel handshake. [Step 5](../spec/steps/05-seal-pitches.md) specifies how a pitch is tied to the dropspot it is written to.
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -123,7 +123,7 @@ A catcher finds pitches by trying to open every slot it reads. A slot that fails
 
 **Dropspot binding**
 
-Each pitch MUST be bound to the one dropspot it is written to, as specified in the [Dropspot binding proposal](Dropspot%20binding%20proposal.md). The pitcher seals with that dropspot's index and the catcher opens with the index it read from, so a pitch copied to another dropspot fails to open there. Without binding, anyone who reads one dropspot could bring a round to quorum on the others.
+Each pitch MUST be bound to the one dropspot it is written to, as specified in [step 5](../spec/steps/05-seal-pitches.md). The pitcher seals with that dropspot's index and the catcher opens with the index it read from, so a pitch copied to another dropspot fails to open there. Without binding, anyone who reads one dropspot could bring a round to quorum on the others.
 
 ## Pitcher behaviour
 

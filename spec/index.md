@@ -131,5 +131,4 @@ and formulas are defined in the [Dropspot core parameters](../proposals/Dropspot
 ## Proposals
 
 - [Dropspot core specification](../proposals/Dropspot%20core%20specification.md)
-- [Dropspot binding proposal](../proposals/Dropspot%20binding%20proposal.md)
 - [Community manifest proposal](../proposals/Community%20manifest%20proposal.md)

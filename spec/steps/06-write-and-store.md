@@ -92,5 +92,3 @@ Each pitch sits in a random slot of its Dropspot until overwritten, for
 
 [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md):
 The dropspot, Pitcher behaviour.
-[Dropspot binding proposal](../../proposals/Dropspot%20binding%20proposal.md):
-The dropspot index.
