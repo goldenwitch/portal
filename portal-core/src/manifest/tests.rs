@@ -1,0 +1,257 @@
+use alloc::{string::String, vec, vec::Vec};
+use core::net::{Ipv4Addr, Ipv6Addr};
+
+use super::*;
+
+fn bound(minimum: u64) -> Bound {
+    Bound {
+        minimum,
+        maximum: 3_600,
+        observable: false,
+    }
+}
+
+fn settings() -> ManifestSettings {
+    let dropspot = |index: usize, host: Host| Dropspot {
+        name: alloc::format!("dropspot-{index:02}"),
+        storage_id: alloc::format!("storage-{index:02}"),
+        host,
+        fault_domain: (index == 0).then(|| String::from("east")),
+    };
+    ManifestSettings {
+        version: Version {
+            major: 1,
+            minor: 0,
+            patch: 0,
+        },
+        dropspots: vec![
+            dropspot(0, Host::Dns(String::from("dropspots.example.test"))),
+            dropspot(1, Host::Ipv4(Ipv4Addr::new(192, 0, 2, 7))),
+            dropspot(2, Host::Ipv6("2001:db8::1".parse::<Ipv6Addr>().unwrap())),
+            dropspot(3, Host::Dns(String::from("backup.example.test"))),
+        ],
+        community: Community {
+            slots_per_dropspot: 16,
+            slot_size_bytes: 65_536,
+            required_contiguous_rounds: 3,
+            round_period_ms: 1_000,
+            round_gap_limit_ms: 5_000,
+            mean_poll_interval_ms: 1_000,
+            dial_address_limit: 8,
+            request_deadline_ms: 5_000,
+            well_known_port: 80,
+            ip_literal_sni: String::from("dropspot.invalid"),
+            write_path: String::from("/dropspot/{index}/write"),
+            read_path: String::from("/dropspot/{index}/read"),
+            quorum: Quorum {
+                numerator: 1,
+                denominator: 4,
+            },
+        },
+        local_bounds: LocalBounds::from_ordered([
+            bound(1),
+            bound(1),
+            bound(1),
+            bound(1),
+            bound(1),
+            bound(0),
+            bound(1),
+            bound(1),
+            bound(1),
+        ]),
+    }
+}
+
+fn manifest_text() -> String {
+    String::from_utf8(Manifest::new(settings()).unwrap().as_bytes().to_vec()).unwrap()
+}
+
+fn parse_text(text: &str) -> Result<Manifest, ManifestError> {
+    Manifest::parse(text.as_bytes())
+}
+
+fn syntax_line(result: Result<Manifest, ManifestError>) -> usize {
+    match result {
+        Err(ManifestError::Syntax { line, .. }) => line,
+        other => panic!("expected a syntax error, got {other:?}"),
+    }
+}
+
+fn line_of(text: &str, needle: &str) -> usize {
+    1 + text
+        .lines()
+        .position(|line| line.contains(needle))
+        .expect("needle is in the manifest")
+}
+
+#[test]
+fn settings_and_bytes_round_trip() {
+    let manifest = Manifest::new(settings()).unwrap();
+    let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
+    assert_eq!(parsed, manifest);
+    assert_eq!(parsed.settings(), &settings());
+    assert_eq!(parsed.dropspot_count(), 4);
+    assert_eq!(parsed.quorum_dropspot_count(), 1);
+}
+
+#[test]
+fn the_protocol_block_matches_the_specification() {
+    // Checkouts may convert the specification to CRLF line endings.
+    let specification = include_str!("../../../spec/manifest.md").replace("\r\n", "\n");
+    let block = specification
+        .split("```toml\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("the specification has a TOML Protocol block");
+    assert_eq!(block, PROTOCOL_BLOCK);
+}
+
+#[test]
+fn the_community_hash_covers_every_byte_including_the_version() {
+    let manifest = Manifest::new(settings()).unwrap();
+    assert_eq!(
+        manifest.community_hash(),
+        &community_hash(manifest.as_bytes())
+    );
+
+    let mut next_version = settings();
+    next_version.version.patch = 1;
+    assert_ne!(
+        Manifest::new(next_version).unwrap().community_hash(),
+        manifest.community_hash()
+    );
+}
+
+#[test]
+fn byte_level_variants_leave_the_grammar() {
+    let text = manifest_text();
+    let slots = line_of(&text, "slots_per_dropspot");
+
+    assert_eq!(syntax_line(parse_text(&text.replace('\n', "\r\n"))), 1);
+    assert!(parse_text(text.trim_end_matches('\n')).is_err());
+    assert!(parse_text(&alloc::format!("{text}\n")).is_err());
+    assert_eq!(
+        syntax_line(parse_text(
+            &text.replace("slots_per_dropspot = 16", "slots_per_dropspot = 016")
+        )),
+        slots
+    );
+    assert_eq!(
+        syntax_line(parse_text(
+            &text.replace("slots_per_dropspot = 16", "slots_per_dropspot=16")
+        )),
+        slots
+    );
+    assert_eq!(
+        syntax_line(parse_text(
+            &text.replace("[community]\n", "[community]\n# note\n")
+        )),
+        slots
+    );
+    assert!(parse_text(&text.replace("version = \"1.0.0\"", "version = \"1.0.0-rc.1\"")).is_err());
+    assert!(parse_text(&text.replace("version = \"1.0.0\"", "version = \"01.0.0\"")).is_err());
+    assert!(parse_text(&text.replace("alpn = \"h3\"", "alpn = \"h2\"")).is_err());
+    assert!(parse_text(&text.replace("[4, 6]", "[6, 4]")).is_err());
+}
+
+#[test]
+fn hosts_have_one_representation() {
+    let text = manifest_text();
+    for (canonical, variant) in [
+        ("dropspots.example.test", "Dropspots.example.test"),
+        ("dropspots.example.test", "dropspots.example.test."),
+        ("dropspots.example.test", "dropspots.example.test:80"),
+        ("192.0.2.7", "192.0.2.07"),
+        ("[2001:db8::1]", "[2001:DB8::1]"),
+        ("[2001:db8::1]", "[2001:db8:0:0:0:0:0:1]"),
+        ("[2001:db8::1]", "2001:db8::1"),
+    ] {
+        let changed = text.replace(
+            &alloc::format!("host = \"{canonical}\""),
+            &alloc::format!("host = \"{variant}\""),
+        );
+        assert_ne!(changed, text);
+        assert!(parse_text(&changed).is_err(), "{variant}");
+    }
+}
+
+#[test]
+fn dropspot_paths_hold_one_index_segment_and_no_dot_segments() {
+    for path in [
+        "/dropspot/write",
+        "/dropspot/{index}/{index}",
+        "/dropspot/../{index}/write",
+        "/dropspot/{index}/write/",
+        "dropspot/{index}/write",
+        "/dropspot/{index}/write?x",
+    ] {
+        let mut changed = settings();
+        changed.community.write_path = String::from(path);
+        assert!(Manifest::new(changed).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn constraints_reject_settings_the_grammar_admits() {
+    let violations = |change: fn(&mut ManifestSettings)| -> Vec<String> {
+        let mut changed = settings();
+        change(&mut changed);
+        match Manifest::new(changed) {
+            Err(ManifestError::Constraints(violations)) => violations,
+            other => panic!("expected constraint violations, got {other:?}"),
+        }
+    };
+
+    assert!(
+        violations(|settings| settings.community.round_gap_limit_ms = 1_000)
+            .iter()
+            .any(|violation| violation.contains("round_gap_limit_ms"))
+    );
+    assert!(
+        violations(|settings| settings.community.quorum.numerator = 5)
+            .iter()
+            .any(|violation| violation.contains("numerator must be at most"))
+    );
+    assert!(violations(|settings| {
+        let first = settings.dropspots[0].storage_id.clone();
+        settings.dropspots[1].storage_id = first;
+    })
+    .iter()
+    .any(|violation| violation.contains("storage ids")));
+    assert!(
+        violations(|settings| settings.local_bounds.leaf_lifetime_seconds.minimum = 0)
+            .iter()
+            .any(|violation| violation.contains("leaf_lifetime_seconds"))
+    );
+    assert!(
+        violations(|settings| settings.community.slot_size_bytes = u64::MAX)
+            .iter()
+            .any(|violation| violation.contains("2^63"))
+    );
+    assert!(violations(|settings| settings.dropspots.clear())
+        .iter()
+        .any(|violation| violation.contains("1..65536")));
+
+    let mut zero_skew = settings();
+    zero_skew.local_bounds.clock_skew_seconds.minimum = 0;
+    assert!(Manifest::new(zero_skew).is_ok());
+}
+
+#[test]
+fn quorum_count_is_the_exact_ceiling() {
+    let mut third = settings();
+    third.community.quorum = Quorum {
+        numerator: 1,
+        denominator: 3,
+    };
+    assert_eq!(Manifest::new(third).unwrap().quorum_dropspot_count(), 2);
+
+    let mut whole = settings();
+    whole.community.quorum = Quorum {
+        numerator: MAX_UINT_FOR_TESTS,
+        denominator: MAX_UINT_FOR_TESTS,
+    };
+    assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
+}
+
+const MAX_UINT_FOR_TESTS: u64 = i64::MAX as u64;

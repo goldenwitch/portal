@@ -12,32 +12,30 @@ networking, secure entropy, and a clock through its adapters. The
 
 ## Mint a community
 
-A community is an agreed set of parameters. Create the single TOML community
-document, fill in the unresolved settings, and validate or mint it:
+A community is an agreed set of parameters. Create an editable draft, fill in
+its placeholders, and mint it into the community's manifest:
 
 ```powershell
-cargo run -p portal-community-cli -- init community.toml
-cargo run -p portal-community-cli -- validate community.toml
-cargo run -p portal-community-cli -- mint community.toml
+cargo run -p portal-community-cli -- init draft.toml
+cargo run -p portal-community-cli -- validate draft.toml
+cargo run -p portal-community-cli -- mint draft.toml community.toml --assumed-active-pitchers 100
 ```
 
-The initializer labels reference values and leaves unresolved decisions blank.
-`mint` validates the complete document, records the derived quorum count, and
-records a frozen community hash. Portal minting verifies that hash using the
-same canonical identity function and binds it into discovery and tunnel
-contexts. A changed setting requires a new community version and identity.
+The [manifest](spec/manifest.md) is one exact byte string, and its SHA-256
+community hash identifies the community. Portal minting parses the same bytes,
+and discovery and tunnel contexts bind the hash, so any change, including only
+the version, makes a new community.
 
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
 - [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
-	`no_std` functions with no I/O, starting with the canonical community
-	manifest hash.
-- [`portal`](portal/Cargo.toml) is the core Rust library; it validates
-	community manifests and exposes their verified settings.
-- [`portal-community-cli`](portal-community-cli/README.md) defines, validates,
-	and mints community manifests.
+	`no_std` functions with no I/O, starting with the community manifest parser
+	and community hash.
+- [`portal`](portal/Cargo.toml) is the core Rust library.
+- [`portal-community-cli`](portal-community-cli/README.md) turns community
+	drafts into manifests.
 
 ## Development
 
