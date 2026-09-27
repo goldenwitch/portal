@@ -306,20 +306,24 @@ fn constraints_reject_settings_the_grammar_admits() {
             .iter()
             .any(|violation| violation.contains("numerator must be at most"))
     );
-    assert!(violations(|settings| {
-        let first = settings.dropspots[0].storage_id.clone();
-        settings.dropspots[1].storage_id = first;
-    })
-    .iter()
-    .any(|violation| violation.contains("storage ids")));
+    assert!(
+        violations(|settings| {
+            let first = settings.dropspots[0].storage_id.clone();
+            settings.dropspots[1].storage_id = first;
+        })
+        .iter()
+        .any(|violation| violation.contains("storage ids"))
+    );
     assert!(
         violations(|settings| settings.local_bounds.leaf_lifetime_seconds.minimum = 0)
             .iter()
             .any(|violation| violation.contains("leaf_lifetime_seconds"))
     );
-    assert!(violations(|settings| settings.dropspots.clear())
-        .iter()
-        .any(|violation| violation.contains("1..65536")));
+    assert!(
+        violations(|settings| settings.dropspots.clear())
+            .iter()
+            .any(|violation| violation.contains("1..65536"))
+    );
 
     let mut zero_skew = settings();
     zero_skew.local_bounds.clock_skew_seconds.minimum = 0;

@@ -7,8 +7,8 @@ use alloc::{
 };
 
 use super::{
-    syntax, Bound, Community, Dropspot, LocalBounds, ManifestError, ManifestSettings, Quorum,
-    MAX_DROPSPOTS, PROTOCOL_BLOCK,
+    Bound, Community, Dropspot, LocalBounds, MAX_DROPSPOTS, ManifestError, ManifestSettings,
+    PROTOCOL_BLOCK, Quorum, syntax,
 };
 
 pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {

@@ -7,8 +7,8 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
-clap = { version = "4.5", features = ["derive"] }
-toml = "0.8"
+clap = { version = "4.6", features = ["derive"] }
+toml = "1.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

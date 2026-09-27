@@ -81,9 +81,11 @@ fn init_writes_the_template_once() {
     let scratch = Scratch::new("init");
     let draft = scratch.path("community.toml");
 
-    assert!(portal_community([OsStr::new("init"), draft.as_os_str()])
-        .status
-        .success());
+    assert!(
+        portal_community([OsStr::new("init"), draft.as_os_str()])
+            .status
+            .success()
+    );
     assert_eq!(fs::read_to_string(&draft).unwrap(), DRAFT_TEMPLATE);
 
     let again = portal_community([OsStr::new("init"), draft.as_os_str()]);

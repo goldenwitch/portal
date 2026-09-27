@@ -381,9 +381,11 @@ mod tests {
         let reread: Value =
             toml::from_str(std::str::from_utf8(manifest.as_bytes()).unwrap()).unwrap();
         let errors = settings_from_draft(&reread).unwrap_err();
-        assert!(errors
-            .iter()
-            .all(|error| error == "protocol is not a manifest setting"));
+        assert!(
+            errors
+                .iter()
+                .all(|error| error == "protocol is not a manifest setting")
+        );
     }
 
     #[test]
@@ -394,9 +396,11 @@ mod tests {
             .unwrap()
             .insert("slot_size".to_owned(), Value::Integer(4096));
         let errors = settings_from_draft(&draft).unwrap_err();
-        assert!(errors
-            .iter()
-            .any(|error| error == "community.slot_size is not a manifest setting"));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "community.slot_size is not a manifest setting")
+        );
     }
 
     #[test]
@@ -405,9 +409,11 @@ mod tests {
         let first = draft["dropspots"][0]["storage_id"].clone();
         draft["dropspots"][1]["storage_id"] = first;
         let errors = mint(&draft, 1).unwrap_err();
-        assert!(errors
-            .iter()
-            .any(|error| error == "Dropspot storage ids must be distinct"));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "Dropspot storage ids must be distinct")
+        );
     }
 
     #[test]

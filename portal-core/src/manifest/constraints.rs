@@ -3,7 +3,7 @@
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
-use super::{syntax, Host, ManifestSettings, MAX_DROPSPOTS};
+use super::{Host, MAX_DROPSPOTS, ManifestSettings, syntax};
 
 /// The bound on every `uint`, 2^63 - 1.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;

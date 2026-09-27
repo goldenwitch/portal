@@ -10,7 +10,7 @@ use std::{
 use clap::{Parser, Subcommand};
 use portal::manifest::{Manifest, ManifestError};
 use portal_community_cli::{
-    error_messages, fault_domain_warnings, hex, mint, settings_from_draft, DRAFT_TEMPLATE,
+    DRAFT_TEMPLATE, error_messages, fault_domain_warnings, hex, mint, settings_from_draft,
 };
 
 #[derive(Debug, Parser)]
@@ -89,7 +89,7 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         Err(constraints @ ManifestError::Constraints(_)) => {
-            return fail(error_messages(constraints))
+            return fail(error_messages(constraints));
         }
         Err(syntax) => syntax,
     };

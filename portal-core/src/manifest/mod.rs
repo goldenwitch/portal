@@ -225,8 +225,17 @@ impl LocalBounds {
     }
 
     pub fn from_ordered(bounds: [Bound; 9]) -> Self {
-        let [leaf_lifetime_seconds, max_peer_leaf_span_seconds, publication_lifetime_seconds, handshake_budget_seconds, max_connection_seconds, clock_skew_seconds, max_concurrent_handshakes, max_active_publications, max_pending_verifications] =
-            bounds;
+        let [
+            leaf_lifetime_seconds,
+            max_peer_leaf_span_seconds,
+            publication_lifetime_seconds,
+            handshake_budget_seconds,
+            max_connection_seconds,
+            clock_skew_seconds,
+            max_concurrent_handshakes,
+            max_active_publications,
+            max_pending_verifications,
+        ] = bounds;
         Self {
             leaf_lifetime_seconds,
             max_peer_leaf_span_seconds,
