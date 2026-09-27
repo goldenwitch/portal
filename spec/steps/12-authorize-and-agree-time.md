@@ -44,8 +44,9 @@ Proof(stage, fields) = HMAC-SHA256(channel_key,
 `TLS-Exporter` is the TLS 1.3 exporter of RFC 8446 section 7.5; with quinn the
 label and context go directly to `Connection::export_keying_material`, and
 exporter failure aborts authorization. Digests come from the verified identity
-path, `community_hash` is the raw 32-byte identity verified from the same
-manifest, and role order is always catcher then pitcher. Both peers use `B`,
+path, `community_hash` is the raw 32-byte
+[community hash](../manifest.md#community-hash), and role order is always
+catcher then pitcher. Both peers use `B`,
 never a socket address observed after NAT or QUIC migration. Profiles from
 different community hashes therefore derive different tunnel contexts. The
 exporter value stays out of headers and diagnostics.

@@ -10,10 +10,10 @@ Whoever provisions the portal, and the portal that receives the profile.
 Portal minting MUST take the complete minted community manifest from
 [step 1](01-mint-community.md) as input. The portal minter chooses Local values
 within the manifest's bounds; Community and Protocol values come from the
-manifest and are not overridden per Portal. It MUST verify
-`manifest.community_hash` with the same canonical identity algorithm used by
-community minting before generating Portal credentials, and rejects a missing,
-unsupported, or mismatched identity.
+manifest and are not overridden per Portal. It accepts only a
+[manifest](../manifest.md) and computes the community hash from its bytes
+before generating Portal credentials. Given an expected community hash, it
+rejects a manifest with any other hash.
 
 ## Settings
 

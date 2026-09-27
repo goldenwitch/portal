@@ -45,43 +45,6 @@ B = U8(address_count) || Address x address_count
 - `server_name` follows the [canonical name grammar](steps/02-mint-portal.md#canonical-names).
 - Every round of a publication carries its `B` verbatim. `BH = SHA256(B)`.
 
-## Community manifest identity
-
-A minted manifest contains `manifest.hash_strategy` and
-`manifest.community_hash`. The strategy is `sha256-portal-manifest`, and the
-hash is 64 lowercase hexadecimal characters. Community minting and Portal
-minting use this same algorithm.
-
-To compute it, parse the document as TOML values, remove the top-level
-`analysis` and `derived` tables and `manifest.community_hash`, and keep every
-other value, including the version and strategy. TOML formatting and table key
-order do not affect the hash. Sort the values of `protocol.tls.key_exchange`,
-`protocol.tls.cipher_suites`, and `protocol.bootstrap_address_families` as
-sets; every other array keeps its order.
-
-Each value is encoded with a one-byte tag: `01` string, `02` signed integer,
-`03` finite IEEE-754 binary64, `04` boolean, `05` TOML datetime, `06` array,
-and `07` table. Byte strings and element counts are prefixed by their `U32`
-length or count. Integers are `I64`; floats are their binary64 bits in
-big-endian order, with negative zero normalized to positive zero; booleans are
-one byte, `00` or `01`; datetimes are their canonical TOML string form. An
-array is its count followed by its elements. A table is its count followed by
-its entries sorted by UTF-8 key bytes, each entry being the length-prefixed key
-and its encoded value. A value outside these rules is invalid.
-
-Let `C` be the encoded root table and `L` the ASCII bytes of
-`portal.community.manifest`:
-
-```text
-community_hash = SHA256(U32(|L|) || L || U64(|C|) || C)
-```
-
-The stored hash is excluded from `C`, so it verifies without recursion.
-Changing any hashed value, including the semantic version, changes the
-community identity; changing `analysis` or `derived` data does not. The
-discovery and tunnel contexts always bind this identity, and with it the
-manifest version.
-
 ## Tests
 
 Portal's encodings are checked by round-trip, tamper, and rejection tests, not

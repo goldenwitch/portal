@@ -14,7 +14,7 @@ A pitcher.
 | N and the Dropspot list | Community | One pitch per index |
 | q | Community | `KM` sharing threshold, `ceil(q x N)` |
 | S, slot size | Community | Exact pitch size |
-| Frozen community hash | Community identity | Prevents cross-manifest opening |
+| Community hash | Community identity | Prevents cross-manifest opening |
 | Index encoding (`U16`) | Protocol | Binding in `X` |
 | Discovery labels | Protocol | `D`, `SIG`, `info` |
 | HPKE suite and Ed25519 | Protocol | Sealing and signing |
@@ -41,7 +41,7 @@ pitch = U(enc) || ct
 Encodings follow [encoding.md](../encoding.md). Identity digests are
 [portal hashes](../vocabulary.md#tunnel-identity). Raw Ed25519 and X25519
 public keys are each 32 bytes, and `SIG` is 64 bytes.
-`community_hash` is the raw 32-byte value verified from the frozen manifest.
+`community_hash` is the raw 32-byte [community hash](../manifest.md#community-hash).
 It is included in the context before the channel and peer fields.
 
 - `i` enters the HPKE info and the signature input through `X`, and never

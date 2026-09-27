@@ -37,12 +37,14 @@ flowchart TD
 
 - [Vocabulary](vocabulary.md): the canonical terms every step uses.
 - [Encoding](encoding.md): byte rules and the bootstrap schema.
+- [Manifest](manifest.md): the community manifest grammar, its constraints,
+  and the community hash.
 - [Trust contract](trust.md): security requirements across all steps, proof
   obligations, and the acceptance matrix.
 
 ## Settings
 
-The [community manifest](steps/01-mint-community.md)
+The [community manifest](manifest.md)
 supplies a value for every Community- and Protocol-scope setting and bounds
 for every Local-scope setting. This table is the authoritative inventory of
 settings and their scopes.
