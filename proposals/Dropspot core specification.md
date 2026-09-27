@@ -105,13 +105,19 @@ Inside the encryption, a pitch carries at least:
 
 | Field | Requirement |
 | --- | --- |
-| Publication | The identifier of the publication the round belongs to. |
+| Publication | The 32-byte publication nonce carried in the bootstrap `B`. |
 | Round number | The round's coordinate on its publication's axis: an unsigned 64-bit value, 0 for the first round and one more for each round after it. |
 | Witnessed time | One value from the pitcher's own clock for the round, shared by all N pitches. No agreement with any other clock is assumed. |
-| Dial addresses | One or more addresses where the pitcher can be reached. They MUST be literal IP addresses and ports, never names that need resolving. |
-| Knock material share | One of N index-specific shares of the round's `KM`. A quorum of `ceil(q x N)` distinct indexes reconstructs `KM`; fewer shares reveal no information about it. |
+| Dial addresses | One or more literal IP socket addresses in `B`; names that need resolving are not permitted. |
+| Knock material share | The pitch's index-specific `KM_share_i`, carried in `R`. A quorum of `ceil(q x N)` distinct indexes reconstructs `KM`; fewer shares reveal no information about it. |
 
 `KM` contains the round key and knock nonce. Its threshold sharing and use in a contiguous run are defined by the Portal specifications.
+
+The Portal representation in [step 5](../spec/steps/05-seal-pitches.md) puts
+the publication nonce, dial addresses, and server name in `B`, then carries
+`round`, witnessed time, `B`, and `KM_share_i` in the signed inner record `R`.
+The community hash and Dropspot index are cryptographic-context inputs, not
+pitch payload fields.
 
 A catcher finds pitches by trying to open every slot it reads. A slot that fails to open is ignored, and failure carries no meaning.
 
@@ -257,7 +263,7 @@ Nothing in this section is normative. Each item is a decision still to be made, 
 - [ ] Whether a round counts as observed only within a single poll, or may accumulate across polls while its pitches linger. The cost model assumes a single poll.
 - [ ] The capture floor and flood cost a community must reach, which together set q, and whether they differ between a curated community and one with open admission.
 - [ ] Whether portals must use a community as a whole, to stop the set of dropspots a peering touches from identifying it.
-- [ ] How a community publishes its parameters, and whether pitches bind to them.
+- [ ] How a Portal learns the authenticated manifest used by a community.
 - [ ] Whether each pitcher writes to all N dropspots every round or to a span of them derived from the preshared trust and the round number.
 - [ ] Pitchers that cannot accept inbound connections. The core level assumes the pitcher is dialable.
 - [ ] Formal treatment: the contiguity rule and capture floors in a proof assistant, and the attacker claims in a symbolic protocol verifier.

@@ -14,6 +14,7 @@ A pitcher.
 | N and the Dropspot list | Community | One pitch per index |
 | q | Community | `KM` sharing threshold, `ceil(q x N)` |
 | S, slot size | Community | Exact pitch size |
+| Frozen community hash | Community identity | Prevents cross-manifest opening |
 | Index encoding (`U16`) | Protocol | Binding in `X` |
 | Discovery labels | Protocol | `D`, `SIG`, `info` |
 | HPKE suite and Ed25519 | Protocol | Sealing and signing |
@@ -23,13 +24,13 @@ A pitcher.
 For one round sealed to Dropspot index `i`:
 
 ```text
-D = Text("portal.discovery.context") || Text(channel_domain)
+D = Text("portal.discovery.context") || community_hash || Text(channel_domain)
     || Text(channel_id) || pitcher_identity_digest || catcher_identity_digest
     || pitcher_ed25519_public_key || catcher_x25519_public_key
 X = D || U16(i)
 R = U64(round) || I64(witnessed_ms) || V(B) || V(KM_share_i)
 SIG = Ed25519.Sign(pitcher_discovery_signing_key,
-                   Text("portal.discovery.signature") || V(X) || V(R))
+           Text("portal.discovery.signature") || V(X) || V(R))
 PT = V(R) || SIG || Z
 Z = zero bytes filling the remainder of PT
 info = SHA256(Text("portal.discovery.hpke") || V(X))
@@ -40,10 +41,14 @@ pitch = U(enc) || ct
 Encodings follow [encoding.md](../encoding.md). Identity digests are
 [portal hashes](../vocabulary.md#tunnel-identity). Raw Ed25519 and X25519
 public keys are each 32 bytes, and `SIG` is 64 bytes.
+`community_hash` is the raw 32-byte value verified from the frozen manifest.
+It is included in the context before the channel and peer fields.
 
 - `i` enters the HPKE info and the signature input through `X`, and never
   appears in the pitch bytes. A pitch copied to another Dropspot therefore
   fails to open there.
+- A profile with a different community hash derives a different discovery
+  context, so its catcher cannot open or authenticate this pitch.
 - `round`, `witnessed_ms`, and `B` come from [step 4](04-publish.md). The
   publication nonce inside `B` identifies the publication, so each pitch
   carries one point on one publication's axis. All N pitches of one round

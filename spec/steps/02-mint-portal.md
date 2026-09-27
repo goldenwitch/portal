@@ -7,6 +7,13 @@ actions locally, without reaching any authority at runtime.
 
 Whoever provisions the portal, and the portal that receives the profile.
 
+Portal minting MUST take the complete minted community manifest from
+[step 1](01-mint-community.md) as input. The portal minter chooses Local values
+within the manifest's bounds; Community and Protocol values come from the
+manifest and are not overridden per Portal. It MUST verify
+`manifest.community_hash` with the same canonical identity algorithm used by
+community minting before generating Portal credentials.
+
 ## Settings
 
 | Setting | Scope | Used for |
@@ -15,7 +22,7 @@ Whoever provisions the portal, and the portal that receives the profile.
 | Discovery keys (X25519, Ed25519) | Protocol | Pitch encryption and signing keys |
 | Canonical name limits (253-byte name, 63-byte label) | Protocol | Local and peer names |
 | Channel id and domain limit (255 bytes) and 32-byte channel secret | Protocol | Channel grants |
-| Lifecycle parameters and resource caps | Local | Supplied here, used from [step 4](04-publish.md) on |
+| Lifecycle parameters and resource caps | Local | Supplied here within the manifest's bounds; used from [step 4](04-publish.md) on |
 
 ## Requirements
 
@@ -27,13 +34,15 @@ Whoever provisions the portal, and the portal that receives the profile.
 | Direct transport | QUIC with TLS 1.3, ALPN `h3`, mutual certificate authentication |
 | TLS key exchange | X25519 or secp256r1 ephemeral key exchange |
 | TLS cipher suites | TLS_AES_128_GCM_SHA256 or TLS_CHACHA20_POLY1305_SHA256 |
-| Pitch encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; the encapsulated key is carried in a uniform encoding |
+| Pitch encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; `U(enc)` carries the encapsulated key as required by [step 5](05-seal-pitches.md) |
 | Pitch authentication | RFC 8032 Ed25519 signatures, using a dedicated keypair |
 | Tunnel authorization | HMAC-SHA256 keyed by the provisioned channel key, bound to a TLS exporter |
 | Digests | SHA-256 |
 
 Each portal owns separate identity-signing, discovery-decryption, and
 discovery-signing keys.
+
+The exact uniform encoding `U(enc)` is still open; see [step 5](05-seal-pitches.md).
 
 ### Provisioning bundle
 
@@ -50,8 +59,9 @@ portal retains its own private credentials.
 
 ### `PortalTrustProfile`
 
-`PortalTrustProfile` is an immutable, validated local configuration. Its
-logical fields are:
+`PortalTrustProfile` is an immutable, validated local configuration minted
+against the required community manifest. It retains the verified community
+version and 32-byte identity hash. Its logical fields are:
 
 - one root trust anchor and the local CA-capable portal identity certificate
   with its matching private signing capability;
@@ -111,7 +121,9 @@ necessary scope.
 ## Hands on
 
 One `Arc<PortalTrustProfile>`, shared unchanged by the session, discovery, and
-TLS configuration in every later step.
+TLS configuration in every later step. Discovery pitches and tunnel exporter
+contexts bind the verified community hash; profiles from different manifest
+contents therefore cannot interoperate as the same community.
 
 ## Source
 

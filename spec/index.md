@@ -56,11 +56,14 @@ manifest; otherwise, other community members must not be able to observe it.
 The Reference value column gives reference values for Community and Protocol
 settings and defaults for Local settings; a Local default is not a bound.
 
-A community's manifest is fixed when the community is minted and uses semantic
-versioning. Changing a scope assignment, Community or Protocol value, Local
-bound, or supported protocol level requires a new manifest version and
-community. A Portal may change a Local value within its bounds without changing
-the manifest or community version. No message carries a version marker.
+The only Portal community/protocol version is `manifest.version`, a semantic
+version that selects every Portal schema. HTTP/3, TLS 1.3, and X.509 v3 identify
+external standards; Cargo versions identify build artifacts. Neither is a
+Portal community version. The manifest is fixed when the community is minted.
+Changing a scope assignment, Community or Protocol value, Local bound, or
+supported protocol level requires a new manifest version and community. A
+Portal may change a Local value within its bounds without changing the manifest
+or community version. No message carries a version marker.
 
 Community parameters are exactly the settings marked Community in this table.
 

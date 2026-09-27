@@ -32,6 +32,8 @@ bounds. Each Portal chooses its Local values within those bounds.
   are computed from their inputs, not independently configured. An invalid
   manifest MUST be rejected, and a Portal MUST reject any Local value outside
   its manifest bounds.
+- Every Portal and Dropspot obtains each value the manifest covers from its
+  verified manifest.
 - The core parameters satisfy the bounds and relations of the
   [Dropspot core specification](../../proposals/Dropspot%20core%20specification.md#parameters).
   q is a fraction with no fixed floor; the quorum is `ceil(q x N)`. A higher q
@@ -44,6 +46,12 @@ bounds. Each Portal chooses its Local values within those bounds.
   community. No message reserves room for additions or carries a version
   marker. Changing a Portal's Local value within its bounds does not change the
   community version.
+- Minting records `manifest.hash_strategy` and `manifest.community_hash` in
+  the same document. The hash covers the canonical manifest and its semantic
+  version; it excludes only planning data, derived values, and the stored hash
+  itself. Every Portal minter MUST verify this hash before using the manifest.
+  Editing a minted setting without updating the identity is invalid; changing
+  settings requires minting a new semantic version and community.
 
 **Dropspot targets and fault domains**
 
@@ -57,12 +65,16 @@ bounds. Each Portal chooses its Local values within those bounds.
 
 ## Hands on
 
-The community manifest version and ordered Dropspot list, which fixes every
-index, to every later step.
+The complete minted TOML community manifest, including the ordered Dropspot
+list, every Community and Protocol value, and bounds for every Local setting,
+to every later provisioning step. Each Portal minter uses this manifest as a
+required input.
 
 `portal-community init` creates the TOML draft, `portal-community validate`
-checks completeness and relations, and `portal-community mint` freezes a
-complete document. Minting a local document does not publish or authenticate it.
+checks completeness and relations, and `portal-community mint` validates a
+complete document and records derived values such as the quorum count and the
+frozen community hash. The resulting manifest is the required input to Portal minting in
+[step 2](02-mint-portal.md).
 
 ## Source
 

@@ -6,11 +6,11 @@
 
 This proposal specifies how a pitch is tied to the one dropspot it is written to, so that a copy written to any other dropspot is useless. The quorum rule and capture floors of the [Dropspot core specification](Dropspot%20core%20specification.md) depend on it.
 
-Binding asks nothing new of a dropspot. It is carried entirely by how the pitcher seals a pitch and how the catcher opens one. Dropspot indexes come from the community's parameters, which the [Community manifest proposal](Community%20manifest%20proposal.md) proposes to publish as a versioned manifest.
+Binding asks nothing new of a dropspot. It is carried entirely by how the pitcher seals a pitch and how the catcher opens one. Dropspot indexes come from the community's parameters, fixed by its minted manifest.
 
 The pitch construction itself is defined in the Portal specifications. This proposal fixes what that construction must achieve and where the index enters it.
 
-The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Open items carry no normative weight.
+The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 ## The problem
 
@@ -24,13 +24,14 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 
 - The community's parameters list its dropspots in order. A dropspot's index is its position in that list.
 - A write is addressed to exactly one index. A write request SHOULD carry the index it is addressed to, so that a host serving several dropspots can route it and a dropspot can refuse a write meant for another.
-- An index has meaning only within one community. The list is fixed when the community is minted.
+- An index has meaning only within one community. The list and community identity are fixed when the community is minted.
 
 ## Sealing
 
-- The pitcher MUST seal each pitch with the index it writes that pitch to as part of the pitch's authenticated context.
-- The index enters as `U16(i)` appended to the channel context, and that combined context feeds both the encryption's key derivation and the pitcher's signature input.
-- The index MUST NOT appear in the pitch bytes, inside or outside the encryption.
+- The pitcher MUST seal each pitch with the index it writes that pitch to as part of its cryptographic context.
+- The base discovery context `D` is defined in [step 5](../spec/steps/05-seal-pitches.md). It includes the community hash, channel grant, and portal identities and discovery keys. The pitcher forms `X = D || U16(i)`.
+- `X` MUST feed both HPKE's `info` and the pitcher's signature input, as defined in step 5.
+- The community hash and index MUST NOT appear in the pitch bytes; they affect its cryptographic context only.
 - Opening MUST fail whenever the index used to open differs from the index used to seal.
 - The pitcher seals one pitch per dropspot per round. A round therefore produces N different pitches.
 
@@ -60,6 +61,5 @@ Only a holder of the preshared trust can tie a pitch to a dropspot, so binding b
 - Detecting a host that routes writes or reads for one index to another. Pitches then fail to open, which costs availability but never counts a pitch at the wrong dropspot.
 - Hiding the index from a dropspot or the network path. Indexes are public community parameters.
 
-## Open items
+Community-hash binding is defined in [step 5](../spec/steps/05-seal-pitches.md); it is separate from this proposal's Dropspot-index binding.
 
-- [ ] Whether the community's identity also enters the sealing context, so that a pitch sealed for one community fails to open in another.
