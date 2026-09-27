@@ -43,8 +43,6 @@ unsupported, or mismatched identity.
 Each portal owns separate identity-signing, discovery-decryption, and
 discovery-signing keys.
 
-The exact uniform encoding `U(enc)` is still open; see [step 5](05-seal-pitches.md).
-
 ### Provisioning bundle
 
 | Component | Contents and purpose |
@@ -61,8 +59,8 @@ portal retains its own private credentials.
 ### `PortalTrustProfile`
 
 `PortalTrustProfile` is an immutable, validated local configuration minted
-against the required community manifest. It retains the verified community
-version and 32-byte identity hash. Its logical fields are:
+against the required community manifest. It retains the verified manifest,
+including its version and 32-byte community hash. Its logical fields are:
 
 - one root trust anchor and the local CA-capable portal identity certificate
   with its matching private signing capability;
@@ -108,7 +106,7 @@ Provisioning supplies positive `leaf_lifetime_seconds`,
 `handshake_budget_seconds`, and `max_connection_seconds`, a nonnegative
 `clock_skew_seconds`, and positive caps for concurrent handshakes, active
 publications, and pending verifications. All
-are bounded integers validated against local limits.
+are bounded integers validated against the manifest's Local bounds.
 
 ### Validation
 
@@ -122,8 +120,8 @@ necessary scope.
 ## Hands on
 
 One `Arc<PortalTrustProfile>`, shared unchanged by the session, discovery, and
-TLS configuration in every later step. Discovery pitches and tunnel exporter
-contexts bind the verified community hash; profiles from different manifest
-contents therefore cannot interoperate as the same community.
+TLS configuration in every later step. Discovery and tunnel contexts bind the
+verified community hash, so a portal minted in one community cannot open
+pitches from another.
 
 This profile defines the preshared trust used by discovery and direct contact.

@@ -163,5 +163,5 @@ The session exposes them through `agreement` and `publication_nonce`.
 
 ## Pending
 
-- The threshold-sharing scheme, cryptographic correct-opening proof, and
-   canonical encodings of `KM` shares and `km_share_block`.
+- The cryptographic correct-opening proof and the canonical encoding of
+  `km_share_block`.

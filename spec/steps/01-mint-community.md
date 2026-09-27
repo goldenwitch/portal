@@ -10,8 +10,8 @@ Whoever mints the community, and every portal and Dropspot that later joins it.
 ## Settings
 
 Every [Community-scope setting](../index.md#settings) is fixed at this step.
-The community version also fixes its Protocol-scope values and Local-scope
-bounds. Each Portal chooses its Local values within those bounds.
+The manifest also fixes the Protocol-scope values and Local-scope bounds. Each
+Portal chooses its Local values within those bounds.
 
 ## Requirements
 
@@ -25,9 +25,9 @@ bounds. Each Portal chooses its Local values within those bounds.
   and the poll-schedule noise.
 - Separate communities may choose different valid settings; the rules for
   interpreting a manifest are the same for every community.
-- Every Portal and Dropspot in the community uses identical Community values.
-  Interoperating Portals use the Protocol values fixed by the community
-  version. Local values may differ by Portal, but MUST be within the bounds in
+- Every Portal and Dropspot in the community uses identical Community values,
+  and every Portal uses the manifest's Protocol values. Local values may differ
+  by Portal, but MUST be within the bounds in
   the manifest; they are not per-channel or per-grant settings.
 - Each Portal and Dropspot MUST validate the manifest's completeness, setting
   types, bounds, and cross-setting relations before operating. Derived values
@@ -44,10 +44,10 @@ bounds. Each Portal chooses its Local values within those bounds.
 - A Dropspot's index is its position in the community's list.
 - The list, scope assignments, Community and Protocol values, Local bounds, and
   semantic version are fixed when the community is minted. Changing any of
-  them, or moving to a later protocol level, requires a new version and
-  community. No message reserves room for additions or carries a version
-  marker. Changing a Portal's Local value within its bounds does not change the
-  community version.
+  them, including only the version, makes a new community, and a changed
+  manifest carries a new version. No message reserves room for additions or
+  carries a version marker. Changing a Portal's Local value within its bounds
+  leaves the community unchanged.
 - Minting records `manifest.hash_strategy` and `manifest.community_hash` in
   the same document, computed as defined in
   [Community manifest identity](../encoding.md#community-manifest-identity).
@@ -82,8 +82,4 @@ frozen community hash. The resulting manifest is the required input to Portal mi
 
 ## Pending
 
-- How a manifest is published and authenticated, and how a portal learns which
-  manifest a community uses.
-- The capture floor and flood cost a community must reach, which set q.
 - The reference community's q, P, T, G, L, poll noise, and dial-address limit.
-- Whether portals must use a community as a whole.

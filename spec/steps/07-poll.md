@@ -44,6 +44,6 @@ to, to [step 8](08-open-slots.md).
 
 ## Pending
 
-- The distribution of the poll noise. Exponentially distributed gaps remove any
-  persistent phase, at the cost of longer worst-case waits than a fixed
-  interval with jitter.
+- The poll-noise distributions a manifest can name, and their parameters.
+  Exponentially distributed gaps remove any persistent phase, at the cost of
+  longer worst-case waits than a fixed interval with jitter.

@@ -48,22 +48,21 @@ for every Local-scope setting. This table is the authoritative inventory of
 settings and their scopes.
 
 Community values are identical for every Portal and Dropspot in a community.
-Protocol values are identical for interoperating Portals and fixed by the
-community's version. Each Portal chooses Local values within the manifest's
+Protocol values are identical for interoperating Portals and come from the
+manifest like every other value. Each Portal chooses Local values within the manifest's
 bounds; they may differ by Portal, but are not per-channel or per-grant settings.
 An observable Local value must be explicitly accepted as observable by the
 manifest; otherwise, other community members must not be able to observe it.
 The Reference value column gives reference values for Community and Protocol
 settings and defaults for Local settings; a Local default is not a bound.
 
-The only Portal community/protocol version is `manifest.version`, a semantic
-version that selects every Portal schema. HTTP/3, TLS 1.3, and X.509 v3 identify
-external standards; Cargo versions identify build artifacts. Neither is a
-Portal community version. The manifest is fixed when the community is minted.
-Changing a scope assignment, Community or Protocol value, Local bound, or
-supported protocol level requires a new manifest version and community. A
-Portal may change a Local value within its bounds without changing the manifest
-or community version. No message carries a version marker.
+`manifest.version` is the community's semantic version and part of its
+identity. It is an identifier: every Portal schema and value comes from the
+manifest's settings. HTTP/3, TLS 1.3, and X.509 v3 identify external
+standards; Cargo versions identify build artifacts. The manifest is fixed when
+the community is minted. Changing any hashed value, including only the version,
+makes a new community. A Portal may change a Local value within its bounds
+without changing the manifest. No message carries a version marker.
 
 Community parameters are exactly the settings marked Community in this table.
 

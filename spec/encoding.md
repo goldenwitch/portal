@@ -19,7 +19,7 @@ Parsers consume the whole input, reject trailing, truncated, or oversized data
 and arithmetic overflow, and enforce canonical representation before any
 cryptographic or state acceptance. They accept only the schemas defined here;
 anything else is `InvalidMessage`. No schema carries a version marker or
-reserves room for additions: the community's version decides every schema.
+reserves room for additions: the community's manifest decides every schema.
 
 Channel id and domain are nonempty UTF-8 strings of at most 255 bytes, compared
 byte for byte. An action id is a nonempty UTF-8 value of at most 255 bytes that

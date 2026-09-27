@@ -51,8 +51,8 @@ It is included in the context before the channel and peer fields.
   such a copy contributes no share, so presenting a recorded round at quorum
   takes `ceil(q x N)` distinct indices, each holding a pitch sealed to its own
   index.
-- A profile with a different community hash derives a different discovery
-  context, so its catcher cannot open or authenticate this pitch.
+- A portal minted in another community derives a different discovery context
+  and cannot open this pitch.
 - `round`, `witnessed_ms`, and `B` come from [step 4](04-publish.md). The
   publication nonce inside `B` identifies the publication, so each pitch
   carries one point on one publication's axis. All N pitches of one round
@@ -61,8 +61,7 @@ It is included in the context before the channel and peer fields.
 - `KM` is the round's knock material: the round key and knock nonce that
   [step 10](10-knock.md) uses. The pitcher splits it into N index-specific
   shares at threshold `ceil(q x N)`. Any quorum reconstructs `KM`; fewer than
-  a quorum reveal no information about it. The exact sharing scheme and share
-  encoding remain open.
+  a quorum reveal no information about it.
 - The signature authenticates `KM_share_i` under the index-specific context
   `X`, so a share cannot be moved to a different Dropspot index.
 - `U(enc)` encodes the 32-byte encapsulated key so that it is indistinguishable
@@ -83,7 +82,7 @@ N pitches, each tagged with its index, to [step 6](06-write-and-store.md).
 ## Pending
 
 - The uniform encoding `U`.
-- The threshold-sharing scheme for `KM` and canonical encoding of each share.
-- The `KM` and `KM_share_i` encodings, coordinated with the knock construction.
+- The threshold-sharing scheme for `KM`, and the encodings of `KM` and
+  `KM_share_i`.
 - The statistical test and acceptance threshold for comparing sealed pitches
   with random slots.

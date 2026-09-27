@@ -70,8 +70,7 @@ address in [step 11](11-handshake.md).
 
 ## Pending
 
-- The knock and reply construction, including the encoding of `KM` and its
-  threshold shares.
+- The knock and reply construction.
 - How destination binding applies when the pitcher is behind address
   translation.
 - Pitchers that cannot accept inbound connections; the dial assumes the
