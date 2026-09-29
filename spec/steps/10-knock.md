@@ -23,11 +23,11 @@ A catcher, as knocker, and the pitcher.
 
 ## Settings
 
-| Setting | Scope | Used for |
-| --- | --- | --- |
-| G, gap limit | Community | Knock nonce lifetime |
-| T, round period | Community | Per-publication live nonce bound |
-| `max_active_publications` | Local | Aggregate live nonce bound |
+| Setting | Used for |
+| --- | --- |
+| `round_gap_limit_ms` | Knock nonce lifetime |
+| `round_period_ms` | Per-publication live nonce bound |
+| `max_active_publications` | Aggregate live nonce bound |
 
 ## Requirements
 
@@ -36,28 +36,33 @@ the catcher trusts a key, never an address.
 
 - Every byte of the knock is indistinguishable from random to anyone without
   the keys.
-- The catcher dials only literal IP addresses taken from the handoff's `B`, and
+- The catcher dials only literal IP addresses taken from the handoff's
+  `bootstrap`, and
   performs no name lookup.
 - The first packet the catcher sends to a pitcher is the knock. The QUIC
   handshake is never the first packet, because a standard handshake names its
   target in a form an on-path observer can read.
 - The knock is authenticated under keys derived from the preshared trust,
-  bound to the nonce in the `KM` reconstructed from the final round of the
+  bound to the nonce in the `knock_material` reconstructed from the final
+  round of the
   discovery handoff, and bound to the destination address it is sent to, so a
   captured knock verifies only at that address. The destination enters only
   the knock's keyed authentication.
-- The pitcher remembers each knock nonce it has issued until it is older than G
-  by the pitcher's own clock, and accepts each nonce at most once.
-- With one round every T and retention through age G, at most
-  `floor(G / T) + 1` nonces are live per publication. Across all active
-  publications, the total is at most
-  `max_active_publications x (floor(G / T) + 1)`.
+- The pitcher remembers each knock nonce it has issued until it is older than
+  `round_gap_limit_ms` by the pitcher's own clock, and accepts each nonce at
+  most once.
+- With one round every `round_period_ms` and retention through age
+  `round_gap_limit_ms`, at most
+  `floor(round_gap_limit_ms / round_period_ms) + 1` nonces are live per
+  publication. Across all active publications, the total is at most
+  `max_active_publications x (floor(round_gap_limit_ms / round_period_ms) + 1)`.
 - The pitcher reads every inbound knock silently. It replies only to a knock
   whose authentication, nonce age and first use, and bound destination (the
   address the knock arrived at) all verify, and records any other knock as
   `KnockRejected` locally.
 - The pitcher's tunnel listener answers only a source whose knock it accepted.
-- The reply proves possession of the round key in that same reconstructed `KM`
+- The reply proves possession of the round key in that same reconstructed
+  `knock_material`
   and is bound to a fresh value carried in the knock. The catcher abandons the
   dial unless a valid reply arrives, whatever else the address sends.
 - A recorded run replayed after its nonces expire leads to a knock that a live

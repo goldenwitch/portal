@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Code agrees with spec/: the Protocol block, grammar keys, and test vector
-  # hash are read from the spec itself.
+  # Code agrees with spec/: the Protocol block, grammar keys, and the example
+  # manifest's hash are read from the spec itself.
   rust:
     name: Rust workspace
     runs-on: ubuntu-24.04
@@ -50,13 +50,13 @@ jobs:
       - name: Build portal-core without std
         run: cargo build -p portal-core --target thumbv7em-none-eabi
 
-  # A manifest keeps its community hash on a host that rewrites line endings.
+  # A manifest source mints to its community hash on a host that rewrites line endings.
   e2e:
     name: Portal end-to-end
     runs-on: windows-2025
     steps:
-      # Spec files and the test vector check out with CRLF; keep eol rules for
-      # spec/ out of .gitattributes.
+      # Spec files and the example source check out with CRLF; keep eol rules
+      # for them out of .gitattributes.
       - name: Convert checkouts to CRLF line endings
         run: git config --global core.autocrlf true
 
@@ -69,5 +69,5 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run the specification vectors and community CLI on a CRLF checkout
+      - name: Run the specification checks and community CLI on a CRLF checkout
         run: cargo test -p portal-core -p portal-community-cli --all-targets

@@ -9,9 +9,9 @@ The catcher, as sender, and the pitcher, as receiver.
 
 ## Settings
 
-| Setting | Scope | Used for |
-| --- | --- | --- |
-| Action id limit (255 bytes) and `portal-action-*` headers | Protocol | Action requests |
+| Setting | Used for |
+| --- | --- |
+| Action id limit (255 bytes) and `portal-action-*` headers | Action requests |
 
 ## Requirements
 

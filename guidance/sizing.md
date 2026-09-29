@@ -1,0 +1,69 @@
+# Sizing slots, rounds, and polls
+
+## What each party spends
+
+| Party | Cost |
+| --- | --- |
+| Pitcher | `dropspots_written_per_round x slot_size_bytes` bytes written per round |
+| Catcher | `dropspots_read_per_poll x slots_per_dropspot x slot_size_bytes` bytes read per poll |
+| Each Dropspot | `catchers x (dropspots_read_per_poll / dropspot_count) x slots_per_dropspot x slot_size_bytes` bytes sent per `mean_poll_interval_ms` |
+
+These are the [costs](../spec/formalism.md#costs). With 16 Dropspots written
+and read, 16 slots per Dropspot, and 64 KiB slots, a pitcher writes 1 MiB per
+round and a catcher reads 16 MiB per poll.
+
+## `dropspots_written_per_round` and `dropspots_read_per_poll`
+
+A round is observed only from Dropspots the pitcher wrote and the catcher
+read, and that overlap averages
+`dropspots_written_per_round x dropspots_read_per_poll / dropspot_count`
+([round success](../spec/formalism.md#round-success)). Larger values raise
+round success and each party's cost; smaller ones show each Dropspot a
+smaller, random share of each portal's rounds and polls. When both equal
+`dropspot_count`, every round's overlap is the whole list
+([full coverage](../spec/formalism.md#full-coverage)).
+
+## Survival under load
+
+Every write replaces a random slot, whoever sends it, so each later write
+leaves a pitch in place with probability `1 - 1 / slots_per_dropspot`
+([survival](../spec/formalism.md#survival)). The writes between a pitch and
+the next read come from the community's pitchers, other communities using the
+same Dropspots, and flooders alike, so the community sets the terms of
+survival through `slots_per_dropspot`, `dropspots_written_per_round`,
+`mean_poll_interval_ms`, and `round_period_ms` while the load itself comes
+from the commons.
+
+## `slots_per_dropspot`
+
+More slots raise survival. They raise the cost of a spread flood and the
+catcher's read cost in the same proportion, so with full coverage their ratio
+stays at about `ln(1 / quorum)`
+([full coverage](../spec/formalism.md#full-coverage)). `slots_per_dropspot`
+sets the absolute price of flooding for a given `quorum`.
+
+## `slot_size_bytes`
+
+`slot_size_bytes` must hold one sealed pitch
+([step 5](../spec/steps/05-seal-pitches.md)). Every byte cost above scales
+with it, the flooder's included, so smaller slots make the community cheaper
+for everyone.
+
+## `round_period_ms`, `mean_poll_interval_ms`, and `round_gap_limit_ms`
+
+- A pitcher writes one round every `round_period_ms`.
+- A shorter `mean_poll_interval_ms` reads pitches sooner, raising survival,
+  and raises each Dropspot's egress.
+- `round_gap_limit_ms` bounds the witnessed time between consecutive rounds of
+  a run ([step 9](../spec/steps/09-observe-and-hand-off.md)), is the knock
+  nonce lifetime, and exceeds `round_period_ms`.
+
+## `required_contiguous_rounds`
+
+A catcher hands off after `required_contiguous_rounds` contiguous observed
+rounds, at least `(required_contiguous_rounds - 1) x round_period_ms` after
+the first ([runs and latency](../spec/formalism.md#runs-and-latency)), and
+the pitcher verifies those rounds before a
+session is ready. A run grows only by the next round number, so each round an
+attacker keeps from quorum restarts the count; a longer run gives an attacker
+more rounds in which to do that, and a longer wait before discovery.

@@ -1,9 +1,9 @@
 //! The constraints of `spec/manifest.md`, including the lexical forms, so that
 //! settings built by hand meet the same rules as parsed ones.
 
-use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 
-use super::{Host, MAX_DROPSPOTS, ManifestSettings, syntax};
+use super::{MAX_DROPSPOTS, ManifestSettings, quorum_count, syntax};
 
 /// The bound on every `uint`, 2^63 - 1.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
@@ -17,39 +17,9 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     };
     let community = &settings.community;
 
-    for (index, dropspot) in settings.dropspots.iter().enumerate() {
-        let valid_host = match &dropspot.host {
-            Host::Dns(name) => syntax::dns_name(name),
-            Host::Ipv4(_) | Host::Ipv6(_) => true,
-        };
-        let valid = syntax::identifier(&dropspot.name)
-            && syntax::identifier(&dropspot.storage_id)
-            && dropspot
-                .fault_domain
-                .as_deref()
-                .is_none_or(syntax::identifier)
-            && valid_host;
-        require(
-            valid,
-            &format!("dropspots[{index}] needs a valid name, storage id, fault domain, and host"),
-        );
-    }
     require(
         (1..=MAX_DROPSPOTS).contains(&settings.dropspots.len()),
         "the manifest must list 1..65536 Dropspots",
-    );
-    require(
-        distinct(settings.dropspots.iter().map(|dropspot| &dropspot.name)),
-        "Dropspot names must be distinct",
-    );
-    require(
-        distinct(
-            settings
-                .dropspots
-                .iter()
-                .map(|dropspot| &dropspot.storage_id),
-        ),
-        "Dropspot storage ids must be distinct",
     );
 
     let numbers = [
@@ -58,6 +28,8 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         settings.version.patch,
         community.slots_per_dropspot,
         community.slot_size_bytes,
+        community.dropspots_written_per_round,
+        community.dropspots_read_per_poll,
         community.required_contiguous_rounds,
         community.round_period_ms,
         community.round_gap_limit_ms,
@@ -66,15 +38,10 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.quorum.numerator,
         community.quorum.denominator,
     ];
-    let bounds = settings.local_bounds.named();
     require(
         numbers
             .into_iter()
-            .chain(
-                bounds
-                    .iter()
-                    .flat_map(|(_, bound)| [bound.minimum, bound.maximum]),
-            )
+            .chain(settings.lifecycle.named().map(|(_, value)| value))
             .all(|number| number <= MAX_UINT),
         "every integer must be at most 2^63 - 1",
     );
@@ -116,10 +83,6 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         "well_known_port must be positive",
     );
     require(
-        syntax::dns_name(&community.ip_literal_sni),
-        "ip_literal_sni must be a DNS name",
-    );
-    require(
         syntax::dropspot_path(&community.write_path) && syntax::dropspot_path(&community.read_path),
         "write_path and read_path must be Dropspot paths with one {index} segment",
     );
@@ -135,21 +98,17 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.quorum.numerator <= community.quorum.denominator,
         "the quorum numerator must be at most its denominator",
     );
-
-    for (name, bound) in bounds {
+    if (1..=community.quorum.denominator).contains(&community.quorum.numerator) {
+        let dropspots = settings.dropspots.len();
+        let selectable = quorum_count(community.quorum, dropspots)..=dropspots as u64;
         require(
-            bound.minimum <= bound.maximum,
-            &format!("local_bounds.{name} minimum must be at most its maximum"),
+            selectable.contains(&community.dropspots_written_per_round),
+            "dropspots_written_per_round must be in quorum_dropspot_count..dropspot_count",
         );
         require(
-            bound.minimum > 0 || name == "clock_skew_seconds",
-            &format!("local_bounds.{name} minimum must be positive"),
+            selectable.contains(&community.dropspots_read_per_poll),
+            "dropspots_read_per_poll must be in quorum_dropspot_count..dropspot_count",
         );
     }
     violations
-}
-
-fn distinct<'a>(values: impl Iterator<Item = &'a String>) -> bool {
-    let mut seen = BTreeSet::new();
-    values.into_iter().all(|value| seen.insert(value))
 }

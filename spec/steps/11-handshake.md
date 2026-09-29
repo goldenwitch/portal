@@ -9,23 +9,23 @@ The catcher, as TLS client, and the pitcher, as TLS server.
 
 ## Settings
 
-| Setting | Scope | Used for |
-| --- | --- | --- |
-| Certificate algorithms and a 16-byte random leaf serial | Protocol | Leaf issuance |
-| TLS 1.3, cipher suites, ALPN `h3` | Protocol | Tunnel transport |
-| `leaf_lifetime_seconds` | Local | Leaf validity |
-| `max_peer_leaf_span_seconds` | Local | Peer leaf acceptance |
-| `clock_skew_seconds` | Local | Validity checks |
-| `handshake_budget_seconds` | Local | Handshake deadline |
-| `max_connection_seconds` | Local | Connection deadline |
-| `max_concurrent_handshakes`, `max_pending_verifications` | Local | Listener admission |
+| Setting | Used for |
+| --- | --- |
+| Certificate algorithms and a 16-byte random leaf serial | Leaf issuance |
+| TLS 1.3, cipher suites, ALPN `h3` | Tunnel transport |
+| `leaf_lifetime_seconds` | Leaf validity |
+| `max_peer_leaf_span_seconds` | Peer leaf acceptance |
+| `clock_skew_seconds` | Validity checks |
+| `handshake_budget_seconds` | Handshake deadline |
+| `max_connection_seconds` | Connection deadline |
+| `max_concurrent_handshakes`, `max_pending_verifications` | Listener admission |
 
 ## Requirements
 
 **Connection**
 
 The catcher connects to the dial address that answered its knock, uses
-`server_name` from `B` to select the expected pitcher policy and as SNI, and
+`server_name` from `bootstrap` to select the expected pitcher policy and as SNI, and
 checks it against the pitcher's SAN. The pitcher uses SNI only to select its
 local service identity, never as a claimed catcher identity.
 

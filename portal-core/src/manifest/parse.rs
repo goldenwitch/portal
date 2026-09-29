@@ -7,8 +7,8 @@ use alloc::{
 };
 
 use super::{
-    Bound, Community, Dropspot, LocalBounds, MAX_DROPSPOTS, ManifestError, ManifestSettings,
-    PROTOCOL_BLOCK, Quorum, syntax,
+    Community, Dropspot, Lifecycle, MAX_DROPSPOTS, ManifestError, ManifestSettings, PROTOCOL_BLOCK,
+    Quorum, syntax,
 };
 
 pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
@@ -16,7 +16,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
         .ok()
         .filter(|text| text.is_ascii())
         .ok_or_else(|| syntax_error(1, "ASCII text"))?;
-    // Only empty input lacks the final LF, which the canonical form supplies otherwise.
+    // A missing final LF leaves the last line unterminated, which the canonical comparison reports.
     let body = text.strip_suffix('\n').unwrap_or(text);
     let mut lines = Lines {
         lines: body.split('\n').collect(),
@@ -47,6 +47,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     lines.expect("[community]")?;
     let slots_per_dropspot = lines.uint("slots_per_dropspot")?;
     let slot_size_bytes = lines.uint("slot_size_bytes")?;
+    let dropspots_written_per_round = lines.uint("dropspots_written_per_round")?;
+    let dropspots_read_per_poll = lines.uint("dropspots_read_per_poll")?;
     let required_contiguous_rounds = lines.uint("required_contiguous_rounds")?;
     let round_period_ms = lines.uint("round_period_ms")?;
     let round_gap_limit_ms = lines.uint("round_gap_limit_ms")?;
@@ -58,7 +60,6 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     let well_known_port = lines.value("well_known_port", "an integer in 0..65535", |raw| {
         syntax::uint(raw).and_then(|value| u16::try_from(value).ok())
     })?;
-    let ip_literal_sni = lines.quoted("ip_literal_sni", "a DNS name", syntax::dns_name)?;
     let write_path = lines.quoted("write_path", "a Dropspot path", syntax::dropspot_path)?;
     let read_path = lines.quoted("read_path", "a Dropspot path", syntax::dropspot_path)?;
 
@@ -74,19 +75,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
         lines.expect(expected)?;
     }
 
-    let mut bounds = [Bound {
-        minimum: 0,
-        maximum: 0,
-        observable: false,
-    }; 9];
-    for (bound, name) in bounds.iter_mut().zip(LocalBounds::NAMES) {
-        lines.expect("")?;
-        lines.expect(&format!("[local_bounds.{name}]"))?;
-        *bound = Bound {
-            minimum: lines.uint("minimum")?,
-            maximum: lines.uint("maximum")?,
-            observable: lines.value("observable", "true or false", syntax::boolean)?,
-        };
+    lines.expect("")?;
+    lines.expect("[lifecycle]")?;
+    let mut lifecycle = [0; 9];
+    for (value, name) in lifecycle.iter_mut().zip(Lifecycle::NAMES) {
+        *value = lines.uint(name)?;
     }
     lines.finish()?;
 
@@ -96,6 +89,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
         community: Community {
             slots_per_dropspot,
             slot_size_bytes,
+            dropspots_written_per_round,
+            dropspots_read_per_poll,
             required_contiguous_rounds,
             round_period_ms,
             round_gap_limit_ms,
@@ -103,37 +98,19 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             dial_address_limit,
             request_deadline_ms,
             well_known_port,
-            ip_literal_sni,
             write_path,
             read_path,
             quorum,
         },
-        local_bounds: LocalBounds::from_ordered(bounds),
+        lifecycle: Lifecycle::from_ordered(lifecycle),
     })
 }
 
 fn dropspot(lines: &mut Lines<'_>) -> Result<Dropspot, ManifestError> {
-    let name = lines.quoted("name", "an identifier", syntax::identifier)?;
-    let storage_id = lines.quoted("storage_id", "an identifier", syntax::identifier)?;
-    let host = lines.value(
-        "host",
-        "a DNS name, IPv4 address, or bracketed IPv6 address",
-        |raw| syntax::quoted(raw).and_then(syntax::host),
-    )?;
-    let fault_domain = if lines
-        .peek()
-        .is_some_and(|line| line.starts_with("fault_domain = "))
-    {
-        Some(lines.quoted("fault_domain", "an identifier", syntax::identifier)?)
-    } else {
-        None
-    };
-    Ok(Dropspot {
-        name,
-        storage_id,
-        host,
-        fault_domain,
-    })
+    let host = lines.value("host", "an IPv4 address or bracketed IPv6 address", |raw| {
+        syntax::quoted(raw).and_then(syntax::host)
+    })?;
+    Ok(Dropspot { host })
 }
 
 struct Lines<'a> {

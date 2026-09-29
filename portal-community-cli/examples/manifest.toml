@@ -1,0 +1,49 @@
+# An example community manifest source. `portal-community init` copies it; edit
+# it, then run `portal-community mint` to write its canonical form to a
+# .community file and its community hash to a .hash file.
+
+[manifest]
+version = "1.0.0"
+
+# Position in this list is the Dropspot index.
+[[dropspots]]
+host = "198.51.100.4"
+
+[[dropspots]]
+host = "192.0.2.7"
+
+[[dropspots]]
+host = "[2001:db8::1]"
+
+[[dropspots]]
+host = "[2001:db8::2]"
+
+[community]
+slots_per_dropspot = 16
+slot_size_bytes = 65536
+dropspots_written_per_round = 3
+dropspots_read_per_poll = 3
+required_contiguous_rounds = 3
+round_period_ms = 1000
+round_gap_limit_ms = 5000
+mean_poll_interval_ms = 1000
+dial_address_limit = 8
+request_deadline_ms = 5000
+well_known_port = 80
+write_path = "/dropspot/{index}/write"
+read_path = "/dropspot/{index}/read"
+
+[community.quorum]
+numerator = 1 # quorum = 1/4
+denominator = 4
+
+[lifecycle]
+leaf_lifetime_seconds = 3600
+max_peer_leaf_span_seconds = 86400
+publication_lifetime_seconds = 3600
+handshake_budget_seconds = 30
+max_connection_seconds = 3600
+clock_skew_seconds = 30
+max_concurrent_handshakes = 64
+max_active_publications = 64
+max_pending_verifications = 256

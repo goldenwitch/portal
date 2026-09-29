@@ -12,13 +12,14 @@ networking, secure entropy, and a clock through its adapters. The
 
 ## Mint a community
 
-A community is an agreed set of parameters. Create an editable draft, fill in
-its placeholders, and mint it into the community's manifest:
+A community is an agreed set of parameters. Create a manifest source from the
+example community, edit it, and mint it into the community's `.community` and
+`.hash` files:
 
 ```powershell
-cargo run -p portal-community-cli -- init draft.toml
-cargo run -p portal-community-cli -- validate draft.toml
-cargo run -p portal-community-cli -- mint draft.toml community.toml --assumed-active-pitchers 100
+cargo run -p portal-community-cli -- init manifest.toml
+cargo run -p portal-community-cli -- validate manifest.toml
+cargo run -p portal-community-cli -- mint manifest.toml
 ```
 
 The [manifest](spec/manifest.md) is one canonical byte string, and its SHA-256
@@ -30,12 +31,13 @@ the version, makes a new community.
 
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
+- [Guidance](guidance/README.md) helps a community minter choose safe values.
 - [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
 	`no_std` functions with no I/O, starting with the community manifest parser
 	and community hash.
 - [`portal`](portal/Cargo.toml) is the core Rust library.
-- [`portal-community-cli`](portal-community-cli/README.md) turns community
-	drafts into manifests.
+- [`portal-community-cli`](portal-community-cli/README.md) mints community
+	manifest sources into `.community` and `.hash` files.
 
 ## Development
 

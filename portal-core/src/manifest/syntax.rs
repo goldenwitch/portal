@@ -1,6 +1,6 @@
 //! Lexical forms from the manifest grammar, shared by parsing and constraint checks.
 
-use alloc::{format, string::ToString};
+use alloc::format;
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::{Host, Version};
@@ -15,14 +15,6 @@ pub(super) fn uint(text: &str) -> Option<u64> {
                 .is_some_and(|byte| (b'1'..=b'9').contains(byte))
             && bytes.iter().all(u8::is_ascii_digit));
     canonical.then(|| text.parse::<u64>().ok()).flatten()
-}
-
-pub(super) fn boolean(text: &str) -> Option<bool> {
-    match text {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
 }
 
 /// `DQUOTE content DQUOTE`, where content holds no quote.
@@ -42,26 +34,7 @@ pub(super) fn version(text: &str) -> Option<Version> {
     numbers.next().is_none().then_some(version)
 }
 
-/// `identifier`: 1..63 lowercase letters, digits, or hyphens, starting and ending alphanumeric.
-pub(super) fn identifier(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (1..=63).contains(&bytes.len())
-        && bytes.first().is_some_and(|byte| lower_alnum(*byte))
-        && bytes.last().is_some_and(|byte| lower_alnum(*byte))
-        && bytes.iter().all(|byte| lower_alnum(*byte) || *byte == b'-')
-}
-
-/// `dns-name`, at most 253 bytes, with a letter in its final label.
-pub(super) fn dns_name(text: &str) -> bool {
-    text.len() <= 253
-        && text.split('.').all(identifier)
-        && text
-            .rsplit('.')
-            .next()
-            .is_some_and(|label| label.bytes().any(|byte| byte.is_ascii_lowercase()))
-}
-
-/// `host`: a DNS name, a dotted IPv4 address, or a bracketed RFC 5952 IPv6 address.
+/// `host`: a dotted IPv4 address or a bracketed RFC 5952 IPv6 address.
 pub(super) fn host(text: &str) -> Option<Host> {
     if let Some(inner) = text
         .strip_prefix('[')
@@ -70,10 +43,8 @@ pub(super) fn host(text: &str) -> Option<Host> {
         let address: Ipv6Addr = inner.parse().ok()?;
         return (format!("{address}") == inner).then_some(Host::Ipv6(address));
     }
-    if let Ok(address) = text.parse::<Ipv4Addr>() {
-        return (format!("{address}") == text).then_some(Host::Ipv4(address));
-    }
-    dns_name(text).then(|| Host::Dns(text.to_string()))
+    let address: Ipv4Addr = text.parse().ok()?;
+    (format!("{address}") == text).then_some(Host::Ipv4(address))
 }
 
 /// `dropspot-path` holding exactly one `{index}` segment.

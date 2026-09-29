@@ -1,7 +1,7 @@
 # Portal trust contract
 
 This contract states the security requirements that hold across every
-[step](index.md#process). Each step file carries its own concrete checks.
+[step](index.md#steps). Each step file carries its own concrete checks.
 
 ## Runtime trust independence
 
@@ -29,10 +29,11 @@ Dropspot availability remains a delivery assumption.
 - A pitch is HPKE-sealed to its catcher's public encryption key and signed with
   the pitcher's private signing key. Its cryptographic context binds the
   community hash, channel grant, portal identities and discovery keys, and
-  Dropspot index. Its encrypted payload carries the bootstrap `B`, round,
-  witnessed time, and index-specific `KM` share as defined in [step 5](steps/05-seal-pitches.md).
-- Each pitch carries one index-specific share of its round's `KM`. A round's
-  `KM` is reconstructable only from a quorum of distinct index shares; shares
+  Dropspot index. Its encrypted payload carries the `bootstrap`, round,
+  witnessed time, and index-specific `knock_material` share as defined in [step 5](steps/05-seal-pitches.md).
+- Each pitch carries one index-specific share of its round's `knock_material`.
+  A round's `knock_material` is reconstructable only from a quorum of distinct
+  index shares; shares
   from different rounds never combine toward one round's quorum.
 - Every pitch is bound to the Dropspot index it is written to and opens only
   when read from that index.
@@ -40,6 +41,40 @@ Dropspot availability remains a delivery assumption.
   keys, so a Dropspot cannot tell which slots hold pitches.
 - An accepted handoff has passed recipient, integrity, sender-authorization,
   and replay checks.
+
+## Dropspot threats
+
+Dropspots are the commons, which gives them two properties:
+
+- **Open writing.** Anyone can write to any Dropspot without identifying
+  themselves, and every write replaces a uniformly random slot. A Dropspot's
+  write load is the sum of every community's pitchers and everyone else who
+  writes to it.
+- **Open hosting.** Anyone can run a Dropspot, and a community lists Dropspots
+  run by others. One operator may run many Dropspots, each under its own host.
+
+Pitch secrecy and authenticity rest on the preshared trust under both
+properties. What they expose is availability and metadata, priced by the
+[discovery formalism](formalism.md).
+
+### Flooding
+
+Open writing makes every write count alike: a flooder's write, another
+community's pitch, and a community's own pitch each displace one random slot
+([survival](formalism.md#survival)). A flooder spreads writes across every
+Dropspot or denies whole Dropspots, whichever is cheaper
+([flooding](formalism.md#flooding)), and denial lasts only as long as the
+flood ([denial window](formalism.md#denial-window)).
+
+### Capture and Sybil
+
+Open hosting lets an operator control every index it runs. It sees the
+network address and timing of every writer and reader there, and it can drop,
+replay, or withhold slot contents, or show different readers different
+contents. A Sybil operator runs many indices under separate hosts. The
+[capture](formalism.md#capture) and [withholding](formalism.md#withholding)
+forms price how many indices an operator needs, and every index counts once
+whoever runs it.
 
 ## Direct contact and tunnels
 
@@ -49,10 +84,10 @@ Dropspot availability remains a delivery assumption.
   one that proves the preshared trust, and a catcher dials only literal
   addresses taken from a pitch.
 - Before a session becomes ready, the pitcher verifies a connection-bound
-  block containing exactly P contiguous round records. Each record has a
-  quorum of distinct index-bound pitches and proof that the catcher correctly
-  opened each pitch with its provisioned decryption key. Pitch signatures
-  alone do not prove decryption.
+  block containing exactly `required_contiguous_rounds` contiguous round
+  records. Each record has a quorum of distinct index-bound pitches and proof
+  that the catcher correctly opened each pitch with its provisioned decryption
+  key. Pitch signatures alone do not prove decryption.
 - Each tunnel uses freshly issued, role-specific credentials. Mutual TLS proves
   live possession of the leaf key for the expected portal hash; a copied
   certificate without its key is insufficient.
@@ -68,7 +103,7 @@ Dropspot availability remains a delivery assumption.
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Recipient, integrity, sender authorization, binding, and replay checks | Bootstrap associated with locally authorized pitcher policy |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; handshake permitted |
 | Issue tunnel credential | [11](steps/11-handshake.md) | Local signing permission and fresh key generation | Per-tunnel credential and locally retained private key |
-| Authenticate tunnel | [11](steps/11-handshake.md), [12](steps/12-authorize-and-agree-time.md) | Credential validation, live possession, a verified P-round share block, and connection-bound authorization | Authenticated connection tied to its discovery context and roles |
+| Authenticate tunnel | [11](steps/11-handshake.md), [12](steps/12-authorize-and-agree-time.md) | Credential validation, live possession, a verified share block of `required_contiguous_rounds` rounds, and connection-bound authorization | Authenticated connection tied to its discovery context and roles |
 | Agree time | [12](steps/12-authorize-and-agree-time.md) | Authenticated time exchange on that connection | Time basis for action validation |
 | Release action | [13](steps/13-carry-actions.md) | Authorized connection and a valid action under its basis | Request exposed to the application |
 | Close | [14](steps/14-retire-and-close.md) | Transport and credential lifecycle rules | Closed connection and retired resources |
@@ -132,7 +167,7 @@ claims state their delivery and scheduling assumptions separately.
 | T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
 | T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
 | T10 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
-| T11 Run authorization | Every ready session has a pitcher-verified block of P contiguous rounds, with a quorum of distinct index-bound pitches and catcher-key opening proofs for each round, bound to the knock, publication, grant, identities, bootstrap, and connection. |
+| T11 Run authorization | Every ready session has a pitcher-verified block of `required_contiguous_rounds` contiguous rounds, with a quorum of distinct index-bound pitches and catcher-key opening proofs for each round, bound to the knock, publication, grant, identities, bootstrap, and connection. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence
@@ -152,11 +187,11 @@ Tests and proofs are separate artifacts.
 | Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T9 |
 | Sealed pitches compared with random slots | Test and acceptance threshold pending in [step 5](steps/05-seal-pitches.md) | 5 | T7 |
 | Pitch malformed after opening | No candidate | 8 | T7, T8 |
-| One round opened from ceil(q x N) distinct Dropspots | Observed round; a second pitch from one Dropspot adds nothing | 9 | T3 |
+| One round opened from `quorum_dropspot_count` distinct Dropspots | Observed round; a second pitch from one Dropspot adds nothing | 9 | T3 |
 | Lingering pitches of earlier rounds | Form or extend only old runs; never break a current run | 9 | T3 |
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
-| Missing, malformed, noncontiguous, or subquorum `km_share_block` | No ready session | 12 | T11 |
-| P contiguous records, each with a quorum of distinct pitches and correct-opening proofs | Pitcher verifies the block before authorization proceeds | 12 | T11 |
+| Missing, malformed, noncontiguous, or subquorum `knock_material_share_block` | No ready session | 12 | T11 |
+| `required_contiguous_rounds` contiguous records, each with a quorum of distinct pitches and correct-opening proofs | Pitcher verifies the block before authorization proceeds | 12 | T11 |
 | Knock with failed authentication, a stale or reused nonce, or a wrong destination | Pitcher sends nothing | 10 | T10 |
 | Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T10 |
 | Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |

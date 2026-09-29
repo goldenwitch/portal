@@ -44,18 +44,32 @@ impl Manifest {
         })
     }
 
-    /// Parses a manifest after removing host artifacts; see `spec/manifest.md`.
+    /// Parses the canonical form; see `spec/manifest.md`.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
-        let canonical = canonical_form(bytes);
-        let manifest = Self::new(parse::parse(&canonical)?)?;
+        let manifest = Self::new(parse::parse(bytes)?)?;
         // The grammar admits one canonical form, so rendering reproduces any accepted input.
-        if manifest.bytes != canonical {
+        if manifest.bytes != bytes {
             return Err(ManifestError::Syntax {
-                line: first_differing_line(&manifest.bytes, &canonical),
+                line: first_differing_line(&manifest.bytes, bytes),
                 expected: String::from("the canonical form"),
             });
         }
         Ok(manifest)
+    }
+
+    /// Reads a `.community` file: the canonical form in lowercase hexadecimal.
+    pub fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse(&from_hex(file).ok_or(ManifestError::Encoding)?)
+    }
+
+    /// The `.community` file: the canonical form in lowercase hexadecimal.
+    pub fn community_file(&self) -> String {
+        to_hex(&self.bytes)
+    }
+
+    /// The `.hash` file: the community hash in lowercase hexadecimal.
+    pub fn hash_file(&self) -> String {
+        to_hex(&self.community_hash)
     }
 
     pub fn settings(&self) -> &ManifestSettings {
@@ -70,17 +84,14 @@ impl Manifest {
         &self.community_hash
     }
 
-    /// N, the number of Dropspots.
+    /// The number of Dropspots.
     pub fn dropspot_count(&self) -> usize {
         self.settings.dropspots.len()
     }
 
-    /// `ceil(q x N)`.
+    /// `ceil(quorum x dropspot_count)`.
     pub fn quorum_dropspot_count(&self) -> u64 {
-        let quorum = self.settings.community.quorum;
-        let scaled = u128::from(quorum.numerator) * self.dropspot_count() as u128;
-        let denominator = u128::from(quorum.denominator);
-        u64::try_from(scaled.div_ceil(denominator)).expect("quorum count is at most N")
+        quorum_count(self.settings.community.quorum, self.dropspot_count())
     }
 }
 
@@ -90,7 +101,7 @@ pub struct ManifestSettings {
     pub version: Version,
     pub dropspots: Vec<Dropspot>,
     pub community: Community,
-    pub local_bounds: LocalBounds,
+    pub lifecycle: Lifecycle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -115,15 +126,11 @@ impl fmt::Display for Version {
 /// One entry of the ordered Dropspot list; its position is its index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropspot {
-    pub name: String,
-    pub storage_id: String,
     pub host: Host,
-    pub fault_domain: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Host {
-    Dns(String),
     Ipv4(Ipv4Addr),
     Ipv6(Ipv6Addr),
 }
@@ -137,7 +144,6 @@ impl Host {
 impl fmt::Display for Host {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Dns(name) => formatter.write_str(name),
             Self::Ipv4(address) => write!(formatter, "{address}"),
             Self::Ipv6(address) => write!(formatter, "[{address}]"),
         }
@@ -146,25 +152,19 @@ impl fmt::Display for Host {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Community {
-    /// M.
     pub slots_per_dropspot: u64,
-    /// S.
     pub slot_size_bytes: u64,
-    /// P.
+    pub dropspots_written_per_round: u64,
+    pub dropspots_read_per_poll: u64,
     pub required_contiguous_rounds: u64,
-    /// T.
     pub round_period_ms: u64,
-    /// G.
     pub round_gap_limit_ms: u64,
-    /// L.
     pub mean_poll_interval_ms: u64,
     pub dial_address_limit: u8,
     pub request_deadline_ms: u64,
     pub well_known_port: u16,
-    pub ip_literal_sni: String,
     pub write_path: String,
     pub read_path: String,
-    /// q.
     pub quorum: Quorum,
 }
 
@@ -175,27 +175,20 @@ pub struct Quorum {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Bound {
-    pub minimum: u64,
-    pub maximum: u64,
-    pub observable: bool,
+pub struct Lifecycle {
+    pub leaf_lifetime_seconds: u64,
+    pub max_peer_leaf_span_seconds: u64,
+    pub publication_lifetime_seconds: u64,
+    pub handshake_budget_seconds: u64,
+    pub max_connection_seconds: u64,
+    pub clock_skew_seconds: u64,
+    pub max_concurrent_handshakes: u64,
+    pub max_active_publications: u64,
+    pub max_pending_verifications: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalBounds {
-    pub leaf_lifetime_seconds: Bound,
-    pub max_peer_leaf_span_seconds: Bound,
-    pub publication_lifetime_seconds: Bound,
-    pub handshake_budget_seconds: Bound,
-    pub max_connection_seconds: Bound,
-    pub clock_skew_seconds: Bound,
-    pub max_concurrent_handshakes: Bound,
-    pub max_active_publications: Bound,
-    pub max_pending_verifications: Bound,
-}
-
-impl LocalBounds {
-    /// Local setting names in manifest order.
+impl Lifecycle {
+    /// Lifecycle setting names in manifest order.
     pub const NAMES: [&'static str; 9] = [
         "leaf_lifetime_seconds",
         "max_peer_leaf_span_seconds",
@@ -208,9 +201,9 @@ impl LocalBounds {
         "max_pending_verifications",
     ];
 
-    /// Each bound with its name, in manifest order.
-    pub fn named(&self) -> [(&'static str, Bound); 9] {
-        let bounds = [
+    /// Each value with its name, in manifest order.
+    pub fn named(&self) -> [(&'static str, u64); 9] {
+        let values = [
             self.leaf_lifetime_seconds,
             self.max_peer_leaf_span_seconds,
             self.publication_lifetime_seconds,
@@ -221,10 +214,10 @@ impl LocalBounds {
             self.max_active_publications,
             self.max_pending_verifications,
         ];
-        core::array::from_fn(|index| (Self::NAMES[index], bounds[index]))
+        core::array::from_fn(|index| (Self::NAMES[index], values[index]))
     }
 
-    pub fn from_ordered(bounds: [Bound; 9]) -> Self {
+    pub fn from_ordered(values: [u64; 9]) -> Self {
         let [
             leaf_lifetime_seconds,
             max_peer_leaf_span_seconds,
@@ -235,7 +228,7 @@ impl LocalBounds {
             max_concurrent_handshakes,
             max_active_publications,
             max_pending_verifications,
-        ] = bounds;
+        ] = values;
         Self {
             leaf_lifetime_seconds,
             max_peer_leaf_span_seconds,
@@ -252,6 +245,8 @@ impl LocalBounds {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
+    /// A `.community` file holds something other than pairs of lowercase hex digits.
+    Encoding,
     /// The bytes leave the grammar at this 1-based line.
     Syntax { line: usize, expected: String },
     /// The settings break these constraints.
@@ -261,6 +256,9 @@ pub enum ManifestError {
 impl fmt::Display for ManifestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Encoding => {
+                formatter.write_str("expected lowercase hexadecimal, two digits per byte")
+            }
             Self::Syntax { line, expected } => {
                 write!(formatter, "line {line}: expected {expected}")
             }
@@ -269,7 +267,14 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `SHA256(U32(|L|) || L || U64(|M|) || M)` over the canonical form `M`.
+/// `ceil(numerator x dropspots / denominator)` for `0 < numerator <= denominator`.
+fn quorum_count(quorum: Quorum, dropspots: usize) -> u64 {
+    let scaled = u128::from(quorum.numerator) * dropspots as u128;
+    u64::try_from(scaled.div_ceil(u128::from(quorum.denominator)))
+        .expect("quorum count is at most the Dropspot count")
+}
+
+/// `SHA256(U32(|L|) || L || U64(|M|) || M)` with `L` the hash domain and `M` the canonical form.
 fn community_hash(canonical: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update((HASH_DOMAIN.len() as u32).to_be_bytes());
@@ -279,21 +284,29 @@ fn community_hash(canonical: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// Removes host artifacts: a leading UTF-8 byte-order mark, the CR of each CR LF,
-/// and a missing final LF.
-fn canonical_form(bytes: &[u8]) -> Vec<u8> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let mut canonical = Vec::with_capacity(bytes.len() + 1);
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
-            continue;
-        }
-        canonical.push(*byte);
+fn to_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
-    if canonical.last().is_some_and(|byte| *byte != b'\n') {
-        canonical.push(b'\n');
-    }
-    canonical
+    hex
+}
+
+fn from_hex(hex: &[u8]) -> Option<Vec<u8>> {
+    let digit = |digit: u8| match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    };
+    let (pairs, []) = hex.as_chunks::<2>() else {
+        return None;
+    };
+    pairs
+        .iter()
+        .map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
+        .collect()
 }
 
 fn first_differing_line(expected: &[u8], actual: &[u8]) -> usize {
