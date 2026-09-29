@@ -81,7 +81,7 @@ handoffs, not the summary, carry operational authority.
 | Provider construction | `DropspotCommunityConfig`, `Arc<PortalTrustProfile>` | `DropspotRendezvousProvider` retaining the exact profile snapshot |
 | Session construction | Provider, selected grant, same profile snapshot | Session whose role and handoff checks use that grant |
 | Publication | Local bootstrap and intended catcher grant | `PublicationHandle`; the session retains its owner while emission runs |
-| Discovery | Selected pitcher and channel policy | One `AuthenticatedDiscovery` carrying the `km_share_block` for the qualifying P-round run |
+| Discovery | Selected pitcher and channel policy | One `AuthenticatedDiscovery` carrying the `knock_material_share_block` for the qualifying run |
 | Listener construction | Profile snapshot and local canonical service name | Listener owning knock verification, per-handshake issuance, certificate validation, and admission limits |
 | Outbound connection | `AuthenticatedDiscovery`, grant, profile snapshot | `PortalClientSession::connect` consuming the handle for one knock and connection attempt |
 | Accepted connection | Listener-issued incoming handle, admitted only after a valid knock, plus the selected publication and grant | `PortalServerSession` after peer and grant checks and the opening exchange |

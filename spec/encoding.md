@@ -6,8 +6,8 @@ These rules apply to every byte string the steps define.
 
 All cryptographic inputs are octet strings. `||` is concatenation. `U8`, `U16`,
 `U32`, and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
-fixed-width signed two's-complement big-endian. `V(bytes)` is
-`U32(length) || bytes`, and `Text` is a `V` of its stated ASCII or UTF-8
+fixed-width signed two's-complement big-endian. `Prefixed(bytes)` is
+`U32(length) || bytes`, and `Text` is a `Prefixed` of its stated ASCII or UTF-8
 encoding. Literals are their exact ASCII bytes with no terminator. Hashes and
 nonces are 32 bytes. The schemas fix field order.
 
@@ -29,11 +29,11 @@ compared as fixed-length bytes in constant time.
 
 ## Bootstrap
 
-The bootstrap `B` is:
+The `bootstrap` is:
 
 ```text
-Address = U8(address_family) || address_octets || U16(port)
-B = U8(address_count) || Address x address_count
+address = U8(address_family) || address_octets || U16(port)
+bootstrap = U8(address_count) || address x address_count
     || Text(server_name) || publication_nonce
 ```
 
@@ -43,7 +43,8 @@ B = U8(address_count) || Address x address_count
   The port is 1..65535. IPv6 uses scope id zero, and IPv4-mapped IPv6 is
   rejected so every address has one representation.
 - `server_name` follows the [canonical name grammar](steps/02-mint-portal.md#canonical-names).
-- Every round of a publication carries its `B` verbatim. `BH = SHA256(B)`.
+- Every round of a publication carries its `bootstrap` verbatim, and
+  `bootstrap_digest = SHA256(bootstrap)`.
 
 ## Tests
 

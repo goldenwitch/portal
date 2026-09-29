@@ -3,45 +3,33 @@
 A community manifest is one byte string in canonical form. The grammar below
 admits one canonical form for each community, so a manifest that parses is
 complete and carries only known settings. Every manifest is also a valid TOML
-document.
-
-## Host artifacts
-
-Hosts store and move text in ways that change bytes without changing content.
-Before parsing, a reader removes these host artifacts, and the result is the
-canonical form:
-
-- a leading UTF-8 byte-order mark (`EF BB BF`);
-- the `CR` of every `CR LF` line ending;
-- a missing `LF` at the end of the last line, which the reader supplies.
-
-The grammar applies to the canonical form, and the community hash covers it.
-Every other byte, including a lone `CR`, must match the grammar.
+document. A minted community stores it in [files](#files) whose alphabet holds
+no whitespace, so storing and moving them leaves the bytes exact.
 
 ## Grammar
 
 The grammar uses ABNF (RFC 5234) with case-sensitive strings (`%s`, RFC
-7405). `ALPHA`, `DIGIT`, `DQUOTE`, `HEXDIG`, and `LF` are the RFC 5234 core
-rules; `IPv6address` is from RFC 3986. The canonical form is ASCII, every line
+7405). `DIGIT`, `DQUOTE`, and `LF` are the RFC 5234 core rules; `URI` and
+`IPv6address` are from RFC 3986. The canonical form is ASCII, every line
 ends in `LF`, one empty line precedes each table after the first, and the
 manifest ends with the `LF` of its last line.
 
 ```abnf
 manifest          = manifest-table 1*65536dropspot community-table
-                    quorum-table protocol local-bounds
+                    quorum-table protocol lifecycle
 
 manifest-table    = %s"[manifest]" LF
+                    %s"name = " DQUOTE URI DQUOTE LF
                     %s"version = " DQUOTE version DQUOTE LF
 
 dropspot          = LF %s"[[dropspots]]" LF
-                    %s"name = " DQUOTE identifier DQUOTE LF
-                    %s"storage_id = " DQUOTE identifier DQUOTE LF
                     %s"host = " DQUOTE host DQUOTE LF
-                    [ %s"fault_domain = " DQUOTE identifier DQUOTE LF ]
 
 community-table   = LF %s"[community]" LF
                     %s"slots_per_dropspot = " uint LF
                     %s"slot_size_bytes = " uint LF
+                    %s"dropspots_written_per_round = " uint LF
+                    %s"dropspots_read_per_poll = " uint LF
                     %s"required_contiguous_rounds = " uint LF
                     %s"round_period_ms = " uint LF
                     %s"round_gap_limit_ms = " uint LF
@@ -49,7 +37,6 @@ community-table   = LF %s"[community]" LF
                     %s"dial_address_limit = " dec-octet LF
                     %s"request_deadline_ms = " uint LF
                     %s"well_known_port = " port-number LF
-                    %s"ip_literal_sni = " DQUOTE dns-name DQUOTE LF
                     %s"write_path = " DQUOTE dropspot-path DQUOTE LF
                     %s"read_path = " DQUOTE dropspot-path DQUOTE LF
 
@@ -60,31 +47,26 @@ quorum-table      = LF %s"[community.quorum]" LF
 protocol          = LF protocol-block
 protocol-block    = <the Protocol block below, byte for byte>
 
-local-bounds      = LF %s"[local_bounds.leaf_lifetime_seconds]" LF bound
-                    LF %s"[local_bounds.max_peer_leaf_span_seconds]" LF bound
-                    LF %s"[local_bounds.publication_lifetime_seconds]" LF bound
-                    LF %s"[local_bounds.handshake_budget_seconds]" LF bound
-                    LF %s"[local_bounds.max_connection_seconds]" LF bound
-                    LF %s"[local_bounds.clock_skew_seconds]" LF bound
-                    LF %s"[local_bounds.max_concurrent_handshakes]" LF bound
-                    LF %s"[local_bounds.max_active_publications]" LF bound
-                    LF %s"[local_bounds.max_pending_verifications]" LF bound
-bound             = %s"minimum = " uint LF
-                    %s"maximum = " uint LF
-                    %s"observable = " boolean LF
+lifecycle         = LF %s"[lifecycle]" LF
+                    %s"leaf_lifetime_seconds = " uint LF
+                    %s"max_peer_leaf_span_seconds = " uint LF
+                    %s"publication_lifetime_seconds = " uint LF
+                    %s"handshake_budget_seconds = " uint LF
+                    %s"max_connection_seconds = " uint LF
+                    %s"clock_skew_seconds = " uint LF
+                    %s"max_concurrent_handshakes = " uint LF
+                    %s"max_active_publications = " uint LF
+                    %s"max_pending_verifications = " uint LF
 
 version           = uint "." uint "." uint
 uint              = "0" / %x31-39 *18DIGIT
 port-number       = DIGIT / %x31-39 1*3DIGIT / %x31-35 4DIGIT
                   / "6" %x30-34 3DIGIT / "65" %x30-34 2DIGIT
                   / "655" %x30-32 DIGIT / "6553" %x30-35
-boolean           = %s"true" / %s"false"
 
-identifier        = lower-alnum [ *61( lower-alnum / "-" ) lower-alnum ]
 lower-alnum       = %x61-7A / DIGIT
 
-host              = dns-name / IPv4address / "[" IPv6address "]"
-dns-name          = *( identifier "." ) identifier
+host              = IPv4address / "[" IPv6address "]"
 IPv4address       = dec-octet "." dec-octet "." dec-octet "." dec-octet
 dec-octet         = DIGIT / %x31-39 DIGIT / "1" 2DIGIT
                   / "2" %x30-34 DIGIT / "25" %x30-35
@@ -169,7 +151,8 @@ header_prefix = "portal-"
 header_prefix = "portal-action-"
 ```
 
-Settings whose values are pending, the poll-schedule noise and the `KM`
+Settings whose values are pending, the poll-schedule noise and the
+`knock_material`
 choices, enter the grammar when they are decided.
 
 ## Constraints
@@ -177,9 +160,7 @@ choices, enter the grammar when they are decided.
 A manifest that matches the grammar is valid when it also satisfies:
 
 - Every `uint` is at most 2^63 - 1.
-- `dns-name` is at most 253 bytes, and its final label contains a letter.
 - `IPv6address` is in its RFC 5952 canonical text form.
-- Dropspot names are distinct, and storage ids are distinct.
 - `slots_per_dropspot` is at least 2, and `slot_size_bytes` is in
   4096..65536.
 - `required_contiguous_rounds`, `round_period_ms`, `mean_poll_interval_ms`,
@@ -188,14 +169,14 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `dial_address_limit` and `well_known_port` are positive.
 - `numerator` and `denominator` are positive, and `numerator` is at most
   `denominator`.
+- `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
+  `quorum_dropspot_count`..`dropspot_count`.
 - `write_path` and `read_path` each contain exactly one `{index}` segment, and
   they differ.
-- For each Local bound, `minimum` is at most `maximum`, and `minimum` is
-  positive except for `clock_skew_seconds`.
 
-The Dropspot count N is the number of `[[dropspots]]` tables, and each entry's
-position is its index. The quorum count `ceil(numerator x N / denominator)` is
-computed, never stored.
+`dropspot_count` is the number of `[[dropspots]]` tables, and each entry's
+position is its index. `quorum_dropspot_count` is
+`ceil(numerator x dropspot_count / denominator)`, computed, never stored.
 
 ## Community hash
 
@@ -207,15 +188,25 @@ Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 community_hash = SHA256(U32(|L|) || L || U64(|M|) || M)
 ```
 
-The hash is the community's identity and is not stored in the manifest. Any
-change to `M`, including only the version, makes a new community. The
-discovery and tunnel contexts bind this hash.
+The hash is the community's identity and is not stored in the manifest.
+
+## Files
+
+A minted community is two files with one name, each holding only lowercase
+hexadecimal digits (`0`-`9`, `a`-`f`):
+
+- `NAME.community` holds the canonical form, two digits per byte, high digit
+  first.
+- `NAME.hash` holds its community hash as 64 digits.
+
+A reader decodes the `.community` file, applies the grammar to the bytes it
+holds, and accepts a `.hash` file only when it matches.
 
 ## Test vector
 
-[vectors/manifest.toml](vectors/manifest.toml) is a manifest in canonical
-form. Its community hash is:
+Minting [the example source](../portal-community-cli/examples/manifest.toml)
+gives a community whose hash is:
 
 ```text
-863a4e7686394f2eeea6c8c93c9947f078cfa85db839ead112380ffc3ef63b0b
+15ee8ecb8cfe77bb22c746d80947a9400e340d59e83b696b319f69f542f830a2
 ```

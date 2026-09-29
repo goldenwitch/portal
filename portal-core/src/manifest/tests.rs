@@ -3,44 +3,33 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
 
-fn bound(minimum: u64) -> Bound {
-    Bound {
-        minimum,
-        maximum: 3_600,
-        observable: false,
-    }
-}
-
 fn settings() -> ManifestSettings {
-    let dropspot = |index: usize, host: Host| Dropspot {
-        name: alloc::format!("dropspot-{index:02}"),
-        storage_id: alloc::format!("storage-{index:02}"),
-        host,
-        fault_domain: (index == 0).then(|| String::from("east")),
-    };
+    let dropspot = |host: Host| Dropspot { host };
     ManifestSettings {
+        name: String::from("https://example.com/portal/example-community"),
         version: Version {
             major: 1,
             minor: 0,
             patch: 0,
         },
         dropspots: vec![
-            dropspot(0, Host::Dns(String::from("dropspots.example.test"))),
-            dropspot(1, Host::Ipv4(Ipv4Addr::new(192, 0, 2, 7))),
-            dropspot(2, Host::Ipv6("2001:db8::1".parse::<Ipv6Addr>().unwrap())),
-            dropspot(3, Host::Dns(String::from("backup.example.test"))),
+            dropspot(Host::Ipv4(Ipv4Addr::new(198, 51, 100, 4))),
+            dropspot(Host::Ipv4(Ipv4Addr::new(192, 0, 2, 7))),
+            dropspot(Host::Ipv6("2001:db8::1".parse::<Ipv6Addr>().unwrap())),
+            dropspot(Host::Ipv6("2001:db8::2".parse::<Ipv6Addr>().unwrap())),
         ],
         community: Community {
             slots_per_dropspot: 16,
             slot_size_bytes: 65_536,
+            dropspots_written_per_round: 3,
+            dropspots_read_per_poll: 3,
             required_contiguous_rounds: 3,
             round_period_ms: 1_000,
             round_gap_limit_ms: 5_000,
             mean_poll_interval_ms: 1_000,
             dial_address_limit: 8,
             request_deadline_ms: 5_000,
-            well_known_port: 80,
-            ip_literal_sni: String::from("dropspot.invalid"),
+            well_known_port: 443,
             write_path: String::from("/dropspot/{index}/write"),
             read_path: String::from("/dropspot/{index}/read"),
             quorum: Quorum {
@@ -48,17 +37,7 @@ fn settings() -> ManifestSettings {
                 denominator: 4,
             },
         },
-        local_bounds: LocalBounds::from_ordered([
-            bound(1),
-            bound(1),
-            bound(1),
-            bound(1),
-            bound(1),
-            bound(0),
-            bound(1),
-            bound(1),
-            bound(1),
-        ]),
+        lifecycle: Lifecycle::from_ordered([3_600, 86_400, 3_600, 30, 3_600, 30, 64, 64, 256]),
     }
 }
 
@@ -106,27 +85,6 @@ fn the_protocol_block_matches_the_specification() {
 }
 
 #[test]
-fn the_test_vector_parses_to_the_stated_hash() {
-    let vector = include_bytes!("../../../spec/vectors/manifest.toml");
-    let manifest = Manifest::parse(vector).unwrap();
-    assert_eq!(manifest, Manifest::new(settings()).unwrap());
-
-    let specification = specification();
-    let stated = specification
-        .split("## Test vector")
-        .nth(1)
-        .and_then(|rest| rest.split("```text\n").nth(1))
-        .and_then(|rest| rest.lines().next())
-        .expect("the specification states the vector's hash");
-    let hash: String = manifest
-        .community_hash()
-        .iter()
-        .map(|byte| alloc::format!("{byte:02x}"))
-        .collect();
-    assert_eq!(hash, stated);
-}
-
-#[test]
 fn the_grammar_names_every_table_and_key_the_manifest_holds() {
     let grammar = specification_block("```abnf\n");
     let named: BTreeSet<&str> = grammar
@@ -164,7 +122,6 @@ fn byte_level_variants_leave_the_grammar() {
     let text = manifest_text();
     let slots = line_of(&text, "slots_per_dropspot");
 
-    assert!(parse_text(&alloc::format!("{text}\n")).is_err());
     assert_eq!(
         syntax_line(parse_text(
             &text.replace("slots_per_dropspot = 16", "slots_per_dropspot = 016")
@@ -177,15 +134,9 @@ fn byte_level_variants_leave_the_grammar() {
         )),
         slots
     );
-    assert_eq!(
-        syntax_line(parse_text(
-            &text.replace("[community]\n", "[community]\n# note\n")
-        )),
-        slots
-    );
     assert!(parse_text(&text.replace("version = \"1.0.0\"", "version = \"1.0.0-rc.1\"")).is_err());
     assert!(parse_text(&text.replace("alpn = \"h3\"", "alpn = \"h2\"")).is_err());
-    assert!(parse_text(&text.replace("well_known_port = 80", "well_known_port = 65536")).is_err());
+    assert!(parse_text(&text.replace("well_known_port = 443", "well_known_port = 65536")).is_err());
     assert_eq!(
         parse_text(""),
         Err(ManifestError::Syntax {
@@ -219,34 +170,87 @@ fn integers_above_the_bound_break_a_constraint() {
 }
 
 #[test]
-fn host_artifacts_do_not_change_the_manifest() {
+fn the_canonical_form_is_exact() {
     let text = manifest_text();
-    let manifest = parse_text(&text).unwrap();
-    let mixed_endings = text.replacen('\n', "\r\n", 3);
     for variant in [
         text.replace('\n', "\r\n"),
-        mixed_endings,
         alloc::format!("\u{feff}{text}"),
         String::from(text.trim_end_matches('\n')),
-        alloc::format!(
-            "\u{feff}{}",
-            text.replace('\n', "\r\n").trim_end_matches("\r\n")
-        ),
+        alloc::format!("{text}\n"),
+        alloc::format!("# note\n{text}"),
+        text.replace("version = \"1.0.0\"\n", "version = \"1.0.0\" \n"),
     ] {
-        assert_eq!(parse_text(&variant).unwrap(), manifest);
+        assert!(parse_text(&variant).is_err(), "{variant:?}");
     }
+}
 
-    assert!(parse_text(&text.replacen('\n', "\r", 1)).is_err());
-    assert!(parse_text(&text.replacen("[community]", "\u{feff}[community]", 1)).is_err());
+#[test]
+fn community_files_are_lowercase_hex_of_the_canonical_form() {
+    let manifest = Manifest::new(settings()).unwrap();
+    let file = manifest.community_file();
+    assert!(
+        file.bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
+    assert_eq!(file.len(), 2 * manifest.as_bytes().len());
+    assert_eq!(
+        Manifest::from_community_file(file.as_bytes()),
+        Ok(manifest.clone())
+    );
+    assert_eq!(manifest.hash_file().len(), 64);
+
+    for variant in [
+        file.to_uppercase(),
+        alloc::format!("{file}\n"),
+        alloc::format!("{file}\r\n"),
+        String::from(&file[1..]),
+    ] {
+        assert_eq!(
+            Manifest::from_community_file(variant.as_bytes()),
+            Err(ManifestError::Encoding)
+        );
+    }
+}
+
+#[test]
+fn a_hash_file_is_accepted_only_when_it_matches() {
+    let manifest = Manifest::new(settings()).unwrap();
+    let community = manifest.community_file();
+    let hash = manifest.hash_file();
+    assert_eq!(
+        Manifest::from_files(community.as_bytes(), hash.as_bytes()),
+        Ok(manifest.clone())
+    );
+
+    let mut renamed = settings();
+    renamed.name = String::from("urn:example:another");
+    let other = Manifest::new(renamed).unwrap().hash_file();
+    for variant in [hash.to_uppercase(), alloc::format!("{hash}\n"), other] {
+        assert_eq!(
+            Manifest::from_files(community.as_bytes(), variant.as_bytes()),
+            Err(ManifestError::HashMismatch)
+        );
+    }
+}
+
+#[test]
+fn names_and_versions_separate_communities() {
+    let hash = |change: fn(&mut ManifestSettings)| {
+        let mut changed = settings();
+        change(&mut changed);
+        *Manifest::new(changed).unwrap().community_hash()
+    };
+    let original = hash(|_| {});
+    assert_ne!(hash(|settings| settings.name.push('2')), original);
+    assert_ne!(hash(|settings| settings.version.patch = 1), original);
 }
 
 #[test]
 fn hosts_have_one_representation() {
     let text = manifest_text();
     for (canonical, variant) in [
-        ("dropspots.example.test", "Dropspots.example.test"),
-        ("dropspots.example.test", "dropspots.example.test."),
-        ("dropspots.example.test", "dropspots.example.test:80"),
+        ("192.0.2.7", "dropspots.example.test"),
+        ("192.0.2.7", "192.0.2.7:80"),
         ("192.0.2.7", "192.0.2.07"),
         ("[2001:db8::1]", "[2001:DB8::1]"),
         ("[2001:db8::1]", "[2001:db8:0:0:0:0:0:1]"),
@@ -266,6 +270,44 @@ fn hosts_have_one_representation() {
     }
     for variant in ["[2001:db8:0:0:1::1]", "[::ffff:c000:201]"] {
         assert!(Host::parse(variant).is_none(), "{variant}");
+    }
+}
+
+#[test]
+fn names_are_uris() {
+    for name in [
+        "urn:example:portal",
+        "https://example.com/a?b#c",
+        "https://user:pass@example.com:8443/a/%7Eb",
+        "https://[2001:db8::1]:443/",
+        "https://[v1.fe:80]/",
+        "https://192.0.2.7",
+        "file:///community",
+        "mailto:portal@example.com",
+    ] {
+        let mut named = settings();
+        named.name = String::from(name);
+        assert!(Manifest::new(named).is_ok(), "{name}");
+    }
+    for name in [
+        "",
+        "example-community",
+        "//example.com/a",
+        "https://exa mple.com",
+        "https://example.com/%zz",
+        "https://example.com/%4",
+        "1https://example.com",
+        "https://example.com:80a/",
+        "https://[2001:db8::g]/",
+        "https://[2001:db8::1/",
+        "https://[2001:db8::1]x/",
+        "https://a@b@example.com/",
+        "https://example.com/a#b#c",
+        "https://example.com/<a>",
+    ] {
+        let mut named = settings();
+        named.name = String::from(name);
+        assert!(Manifest::new(named).is_err(), "{name}");
     }
 }
 
@@ -307,27 +349,23 @@ fn constraints_reject_settings_the_grammar_admits() {
             .any(|violation| violation.contains("numerator must be at most"))
     );
     assert!(
-        violations(|settings| {
-            let first = settings.dropspots[0].storage_id.clone();
-            settings.dropspots[1].storage_id = first;
-        })
-        .iter()
-        .any(|violation| violation.contains("storage ids"))
-    );
-    assert!(
-        violations(|settings| settings.local_bounds.leaf_lifetime_seconds.minimum = 0)
-            .iter()
-            .any(|violation| violation.contains("leaf_lifetime_seconds"))
-    );
-    assert!(
         violations(|settings| settings.dropspots.clear())
             .iter()
             .any(|violation| violation.contains("1..65536"))
     );
-
-    let mut zero_skew = settings();
-    zero_skew.local_bounds.clock_skew_seconds.minimum = 0;
-    assert!(Manifest::new(zero_skew).is_ok());
+    assert!(
+        violations(|settings| settings.community.dropspots_read_per_poll = 5)
+            .iter()
+            .any(|violation| violation.contains("dropspots_read_per_poll"))
+    );
+    assert!(
+        violations(|settings| {
+            settings.community.quorum.numerator = 3;
+            settings.community.dropspots_written_per_round = 2;
+        })
+        .iter()
+        .any(|violation| violation.contains("dropspots_written_per_round"))
+    );
 }
 
 #[test]
@@ -344,5 +382,7 @@ fn quorum_count_is_the_exact_ceiling() {
         numerator: constraints::MAX_UINT,
         denominator: constraints::MAX_UINT,
     };
+    whole.community.dropspots_written_per_round = 4;
+    whole.community.dropspots_read_per_poll = 4;
     assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
 }

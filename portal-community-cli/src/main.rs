@@ -8,10 +8,8 @@ use std::{
 };
 
 use clap::{Parser, Subcommand};
-use portal::manifest::{Manifest, ManifestError};
-use portal_community_cli::{
-    DRAFT_TEMPLATE, error_messages, fault_domain_warnings, hex, mint, settings_from_draft,
-};
+use portal::manifest::Manifest;
+use portal_community_cli::{EXAMPLE_SOURCE, error_messages, mint};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -25,27 +23,25 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create an editable TOML draft for a community.
+    /// Create an editable manifest source from the example community.
     Init {
-        #[arg(value_name = "DRAFT", default_value = "community.toml")]
+        #[arg(value_name = "SOURCE", default_value = "manifest.toml")]
         path: PathBuf,
         #[arg(long)]
         force: bool,
     },
-    /// Check a community manifest, or report what keeps a draft from being one.
+    /// Check a .community file and its .hash, or report what keeps a source from minting.
     Validate {
         #[arg(value_name = "FILE")]
         path: PathBuf,
     },
-    /// Write the manifest for a complete draft and report its community hash.
+    /// Write a source's canonical form to a .community file and its hash to a .hash file.
     Mint {
-        #[arg(value_name = "DRAFT")]
-        draft: PathBuf,
-        #[arg(value_name = "MANIFEST")]
-        manifest: PathBuf,
-        /// Active pitchers the community is minted for; relation 2 must hold for them.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-        assumed_active_pitchers: u64,
+        #[arg(value_name = "SOURCE")]
+        source: PathBuf,
+        /// The .community file to write; the source's name with `.community` by default.
+        #[arg(value_name = "COMMUNITY")]
+        community: Option<PathBuf>,
         #[arg(long)]
         force: bool,
     },
@@ -66,48 +62,46 @@ fn run() -> Result<(), Box<dyn Error>> {
         Command::Init { path, force } => initialize(&path, force),
         Command::Validate { path } => validate(&path),
         Command::Mint {
-            draft,
-            manifest,
-            assumed_active_pitchers,
+            source,
+            community,
             force,
-        } => mint_manifest(&draft, &manifest, assumed_active_pitchers, force),
+        } => {
+            let community = community.unwrap_or_else(|| source.with_extension("community"));
+            mint_community(&source, &community, force)
+        }
     }
 }
 
 fn initialize(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {
     refuse_overwrite(path, force)?;
-    fs::write(path, DRAFT_TEMPLATE)?;
-    println!("Created community draft {}", path.display());
+    fs::write(path, EXAMPLE_SOURCE)?;
+    println!("Created manifest source {}", path.display());
     Ok(())
 }
 
 fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
     let bytes = fs::read(path)?;
-    let syntax_error = match Manifest::parse(&bytes) {
-        Ok(manifest) => {
-            report_manifest("Community manifest", &manifest);
-            return Ok(());
-        }
-        Err(constraints @ ManifestError::Constraints(_)) => {
-            return fail(error_messages(constraints));
-        }
-        Err(syntax) => syntax,
-    };
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "community")
+    {
+        let hash_path = path.with_extension("hash");
+        let hash =
+            fs::read(&hash_path).map_err(|error| format!("{}: {error}", hash_path.display()))?;
+        return match Manifest::from_files(&bytes, &hash) {
+            Ok(manifest) => {
+                report_manifest("Community", &manifest);
+                Ok(())
+            }
+            Err(error) => fail(error_messages(error)),
+        };
+    }
 
-    // Drafts never hold the Protocol block, so a file with one is a manifest.
-    let draft = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| toml::from_str::<toml::Value>(text).ok())
-        .filter(|draft| draft.get("protocol").is_none());
-    let Some(draft) = draft else {
-        return fail(vec![format!("not a community manifest: {syntax_error}")]);
-    };
-    let manifest = settings_from_draft(&draft)
-        .and_then(|settings| Manifest::new(settings).map_err(error_messages));
-    match manifest {
+    let source = toml::from_str(std::str::from_utf8(&bytes)?)?;
+    match mint(&source) {
         Ok(_) => {
             println!(
-                "{} is a complete draft; run `portal-community mint` to write its manifest",
+                "{} is a complete manifest source; run `portal-community mint` to write its .community and .hash files",
                 path.display()
             );
             Ok(())
@@ -116,33 +110,33 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn mint_manifest(
-    draft_path: &Path,
-    manifest_path: &Path,
-    assumed_active_pitchers: u64,
+fn mint_community(
+    source_path: &Path,
+    community_path: &Path,
     force: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let draft = toml::from_str(&fs::read_to_string(draft_path)?)?;
-    let manifest = match mint(&draft, assumed_active_pitchers) {
+    let source = toml::from_str(&fs::read_to_string(source_path)?)?;
+    let manifest = match mint(&source) {
         Ok(manifest) => manifest,
         Err(errors) => return fail(errors),
     };
-    refuse_overwrite(manifest_path, force)?;
-    fs::write(manifest_path, manifest.as_bytes())?;
+    let hash_path = community_path.with_extension("hash");
+    refuse_overwrite(community_path, force)?;
+    refuse_overwrite(&hash_path, force)?;
+    fs::write(community_path, manifest.community_file())?;
+    fs::write(&hash_path, manifest.hash_file())?;
     report_manifest("Minted community", &manifest);
     Ok(())
 }
 
 fn report_manifest(label: &str, manifest: &Manifest) {
-    for warning in fault_domain_warnings(manifest) {
-        eprintln!("warning: {warning}");
-    }
     println!(
-        "{label} v{}: {} Dropspots, quorum {}, community hash {}",
+        "{label} {} v{}: {} Dropspots, quorum {}, community hash {}",
+        manifest.settings().name,
         manifest.settings().version,
         manifest.dropspot_count(),
         manifest.quorum_dropspot_count(),
-        hex(manifest.community_hash())
+        manifest.hash_file()
     );
 }
 

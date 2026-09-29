@@ -9,9 +9,9 @@ The catcher and the pitcher.
 
 ## Settings
 
-| Setting | Scope | Used for |
-| --- | --- | --- |
-| `publication_lifetime_seconds` | Local | Publication expiry |
+| Setting | Used for |
+| --- | --- |
+| `publication_lifetime_seconds` | Publication expiry |
 
 ## Requirements
 

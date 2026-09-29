@@ -3,6 +3,12 @@
 This is the canonical vocabulary for the Portal contracts. The roles are
 pitcher and catcher; no other role names are used.
 
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
+"SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in the
+Portal specifications are to be interpreted as described in BCP 14
+(RFC 2119, RFC 8174) when, and only when, they appear in all capitals, as
+shown here.
+
 ## Objects
 
 - **Portal**: a software participant that owns a provisioned identity, trust
@@ -11,51 +17,52 @@ pitcher and catcher; no other role names are used.
   and acts as exactly one role in any one rendezvous at a time.
 - **Rendezvous**: one pitcher and one catcher finding each other under one
   channel grant. The grant's ordered identity pair names which portal pitches.
-- **Community manifest**: the versioned setting definition for one community,
-  one canonical byte string defined by [manifest.md](manifest.md). It supplies
-  Community and Protocol values and bounds for Local values.
+- **Community manifest**: the named, versioned setting definition for one community,
+  one canonical byte string defined by [manifest.md](manifest.md).
 - **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
   Dropspots and never reads them. In the tunnel it is the TLS server.
 - **Catcher**: in a rendezvous, the portal that looks for the pitcher. It reads
   Dropspots and never writes to them. In the tunnel it is the TLS client.
-- **Dropspot**: one shared store holding M slots of S bytes. It supports
-  exactly two operations: write one slot-sized value to a slot it chooses
-  uniformly at random, and read all of its slots. It is not a Portal and does
-  not authenticate, decrypt, or authorize Portal peers.
+- **Dropspot**: one shared store holding `slots_per_dropspot` slots of
+  `slot_size_bytes` bytes. It supports exactly two operations: write one
+  slot-sized value to a slot it chooses uniformly at random, and read all of
+  its slots. It is not a Portal and does not authenticate, decrypt, or
+  authorize Portal peers.
 - **Community**: one agreed set of parameters, fixed by its minted community
-  manifest, including the ordered list of N Dropspots. Anyone who adopts the
+  manifest, including the ordered list of Dropspots. Anyone who adopts the
   manifest joins the community.
-- **Community parameters**: exactly the settings marked Community in the
-  [Settings table](index.md#settings); every Portal and Dropspot in the
-  community uses them identically. The [core parameters](index.md#core-parameters)
-  are the subset used by discovery.
+- **Community parameters**: the settings in the
+  [Settings table](settings.md). The core parameters are the settings the
+  [discovery formalism](formalism.md#symbols) names, and the poll-schedule
+  noise; discovery uses them.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
-- **Dropspot server target**: one network target mapped to one Dropspot index
-  and its storage. Targets SHOULD be placed in separate fault domains.
-- **Dropspot fault domain**: one or more targets subject to a common failure or
-  control point. A failure removes every index in that domain, and a controller
-  can act across those indices. Targets in one domain remain distinct Dropspot
-  indices; quorum counts indices, not domains.
-- **Slot**: one S-byte cell of a Dropspot. Every slot starts as random bytes,
-  so a written slot cannot be told apart from an unwritten one.
-- **Dropspot snapshot**: the M slots returned by one read, in slot order.
+- **Dropspot server target**: one network target mapped to one Dropspot index.
+- **Slot**: one cell of `slot_size_bytes` bytes in a Dropspot. Every slot
+  starts as random bytes, so a written slot cannot be told apart from an
+  unwritten one.
+- **Dropspot snapshot**: the `slots_per_dropspot` slots returned by one read,
+  in slot order.
 - **Pitch**: one sealed message from a pitcher, exactly one slot in size and
   bound to one Dropspot index. Every byte is indistinguishable from random to
   anyone without the keys.
 - **Publication**: one sequence of rounds from a pitcher, with one bootstrap and
   one publication nonce. Each publication is an independent axis; a pitcher may run
   several in parallel, and a restart begins a new one.
-- **Round**: one numbered emission within a publication: one pitch per
-  Dropspot, each bound to the Dropspot it is written to, sharing one round
-  number and one witnessed time. Each pitch carries its index-specific share
-  of that round's `KM`; a quorum of distinct shares reconstructs `KM`. The
+- **Round**: one numbered emission within a publication: one pitch to each of
+  `dropspots_written_per_round` Dropspots chosen uniformly at random, each
+  bound to the Dropspot it is written to, sharing one round number and one
+  witnessed time. Each pitch carries its index-specific share
+  of that round's `knock_material`; a quorum of distinct shares reconstructs
+  `knock_material`. The
   round number is the round's coordinate on its publication's axis, starting
   at 0.
-- **Poll**: one read of every Dropspot in the community by a catcher.
-- **Quorum**: ceil(q x N) distinct Dropspot indices, where q is the community's
-  quorum fraction.
-- **Observed round**: a round whose `KM` the catcher has reconstructed from
+- **Poll**: one read of `dropspots_read_per_poll` Dropspots, chosen uniformly
+  at random, by a catcher.
+- **Quorum**: `quorum_dropspot_count` distinct Dropspot indices
+  ([constraints](manifest.md#constraints)).
+- **Observed round**: a round whose `knock_material` the catcher has
+  reconstructed from
   correctly opened pitches at a quorum of distinct Dropspot indexes.
 - **Contiguous run**: a sequence of observed rounds of one publication that
   satisfies the contiguity rule. A catcher keeps a set of runs per publication.
@@ -65,16 +72,18 @@ pitcher and catcher; no other role names are used.
 ## Handoffs
 
 - **Local publication handoff**: `announce` registers and returns a
-  `PublicationHandle` and starts emission: one round every T while the
-  publication is active. It completes at the dispatch boundary of the first
-  round. Runtime-owned execution carries the writes through completion;
-  per-write outcomes are publication telemetry. Handle retirement or
-  final-owner drop retires the publication and stops emission.
-- **Discovery handoff**: the most recent pitch in a run of P contiguous
-  observed rounds, made available for a knock. `discover` produces an
+  `PublicationHandle` and starts emission: one round every `round_period_ms`
+  while the publication is active. It completes at the dispatch boundary of
+  the first round. Runtime-owned execution carries the writes through
+  completion; per-write outcomes are publication telemetry. Handle retirement
+  or final-owner drop retires the publication and stops emission.
+- **Discovery handoff**: the most recent pitch in a run of
+  `required_contiguous_rounds` contiguous observed rounds, made available for
+  a knock. `discover` produces an
   `AuthenticatedDiscovery` for the final round, retaining its canonical
-  bootstrap `B`, reconstructed `KM`, and verified peer-policy evidence, plus
-  the quorum shares and signatures for the P-round suffix. `connect` consumes
+  `bootstrap`, reconstructed `knock_material`, and verified peer-policy
+  evidence, plus
+  the quorum shares and signatures for the run's rounds. `connect` consumes
   that handle and sends the contiguous share block for pitcher verification.
 - **Direct contact**: `connect` sends the knock and begins the tunnel
   handshake only after a valid reply. The pitcher answers only a valid knock.
@@ -94,14 +103,17 @@ Phase-owned handoffs carry operational authority.
 
 ## Terms
 
-- **Dispatch boundary**: the point at which all N writes of a round have been
+- **Specification version**: the semantic version a validated step states
+  under its title. Only validated steps carry one, and any change to a
+  validated step's requirements changes its version.
+- **Dispatch boundary**: the point at which all writes of a round have been
   launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch
   boundary, with write outcomes retained as telemetry and no retransmission.
 - **Witnessed time**: the pitcher's own clock when it emits a round. It is
   compared only with other witnessed times from the same pitcher.
-- **Gap limit**: G, the largest allowed difference between the witnessed
-  times of two consecutive rounds in a contiguous run.
+- **Gap limit**: `round_gap_limit_ms`, the largest allowed difference between
+  the witnessed times of two consecutive rounds in a contiguous run.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
@@ -139,7 +151,7 @@ Phase-owned handoffs carry operational authority.
   registered before dispatch and retained for its authorization lifetime.
 - **TLS exporter**: connection-specific keying material derived by the TLS
   implementation from a completed handshake and an application label/context.
-- **Bootstrap** (`B`): the dial addresses, identity selection, and
+- **Bootstrap** (`bootstrap`): the dial addresses, identity selection, and
   publication nonce needed to begin a direct tunnel.
 - **Connection binding**: verifiable association of Portal authorization and
   discovery context with a particular authenticated transport connection.
@@ -150,4 +162,4 @@ Phase-owned handoffs carry operational authority.
   identity selector.
 
 The [trust contract](trust.md) owns these roles' security requirements; the
-[steps](index.md#process) define their concrete realization.
+[steps](index.md#steps) define their concrete realization.
