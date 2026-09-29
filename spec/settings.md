@@ -3,16 +3,16 @@
 The [community manifest](manifest.md) supplies the value of each setting in
 this table that its [grammar](manifest.md#grammar) holds.
 
-`manifest.version` is the community's semantic version and part of its
-identity. It is an identifier: every Portal schema and value comes from the
-manifest's settings. HTTP/3, TLS 1.3, and X.509 v3 identify external
+`manifest.name` and `manifest.version` are part of the community's identity.
+They are identifiers: every Portal schema and value comes from the manifest's
+settings. HTTP/3, TLS 1.3, and X.509 v3 identify external
 standards; Cargo versions identify build artifacts. No message carries a
 version marker.
 
 | Setting | Reference value | Steps |
 | --- | --- | --- |
-| Community name | URI chosen at minting | 1 |
-| Community version | Semantic version, fixed at minting | 1 |
+| `manifest.name` | URI chosen at minting | 1 |
+| `manifest.version` | Semantic version, fixed at minting | 1 |
 | Dropspot list: `dropspot_count` and index order | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | `slots_per_dropspot` | 16 | 1, 6, 7 |
 | `slot_size_bytes` | 65536 | 1, 5, 6, 7, 8 |
@@ -21,14 +21,14 @@ version marker.
 | `quorum`, the fraction that sets `quorum_dropspot_count` | Pending | 1, 4, 5, 9, 12 |
 | `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 9, 12 |
 | `round_period_ms` | Pending | 1, 4, 10 |
-| Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
 | Poll noise | Pending | 1, 7 |
-| Dial-address limit | Pending | 1, 4 |
-| Dropspot request deadline | 5 s | 6, 7 |
-| Well-known port | 80 | 1, 6, 7 |
-| Dropspot paths | `/dropspot/{index}/write`, `/read` | 6, 7 |
+| `dial_address_limit` | Pending | 1, 4 |
+| `request_deadline_ms` | 5000 | 6, 7 |
+| `well_known_port` | 80 | 1, 6, 7 |
+| `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
+| Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | Discovery and tunnel labels | `portal.discovery.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 5, 8, 12 |
 | Pitch cryptography | HPKE `0x0020`/`0x0001`/`0x0003`, Ed25519 | 2, 5, 8 |
 | Index encoding | `U16` | 5, 8 |

@@ -14,7 +14,7 @@ A pitcher session.
 | `dropspots_written_per_round` | The round's Dropspots and index-specific shares |
 | `round_period_ms` | One round per period |
 | Round coordinate (`U64`, starting at 0) | Round numbers within a publication |
-| Dial-address limit | Maximum addresses in the bootstrap |
+| `dial_address_limit` | Maximum addresses in the bootstrap |
 | Bootstrap schema and 32-byte publication nonce | The `bootstrap` |
 | `publication_lifetime_seconds` | Publication expiry |
 | `max_active_publications` | Registry cap |

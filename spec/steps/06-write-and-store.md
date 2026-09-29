@@ -14,8 +14,8 @@ A pitcher, as writer, and each Dropspot.
 | `slots_per_dropspot` | Storage size and slot choice |
 | `slot_size_bytes` | Exact write size |
 | `dropspots_written_per_round` | Writes launched for a round |
-| Dropspot paths and well-known port | Addressing a write to an index |
-| Dropspot request deadline (5 s) | One logical request |
+| `write_path` and `well_known_port` | Addressing a write to an index |
+| `request_deadline_ms` | One logical request |
 | TLS 1.3 and ALPN `h3` | Dropspot transport |
 
 ## Requirements

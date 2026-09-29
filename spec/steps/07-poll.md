@@ -15,7 +15,7 @@ A catcher, through its discovery provider.
 | Poll noise | Poll schedule |
 | `dropspots_read_per_poll` and the Dropspot list | Which Dropspots a poll reads |
 | `slots_per_dropspot` and `slot_size_bytes` | Expected read size |
-| Dropspot paths, well-known port, and request deadline | Read requests |
+| `read_path`, `well_known_port`, and `request_deadline_ms` | Read requests |
 
 ## Requirements
 

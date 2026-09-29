@@ -30,7 +30,7 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Check a .community file, or report what keeps a source from minting.
+    /// Check a .community file and its .hash, or report what keeps a source from minting.
     Validate {
         #[arg(value_name = "FILE")]
         path: PathBuf,
@@ -101,7 +101,7 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
     match mint(&source) {
         Ok(_) => {
             println!(
-                "{} is a complete manifest source; run `portal-community mint` to write its .community file",
+                "{} is a complete manifest source; run `portal-community mint` to write its .community and .hash files",
                 path.display()
             );
             Ok(())
