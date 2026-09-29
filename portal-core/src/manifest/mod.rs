@@ -62,6 +62,15 @@ impl Manifest {
         Self::parse(&from_hex(file).ok_or(ManifestError::Encoding)?)
     }
 
+    /// Reads a minted community: its `.community` file and the `.hash` file that matches it.
+    pub fn from_files(community: &[u8], hash: &[u8]) -> Result<Self, ManifestError> {
+        let manifest = Self::from_community_file(community)?;
+        if hash != manifest.hash_file().as_bytes() {
+            return Err(ManifestError::HashMismatch);
+        }
+        Ok(manifest)
+    }
+
     /// The `.community` file: the canonical form in lowercase hexadecimal.
     pub fn community_file(&self) -> String {
         to_hex(&self.bytes)
@@ -252,6 +261,8 @@ pub enum ManifestError {
     Syntax { line: usize, expected: String },
     /// The settings break these constraints.
     Constraints(Vec<String>),
+    /// A `.hash` file holds something other than the community's hash.
+    HashMismatch,
 }
 
 impl fmt::Display for ManifestError {
@@ -264,6 +275,9 @@ impl fmt::Display for ManifestError {
                 write!(formatter, "line {line}: expected {expected}")
             }
             Self::Constraints(violations) => formatter.write_str(&violations.join("; ")),
+            Self::HashMismatch => {
+                formatter.write_str("the .hash file must hold this community's hash")
+            }
         }
     }
 }

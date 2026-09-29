@@ -103,6 +103,9 @@ Phase-owned handoffs carry operational authority.
 
 ## Terms
 
+- **Specification version**: the semantic version a validated step states
+  under its title. Only validated steps carry one, and any change to a
+  validated step's requirements changes its version.
 - **Dispatch boundary**: the point at which all writes of a round have been
   launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch

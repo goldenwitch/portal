@@ -16,9 +16,10 @@ cargo run -p portal-community-cli -- validate manifest.community
 
 - `init` copies [the example source](examples/manifest.toml); pass `--force`
   to replace an existing file.
-- `validate` reads a `.community` file and reports its name, version, Dropspot
-  count, quorum, and community hash. For a source, it lists every missing,
-  malformed, or unknown setting and every broken constraint.
+- `validate` reads a `.community` file with the `.hash` file beside it and
+  reports its name, version, Dropspot count, quorum, and community hash. For a
+  source, it lists every missing, malformed, or unknown setting and every
+  broken constraint.
 - `mint` writes `NAME.community` and `NAME.hash` beside the source, or at a
   given `.community` path. It adds the fixed Protocol block and computes the
   quorum count; neither appears in the source.

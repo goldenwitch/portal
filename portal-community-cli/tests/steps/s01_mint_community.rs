@@ -141,9 +141,29 @@ fn validate_rejects_a_mangled_community_file() {
 
     let file = fs::read_to_string(&community).unwrap();
     let mangled = scratch.file("mangled.community", format!("{file}\r\n"));
+    scratch.file("mangled.hash", stated_hash());
     let validated = portal_community([OsStr::new("validate"), mangled.as_os_str()]);
     assert!(!validated.status.success());
     assert!(stderr(&validated).contains("expected lowercase hexadecimal"));
+}
+
+#[test]
+fn validate_requires_the_matching_hash_file() {
+    let scratch = Scratch::new("hash");
+    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
+    let community = scratch.path("manifest.community");
+    assert!(mint(&source, &community).status.success());
+
+    let hash = scratch.path("manifest.hash");
+    fs::write(&hash, stated_hash().replace('b', "c")).unwrap();
+    let validated = portal_community([OsStr::new("validate"), community.as_os_str()]);
+    assert!(!validated.status.success());
+    assert!(stderr(&validated).contains("must hold this community's hash"));
+
+    fs::remove_file(&hash).unwrap();
+    let validated = portal_community([OsStr::new("validate"), community.as_os_str()]);
+    assert!(!validated.status.success());
+    assert!(stderr(&validated).contains("manifest.hash"));
 }
 
 #[test]
@@ -164,6 +184,7 @@ fn validate_reports_the_line_that_leaves_the_grammar() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let broken = scratch.file("broken.community", broken);
+    scratch.file("broken.hash", stated_hash());
 
     let validated = portal_community([OsStr::new("validate"), broken.as_os_str()]);
     assert!(!validated.status.success());

@@ -213,6 +213,39 @@ fn community_files_are_lowercase_hex_of_the_canonical_form() {
 }
 
 #[test]
+fn a_hash_file_is_accepted_only_when_it_matches() {
+    let manifest = Manifest::new(settings()).unwrap();
+    let community = manifest.community_file();
+    let hash = manifest.hash_file();
+    assert_eq!(
+        Manifest::from_files(community.as_bytes(), hash.as_bytes()),
+        Ok(manifest.clone())
+    );
+
+    let mut renamed = settings();
+    renamed.name = String::from("urn:example:another");
+    let other = Manifest::new(renamed).unwrap().hash_file();
+    for variant in [hash.to_uppercase(), alloc::format!("{hash}\n"), other] {
+        assert_eq!(
+            Manifest::from_files(community.as_bytes(), variant.as_bytes()),
+            Err(ManifestError::HashMismatch)
+        );
+    }
+}
+
+#[test]
+fn names_and_versions_separate_communities() {
+    let hash = |change: fn(&mut ManifestSettings)| {
+        let mut changed = settings();
+        change(&mut changed);
+        *Manifest::new(changed).unwrap().community_hash()
+    };
+    let original = hash(|_| {});
+    assert_ne!(hash(|settings| settings.name.push('2')), original);
+    assert_ne!(hash(|settings| settings.version.patch = 1), original);
+}
+
+#[test]
 fn hosts_have_one_representation() {
     let text = manifest_text();
     for (canonical, variant) in [

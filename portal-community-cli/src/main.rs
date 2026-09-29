@@ -85,7 +85,10 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
         .extension()
         .is_some_and(|extension| extension == "community")
     {
-        return match Manifest::from_community_file(&bytes) {
+        let hash_path = path.with_extension("hash");
+        let hash =
+            fs::read(&hash_path).map_err(|error| format!("{}: {error}", hash_path.display()))?;
+        return match Manifest::from_files(&bytes, &hash) {
             Ok(manifest) => {
                 report_manifest("Community", &manifest);
                 Ok(())

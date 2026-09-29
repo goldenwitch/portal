@@ -1,5 +1,7 @@
 # Step 1: Mint a community
 
+Specification version: 1.0.0
+
 A community is minted once. Everything later steps agree on comes from here,
 and the [discovery formalism](../formalism.md) prices its
 [core parameters](../vocabulary.md).
@@ -51,7 +53,7 @@ files.
 
 ## Pending
 
-- The reference community's `dropspots_written_per_round`,
-  `dropspots_read_per_poll`, `quorum`, `required_contiguous_rounds`,
-  `round_period_ms`, `round_gap_limit_ms`, `mean_poll_interval_ms`, poll noise,
-  and `dial_address_limit`.
+- A reference community manifest whose Dropspots are CI-deployed hosts, with
+  its `dropspots_written_per_round`, `dropspots_read_per_poll`, `quorum`,
+  `required_contiguous_rounds`, `round_period_ms`, `round_gap_limit_ms`,
+  `mean_poll_interval_ms`, poll noise, and `dial_address_limit`.
