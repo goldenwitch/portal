@@ -14,6 +14,12 @@ Every value is fixed at minting, and changing any of them makes a new
 community. A Dropspot that goes away stays in the list, so size the list and choose
 operators for the community's whole life.
 
+## Name
+
+Name the community with a URI you control, such as the repository URL where
+you publish its files. Two minters who choose identical settings still mint
+different communities when their names differ.
+
 ## Publishing
 
 A minted community is `NAME.community` and `NAME.hash`

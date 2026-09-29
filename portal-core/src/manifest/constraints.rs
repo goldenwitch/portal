@@ -18,6 +18,10 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     let community = &settings.community;
 
     require(
+        syntax::uri(&settings.name),
+        "manifest.name must be an RFC 3986 URI",
+    );
+    require(
         (1..=MAX_DROPSPOTS).contains(&settings.dropspots.len()),
         "the manifest must list 1..65536 Dropspots",
     );

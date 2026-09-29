@@ -6,6 +6,7 @@ use super::*;
 fn settings() -> ManifestSettings {
     let dropspot = |host: Host| Dropspot { host };
     ManifestSettings {
+        name: String::from("https://example.com/portal/example-community"),
         version: Version {
             major: 1,
             minor: 0,
@@ -236,6 +237,26 @@ fn hosts_have_one_representation() {
     }
     for variant in ["[2001:db8:0:0:1::1]", "[::ffff:c000:201]"] {
         assert!(Host::parse(variant).is_none(), "{variant}");
+    }
+}
+
+#[test]
+fn names_are_uris() {
+    for name in ["urn:example:portal", "https://example.com/a?b#c"] {
+        let mut named = settings();
+        named.name = String::from(name);
+        assert!(Manifest::new(named).is_ok(), "{name}");
+    }
+    for name in [
+        "",
+        "example-community",
+        "//example.com/a",
+        "https://exa mple.com",
+        "https://example.com/%zz",
+    ] {
+        let mut named = settings();
+        named.name = String::from(name);
+        assert!(Manifest::new(named).is_err(), "{name}");
     }
 }
 

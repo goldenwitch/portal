@@ -64,17 +64,19 @@ impl SourceReader {
             &["manifest", "dropspots", "community", "lifecycle"],
         );
 
-        let version = self
-            .table(root, "", "manifest", &["version"])
-            .and_then(|manifest| {
-                let text = self.string(manifest, "manifest", "version")?;
-                let version = Version::parse(text);
-                if version.is_none() {
-                    self.errors
-                        .push("manifest.version must be MAJOR.MINOR.PATCH".to_owned());
-                }
-                version
-            });
+        let manifest = self.table(root, "", "manifest", &["name", "version"]);
+        let name = manifest
+            .and_then(|manifest| self.string(manifest, "manifest", "name"))
+            .map(str::to_owned);
+        let version = manifest.and_then(|manifest| {
+            let text = self.string(manifest, "manifest", "version")?;
+            let version = Version::parse(text);
+            if version.is_none() {
+                self.errors
+                    .push("manifest.version must be MAJOR.MINOR.PATCH".to_owned());
+            }
+            version
+        });
         let dropspots = self.dropspots(root);
         let community = self
             .table(root, "", "community", &COMMUNITY_KEYS)
@@ -84,6 +86,7 @@ impl SourceReader {
             .and_then(|lifecycle| self.lifecycle(lifecycle));
 
         Some(ManifestSettings {
+            name: name?,
             version: version?,
             dropspots: dropspots?,
             community: community?,

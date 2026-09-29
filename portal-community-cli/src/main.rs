@@ -128,7 +128,8 @@ fn mint_community(
 
 fn report_manifest(label: &str, manifest: &Manifest) {
     println!(
-        "{label} v{}: {} Dropspots, quorum {}, community hash {}",
+        "{label} {} v{}: {} Dropspots, quorum {}, community hash {}",
+        manifest.settings().name,
         manifest.settings().version,
         manifest.dropspot_count(),
         manifest.quorum_dropspot_count(),

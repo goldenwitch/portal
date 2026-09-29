@@ -24,6 +24,11 @@ pub(super) fn quoted(text: &str) -> Option<&str> {
         .filter(|content| !content.contains('"'))
 }
 
+/// `URI` from RFC 3986.
+pub(super) fn uri(text: &str) -> bool {
+    iri_string::types::UriStr::new(text).is_ok()
+}
+
 pub(super) fn version(text: &str) -> Option<Version> {
     let mut numbers = text.split('.').map(uint);
     let version = Version {

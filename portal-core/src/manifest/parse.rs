@@ -24,6 +24,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     };
 
     lines.expect("[manifest]")?;
+    let name = lines.quoted("name", "an RFC 3986 URI", syntax::uri)?;
     let version = lines.value("version", "a version such as 1.0.0", |raw| {
         syntax::quoted(raw).and_then(syntax::version)
     })?;
@@ -84,6 +85,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     lines.finish()?;
 
     Ok(ManifestSettings {
+        name,
         version,
         dropspots,
         community: Community {

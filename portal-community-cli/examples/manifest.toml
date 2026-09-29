@@ -3,6 +3,8 @@
 # .community file and its community hash to a .hash file.
 
 [manifest]
+# A URI the minter controls; it and the version tell communities apart.
+name = "https://example.com/portal/example-community"
 version = "1.0.0"
 
 # Position in this list is the Dropspot index.

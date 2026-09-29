@@ -14,6 +14,7 @@ pub(super) fn render(settings: &ManifestSettings) -> Vec<u8> {
 fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::Result {
     let community = &settings.community;
     writeln!(out, "[manifest]")?;
+    writeln!(out, "name = \"{}\"", settings.name)?;
     writeln!(out, "version = \"{}\"", settings.version)?;
 
     for dropspot in &settings.dropspots {

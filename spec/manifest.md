@@ -9,8 +9,8 @@ no whitespace, so storing and moving them leaves the bytes exact.
 ## Grammar
 
 The grammar uses ABNF (RFC 5234) with case-sensitive strings (`%s`, RFC
-7405). `DIGIT`, `DQUOTE`, and `LF` are the RFC 5234 core rules;
-`IPv6address` is from RFC 3986. The canonical form is ASCII, every line
+7405). `DIGIT`, `DQUOTE`, and `LF` are the RFC 5234 core rules; `URI` and
+`IPv6address` are from RFC 3986. The canonical form is ASCII, every line
 ends in `LF`, one empty line precedes each table after the first, and the
 manifest ends with the `LF` of its last line.
 
@@ -19,6 +19,7 @@ manifest          = manifest-table 1*65536dropspot community-table
                     quorum-table protocol lifecycle
 
 manifest-table    = %s"[manifest]" LF
+                    %s"name = " DQUOTE URI DQUOTE LF
                     %s"version = " DQUOTE version DQUOTE LF
 
 dropspot          = LF %s"[[dropspots]]" LF
@@ -207,5 +208,5 @@ Minting [the example source](../portal-community-cli/examples/manifest.toml)
 gives a community whose hash is:
 
 ```text
-5c95f8f3639e7d8cecf10db06b0766645685346f3ed8b09620367b25f6657f10
+b5c4218ec5a66898b3273f3ab972623bbfcf299cd5e2b74a7a6bba9e2eeba307
 ```

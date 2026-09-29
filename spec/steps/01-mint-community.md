@@ -14,8 +14,8 @@ Every [setting](../settings.md) is fixed at this step.
 
 ## Requirements
 
-- A community MUST be exactly one versioned [manifest](../manifest.md): one
-  canonical byte string holding the version, the ordered Dropspot list, and a
+- A community MUST be exactly one [manifest](../manifest.md): one canonical
+  byte string holding the name, the version, the ordered Dropspot list, and a
   value for every setting.
 - Every parameter that can vary MUST be a manifest setting. The rules for
   interpreting a manifest MUST be the same for every community.
@@ -26,12 +26,12 @@ Every [setting](../settings.md) is fixed at this step.
 - Dropspots live in the commons. The list MUST name the Dropspots the
   community uses, each entry holding that Dropspot's host, and a Dropspot's
   index MUST be its position in the list.
-- The list, every setting value, and the version MUST stay fixed once the
-  community is minted; a change to any of them MUST be minted as a new
-  community.
-- The minter MAY choose any version the grammar admits. Communities whose
-  versions differ MUST NOT interoperate, even when their settings are
-  identical.
+- The name, the version, the list, and every setting value MUST stay fixed
+  once the community is minted; a change to any of them MUST be minted as a
+  new community.
+- The minter MUST name the community with a URI and MAY choose any version
+  the grammar admits. Communities whose names or versions differ MUST NOT
+  interoperate, even when their settings are identical.
 - Every Portal MUST identify the community by its
   [community hash](../manifest.md#community-hash), computed from the
   manifest's canonical form.

@@ -11,6 +11,7 @@ version marker.
 
 | Setting | Reference value | Steps |
 | --- | --- | --- |
+| Community name | URI chosen at minting | 1 |
 | Community version | Semantic version, fixed at minting | 1 |
 | Dropspot list: `dropspot_count` and index order | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | `slots_per_dropspot` | 16 | 1, 6, 7 |

@@ -17,7 +17,7 @@ shown here.
   and acts as exactly one role in any one rendezvous at a time.
 - **Rendezvous**: one pitcher and one catcher finding each other under one
   channel grant. The grant's ordered identity pair names which portal pitches.
-- **Community manifest**: the versioned setting definition for one community,
+- **Community manifest**: the named, versioned setting definition for one community,
   one canonical byte string defined by [manifest.md](manifest.md).
 - **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
   Dropspots and never reads them. In the tunnel it is the TLS server.

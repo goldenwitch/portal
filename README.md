@@ -25,7 +25,7 @@ cargo run -p portal-community-cli -- mint manifest.toml
 The [manifest](spec/manifest.md) is one canonical byte string, and its SHA-256
 community hash identifies the community. Portal minting parses the same bytes,
 and discovery and tunnel contexts bind the hash, so any change, including only
-the version, makes a new community.
+the name or version, makes a new community.
 
 ## Repository map
 

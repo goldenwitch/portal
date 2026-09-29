@@ -98,6 +98,7 @@ impl Manifest {
 /// The settings a manifest holds; [`Manifest::new`] checks them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestSettings {
+    pub name: String,
     pub version: Version,
     pub dropspots: Vec<Dropspot>,
     pub community: Community,
