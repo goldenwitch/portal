@@ -275,7 +275,16 @@ fn hosts_have_one_representation() {
 
 #[test]
 fn names_are_uris() {
-    for name in ["urn:example:portal", "https://example.com/a?b#c"] {
+    for name in [
+        "urn:example:portal",
+        "https://example.com/a?b#c",
+        "https://user:pass@example.com:8443/a/%7Eb",
+        "https://[2001:db8::1]:443/",
+        "https://[v1.fe:80]/",
+        "https://192.0.2.7",
+        "file:///community",
+        "mailto:portal@example.com",
+    ] {
         let mut named = settings();
         named.name = String::from(name);
         assert!(Manifest::new(named).is_ok(), "{name}");
@@ -286,6 +295,15 @@ fn names_are_uris() {
         "//example.com/a",
         "https://exa mple.com",
         "https://example.com/%zz",
+        "https://example.com/%4",
+        "1https://example.com",
+        "https://example.com:80a/",
+        "https://[2001:db8::g]/",
+        "https://[2001:db8::1/",
+        "https://[2001:db8::1]x/",
+        "https://a@b@example.com/",
+        "https://example.com/a#b#c",
+        "https://example.com/<a>",
     ] {
         let mut named = settings();
         named.name = String::from(name);
