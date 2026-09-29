@@ -1,2 +1,4 @@
 /experiments/void-uefi-usb/void-downloads/*.iso
 /target/
+# The scry corpus and the paper texts it indexes stay local.
+/.scry/
