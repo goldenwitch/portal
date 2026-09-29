@@ -29,7 +29,7 @@ fn settings() -> ManifestSettings {
             mean_poll_interval_ms: 1_000,
             dial_address_limit: 8,
             request_deadline_ms: 5_000,
-            well_known_port: 80,
+            well_known_port: 443,
             write_path: String::from("/dropspot/{index}/write"),
             read_path: String::from("/dropspot/{index}/read"),
             quorum: Quorum {
@@ -136,7 +136,7 @@ fn byte_level_variants_leave_the_grammar() {
     );
     assert!(parse_text(&text.replace("version = \"1.0.0\"", "version = \"1.0.0-rc.1\"")).is_err());
     assert!(parse_text(&text.replace("alpn = \"h3\"", "alpn = \"h2\"")).is_err());
-    assert!(parse_text(&text.replace("well_known_port = 80", "well_known_port = 65536")).is_err());
+    assert!(parse_text(&text.replace("well_known_port = 443", "well_known_port = 65536")).is_err());
     assert_eq!(
         parse_text(""),
         Err(ManifestError::Syntax {

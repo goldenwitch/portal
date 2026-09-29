@@ -26,7 +26,7 @@ version marker.
 | Poll noise | Pending | 1, 7 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 6, 7 |
-| `well_known_port` | 80 | 1, 6, 7 |
+| `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | Discovery and tunnel labels | `portal.discovery.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 5, 8, 12 |

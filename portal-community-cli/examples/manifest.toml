@@ -31,7 +31,7 @@ round_gap_limit_ms = 5000
 mean_poll_interval_ms = 1000
 dial_address_limit = 8
 request_deadline_ms = 5000
-well_known_port = 80
+well_known_port = 443
 write_path = "/dropspot/{index}/write"
 read_path = "/dropspot/{index}/read"
 

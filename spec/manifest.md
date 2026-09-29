@@ -208,5 +208,5 @@ Minting [the example source](../portal-community-cli/examples/manifest.toml)
 gives a community whose hash is:
 
 ```text
-b5c4218ec5a66898b3273f3ab972623bbfcf299cd5e2b74a7a6bba9e2eeba307
+15ee8ecb8cfe77bb22c746d80947a9400e340d59e83b696b319f69f542f830a2
 ```
