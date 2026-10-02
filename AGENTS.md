@@ -22,5 +22,4 @@ Prefer reading files yourself and prefer reading the whole file to guessing the 
 - A catcher MUST dial only literal IP addresses taken from a pitch.
 - When attempting to discover a peer, portals SHOULD perform all of the rendezvouz operations in parallel.
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
-- Each portal MUST have a verifiable hash.
 - The pitcher MUST be able to verify that the catcher has consumed the correct number of contiguous rounds.

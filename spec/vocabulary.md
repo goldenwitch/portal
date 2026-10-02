@@ -11,12 +11,16 @@ shown here.
 
 ## Objects
 
-- **Portal**: a software participant that owns a provisioned identity, trust
-  profile, channel grants, publications, and direct tunnels. A Portal is a
+- **Portal**: a software participant that owns a `MintedPortal`,
+  publications, and direct tunnels. A Portal is a
   peer in the Portal protocol. It may carry the capabilities of both roles,
   and acts as exactly one role in any one rendezvous at a time.
-- **Rendezvous**: one pitcher and one catcher finding each other under one
-  channel grant. The grant's ordered identity pair names which portal pitches.
+- **MintedPortal**: the verified community and group secret that
+  [step 2](steps/02-mint-portal.md) gives every member of a group.
+- **Group**: the portals holding copies of one `MintedPortal`. Every member
+  can find and reach every other member.
+- **Rendezvous**: one pitcher and one catcher of the same group finding each
+  other.
 - **Community manifest**: the named, versioned setting definition for one community,
   one canonical byte string defined by [manifest.md](manifest.md).
 - **Pitcher**: in a rendezvous, the portal that wants to be found. It writes to
@@ -33,8 +37,7 @@ shown here.
   manifest joins the community.
 - **Community parameters**: the settings in the
   [Settings table](settings.md). The core parameters are the settings the
-  [discovery formalism](formalism.md#symbols) names, and the poll-schedule
-  noise; discovery uses them.
+  [discovery formalism](formalism.md#symbols) names; discovery uses them.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
 - **Dropspot server target**: one network target mapped to one Dropspot index.
@@ -81,10 +84,9 @@ shown here.
   `required_contiguous_rounds` contiguous observed rounds, made available for
   a knock. `discover` produces an
   `AuthenticatedDiscovery` for the final round, retaining its canonical
-  `bootstrap`, reconstructed `knock_material`, and verified peer-policy
-  evidence, plus
-  the quorum shares and signatures for the run's rounds. `connect` consumes
-  that handle and sends the contiguous share block for pitcher verification.
+  `bootstrap` and reconstructed `knock_material`, plus the quorum shares for
+  the run's rounds. `connect` consumes
+  that handle and sends the `run_block` for pitcher verification.
 - **Direct contact**: `connect` sends the knock and begins the tunnel
   handshake only after a valid reply. The pitcher answers only a valid knock.
 - **Active tunnel handoff**: `connect` or `accept` produces the active catcher
@@ -121,45 +123,25 @@ Phase-owned handoffs carry operational authority.
   state; explicit signals establish success, while the watchdog reports a
   stalled state.
 
-## Tunnel identity
+## Trust
 
-- **Minting**: provisioning a portal's own credentials, peer trust, and
-  verification policy before runtime operation.
-- **Preshared trust**: the key material two portals hold before a rendezvous:
-  X.509 identities under a shared root, the catcher's X25519 key each pitch is
-  sealed to, the pitcher's Ed25519 key each pitch is signed with, and the
-  channel secret. [Step 2](steps/02-mint-portal.md) provisions it.
-- **Provisioning authority**: an issuer used at minting, whose public trust
-  material supports local runtime verification.
-- **Trust anchor**: locally trusted public verification material.
-- **Portal identity credentials**: the portal's own identity certificate and
-  private signing capability.
-- **Peer trust**: public verification material and the identities and roles
-  authorized by local policy.
-- **Delegation authority**: permission for a portal identity to issue tunnel
-  certificates under the selected credential profile.
-- **Discovery encryption keypair**: a recipient's public encryption key and
-  corresponding private decryption capability.
-- **Sender signature**: evidence produced with a private signing key and
-  checked with the corresponding public verification key.
-- **Ephemeral tunnel credential**: a fresh per-tunnel keypair and certificate
-  for its public key, signed by the portal's identity private signing key.
-  The private key remains portal-local.
-- **Channel grant**: locally provisioned authorization for an ordered
-  catcher/pitcher identity pair, channel secret, and id/domain.
-- **Active publication**: locally owned bootstrap and intended peer grant,
-  registered before dispatch and retained for its authorization lifetime.
+- **Minting**: producing a group's `MintedPortal` before runtime operation.
+- **Preshared trust**: the group key, which every member derives from the
+  group secret and nobody else can. [Step 2](steps/02-mint-portal.md) mints
+  the secret.
+- **Ephemeral tunnel credential**: a fresh per-tunnel keypair and a
+  self-signed certificate for its public key. The private key remains
+  portal-local.
+- **Active publication**: a locally owned bootstrap, registered before
+  dispatch and retained for its lifetime.
 - **TLS exporter**: connection-specific keying material derived by the TLS
   implementation from a completed handshake and an application label/context.
-- **Bootstrap** (`bootstrap`): the dial addresses, identity selection, and
-  publication nonce needed to begin a direct tunnel.
+- **Bootstrap** (`bootstrap`): the dial addresses and publication nonce needed
+  to begin a direct tunnel.
 - **Connection binding**: verifiable association of Portal authorization and
   discovery context with a particular authenticated transport connection.
 - **Runtime trust independence**: local verification of discovery, tunnel
-  establishment, and tunnel use from mint-time provisioning and peer evidence.
-- **Portal hash**: the SHA-256 digest of the exact provisioned portal identity
-  certificate DER; peer policy uses this digest as the portal's verifiable
-  identity selector.
+  establishment, and tunnel use from the `MintedPortal` and peer evidence.
 
 The [trust contract](trust.md) owns these roles' security requirements; the
 [steps](index.md#steps) define their concrete realization.

@@ -86,17 +86,13 @@ bootstrap_address_count_encoding = "u8"
 bootstrap_address_family_encoding = "u8"
 bootstrap_port_encoding = "u16-big-endian"
 bootstrap_nonce_bytes = 32
-canonical_name_max_bytes = 253
-canonical_label_max_bytes = 63
-channel_text_max_bytes = 255
-channel_secret_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
 action_id_max_bytes = 255
 cleartext_version_marker = false
 reserves_extension_space = false
-tunnel_authorization = "HMAC-SHA256 keyed by the channel secret and bound to a TLS exporter"
+tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
 bootstrap_ipv6_scope_id = 0
 bootstrap_address_families = [4, 6]
@@ -107,30 +103,38 @@ proof_comparison_constant_time = true
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
+scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
 binary_header_encoding = "lowercase-hex-32-bytes"
 
 [protocol.labels]
-discovery_context = "portal.discovery.context"
-discovery_signature = "portal.discovery.signature"
-discovery_hpke = "portal.discovery.hpke"
+group = "portal.group"
+pitch_key = "portal.pitch.key"
+knock_round_key = "portal.knock.round_key"
+knock_nonce = "portal.knock.nonce"
+knock = "portal.knock"
+knock_reply = "portal.knock.reply"
+tunnel_key = "portal.tunnel.key"
 tunnel_context = "portal.tunnel.context"
 tunnel_proof = "portal.tunnel.proof"
 tls_exporter = "EXPORTER-Portal-Authorization"
 
-[protocol.pitch_crypto]
-hpke_mode = "base"
-hpke_kem = "DHKEM(X25519, HKDF-SHA256)"
-hpke_kem_id = "0x0020"
-hpke_kdf = "HKDF-SHA256"
-hpke_kdf_id = "0x0001"
-hpke_aead = "ChaCha20Poly1305"
-hpke_aead_id = "0x0003"
-signature = "Ed25519"
+[protocol.sealing]
+key_derivation = "HMAC-SHA256"
+aead = "ChaCha20Poly1305"
+salt_bytes = 32
+nonce = "zero"
+
+[protocol.knock_material]
+sharing = "Shamir over the Ed25519 scalar field"
+share_bytes = 32
+
+[protocol.polling]
+gaps = "exponential"
 
 [protocol.certificates]
 version = "X.509 v3"
-identity_key = "P-256"
-identity_signature = "ECDSA-SHA256"
+leaf_key = "P-256"
+leaf_signature = "ECDSA-SHA256"
 tunnel_leaf_serial_random_bytes = 16
 
 [protocol.tls]
@@ -150,10 +154,6 @@ header_prefix = "portal-"
 [protocol.actions]
 header_prefix = "portal-action-"
 ```
-
-Settings whose values are pending, the poll-schedule noise and the
-`knock_material`
-choices, enter the grammar when they are decided.
 
 ## Constraints
 
@@ -208,5 +208,5 @@ Minting [the example source](../portal-community-cli/examples/manifest.toml)
 gives a community whose hash is:
 
 ```text
-15ee8ecb8cfe77bb22c746d80947a9400e340d59e83b696b319f69f542f830a2
+4c43154f6ba58cfb606fe3f36cb23d95bbd3a0a7764614f1606d59e2cb34ff1f
 ```

@@ -12,7 +12,7 @@ A catcher, through its discovery provider.
 | Setting | Used for |
 | --- | --- |
 | `mean_poll_interval_ms` | Poll schedule |
-| Poll noise | Poll schedule |
+| `[protocol.polling]` | Gap distribution |
 | `dropspots_read_per_poll` and the Dropspot list | Which Dropspots a poll reads |
 | `slots_per_dropspot` and `slot_size_bytes` | Expected read size |
 | `read_path`, `well_known_port`, and `request_deadline_ms` | Read requests |
@@ -22,9 +22,9 @@ A catcher, through its discovery provider.
 - A poll reads `dropspots_read_per_poll` Dropspots chosen uniformly at random
   from the list, fresh for every poll. The reads of a poll are launched in
   parallel.
-- Polls follow the community's schedule: a mean interval of
-  `mean_poll_interval_ms` with the community's noise applied, so every catcher
-  looks the same to a Dropspot.
+- The gaps between polls MUST be independent and exponentially distributed
+  with mean `mean_poll_interval_ms`, drawn from secure entropy, so every
+  catcher looks the same to a Dropspot and no persistent phase exists.
 - Poll timing does not depend on the content of any slot, on any pitcher's
   timing, or on whether the catcher has found what it wants.
 - The poller belongs to the discovery provider, not to one `discover` call.
@@ -44,9 +44,3 @@ bytes.
 
 The slots of each Dropspot read, each tagged with the index the read was
 addressed to, to [step 8](08-open-slots.md).
-
-## Pending
-
-- The poll-noise distributions a manifest can name, and their parameters.
-  Exponentially distributed gaps remove any persistent phase, at the cost of
-  longer worst-case waits than a fixed interval with jitter.

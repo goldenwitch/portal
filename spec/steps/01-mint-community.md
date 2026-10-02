@@ -1,6 +1,6 @@
 # Step 1: Mint a community
 
-Specification version: 1.0.0
+Specification version: 1.1.0
 
 A community is minted once. Everything later steps agree on comes from here,
 and the [discovery formalism](../formalism.md) prices its
@@ -21,10 +21,6 @@ Every [setting](../settings.md) is fixed at this step.
   value for every setting.
 - Every parameter that can vary MUST be a manifest setting. The rules for
   interpreting a manifest MUST be the same for every community.
-- A Portal MUST accept a manifest only if it matches the
-  [grammar](../manifest.md#grammar) and satisfies the
-  [constraints](../manifest.md#constraints).
-- Every Portal in the community MUST use the values of its verified manifest.
 - Dropspots live in the commons. The list MUST name the Dropspots the
   community uses, each entry holding that Dropspot's host, and a Dropspot's
   index MUST be its position in the list.
@@ -34,12 +30,11 @@ Every [setting](../settings.md) is fixed at this step.
 - The minter MUST name the community with a URI and MAY choose any version
   the grammar admits. Communities whose names or versions differ MUST NOT
   interoperate, even when their settings are identical.
-- Every Portal MUST identify the community by its
-  [community hash](../manifest.md#community-hash), computed from the
-  manifest's canonical form.
-- The community hash MUST enter every discovery and tunnel context, so the
-  settings define the community cryptographically. A Portal MUST NOT be able
-  to decrypt another community's pitches.
+- The [community hash](../manifest.md#community-hash), computed from the
+  manifest's canonical form, MUST identify the community.
+- Communities MUST be cryptographically separate: the community hash MUST
+  enter every discovery and tunnel context, so no Portal can decrypt another
+  community's pitches.
 
 ## Hands on
 
@@ -56,4 +51,4 @@ files.
 - A reference community manifest whose Dropspots are CI-deployed hosts, with
   its `dropspots_written_per_round`, `dropspots_read_per_poll`, `quorum`,
   `required_contiguous_rounds`, `round_period_ms`, `round_gap_limit_ms`,
-  `mean_poll_interval_ms`, poll noise, and `dial_address_limit`.
+  `mean_poll_interval_ms`, and `dial_address_limit`.

@@ -21,8 +21,7 @@ cryptographic or state acceptance. They accept only the schemas defined here;
 anything else is `InvalidMessage`. No schema carries a version marker or
 reserves room for additions: the community's manifest decides every schema.
 
-Channel id and domain are nonempty UTF-8 strings of at most 255 bytes, compared
-byte for byte. An action id is a nonempty UTF-8 value of at most 255 bytes that
+An action id is a nonempty UTF-8 value of at most 255 bytes that
 also satisfies HTTP header-value constraints. Binary values in HTTP headers are
 exactly 64 lowercase hexadecimal characters for 32 bytes, and proofs are
 compared as fixed-length bytes in constant time.
@@ -33,8 +32,7 @@ The `bootstrap` is:
 
 ```text
 address = U8(address_family) || address_octets || U16(port)
-bootstrap = U8(address_count) || address x address_count
-    || Text(server_name) || publication_nonce
+bootstrap = U8(address_count) || address x address_count || publication_nonce
 ```
 
 - `address_count` is at least 1 and at most the community's dial-address limit,
@@ -42,12 +40,27 @@ bootstrap = U8(address_count) || address x address_count
 - `address_family` is 4 or 6, with respectively 4 or 16 network-order octets.
   The port is 1..65535. IPv6 uses scope id zero, and IPv4-mapped IPv6 is
   rejected so every address has one representation.
-- `server_name` follows the [canonical name grammar](steps/02-mint-portal.md#canonical-names).
 - Every round of a publication carries its `bootstrap` verbatim, and
   `bootstrap_digest = SHA256(bootstrap)`.
+
+## Scalars
+
+`knock_material` and each `knock_material_share` are scalars modulo the Ed25519
+group order ℓ (RFC 8032), encoded as 32 bytes little-endian, the one
+exception to big-endian integers. A parser accepts only values below ℓ.
+
+## Run block
+
+```text
+run_block = U32(record_count) || record x record_count
+record    = U64(round) || knock_material
+```
+
+`record_count` is the community's `required_contiguous_rounds`, and the
+records are in round-number order.
 
 ## Tests
 
 Portal's encodings are checked by round-trip, tamper, and rejection tests, not
-by recorded byte vectors. The HPKE and Ed25519 libraries are checked against
-RFC 9180 Appendix A.2 and RFC 8032.
+by recorded byte vectors. Its cryptographic libraries are checked against
+their published test vectors.
