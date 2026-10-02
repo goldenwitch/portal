@@ -32,6 +32,9 @@ the name or version, makes a new community.
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
 - [Guidance](guidance/README.md) helps a community minter choose safe values.
+- [Proposals](proposals/) hold designs under review that are not part of the
+	specification, such as
+	[dual key regression for group keys](proposals/dual-key-regression.md).
 - [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
 	`no_std` functions with no I/O, starting with the community manifest parser
 	and community hash.
