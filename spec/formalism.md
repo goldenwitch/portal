@@ -81,7 +81,7 @@ D = (J - 1)\,T + V + \delta
 
 where V is the wait from the final round's writes to the catcher's next poll,
 and δ is the read: its request round trip, the transfer of $R M S$ bytes, and
-$R M$ decapsulations. With a fixed poll interval at a uniform phase,
+$R M$ trial openings. With a fixed poll interval at a uniform phase,
 $V \sim \mathrm{Uniform}(0, L)$; with exponential poll gaps,
 $V \sim \mathrm{Exponential}$ with mean L. Since $J \ge P$, a handoff comes no
 sooner than $(P - 1)\,T$ after the first round the catcher observes.
@@ -192,7 +192,7 @@ $c^{P}$, and each poll is an attempt.
 | Party | Cost |
 | --- | --- |
 | Pitcher | $W S$ bytes written per round |
-| Catcher | $R M S$ bytes read and $R M$ decapsulations per poll |
+| Catcher | $R M S$ bytes read and $R M$ trial openings per poll |
 | Each Dropspot i | $\text{catchers} \cdot \frac{R}{N} \cdot \frac{M S}{L}$ bytes per second sent; $\left(K_h + F_i\right) \frac{S}{L}$ bytes per second received |
 
 ## Full coverage

@@ -19,7 +19,7 @@ version marker.
 | `dropspots_written_per_round` | Pending | 1, 4, 5, 6 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count` | Pending | 1, 4, 5, 9, 12 |
-| `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 9, 12 |
+| `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 4, 9, 12 |
 | `round_period_ms` | Pending | 1, 4, 10 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
@@ -47,5 +47,5 @@ version marker.
 | `max_connection_seconds` | 3600 | 11, 12 |
 | `clock_skew_seconds` | 30 | 11 |
 | `max_concurrent_handshakes` | 64 | 11 |
-| `max_active_publications` | 64 | 4 |
+| `max_active_publications` | 64 | 4, 10 |
 | `max_pending_verifications` | 256 | 11 |

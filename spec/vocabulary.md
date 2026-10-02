@@ -84,9 +84,9 @@ shown here.
   `required_contiguous_rounds` contiguous observed rounds, made available for
   a knock. `discover` produces an
   `AuthenticatedDiscovery` for the final round, retaining its canonical
-  `bootstrap` and reconstructed `knock_material`, plus the quorum shares for
-  the run's rounds. `connect` consumes
-  that handle and sends the `run_block` for pitcher verification.
+  `bootstrap` and reconstructed `knock_material`, plus the run's `run_block`.
+  `connect` consumes that handle and sends the `run_block` for pitcher
+  verification.
 - **Direct contact**: `connect` sends the knock and begins the tunnel
   handshake only after a valid reply. The pitcher answers only a valid knock.
 - **Active tunnel handoff**: `connect` or `accept` produces the active catcher
