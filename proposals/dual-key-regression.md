@@ -15,8 +15,9 @@ are anonymous. A pitcher, the member that wants to be found, only writes
 sealed pitches. A catcher, the member looking for it, only reads, and tries to
 open every slot it reads.
 
-Today a group is one 32-byte `group_secret`, drawn once by a single minter
-and copied to every member. Pitches are sealed under it
+Today a group is one `group_secret`, drawn once by a single minter and copied
+to every member; its length is `group_secret_bytes` in the community manifest.
+Pitches are sealed under it
 ([step 5](../spec/steps/05-seal-pitches.md)):
 
 ```text

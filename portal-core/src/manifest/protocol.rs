@@ -15,6 +15,7 @@ cleartext_version_marker = false
 reserves_extension_space = false
 tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
+group_secret_bytes = 32
 bootstrap_ipv6_scope_id = 0
 bootstrap_address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true

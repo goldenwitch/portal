@@ -2,10 +2,6 @@
 
 A session serves one rendezvous and fixes which role the portal plays in it.
 
-## Who
-
-A portal, holding its `MintedPortal` from [step 2](02-mint-portal.md).
-
 ## Settings
 
 None beyond the `MintedPortal` and the community parameters.

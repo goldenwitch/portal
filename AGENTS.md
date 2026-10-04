@@ -3,6 +3,10 @@ Portal is a library that enables point to point peer tunneling without needing t
 
 Prefer reading files yourself and prefer reading the whole file to guessing the line count.
 
+## Bacchus and .vine files
+Use .vine files as you work to encode facts and tasks.
+https://github.com/goldenwitch/bacchus/blob/main/docs/VINE/v1.2.0.md
+
 ## Hard Invariants
 - Tunneling MUST be http/3 over QUIC.
 - Discovery of peers MUST be done via the Dropspot community

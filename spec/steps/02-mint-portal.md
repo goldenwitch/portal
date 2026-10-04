@@ -1,21 +1,15 @@
 # Step 2: Mint a group of portals
 
-A group is minted once, from one point. The minter draws one secret, and every
-portal holding a copy of the result is a member. Each member can find and
-reach every other member, and verifies discovery, tunnels, and actions
-locally, without reaching any authority at runtime.
+Even within a community, only portals who share a "Group" can communicate with each other. This is accomplished by "minting" a "group" of portals with shared entropy. The definition of what "group" a portal is in lives in what it can decrypt from the dropspot.
 
-## Who
-
-Whoever mints the group, and each portal that receives a copy.
-
-## Settings
+## Parameters
 
 | Setting | Used for |
 | --- | --- |
-| `digest_algorithm`, `group` label | The group key |
-
-## Requirements
+| `group_label` | The label that identifies the group to humans. Not unique but still included in the compound group_key used in the publishing process |
+| `group_secret` | The shared
+| `group_secret_bytes` | Length of `group_secret` |
+| `group_key` | `group_label` |
 
 ### Community
 
@@ -33,8 +27,9 @@ Whoever mints the group, and each portal that receives a copy.
 
 ### Group
 
-Group minting MUST draw a 32-byte `group_secret` from secure entropy and
-produce one `MintedPortal` holding the verified community and `group_secret`.
+Group minting MUST draw `group_secret_bytes` random bytes from secure entropy
+for `group_secret` and produce one `MintedPortal` holding the verified
+community and `group_secret`.
 
 - One minter MUST mint the whole group. `group_secret` MUST come only from
   that draw, never from a passphrase, from another group, or from material
@@ -79,7 +74,8 @@ hexadecimal digits, two per byte, high digit first, of:
 minted_portal = Prefixed(manifest) || community_hash || group_secret
 ```
 
-- `manifest` is the canonical form, and `group_secret` is 32 bytes.
+- `manifest` is the canonical form, and `group_secret` is
+  `group_secret_bytes` bytes.
 - A reader MUST reject the file unless `manifest` passes the checks under
   [Community](#community) and `community_hash` is its community hash.
 - The file never changes after minting; a portal only reads it.

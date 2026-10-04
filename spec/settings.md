@@ -28,6 +28,7 @@ version marker.
 | `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
+| `group_secret_bytes` | 32 | 2 |
 | Labels | `portal.group`, `portal.pitch.key`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 5, 10, 12 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 5, 8 |
 | Poll gaps | Exponential | 7 |

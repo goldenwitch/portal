@@ -94,6 +94,7 @@ cleartext_version_marker = false
 reserves_extension_space = false
 tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
+group_secret_bytes = 32
 bootstrap_ipv6_scope_id = 0
 bootstrap_address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
@@ -208,5 +209,5 @@ Minting [the example source](../portal-community-cli/examples/manifest.toml)
 gives a community whose hash is:
 
 ```text
-4c43154f6ba58cfb606fe3f36cb23d95bbd3a0a7764614f1606d59e2cb34ff1f
+7f86dde917c9ecc984717305c64499ee2bdb5fadb3d02fbb764e058de7923c9c
 ```

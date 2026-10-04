@@ -6,10 +6,6 @@ A community is minted once. Everything later steps agree on comes from here,
 and the [discovery formalism](../formalism.md) prices its
 [core parameters](../vocabulary.md).
 
-## Who
-
-Whoever mints the community, and every portal that later joins it.
-
 ## Settings
 
 Every [setting](../settings.md) is fixed at this step.
