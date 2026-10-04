@@ -28,16 +28,28 @@ connection, the knock's `round_key` ([step 10](10-knock.md)), and the
 `bootstrap` (the pitcher's registered publication supplies it; catcher input
 only selects the entry):
 
-```text
-tunnel_key     = HMAC-SHA256(round_key, Text("portal.tunnel.key"))
-tunnel_context = Text("portal.tunnel.context") || community_hash
-    || bootstrap_digest || publication_nonce
-    || Text("catcher") || Text("pitcher")
-exporter_value = TLS-Exporter("EXPORTER-Portal-Authorization",
-    SHA256(tunnel_context), 32)
-Proof(stage, fields) = HMAC-SHA256(tunnel_key,
-    Text("portal.tunnel.proof") || exporter_value || SHA256(tunnel_context)
-    || U8(stage) || Prefixed(fields))
+```math
+\begin{aligned}
+\mathtt{tunnel\_key} &=
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{round\_key},
+    \operatorname{Text}(\mathtt{"portal.tunnel.key"})) \\
+\mathtt{tunnel\_context} &=
+  \operatorname{Text}(\mathtt{"portal.tunnel.context"}) \Vert
+  \mathtt{community\_hash} \Vert \mathtt{bootstrap\_digest} \Vert
+  \mathtt{publication\_nonce} \Vert
+  \operatorname{Text}(\mathtt{"catcher"}) \Vert
+  \operatorname{Text}(\mathtt{"pitcher"}) \\
+\mathtt{exporter\_value} &=
+  \operatorname{TLS\text{-}Exporter}(\mathtt{"EXPORTER-Portal-Authorization"},
+    \operatorname{SHA256}(\mathtt{tunnel\_context}), 32) \\
+\operatorname{Proof}(\mathtt{stage},\mathtt{fields}) &=
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{tunnel\_key},
+    \operatorname{Text}(\mathtt{"portal.tunnel.proof"}) \Vert
+    \mathtt{exporter\_value} \Vert
+    \operatorname{SHA256}(\mathtt{tunnel\_context}) \Vert
+    \operatorname{U8}(\mathtt{stage}) \Vert
+    \operatorname{Prefixed}(\mathtt{fields}))
+\end{aligned}
 ```
 
 Only the pitcher and a member that opened a quorum of the final round's
@@ -53,11 +65,11 @@ exporter value stays out of headers and diagnostics.
 
 | Stage | Sender and meaning | `fields` |
 | --- | --- | --- |
-| 1 | Catcher time request and `run_block` | `I64(catcher_sent_ms) || SHA256(run_block)` |
-| 2 | Pitcher time response | `I64(catcher_sent_ms) || I64(pitcher_received_ms) || I64(pitcher_sent_ms) || I64(lifetime_ms)` |
+| 1 | Catcher time request and `run_block` | $\operatorname{I64}(\mathtt{catcher\_sent\_ms}) \Vert \operatorname{SHA256}(\mathtt{run\_block})$ |
+| 2 | Pitcher time response | $\operatorname{I64}(\mathtt{catcher\_sent\_ms}) \Vert \operatorname{I64}(\mathtt{pitcher\_received\_ms}) \Vert \operatorname{I64}(\mathtt{pitcher\_sent\_ms}) \Vert \operatorname{I64}(\mathtt{lifetime\_ms})$ |
 | 3 | Catcher confirmation | The four timestamps (catcher-sent, pitcher-received, pitcher-sent, catcher-received) as `I64`, then `I64(chosen_lifetime_ms)` |
 | 4 | Pitcher acknowledgement | The same four timestamps and chosen lifetime |
-| 5 | Catcher action ([step 13](13-carry-actions.md)) | `Text(action_id) || U64(sequence) || I64(not_before_ms) || I64(expires_ms)` |
+| 5 | Catcher action ([step 13](13-carry-actions.md)) | $\operatorname{Text}(\mathtt{action\_id}) \Vert \operatorname{U64}(\mathtt{sequence}) \Vert \operatorname{I64}(\mathtt{not\_before\_ms}) \Vert \operatorname{I64}(\mathtt{expires\_ms})$ |
 
 A proof cannot move to another connection or the opposite direction.
 

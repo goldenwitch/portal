@@ -185,8 +185,10 @@ Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 `portal.community.manifest`, with `U32` and `U64` as in
 [encoding.md](encoding.md):
 
-```text
-community_hash = SHA256(U32(|L|) || L || U64(|M|) || M)
+```math
+\mathtt{community\_hash} =
+  \operatorname{SHA256}(\operatorname{U32}(|L|) \Vert L \Vert
+    \operatorname{U64}(|M|) \Vert M)
 ```
 
 The hash is the community's identity and is not stored in the manifest.

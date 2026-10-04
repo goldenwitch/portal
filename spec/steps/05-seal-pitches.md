@@ -21,21 +21,30 @@ A pitcher.
 
 For one round sealed to Dropspot `index`:
 
-```text
-round_data  = U64(round) || I64(witnessed_ms) || Prefixed(bootstrap)
-    || knock_material_share
-salt        = 32 bytes of secure entropy
-sealing_key = HMAC-SHA256(group_key,
-                  Text("portal.pitch.key") || U16(index) || salt)
-plaintext   = Prefixed(round_data) || zero bytes
-pitch       = salt || ChaCha20-Poly1305(sealing_key, nonce = 12 zero bytes,
-                  aad = empty, plaintext)
+```math
+\begin{aligned}
+\mathtt{round\_data} &= \operatorname{U64}(\mathtt{round}) \Vert
+  \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert
+  \operatorname{Prefixed}(\mathtt{bootstrap}) \\
+&\quad\Vert \mathtt{knock\_material\_share} \\
+\mathtt{salt} &= 32\,\mathrm{bytes\ of\ secure\ entropy} \\
+\mathtt{sealing\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_key},
+  \operatorname{Text}(\mathtt{"portal.pitch.key"}) \Vert
+  \operatorname{U16}(\mathtt{index}) \Vert \mathtt{salt}) \\
+\mathtt{plaintext} &= \operatorname{Prefixed}(\mathtt{round\_data}) \Vert
+  \mathrm{zero\ bytes} \\
+\mathtt{pitch} &= \mathtt{salt} \Vert
+  \operatorname{ChaCha20\text{-}Poly1305}(\mathtt{sealing\_key},
+    \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
+    \mathtt{aad} = \mathrm{empty}, \mathtt{plaintext})
+\end{aligned}
 ```
 
 Encodings follow [encoding.md](../encoding.md). `knock_material_share` is the
 32-byte scalar [step 4](04-publish.md) computes for `index`. ChaCha20-Poly1305
-is RFC 8439, and the zero bytes make `|pitch|` exactly `slot_size_bytes`:
-`|plaintext| = slot_size_bytes - 48`.
+is RFC 8439, and the zero bytes make
+$\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$:
+$\lvert\mathtt{plaintext}\rvert = \mathtt{slot\_size\_bytes} - 48$.
 
 - The fresh `salt` gives every pitch its own `sealing_key`, so the zero nonce
   never repeats under a key. The pitches of a round share no bytes, and

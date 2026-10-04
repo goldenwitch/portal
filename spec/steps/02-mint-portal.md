@@ -4,12 +4,12 @@ Even within a community, only portals who share a "Group" can communicate with e
 
 ## Parameters
 
-| Setting | Used for |
+| Parameter | Meaning |
 | --- | --- |
-| `group_label` | The label that identifies the group to humans. Not unique but still included in the compound group_key used in the publishing process |
-| `group_secret` | The shared
-| `group_secret_bytes` | Length of `group_secret` |
-| `group_key` | `group_label` |
+| `group_label` | Human-readable label only; it is not unique and is not part of `group_key`. |
+| `group_secret_bytes` | Fixed length of `group_secret`: 32 bytes, as set in the Protocol block. |
+| `group_secret` | Fresh random secret shared with the group and stored in each `MintedPortal`; input key for the derivation below. |
+| `group_key` | Derived preshared trust key; it is not independently chosen or stored. See the derivation below. |
 
 ### Community
 
@@ -50,8 +50,11 @@ community and `group_secret`.
 
 ### Group key
 
-```text
-group_key = HMAC-SHA256(group_secret, Text("portal.group") || community_hash)
+```math
+\mathtt{group\_key} =
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_secret},
+    \operatorname{Text}(\mathtt{"portal.group"}) \Vert
+    \mathtt{community\_hash})
 ```
 
 - `group_key` is the preshared trust. Discovery MUST seal and open pitches
@@ -70,8 +73,10 @@ group_key = HMAC-SHA256(group_secret, Text("portal.group") || community_hash)
 A stored `MintedPortal` is one file, `NAME.portal`, holding only lowercase
 hexadecimal digits, two per byte, high digit first, of:
 
-```text
-minted_portal = Prefixed(manifest) || community_hash || group_secret
+```math
+\mathtt{minted\_portal} =
+  \operatorname{Prefixed}(\mathtt{manifest}) \Vert
+  \mathtt{community\_hash} \Vert \mathtt{group\_secret}
 ```
 
 - `manifest` is the canonical form, and `group_secret` is

@@ -4,12 +4,20 @@ These rules apply to every byte string the steps define.
 
 ## Canonical encoding
 
-All cryptographic inputs are octet strings. `||` is concatenation. `U8`, `U16`,
-`U32`, and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
-fixed-width signed two's-complement big-endian. `Prefixed(bytes)` is
-`U32(length) || bytes`, and `Text` is a `Prefixed` of its stated ASCII or UTF-8
-encoding. Literals are their exact ASCII bytes with no terminator. Hashes and
-nonces are 32 bytes. The schemas fix field order.
+All cryptographic inputs are octet strings. For octet strings $a$ and $b$,
+$a \Vert b$ denotes their concatenation in that order. `U8`, `U16`, `U32`,
+and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
+fixed-width signed two's-complement big-endian. `Prefixed(bytes)` encodes the
+byte length followed by the bytes:
+
+```math
+\operatorname{Prefixed}(\texttt{bytes}) =
+  \operatorname{U32}(|\texttt{bytes}|) \Vert \texttt{bytes}
+```
+
+`Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
+their exact ASCII bytes with no terminator. Hashes and nonces are 32 bytes.
+The schemas fix field order.
 
 Use `Text` for a label or string explicitly wrapped in `Text(...)`. A protocol
 label passed directly as a byte-string input, such as a TLS exporter label, is
@@ -30,9 +38,15 @@ compared as fixed-length bytes in constant time.
 
 The `bootstrap` is:
 
-```text
-address = U8(address_family) || address_octets || U16(port)
-bootstrap = U8(address_count) || address x address_count || publication_nonce
+```math
+\begin{aligned}
+\mathtt{address} &= \operatorname{U8}(\mathtt{address\_family})
+  \Vert \texttt{address\_octets} \Vert \operatorname{U16}(\texttt{port}) \\
+\mathtt{bootstrap} &= \operatorname{U8}(\mathtt{address\_count}) \Vert
+  \underbrace{\texttt{address} \Vert \cdots \Vert \texttt{address}}
+    _{\texttt{address\_count}\ \text{copies}} \Vert
+  \mathtt{publication\_nonce}
+\end{aligned}
 ```
 
 - `address_count` is at least 1 and at most the community's dial-address limit,
@@ -41,7 +55,8 @@ bootstrap = U8(address_count) || address x address_count || publication_nonce
   The port is 1..65535. IPv6 uses scope id zero, and IPv4-mapped IPv6 is
   rejected so every address has one representation.
 - Every round of a publication carries its `bootstrap` verbatim, and
-  `bootstrap_digest = SHA256(bootstrap)`.
+  $\mathtt{bootstrap\_digest} =
+  \operatorname{SHA256}(\mathtt{bootstrap})$.
 
 ## Scalars
 
@@ -51,9 +66,14 @@ exception to big-endian integers. A parser accepts only values below ℓ.
 
 ## Run block
 
-```text
-run_block = U32(record_count) || record x record_count
-record    = U64(round) || knock_material
+```math
+\begin{aligned}
+\mathtt{run\_block} &= \operatorname{U32}(\mathtt{record\_count}) \Vert
+  \underbrace{\texttt{record} \Vert \cdots \Vert \texttt{record}}
+    _{\texttt{record\_count}\ \text{records}} \\
+\mathtt{record} &= \operatorname{U64}(\mathtt{round}) \Vert
+  \mathtt{knock\_material}
+\end{aligned}
 ```
 
 `record_count` is the community's `required_contiguous_rounds`, and the

@@ -1,13 +1,49 @@
 vine 1.2.0
 ---
-[root] Commit baseline and align conjunction notation (planning)
-Establish a clear baseline commit, then decide whether any Portal specification text needs conjunction-notation alignment.
--> baseline
+[root] Align Portal notation and parameter definitions (complete)
+Keep rendered specification notation consistent, clarify Step 2 parameters against the key derivation, and commit the related spec changes after verification.
+-> commit
 -> notation
 ---
-[baseline] Commit existing pending changes (complete)
-Commit the eight tracked files already modified in the worktree as a separate baseline. Exclude this task graph so the existing work remains an isolated commit.
+[notation] Plan and align specification notation (complete)
+Coordinate the notation inventory, policy, specification edits, and review. Keep changes limited to notation and preserve the exact meaning of every encoding and cryptographic construction.
+-> inventory
+-> normalize
+-> policy
+-> verify
 ---
-[notation] Align conjunction notation in the specification (notstarted)
-After the baseline commit, locate the intended specification occurrences and align them: use 'and' in prose, reserving formal symbols for equations. A prior repository search found `&&` only in Rust code, not in the specification, so confirm which prose or mathematical notation is meant before editing.
+[verify] Verify notation and semantic preservation (complete)
+Verified no raw || or && remains in spec/, no tab-corrupted TeX commands, and no whitespace errors. All 23 workspace tests pass. GPT-6 Luna's static review found only the algorithm-name hyphen typography issue, now fixed. No local KaTeX renderer was available, so rendered output remains unverified; the independent reviewer found the math syntax otherwise consistent.
+-> normalize
+---
+[normalize] Normalize byte-construction formulas (complete)
+Converted byte-construction equations in spec/encoding.md, spec/manifest.md, and steps 02, 05, 10, and 12 to rendered math using \Vert. Added explicit text hyphens in algorithm names after review. Wire field order and encodings are unchanged; the existing Step 2 parameter-row deletion is preserved.
+-> policy
+---
+[policy] Set notation policy (complete)
+Adopt one notation policy for the concrete normalization pass.
+-> inventory
+> Use rendered mathematical notation for protocol construction equations, matching the existing fenced math style in spec/formalism.md.
+> Use \Vert for left-to-right concatenation of octet strings, defined once in spec/encoding.md.
+> Use 'and'/'or' in normative prose; reserve \land and \lor for actual logical formulas. Do not use Rust && in specification prose.
+> Use \text{-} for hyphens within rendered algorithm names so they cannot be mistaken for subtraction.
+> Do not change byte encodings, field order, algorithms, or source-code operators; this pass covers normative spec/ only.
+---
+[inventory] Inventory current notation (complete)
+Initial pre-edit scan found `||` as octet concatenation in six normative spec files: encoding.md, manifest.md, and steps 02, 05, 10, and 12. It found no `&&`, `\land`, `\lor`, or `\Vert` in spec/ before this work. formalism.md already had 14 fenced math blocks. Rust operators and the non-normative proposal are outside this pass. Preserve the user's uncommitted removal of the group_key parameter-table row in Step 2.
 -> baseline
+---
+[baseline] Keep baseline history intact (complete)
+The prior pending changes are already committed; subsequent notation work is separate.
+---
+[parameters] Align Step 2 parameter definitions (complete)
+Replaced the incomplete Step 2 table with definitions for the human-facing group_label, fixed 32-byte group_secret_bytes, randomly minted and shared group_secret, and derived group_key. Explicitly states that group_label is not cryptographic input. Preserved the existing derivation, notation edits, and user-authored removal of the stale group_key row.
+-> notation
+> The existing group_key formula is authoritative: only group_secret and community_hash enter the derivation.
+> group_label is a human-readable label only; it is not unique and is not part of group_key.
+> group_secret_bytes is a fixed 32-byte protocol value, not a per-group choice.
+> group_secret is randomly minted and stored; group_key is derived preshared trust, not independently chosen or stored.
+---
+[commit] Commit verified notation and parameter edits (complete)
+After focused review, tests, and spec scans pass, commit the related notation and Step 2 parameter changes together with the updated VINE task record. Leave unrelated work untouched.
+-> parameters

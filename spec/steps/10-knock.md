@@ -36,14 +36,21 @@ The pitcher stays silent to everyone who cannot prove the preshared trust, and
 the catcher trusts a key, never an address. From the final round's
 `knock_material`:
 
-```text
-round_key   = HMAC-SHA256(knock_material, Text("portal.knock.round_key"))
-knock_nonce = HMAC-SHA256(knock_material, Text("portal.knock.nonce"))
-fresh       = 32 bytes of secure entropy
-knock       = fresh || HMAC-SHA256(round_key,
-                  Text("portal.knock") || knock_nonce || fresh || destination)
-reply       = HMAC-SHA256(round_key,
-                  Text("portal.knock.reply") || knock_nonce || fresh)
+```math
+\begin{aligned}
+\mathtt{round\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_material},
+  \operatorname{Text}(\mathtt{"portal.knock.round_key"})) \\
+\mathtt{knock\_nonce} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_material},
+  \operatorname{Text}(\mathtt{"portal.knock.nonce"})) \\
+\mathtt{fresh} &= 32\,\mathrm{bytes\ of\ secure\ entropy} \\
+\mathtt{knock} &= \mathtt{fresh} \Vert
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{round\_key},
+    \operatorname{Text}(\mathtt{"portal.knock"}) \Vert
+    \mathtt{knock\_nonce} \Vert \mathtt{fresh} \Vert \mathtt{destination}) \\
+\mathtt{reply} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{round\_key},
+  \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert
+  \mathtt{knock\_nonce} \Vert \mathtt{fresh})
+\end{aligned}
 ```
 
 `knock_material` enters as its 32-byte scalar encoding, and `destination` is
