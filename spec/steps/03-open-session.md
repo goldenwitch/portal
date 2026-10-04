@@ -66,7 +66,7 @@ handoffs, not the summary, carry operational authority.
 
 | Boundary | Inputs | Output and ownership |
 | --- | --- | --- |
-| Minting | Minted community files and fresh group entropy, or a stored `NAME.portal` | `Arc<MintedPortal>` or `InvalidMintedPortal` |
+| Minting | Minted community files, a `group_label`, and fresh group entropy, or a stored `NAME.portal` | `Arc<MintedPortal>` or `InvalidMintedPortal` |
 | Provider construction | `DropspotCommunityConfig`, `Arc<MintedPortal>` | `DropspotRendezvousProvider` retaining that exact `MintedPortal` |
 | Session construction | Provider, role, same `MintedPortal` | Session whose role and handoff checks use that role |
 | Publication | Local bootstrap | `PublicationHandle`; the session retains its owner while emission runs |

@@ -15,8 +15,9 @@ shown here.
   publications, and direct tunnels. A Portal is a
   peer in the Portal protocol. It may carry the capabilities of both roles,
   and acts as exactly one role in any one rendezvous at a time.
-- **MintedPortal**: the verified community and group secret that
-  [step 2](steps/02-mint-portal.md) gives every member of a group.
+- **MintedPortal**: the verified community, the group's `group_label`, and
+  its `group_secret`, provisioned by [step 2](steps/02-mint-portal.md) and
+  copied unchanged to every member of the group.
 - **Group**: the portals holding copies of one `MintedPortal`. Every member
   can find and reach every other member.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
@@ -126,9 +127,10 @@ Phase-owned handoffs carry operational authority.
 ## Trust
 
 - **Minting**: producing a group's `MintedPortal` before runtime operation.
-- **Preshared trust**: the group key, which every member derives from the
-  group secret and nobody else can. [Step 2](steps/02-mint-portal.md) mints
-  the secret.
+- **Preshared trust**: the `group_key`, which every member derives from the
+  verified community hash, `group_label`, and `group_secret`. Only group
+  members receive the secret. [Step 2](steps/02-mint-portal.md) provisions
+  the label and secret.
 - **Ephemeral tunnel credential**: a fresh per-tunnel keypair and a
   self-signed certificate for its public key. The private key remains
   portal-local.

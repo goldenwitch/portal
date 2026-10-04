@@ -15,13 +15,15 @@ are anonymous. A pitcher, the member that wants to be found, only writes
 sealed pitches. A catcher, the member looking for it, only reads, and tries to
 open every slot it reads.
 
-Today a group is one `group_secret`, drawn once by a single minter and copied
-to every member; its length is `group_secret_bytes` in the community manifest.
-Pitches are sealed under it
+Today a group has a human-readable, non-unique `group_label` and one
+`group_secret`, drawn once by a single minter and copied to every member. The
+label is included in key derivation; the secret length is
+`group_secret_bytes` in the community manifest. Pitches are sealed under it
 ([step 5](../spec/steps/05-seal-pitches.md)):
 
 ```text
-group_key   = HMAC-SHA256(group_secret, Text("portal.group") || community_hash)
+group_key   = HMAC-SHA256(group_secret,
+                Text("portal.group") || community_hash || Text(group_label))
 sealing_key = HMAC-SHA256(group_key, Text("portal.pitch.key") || U16(index) || salt)
 round_data  = U64(round) || I64(witnessed_ms) || Prefixed(bootstrap)
     || knock_material_share
@@ -75,7 +77,8 @@ epoch(t)        = floor(t / epoch_seconds)        for Unix time t in seconds
 forward(e + 1)  = SHA256(Text("portal.group.forward.step") || forward(e))
 backward(e - 1) = SHA256(Text("portal.group.backward.step") || backward(e))
 epoch_key(e)    = HMAC-SHA256(forward(e) || backward(e),
-                      Text("portal.group.epoch") || community_hash || U64(e))
+                 Text("portal.group.epoch") || community_hash
+                    || Text(group_label) || U64(e))
 ```
 
 `epoch_key(e)` replaces `group_key` in `sealing_key`. Nothing else in sealing
@@ -94,8 +97,9 @@ SHA-256 block, so HMAC uses it without hashing it first.
 - The stored credential is
 
   ```text
-  minted_portal = Prefixed(manifest) || community_hash || U64(first) || U64(last)
-      || U64(current) || forward(current) || backward(last)
+  minted_portal = Prefixed(manifest) || community_hash || Text(group_label)
+     || U64(first) || U64(last) || U64(current) || forward(current)
+     || backward(last)
   ```
 
   where `current` is the earliest epoch whose forward value the member still

@@ -6,7 +6,7 @@ Even within a community, only portals who share a "Group" can communicate with e
 
 | Parameter | Meaning |
 | --- | --- |
-| `group_label` | Human-readable label only; it is not unique and is not part of `group_key`. |
+| `group_label` | Nonempty UTF-8 label, encoded exactly as supplied with `Text`; it is not secret or unique, and it is included in `group_key`. |
 | `group_secret_bytes` | Fixed length of `group_secret`: 32 bytes, as set in the Protocol block. |
 | `group_secret` | Fresh random secret shared with the group and stored in each `MintedPortal`; input key for the derivation below. |
 | `group_key` | Derived preshared trust key; it is not independently chosen or stored. See the derivation below. |
@@ -27,9 +27,12 @@ Even within a community, only portals who share a "Group" can communicate with e
 
 ### Group
 
+Group minting MUST take a nonempty UTF-8 `group_label`. Its exact UTF-8 bytes
+MUST be used without Unicode normalization and encoded with `Text`.
+
 Group minting MUST draw `group_secret_bytes` random bytes from secure entropy
 for `group_secret` and produce one `MintedPortal` holding the verified
-community and `group_secret`.
+community, `group_label`, and `group_secret`.
 
 - One minter MUST mint the whole group. `group_secret` MUST come only from
   that draw, never from a passphrase, from another group, or from material
@@ -54,12 +57,15 @@ community and `group_secret`.
 \mathtt{group\_key} =
   \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_secret},
     \operatorname{Text}(\mathtt{"portal.group"}) \Vert
-    \mathtt{community\_hash})
+    \mathtt{community\_hash} \Vert
+    \operatorname{Text}(\mathtt{group\_label}))
 ```
 
 - `group_key` is the preshared trust. Discovery MUST seal and open pitches
   under it ([step 5](05-seal-pitches.md), [step 8](08-open-slots.md)), and
   `group_secret` MUST serve only to derive it.
+- Every member MUST use the same `group_label`; changing it changes the
+  `group_key` derivation input.
 - The community hash makes the same `group_secret` yield an unrelated key in
   any other community.
 - Knocks and tunnel proofs key from the `knock_material` that discovery
@@ -76,13 +82,18 @@ hexadecimal digits, two per byte, high digit first, of:
 ```math
 \mathtt{minted\_portal} =
   \operatorname{Prefixed}(\mathtt{manifest}) \Vert
-  \mathtt{community\_hash} \Vert \mathtt{group\_secret}
+  \mathtt{community\_hash} \Vert
+  \operatorname{Text}(\mathtt{group\_label}) \Vert
+  \mathtt{group\_secret}
 ```
 
 - `manifest` is the canonical form, and `group_secret` is
   `group_secret_bytes` bytes.
+- `group_label` is stored as `Text(group_label)` using its exact UTF-8 bytes,
+  without Unicode normalization.
 - A reader MUST reject the file unless `manifest` passes the checks under
-  [Community](#community) and `community_hash` is its community hash.
+  [Community](#community), `community_hash` is its community hash, and the
+  stored `group_label` is nonempty valid UTF-8.
 - The file never changes after minting; a portal only reads it.
 - The file is secret: whoever holds a copy is a member.
 

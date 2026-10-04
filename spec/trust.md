@@ -5,8 +5,9 @@ This contract states the security requirements that hold across every
 
 ## Runtime trust independence
 
-Minting gives every member of a group the group secret that lets it
-authenticate discovery, establish direct tunnels, and authorize tunnel use.
+Minting gives every group member the same `group_label` and `group_secret`.
+The verified community hash, label, and secret derive the `group_key` that
+authenticates discovery, establishes direct tunnels, and authorizes tunnel use.
 After minting, every verification decision uses the `MintedPortal`, local
 environmental inputs, and evidence received from the peer. Verification keeps
 working while minting authorities, online revocation services, and external
@@ -95,7 +96,7 @@ whoever runs it.
 
 | Transition | Step | Required evidence | Result |
 | --- | --- | --- | --- |
-| Mint | [2](steps/02-mint-portal.md) | Verified community files and fresh group entropy | A `MintedPortal` holding the group secret |
+| Mint | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | A `MintedPortal` holding the label and group secret |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; handshake permitted |
 | Issue tunnel credential | [11](steps/11-handshake.md) | Fresh key generation | Per-tunnel credential and locally retained private key |

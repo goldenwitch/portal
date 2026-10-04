@@ -1,8 +1,9 @@
 vine 1.2.0
 ---
-[root] Align Portal notation and parameter definitions (complete)
-Keep rendered specification notation consistent, clarify Step 2 parameters against the key derivation, and commit the related spec changes after verification.
+[root] Bind group label into group-key context (complete)
+Make the human-readable group label part of group_key and ensure every member has the same encoded label in MintedPortal. Propagate the contract, verify it, and commit the follow-up.
 -> commit
+-> label-commit
 -> notation
 ---
 [notation] Plan and align specification notation (complete)
@@ -47,3 +48,22 @@ Replaced the incomplete Step 2 table with definitions for the human-facing group
 [commit] Commit verified notation and parameter edits (complete)
 After focused review, tests, and spec scans pass, commit the related notation and Step 2 parameter changes together with the updated VINE task record. Leave unrelated work untouched.
 -> parameters
+---
+[label-design] Define group-label encoding and placement (complete)
+Use a nonempty UTF-8 group_label with exact input bytes and no Unicode normalization. Encode it through Text (U32 length prefix) after community_hash in the group-key message and after community_hash in the stored MintedPortal. The label is public and non-unique; changing it changes the derivation input.
+> The adopted key is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> The stored MintedPortal carries Text(group_label) after community_hash so every member derives the same key.
+> group_label is nonempty UTF-8, encoded exactly as supplied with no Unicode normalization; it is not secret or unique.
+> Because the non-adopted epoch proposal replaces group_key, its epoch_key derivation and proposed stored credential also retain Text(group_label).
+---
+[label-spec] Propagate label through provisioning and trust specs (complete)
+Updated Step 2 with the label-bound key formula and stored MintedPortal field. Propagated label and secret through vocabulary, Step 3, trust, and both the proposal's current-state and epoch-key replacement constructions. Confirmed ordering and exact Text encoding in the final diff.
+-> label-design
+---
+[label-verify] Verify group-label key contract (complete)
+Verified the adopted and proposed derivations include Text(group_label), and both credential formats store it after community_hash. Cross-file search found no secret-only group-key descriptions; all 23 workspace tests pass and git diff --check is clean. Final diff review confirms field order and UTF-8/no-normalization behavior.
+-> label-spec
+---
+[label-commit] Commit group-label key correction (complete)
+Commit the verified group-label derivation and stored-form correction with its VINE record, keeping it separate from the previous notation/parameter commit.
+-> label-verify
