@@ -1,0 +1,13 @@
+vine 1.2.0
+---
+[root] Commit baseline and align conjunction notation (planning)
+Establish a clear baseline commit, then decide whether any Portal specification text needs conjunction-notation alignment.
+-> baseline
+-> notation
+---
+[baseline] Commit existing pending changes (complete)
+Commit the eight tracked files already modified in the worktree as a separate baseline. Exclude this task graph so the existing work remains an isolated commit.
+---
+[notation] Align conjunction notation in the specification (notstarted)
+After the baseline commit, locate the intended specification occurrences and align them: use 'and' in prose, reserving formal symbols for equations. A prior repository search found `&&` only in Rust code, not in the specification, so confirm which prose or mathematical notation is meant before editing.
+-> baseline
