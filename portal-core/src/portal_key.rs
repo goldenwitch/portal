@@ -206,13 +206,13 @@ fn derive_group_key(
 }
 
 fn decode_hex(file: &[u8]) -> Result<Zeroizing<Vec<u8>>, InvalidPortalKey> {
-    if file.len() % 2 != 0 {
+    let (pairs, []) = file.as_chunks::<2>() else {
         return Err(InvalidPortalKey::Encoding);
-    }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(file.len() / 2));
-    for pair in file.chunks_exact(2) {
-        let high = hex_digit(pair[0]).ok_or(InvalidPortalKey::Encoding)?;
-        let low = hex_digit(pair[1]).ok_or(InvalidPortalKey::Encoding)?;
+    };
+    let mut bytes = Zeroizing::new(Vec::with_capacity(pairs.len()));
+    for [high, low] in pairs {
+        let high = hex_digit(*high).ok_or(InvalidPortalKey::Encoding)?;
+        let low = hex_digit(*low).ok_or(InvalidPortalKey::Encoding)?;
         bytes.push((high << 4) | low);
     }
     Ok(bytes)
@@ -423,6 +423,12 @@ mod tests {
         invalid_hex[0] = b'G';
         assert!(matches!(
             PortalKey::from_file(&invalid_hex),
+            Err(InvalidPortalKey::Encoding)
+        ));
+
+        let odd_length = Zeroizing::new(file[..file.len() - 1].to_vec());
+        assert!(matches!(
+            PortalKey::from_file(&odd_length),
             Err(InvalidPortalKey::Encoding)
         ));
 

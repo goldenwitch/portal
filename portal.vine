@@ -1,10 +1,12 @@
 vine 1.2.0
 ---
-[root] Apply naive Step 1/2 security review (complete)
-Evaluate the naive review findings for minimality, apply the accepted hardening, verify the Step 1/2 contract, and leave changes uncommitted.
+[root] Resolve local Clippy findings (complete)
+Apply the two Clippy 1.98 idiom recommendations to PortalKey hex decoding and rerun the local lint gate.
+-> clippy-fix
 -> commit
 -> label-commit
 -> notation
+-> pr-review-check
 -> secret-length
 -> step2-check
 -> verify-portal-terms
@@ -150,3 +152,21 @@ Removed mint-key --force and uses atomic create_new; eliminated the force-specif
 [verify-review] Verify reviewed Step 1/2 implementation (complete)
 Final results: all 31 workspace tests pass; cargo build -p portal-core --target thumbv7em-none-eabi passes; standalone rustfmt --check and git diff --check pass; portal.key is ignored; stale-name scan is clean. cargo clippy could not run because Windows Application Control blocked cargo-clippy.
 -> apply-review
+---
+[pr-size-bound] Evaluate portal.key read-size finding (complete)
+The key format has a U32-length-prefixed label with no tighter cap. Portal::open uses fs::read and PortalKey::from_file hex-decodes into another allocation, so a huge malformed local file can exhaust memory. This is a real resource-bound issue, though opening is local and the current spec has no cap.
+-> verify-step12-code
+> Leave a non-blocking inline review comment asking for a practical serialized-size/label bound or bounded streaming read/parser.
+> Do not add an arbitrary limit in this PR without updating Step 2's UTF-8 label contract; defer the exact cap/streaming design to the author.
+---
+[pr-inline-comment] Post GitHub inline review comment (complete)
+Posted inline comment on PR #13 at portal/src/lib.rs:21 asking for a practical portal.key size bound or bounded/streaming parser because fs::read plus hex decoding allocates proportionally to untrusted file size. URL: https://github.com/goldenwitch/portal/pull/13#discussion_r4180714186
+-> pr-size-bound
+---
+[pr-review-check] Verify PR review comment (complete)
+gh api confirms the inline comment is attached to portal/src/lib.rs line 21 at https://github.com/goldenwitch/portal/pull/13#discussion_r4180714186. gh pr view confirms PR #13 remains open against main.
+-> pr-inline-comment
+---
+[clippy-fix] Align hex decoder with core idiom (complete)
+Replaced modulo/chunks_exact in PortalKey hex decoding with the existing as_chunks::<2>() pattern and added an odd-length rejection assertion. Workspace Clippy with -D warnings passes.
+-> verify-review
