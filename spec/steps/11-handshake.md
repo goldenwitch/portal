@@ -77,7 +77,7 @@ creates a new connection and fresh credentials.
 
 `PortalListener` owns knock verification, per-handshake issuance, catcher
 leaf validation, and admission limits. It may serve several active
-publications. An incoming handle carries the listener's `MintedPortal`, its
+publications. An incoming handle carries the listener's `Portal`, its
 local credential and role, and the validated peer leaf.
 `PortalServerSession::accept` consumes that evidence after QUIC establishment;
 a caller cannot substitute a raw connection that lacks it.

@@ -129,11 +129,11 @@ negotiation close code and reason and returns a typed local error.
 **Readiness**
 
 The pitcher sends the stage-4 acknowledgement, then atomically checks that its
-`MintedPortal` is active, the publication and its expiry, and the connection
+`Portal` is active, the publication and its expiry, and the connection
 deadlines before promoting the connection to ready. Publication retirement and
 this commit are serialized: retirement first rejects the negotiation, readiness
 first leaves the connection under its own deadline. The catcher applies its own
-`MintedPortal` and deadline checks when it commits readiness.
+`Portal` and deadline checks when it commits readiness.
 
 **Time agreement**
 

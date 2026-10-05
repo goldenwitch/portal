@@ -1,10 +1,13 @@
 vine 1.2.0
 ---
-[root] Bind group label into group-key context (complete)
-Make the human-readable group label part of group_key and ensure every member has the same encoded label in MintedPortal. Propagate the contract, verify it, and commit the follow-up.
+[root] Make PortalKey the secret and Portal the runtime (complete)
+Name the secret credential and file clearly, define Portal as the runtime opened from that key, and propagate the distinction across provisioning, sessions, trust, and lifecycle.
 -> commit
 -> label-commit
 -> notation
+-> secret-length
+-> step2-check
+-> verify-portal-terms
 ---
 [notation] Plan and align specification notation (complete)
 Coordinate the notation inventory, policy, specification edits, and review. Keep changes limited to notation and preserve the exact meaning of every encoding and cryptographic construction.
@@ -38,11 +41,11 @@ Initial pre-edit scan found `||` as octet concatenation in six normative spec fi
 The prior pending changes are already committed; subsequent notation work is separate.
 ---
 [parameters] Align Step 2 parameter definitions (complete)
-Replaced the incomplete Step 2 table with definitions for the human-facing group_label, fixed 32-byte group_secret_bytes, randomly minted and shared group_secret, and derived group_key. Explicitly states that group_label is not cryptographic input. Preserved the existing derivation, notation edits, and user-authored removal of the stale group_key row.
+Replaced the incomplete Step 2 table with definitions for the human-readable group_label, community-defined group_secret_bytes, randomly minted shared group_secret, and derived group_key. States that the label is a group-key input and the same label is provisioned to all members. Preserved the derivation and earlier row removal.
 -> notation
-> The existing group_key formula is authoritative: only group_secret and community_hash enter the derivation.
-> group_label is a human-readable label only; it is not unique and is not part of group_key.
-> group_secret_bytes is a fixed 32-byte protocol value, not a per-group choice.
+> The adopted group_key formula is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> group_label is human-readable, non-unique, and part of group_key.
+> group_secret_bytes is the fixed protocol value established in the community Protocol block; Step 2 refers to it without repeating the numeric value.
 > group_secret is randomly minted and stored; group_key is derived preshared trust, not independently chosen or stored.
 ---
 [commit] Commit verified notation and parameter edits (complete)
@@ -50,14 +53,15 @@ After focused review, tests, and spec scans pass, commit the related notation an
 -> parameters
 ---
 [label-design] Define group-label encoding and placement (complete)
-Use a nonempty UTF-8 group_label with exact input bytes and no Unicode normalization. Encode it through Text (U32 length prefix) after community_hash in the group-key message and after community_hash in the stored MintedPortal. The label is public and non-unique; changing it changes the derivation input.
+Use PortalKey for the verified credential stored as secret portal.key. Use a nonempty UTF-8 group_label with exact input bytes and no Unicode normalization. Encode Text(group_label) after community_hash in group_key and after community_hash in PortalKey serialization. Portal::open reads the key file and constructs runtime Portal.
 > The adopted key is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
-> The stored MintedPortal carries Text(group_label) after community_hash so every member derives the same key.
+> The secret portal.key file serializes the PortalKey fields as Prefixed(manifest) || community_hash || Text(group_label) || group_secret.
+> Portal is a runtime object opened from portal.key and owns the validated PortalKey.
 > group_label is nonempty UTF-8, encoded exactly as supplied with no Unicode normalization; it is not secret or unique.
-> Because the non-adopted epoch proposal replaces group_key, its epoch_key derivation and proposed stored credential also retain Text(group_label).
+> Because the non-adopted epoch proposal replaces group_key, its epoch_key derivation and proposed PortalKey serialization also retain Text(group_label).
 ---
 [label-spec] Propagate label through provisioning and trust specs (complete)
-Updated Step 2 with the label-bound key formula and stored MintedPortal field. Propagated label and secret through vocabulary, Step 3, trust, and both the proposal's current-state and epoch-key replacement constructions. Confirmed ordering and exact Text encoding in the final diff.
+Updated Step 2 to mint PortalKey into secret portal.key, preserve the label-bound derivation and field order, and describe opening runtime Portal from that file. Propagated the distinction through session, publication, handshake, authorization, retirement, trust, vocabulary, index, and proposal text.
 -> label-design
 ---
 [label-verify] Verify group-label key contract (complete)
@@ -67,3 +71,38 @@ Verified the adopted and proposed derivations include Text(group_label), and bot
 [label-commit] Commit group-label key correction (complete)
 Commit the verified group-label derivation and stored-form correction with its VINE record, keeping it separate from the previous notation/parameter commit.
 -> label-verify
+---
+[secret-length] Defer group secret length to community (complete)
+Step 2 now calls group_secret_bytes the community-defined length of group_secret and points to the Protocol block without repeating the numeric value. The value remains established as 32 in spec/manifest.md and referenced by spec/settings.md.
+-> label-spec
+-> parameters
+> The authoritative numeric group_secret_bytes value remains in the community Protocol block and its settings reference.
+> Step 2 describes group_secret_bytes as the community-defined length of group_secret and does not repeat 32 bytes.
+---
+[step2-review] Review Step 2 coherence and redundancy (complete)
+Found the opening paragraph's decryptability description conflicts with the normative membership definition; found the Parameters table repeats details already specified under Group and Stored form. The group-key formula and stored field order are consistent.
+-> secret-length
+---
+[step2-edit] Tighten Step 2 introduction and table (complete)
+Replaced the confusing decryptability intro with a concise statement that Step 2 mints a group credential from a verified community. Shortened the Parameters table to summaries; detailed UTF-8, entropy, derivation, and serialization rules remain in their dedicated sections. The length row refers to the community Protocol block without repeating 32.
+-> step2-review
+---
+[step2-check] Verify Step 2 review edits (complete)
+Confirmed the opener no longer defines membership by decryptability; Parameters is a concise summary; Step 2 does not repeat the secret length; community Protocol/settings remain authoritative; group-key formula and stored field order are unchanged. Focused searches and git diff --check pass; VINE validates.
+-> step2-edit
+---
+[key-model] Define key-file and runtime boundary (complete)
+Use PortalKey for the verified secret credential stored as portal.key. Portal::open reads and validates that file, then constructs the runtime Portal, which owns the PortalKey. Keep group_key as a derived key inside the credential/runtime, not as the file itself.
+-> step2-check
+---
+[key-spec] Rename credential and secret file in Step 2 (complete)
+Step 2 mints PortalKey into the secret portal.key file, explicitly restricts distribution, uses InvalidPortalKey, and hands the key file to Step 3 for opening. The label-bound formula and byte field order are preserved.
+-> key-model
+---
+[portal-runtime] Define Portal opening and ownership (complete)
+Step 3 opens the runtime Portal from secret portal.key, owns PortalKey, and binds sessions/providers to Arc<Portal>. Propagated runtime versus credential ownership through steps 4, 11, 12, 14, trust, vocabulary, index, README, guidance, and proposal.
+-> key-spec
+---
+[verify-portal-terms] Verify credential and runtime vocabulary (complete)
+Repository scans find no MintedPortal, minted_portal, NAME.portal, InvalidMintedPortal, or group-minting workflow labels in Portal-owned docs. portal.key is marked secret; PortalKey is the credential; Portal::open creates the runtime Portal. All 23 workspace tests pass and git diff --check is clean.
+-> portal-runtime

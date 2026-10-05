@@ -11,15 +11,14 @@ shown here.
 
 ## Objects
 
-- **Portal**: a software participant that owns a `MintedPortal`,
-  publications, and direct tunnels. A Portal is a
-  peer in the Portal protocol. It may carry the capabilities of both roles,
-  and acts as exactly one role in any one rendezvous at a time.
-- **MintedPortal**: the verified community, the group's `group_label`, and
-  its `group_secret`, provisioned by [step 2](steps/02-mint-portal.md) and
-  copied unchanged to every member of the group.
-- **Group**: the portals holding copies of one `MintedPortal`. Every member
-  can find and reach every other member.
+- **Portal**: the runtime object opened from a `portal.key` file. It owns the
+  validated `PortalKey`, sessions, publications, and direct tunnels. It may
+  carry both role capabilities, and acts as exactly one role in a rendezvous.
+- **PortalKey**: the verified community, `group_label`, and `group_secret`
+  stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
+  runtime Portal.
+- **Group**: the portals opened from copies of the same `PortalKey`. Every
+  member can find and reach every other member.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
   other.
 - **Community manifest**: the named, versioned setting definition for one community,
@@ -126,7 +125,7 @@ Phase-owned handoffs carry operational authority.
 
 ## Trust
 
-- **Minting**: producing a group's `MintedPortal` before runtime operation.
+- **Minting**: producing a group's `PortalKey` before runtime operation.
 - **Preshared trust**: the `group_key`, which every member derives from the
   verified community hash, `group_label`, and `group_secret`. Only group
   members receive the secret. [Step 2](steps/02-mint-portal.md) provisions
@@ -143,7 +142,7 @@ Phase-owned handoffs carry operational authority.
 - **Connection binding**: verifiable association of Portal authorization and
   discovery context with a particular authenticated transport connection.
 - **Runtime trust independence**: local verification of discovery, tunnel
-  establishment, and tunnel use from the `MintedPortal` and peer evidence.
+  establishment, and tunnel use from the `PortalKey` and peer evidence.
 
 The [trust contract](trust.md) owns these roles' security requirements; the
 [steps](index.md#steps) define their concrete realization.

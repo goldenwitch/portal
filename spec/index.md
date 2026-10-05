@@ -3,8 +3,8 @@
 ## Steps
 
 1. [Mint a community](steps/01-mint-community.md)
-2. [Mint a group of portals](steps/02-mint-portal.md)
-3. [Open a session](steps/03-open-session.md)
+2. [Mint a portal key](steps/02-mint-portal.md)
+3. [Open a portal](steps/03-open-session.md)
 4. [Publish](steps/04-publish.md)
 5. [Seal pitches](steps/05-seal-pitches.md)
 6. [Write and store](steps/06-write-and-store.md)

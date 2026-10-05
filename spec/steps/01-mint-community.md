@@ -36,7 +36,7 @@ Every [setting](../settings.md) is fixed at this step.
 
 The minted community's [files](../manifest.md#files), `NAME.community` and
 `NAME.hash`, to every later provisioning step. Both are the required input to
-group minting in [step 2](02-mint-portal.md).
+PortalKey minting in [step 2](02-mint-portal.md).
 
 A community starts as an annotated TOML source, which
 [`portal-community`](../../portal-community-cli/README.md) mints into these

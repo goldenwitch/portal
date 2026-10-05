@@ -25,7 +25,7 @@ different communities when their names differ.
 A minted community is `NAME.community` and `NAME.hash`
 ([files](../spec/manifest.md#files)). Both hold no secrets and can be
 published anywhere, such as a GitHub repository, alongside the annotated
-source. Group minting takes both files, computes the community hash of the
+source. PortalKey minting takes both files, computes the community hash of the
 manifest in the `.community` file, and accepts the community only when the
 `.hash` file holds that hash
 ([step 2](../spec/steps/02-mint-portal.md)). Share the hash with members

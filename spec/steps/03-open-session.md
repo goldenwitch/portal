@@ -1,29 +1,38 @@
-# Step 3: Open a session
+# Step 3: Open a portal
 
-A session serves one rendezvous and fixes which role the portal plays in it.
+`Portal::open(path)` reads and validates a secret `portal.key` file, then
+constructs the long-lived runtime `Portal`. The `Portal` owns its `PortalKey`;
+each session serves one rendezvous.
 
 ## Settings
 
-None beyond the `MintedPortal` and the community parameters.
+The secret `portal.key` file and its verified community parameters.
 
 ## Requirements
 
-**Construction**
+**Opening**
+
+- `Portal::open(path)` MUST reject an invalid or malformed key with
+  `InvalidPortalKey` before any network activity.
+- A `Portal` MUST own its validated `PortalKey` for its lifetime. Opening a
+  key MUST NOT modify the file.
+
+**Session construction**
 
 ```text
-PortalSession::new<D: PeerDiscovery>(discovery: D, portal: Arc<MintedPortal>,
+PortalSession::new<D: PeerDiscovery>(discovery: D, portal: Arc<Portal>,
     role: Role)
   -> Result<PortalSession<D>, PortalSessionError<D::Error>>
 ```
 
-`new` rejects a provider whose `MintedPortal` is not the same `Arc` as
+`new` rejects a provider whose `Portal` is not the same `Arc` as
 `portal` (`Arc::ptr_eq`). A provider whose `PeerDiscovery::portal` returns
 `None` skips the pointer check and is responsible for the same-portal
 invariant itself; only test doubles do this.
 
 `PeerDiscovery` is the injected discovery boundary. The Dropspot community,
 through `DropspotRendezvousProvider::from_config(&DropspotCommunityConfig,
-Arc<MintedPortal>)`, is the only production provider. The tunnel is a
+Arc<Portal>)`, is the only production provider. The tunnel is a
 separate transport.
 
 **Roles**
@@ -66,13 +75,14 @@ handoffs, not the summary, carry operational authority.
 
 | Boundary | Inputs | Output and ownership |
 | --- | --- | --- |
-| Minting | Minted community files, a `group_label`, and fresh group entropy, or a stored `NAME.portal` | `Arc<MintedPortal>` or `InvalidMintedPortal` |
-| Provider construction | `DropspotCommunityConfig`, `Arc<MintedPortal>` | `DropspotRendezvousProvider` retaining that exact `MintedPortal` |
-| Session construction | Provider, role, same `MintedPortal` | Session whose role and handoff checks use that role |
+| PortalKey minting | Verified community files, `group_label`, and fresh group entropy | Secret `portal.key` file containing a `PortalKey`, or `InvalidPortalKey` |
+| Portal opening | `portal.key` path | Runtime `Arc<Portal>` owning the validated `PortalKey`, or `InvalidPortalKey` |
+| Provider construction | `DropspotCommunityConfig`, `Arc<Portal>` | `DropspotRendezvousProvider` retaining that exact `Portal` |
+| Session construction | Provider, role, same `Arc<Portal>` | Session whose role and handoff checks use that runtime Portal |
 | Publication | Local bootstrap | `PublicationHandle`; the session retains its owner while emission runs |
-| Discovery | The group key | One `AuthenticatedDiscovery` carrying the `run_block` for the qualifying run |
-| Listener construction | Same `MintedPortal` | Listener owning knock verification, per-handshake issuance, and admission limits |
-| Outbound connection | `AuthenticatedDiscovery`, same `MintedPortal` | `PortalClientSession::connect` consuming the handle for one knock and connection attempt |
+| Discovery | The Portal's `group_key` | One `AuthenticatedDiscovery` carrying the `run_block` for the qualifying run |
+| Listener construction | Same `Portal` | Listener owning knock verification, per-handshake issuance, and admission limits |
+| Outbound connection | `AuthenticatedDiscovery`, same `Portal` | `PortalClientSession::connect` consuming the handle for one knock and connection attempt |
 | Accepted connection | Listener-issued incoming handle, admitted only after a valid knock, plus the selected publication | `PortalServerSession` after the opening exchange |
 
 ## Hands on

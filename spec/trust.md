@@ -5,10 +5,11 @@ This contract states the security requirements that hold across every
 
 ## Runtime trust independence
 
-Minting gives every group member the same `group_label` and `group_secret`.
+Minting gives every group member the same secret `PortalKey` containing the
+verified community, `group_label`, and `group_secret`.
 The verified community hash, label, and secret derive the `group_key` that
 authenticates discovery, establishes direct tunnels, and authorizes tunnel use.
-After minting, every verification decision uses the `MintedPortal`, local
+After opening `portal.key`, every verification decision uses the `PortalKey`, local
 environmental inputs, and evidence received from the peer. Verification keeps
 working while minting authorities, online revocation services, and external
 time services are unreachable.
@@ -96,7 +97,8 @@ whoever runs it.
 
 | Transition | Step | Required evidence | Result |
 | --- | --- | --- | --- |
-| Mint | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | A `MintedPortal` holding the label and group secret |
+| Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
+| Open Portal | [3](steps/03-open-session.md) | Validated secret `portal.key` | Runtime `Portal` owning the `PortalKey` |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; handshake permitted |
 | Issue tunnel credential | [11](steps/11-handshake.md) | Fresh key generation | Per-tunnel credential and locally retained private key |
@@ -110,7 +112,7 @@ failure.
 
 ## Error and state contract
 
-Local failure categories are `InvalidMintedPortal`, `ClockUnavailable`,
+Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
 `InvalidMessage`, `InvalidState`, `DiscoveryAuthenticationFailed`,
 `PeerNotAuthorized`, `CredentialInvalid`, `PublicationInactive`,
 `ConnectionBindingFailed`, `InvalidNegotiation`, `KnockRejected`,
@@ -119,7 +121,7 @@ Rust names. A pitcher reports a rejected knock only locally. Errors and
 telemetry redact secrets, opened bootstrap bodies, knock material, and proofs.
 
 ```text
-Minted -> DiscoveryAuthenticated -> KnockAnswered -> PeerTlsAuthenticated
+PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered -> PeerTlsAuthenticated
             -> CatcherAuthorized -> PitcherAuthorized
             -> ConfirmationValidated -> ApplicationReady -> Closed
 ```
@@ -147,8 +149,8 @@ keys, secure local entropy, the selected cryptographic guarantees, and the
 specified behavior of the local clock and storage. Compromise of any copy of
 a member is modeled explicitly: it exposes every pitch the group has sealed or
 will seal, including pitches recorded before the compromise, and admits the
-holder as a member until every remaining member replaces its `MintedPortal`
-with one from a newly minted group. Availability additionally requires
+holder as a member until every remaining member replaces its `PortalKey` with
+one from a newly minted group and opens a replacement `Portal`. Availability additionally requires
 delivery and direct connectivity: a Dropspot can prevent delivery, and a peer
 can refuse a handshake. Security must hold under those conditions; progress
 claims state their delivery and scheduling assumptions separately.
@@ -157,7 +159,7 @@ claims state their delivery and scheduling assumptions separately.
 
 | ID | Obligation |
 | --- | --- |
-| T1 Local verification | The `MintedPortal`, local environmental inputs, and Dropspot/direct-peer evidence determine verification outcomes independently of authority-service availability. |
+| T1 Local verification | The `PortalKey`, local environmental inputs, and Dropspot/direct-peer evidence determine verification outcomes independently of authority-service availability. |
 | T2 Trust confinement | Every accepted peer proves membership in the portal's group; received evidence satisfies that proof. |
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel has valid leaf credentials, live private-key possession, and matching roles, bootstrap context, and connection-bound proofs under the tunnel key. |
@@ -204,5 +206,5 @@ artifacts.
 | Same connection and binding inputs at both peers | Equal exporter and proof bytes | 12 | T4 |
 | Context change in nonce, round key, or bootstrap | Prior proof fails | 12 | T4 |
 | Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first keeps the connection's own deadline | 12, 14 | T3, T4 |
-| `MintedPortal` retirement races readiness or action release | Operations after retirement fail, even with a live old `Arc` | 14 | T2, T6, T8 |
+| `Portal` retirement races readiness or action release | Operations after retirement fail, even with a live old `Arc` | 14 | T2, T6, T8 |
 | Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close with gated application state | all | T5, T8 |

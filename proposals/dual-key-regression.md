@@ -97,7 +97,7 @@ SHA-256 block, so HMAC uses it without hashing it first.
 - The stored credential is
 
   ```text
-  minted_portal = Prefixed(manifest) || community_hash || Text(group_label)
+   portal_key = Prefixed(manifest) || community_hash || Text(group_label)
      || U64(first) || U64(last) || U64(current) || forward(current)
      || backward(last)
   ```

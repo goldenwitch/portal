@@ -43,12 +43,12 @@ bytes that also satisfy the constructor invariants and otherwise returns
 
 - Before its first round, the pitcher registers an active publication holding
   `bootstrap` and a monotonic expiry `publication_lifetime_seconds` ahead.
-- The publication nonce identifies one `bootstrap` within a `MintedPortal`.
+- The publication nonce identifies one `bootstrap` within a `PortalKey`.
   Registration rejects a nonce collision with different content, and
   enforces `max_active_publications`. Re-registering the same bootstrap
   returns the existing publication and keeps its original expiry.
 - `PublicationRegistry` is cloneable; its clones share one nonce-keyed map and
-  `MintedPortal`. `register`/`register_at` add or return an owning
+  `PortalKey`. `register`/`register_at` add or return an owning
   `PublicationHandle`; `lookup`/`lookup_at` find a live nonce; `retire`,
   `retire_expired`/`retire_expired_at`, `retire_all`, and `replace_portal`
   remove entries; `active_len` reports the map size without sweeping.

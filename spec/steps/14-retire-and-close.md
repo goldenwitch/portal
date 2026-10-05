@@ -1,7 +1,7 @@
 # Step 14: Retire and close
 
-Publications, `MintedPortal`s, and tunnels end, and their resources are
-released.
+Runtime `Portal`s, publications, and tunnels end, and their runtime resources
+are released. The secret `portal.key` file remains unchanged.
 
 ## Who
 
@@ -25,11 +25,11 @@ The catcher and the pitcher.
 
 **Portal replacement**
 
-- Installing a replacement `MintedPortal` closes the sessions and retires the
-  publications that use the replaced one.
-- The runtime owner tracks whether each `MintedPortal` is active or retired.
+- Opening a replacement `Portal` from a new `portal.key` closes the previous
+  Portal's sessions and retires its publications.
+- The runtime owner tracks whether each `Portal` is active or retired.
   Publication registration, promotion to ready, and action release are
-  serialized with retirement, and each requires its `MintedPortal` to be
+  serialized with retirement, and each requires its `Portal` to be
   active at its own commit point. A retained `Arc` keeps memory alive but
   grants no authority.
 - After retirement, pending handshakes are cancelled and established
