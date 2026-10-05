@@ -4,3 +4,4 @@
 extern crate alloc;
 
 pub mod manifest;
+pub mod portal_key;

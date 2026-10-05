@@ -8,7 +8,10 @@ resolver = "2"
 
 [workspace.dependencies]
 clap = { version = "4.6", features = ["derive"] }
+getrandom = "0.4"
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
 toml = "1.1"
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

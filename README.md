@@ -27,6 +27,19 @@ community hash identifies the community. PortalKey minting parses the same bytes
 and discovery and tunnel contexts bind the hash, so any change, including only
 the name or version, makes a new community.
 
+## Mint a PortalKey
+
+After minting the community files, mint a group credential and validate it:
+
+```powershell
+cargo run -p portal-community-cli -- mint-key manifest.community --group-label team-a
+cargo run -p portal-community-cli -- validate portal.key
+```
+
+`portal.key` contains the group's secret and grants membership. Share it only
+with intended members; do not publish it. The repository ignores `portal.key`
+so it is not accidentally committed.
+
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal

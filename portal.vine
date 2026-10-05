@@ -1,13 +1,15 @@
 vine 1.2.0
 ---
-[root] Make PortalKey the secret and Portal the runtime (complete)
-Name the secret credential and file clearly, define Portal as the runtime opened from that key, and propagate the distinction across provisioning, sessions, trust, and lifecycle.
+[root] Apply naive Step 1/2 security review (complete)
+Evaluate the naive review findings for minimality, apply the accepted hardening, verify the Step 1/2 contract, and leave changes uncommitted.
 -> commit
 -> label-commit
 -> notation
 -> secret-length
 -> step2-check
 -> verify-portal-terms
+-> verify-review
+-> verify-step12-code
 ---
 [notation] Plan and align specification notation (complete)
 Coordinate the notation inventory, policy, specification edits, and review. Keep changes limited to notation and preserve the exact meaning of every encoding and cryptographic construction.
@@ -94,6 +96,11 @@ Confirmed the opener no longer defines membership by decryptability; Parameters 
 [key-model] Define key-file and runtime boundary (complete)
 Use PortalKey for the verified secret credential stored as portal.key. Portal::open reads and validates that file, then constructs the runtime Portal, which owns the PortalKey. Keep group_key as a derived key inside the credential/runtime, not as the file itself.
 -> step2-check
+> The adopted key is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> portal.key stores lowercase hex of Prefixed(manifest) || community_hash || Text(group_label) || group_secret.
+> group_label is nonempty UTF-8 exact bytes without normalization; it is not secret or unique.
+> group_secret_bytes is the fixed community Protocol value (32 bytes), and OS secure entropy is acquired in the CLI, not in no_std core.
+> PortalKey is the validated secret credential; Portal::open is the runtime constructor and Portal owns PortalKey.
 ---
 [key-spec] Rename credential and secret file in Step 2 (complete)
 Step 2 mints PortalKey into the secret portal.key file, explicitly restricts distribution, uses InvalidPortalKey, and hands the key file to Step 3 for opening. The label-bound formula and byte field order are preserved.
@@ -104,5 +111,42 @@ Step 3 opens the runtime Portal from secret portal.key, owns PortalKey, and bind
 -> key-spec
 ---
 [verify-portal-terms] Verify credential and runtime vocabulary (complete)
-Repository scans find no MintedPortal, minted_portal, NAME.portal, InvalidMintedPortal, or group-minting workflow labels in Portal-owned docs. portal.key is marked secret; PortalKey is the credential; Portal::open creates the runtime Portal. All 23 workspace tests pass and git diff --check is clean.
+Repository scans confirmed the previous credential type, filename, error, and workflow terminology were removed from Portal-owned docs. portal.key is identified as secret; PortalKey is the credential; Portal::open creates the runtime Portal. All 23 workspace tests, cargo check, no_std build, and diff checks passed; Clippy was blocked by Windows Application Control.
 -> portal-runtime
+---
+[step1-audit] Confirm Step 1 implementation boundary (complete)
+portal-core already provides canonical Manifest parsing, constraints, hash, and .community/.hash readers; portal-community-cli already mints and validates those files with end-to-end tests. Keep this path intact.
+---
+[portal-key-core] Implement no-std PortalKey codec and derivation (complete)
+Implemented no-std PortalKey with the Step 2 HMAC input, strict canonical manifest/hash/label/secret parsing, lowercase-hex portal.key serialization, redacted Debug, and zeroized secret/key/file buffers. Six focused PortalKey unit tests pass; group_secret_bytes is checked against PROTOCOL_BLOCK.
+-> key-model
+-> step1-audit
+---
+[portal-key-cli] Mint portal.key from community files (complete)
+Added mint-key and portal.key validation. The CLI verifies community files, draws OS entropy, refuses overwrite unless forced, rejects symlink/non-regular targets, creates Unix key files with mode 0600, relies on inherited ACLs on Windows, and zeroizes transient buffers. Step 2 CLI integration test passes.
+-> portal-key-core
+---
+[portal-open-runtime] Open runtime Portal from portal.key (complete)
+Implemented Portal::open(path) returning Arc<Portal>, with Portal owning PortalKey and the file-read buffer zeroized. Invalid keys fail before networking.
+-> portal-key-core
+---
+[verify-step12-code] Verify Step 1/2 code paths (complete)
+Final scan finds no legacy credential/file/error/workflow names in Portal-owned code or documentation. All 30 workspace tests, cargo check --workspace --all-targets, portal-core thumbv7em-none-eabi build, standalone rustfmt --check, and git diff --check pass. cargo clippy could not run because Windows Application Control blocked cargo-clippy.
+-> portal-key-cli
+-> portal-open-runtime
+---
+[naive-review] Evaluate naive review findings (complete)
+Read-only review found mutable portal.key via --force, transient secret/key stack copies, redundant TOCTOU symlink checks in the force path, lack of a repository ignore entry, and no fixed HMAC known-answer test.
+> Accept immutable portal.key: remove --force from mint-key and always use atomic create_new; no replacement or truncation path.
+> Accept secret-copy cleanup: wrap group-key and stored-secret temporaries in Zeroizing and clear HMAC intermediate output.
+> Treat explicit symlink/regular-file preflight as unnecessary complexity once create_new is the only writer; it fails for any existing path without following it. Keep Unix 0600 and inherited Windows directory ACL.
+> Accept accidental-commit risk: ignore portal.key and retain README's warning to keep the credential private.
+> Accept fixed HMAC vector test because label/order/prefix regressions matter and relational tests alone do not prove the specified message bytes.
+---
+[apply-review] Apply minimal review improvements (complete)
+Removed mint-key --force and uses atomic create_new; eliminated the force-specific symlink/ACL preflight, retaining Unix 0600 and inherited Windows ACLs. Zeroized local secret/key temporaries, ignored portal.key, documented create-only behavior, and added an independently calculated HMAC known-answer test plus immutable-file assertion.
+-> naive-review
+---
+[verify-review] Verify reviewed Step 1/2 implementation (complete)
+Final results: all 31 workspace tests pass; cargo build -p portal-core --target thumbv7em-none-eabi passes; standalone rustfmt --check and git diff --check pass; portal.key is ignored; stale-name scan is clean. cargo clippy could not run because Windows Application Control blocked cargo-clippy.
+-> apply-review
