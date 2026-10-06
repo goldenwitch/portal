@@ -1,4 +1,4 @@
-//! `spec/steps/02-mint-portal.md`, run through the `portal-community` binary.
+//! `spec/steps/02-mint-portal.md`, run through the `portal-cli` binary.
 
 use std::{
     ffi::OsStr,
@@ -8,10 +8,10 @@ use std::{
 };
 
 use portal::Portal;
-use portal_community_cli::EXAMPLE_SOURCE;
+use portal_cli::EXAMPLE_SOURCE;
 
 fn portal_community(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_portal-community"))
+    Command::new(env!("CARGO_BIN_EXE_portal-cli"))
         .args(arguments)
         .output()
         .expect("the binary runs")
@@ -30,7 +30,7 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new(test: &str) -> Self {
         let directory =
-            std::env::temp_dir().join(format!("portal-community-{test}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("portal-cli-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).expect("the scratch directory is created");
         Self(directory)

@@ -39,7 +39,7 @@ The minted community's [files](../manifest.md#files), `NAME.community` and
 PortalKey minting in [step 2](02-mint-portal.md).
 
 A community starts as an annotated TOML source, which
-[`portal-community`](../../portal-community-cli/README.md) mints into these
+[`portal-cli`](../../portal-cli/README.md) mints into these
 files.
 
 ## Pending

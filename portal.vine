@@ -1,17 +1,21 @@
 vine 1.2.0
 ---
-[root] Resolve local Clippy findings (complete)
-Apply the two Clippy 1.98 idiom recommendations to PortalKey hex decoding and rerun the local lint gate.
+[root] Consolidate provisioning workflows in portal-cli (complete)
+Rename the community-only CLI package and executable to portal-cli and make it the single home for existing community and PortalKey provisioning/validation workflows.
+-> cli-rename-verify
 -> clippy-fix
 -> commit
 -> label-commit
 -> notation
 -> pr-review-check
 -> secret-length
+-> solid-verify
 -> step2-check
 -> verify-portal-terms
 -> verify-review
 -> verify-step12-code
+> The package, directory, Rust crate, and binary are named portal-cli.
+> portal-cli owns community initialization/mint/validation and PortalKey mint/validation. Portal::open provides key-opening validation; transport/network operations remain outside current implementation scope.
 ---
 [notation] Plan and align specification notation (complete)
 Coordinate the notation inventory, policy, specification edits, and review. Keep changes limited to notation and preserve the exact meaning of every encoding and cryptographic construction.
@@ -117,7 +121,7 @@ Repository scans confirmed the previous credential type, filename, error, and wo
 -> portal-runtime
 ---
 [step1-audit] Confirm Step 1 implementation boundary (complete)
-portal-core already provides canonical Manifest parsing, constraints, hash, and .community/.hash readers; portal-community-cli already mints and validates those files with end-to-end tests. Keep this path intact.
+portal-core provides canonical Manifest parsing, constraints, hash, and .community/.hash readers; portal-cli owns community minting/validation and PortalKey provisioning/validation. Keep this path intact.
 ---
 [portal-key-core] Implement no-std PortalKey codec and derivation (complete)
 Implemented no-std PortalKey with the Step 2 HMAC input, strict canonical manifest/hash/label/secret parsing, lowercase-hex portal.key serialization, redacted Debug, and zeroized secret/key/file buffers. Six focused PortalKey unit tests pass; group_secret_bytes is checked against PROTOCOL_BLOCK.
@@ -170,3 +174,25 @@ gh api confirms the inline comment is attached to portal/src/lib.rs line 21 at h
 [clippy-fix] Align hex decoder with core idiom (complete)
 Replaced modulo/chunks_exact in PortalKey hex decoding with the existing as_chunks::<2>() pattern and added an odd-length rejection assertion. Workspace Clippy with -D warnings passes.
 -> verify-review
+---
+[solid-boundary] Choose first SOLID boundary (complete)
+Current CLI main mixes argument routing with the PortalKey provisioning workflow (community file reads, entropy acquisition, serialization, secure output, and validation reporting). Keep this first refactor to that cohesive command workflow; PortalKey core remains pure/no_std and Portal remains runtime owner.
+-> verify-step12-code
+---
+[solid-extract] Extract PortalKey CLI workflow (complete)
+Extracted PortalKey mint, validation/reporting, and secure file writing into the private portal-cli/src/portal_key.rs module. main.rs retains command definitions, parsing, routing, community workflows, and general reporting; no new traits or abstractions were added.
+-> solid-boundary
+---
+[solid-verify] Verify CLI boundary refactor (complete)
+The focused mint-key integration test, all 31 workspace tests, workspace Clippy with -D warnings, portal-core no_std target build, rustfmt --check on both changed CLI Rust files, and git diff --check pass. Behavior and secret-file protections are unchanged.
+-> solid-extract
+---
+[cli-rename] Rename and consolidate provisioning CLI (complete)
+Renamed the workspace package/directory and binary to portal-cli. Updated crate imports, test binary environment variables, CI, examples, specs, and docs. The CLI continues to own the currently implemented community and PortalKey provisioning commands; tunnel/network operations remain outside current runtime capability.
+-> verify-step12-code
+> Package, source directory, Rust crate, and executable name are portal-cli.
+> The current commands cover community source/init/mint/validate and PortalKey mint/validate/open. Runtime networking is not claimed as implemented.
+---
+[cli-rename-verify] Verify portal-cli rename (complete)
+Renamed directory, package, library crate, and executable to portal-cli; updated workspace, lockfile, tests, CI, specs, examples, and docs. All 31 workspace tests, Clippy with -D warnings, portal-core no_std build, rustfmt check, and diff checks pass. Scans find no old package/crate/binary references in active source or documentation.
+-> cli-rename

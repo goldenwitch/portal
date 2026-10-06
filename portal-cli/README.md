@@ -1,19 +1,20 @@
-# portal-community
+# portal-cli
 
-`portal-community` mints a community from a TOML source into its
-[community manifest](../spec/manifest.md): one canonical byte string whose SHA-256
-community hash identifies the community.
+`portal-cli` is the single command-line entry point for the Portal provisioning
+workflow: community manifest creation and validation, `PortalKey` minting, and
+opening and validating `portal.key` as a runtime `Portal`. Runtime networking
+and rendezvous operations are not implemented yet.
 
 ## Workflow
 
 ```powershell
-cargo run -p portal-community-cli -- init manifest.toml
+cargo run -p portal-cli -- init manifest.toml
 # Edit manifest.toml, which starts as the example community.
-cargo run -p portal-community-cli -- validate manifest.toml
-cargo run -p portal-community-cli -- mint manifest.toml
-cargo run -p portal-community-cli -- validate manifest.community
-cargo run -p portal-community-cli -- mint-key manifest.community --group-label team-a
-cargo run -p portal-community-cli -- validate portal.key
+cargo run -p portal-cli -- validate manifest.toml
+cargo run -p portal-cli -- mint manifest.toml
+cargo run -p portal-cli -- validate manifest.community
+cargo run -p portal-cli -- mint-key manifest.community --group-label team-a
+cargo run -p portal-cli -- validate portal.key
 ```
 
 - `init` copies [the example source](examples/manifest.toml); pass `--force`

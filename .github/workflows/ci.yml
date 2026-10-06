@@ -69,5 +69,5 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run the specification checks and community CLI on a CRLF checkout
-        run: cargo test -p portal-core -p portal-community-cli --all-targets
+      - name: Run the specification checks and portal CLI on a CRLF checkout
+        run: cargo test -p portal-core -p portal-cli --all-targets

@@ -207,7 +207,7 @@ holds, and accepts a `.hash` file only when it matches.
 
 ## Test vector
 
-Minting [the example source](../portal-community-cli/examples/manifest.toml)
+Minting [the example source](../portal-cli/examples/manifest.toml)
 gives a community whose hash is:
 
 ```text

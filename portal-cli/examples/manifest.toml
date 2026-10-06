@@ -1,5 +1,5 @@
-# An example community manifest source. `portal-community init` copies it; edit
-# it, then run `portal-community mint` to write its canonical form to a
+# An example community manifest source. `portal-cli init` copies it; edit
+# it, then run `portal-cli mint` to write its canonical form to a
 # .community file and its community hash to a .hash file.
 
 [manifest]

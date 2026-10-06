@@ -1,11 +1,11 @@
 [package]
-name = "portal-community-cli"
+name = "portal-cli"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "portal-community"
+name = "portal-cli"
 path = "src/main.rs"
 
 [dependencies]
