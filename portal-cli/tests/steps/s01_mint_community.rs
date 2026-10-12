@@ -1,14 +1,11 @@
-//! `spec/steps/01-mint-community.md`, run through the `portal-cli` binary.
+//! Step 1: Mint a community
 
-use std::{
-    ffi::OsStr,
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
+use std::{ffi::OsStr, fs, path::Path, process::Output};
 
 use portal::manifest::Manifest;
 use portal_cli::EXAMPLE_SOURCE;
+
+use super::{Scratch, assert_no_links, portal_cli, stderr, stdout};
 
 const SPECIFICATION: &str = include_str!("../../../spec/manifest.md");
 
@@ -24,7 +21,7 @@ fn stated_hash() -> String {
 }
 
 fn mint(source: &Path, community: &Path) -> Output {
-    portal_community([
+    portal_cli([
         OsStr::new("mint"),
         source.as_os_str(),
         community.as_os_str(),
@@ -38,47 +35,9 @@ fn canonical(community: &Path) -> String {
     String::from_utf8(manifest.as_bytes().to_vec()).unwrap()
 }
 
-fn portal_community(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_portal-cli"))
-        .args(arguments)
-        .output()
-        .expect("the binary runs")
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(test: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("portal-cli-{test}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("the scratch directory is created");
-        Self(directory)
-    }
-
-    fn file(&self, name: &str, contents: impl AsRef<[u8]>) -> PathBuf {
-        let path = self.path(name);
-        fs::write(&path, contents).expect("the scratch file is written");
-        path
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[test]
+fn the_step_carries_no_links() {
+    assert_no_links(include_str!("../../../spec/steps/01-mint-community.md"));
 }
 
 #[test]
@@ -87,17 +46,17 @@ fn init_writes_the_example_source_once() {
     let source = scratch.path("manifest.toml");
 
     assert!(
-        portal_community([OsStr::new("init"), source.as_os_str()])
+        portal_cli([OsStr::new("init"), source.as_os_str()])
             .status
             .success()
     );
     assert_eq!(fs::read_to_string(&source).unwrap(), EXAMPLE_SOURCE);
 
-    let again = portal_community([OsStr::new("init"), source.as_os_str()]);
+    let again = portal_cli([OsStr::new("init"), source.as_os_str()]);
     assert!(!again.status.success());
     assert!(stderr(&again).contains("already exists"));
     assert!(
-        portal_community([
+        portal_cli([
             OsStr::new("init"),
             source.as_os_str(),
             OsStr::new("--force")
@@ -112,7 +71,7 @@ fn minting_writes_the_community_and_hash_files_beside_the_source() {
     let scratch = Scratch::new("mint");
     let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
 
-    let minted = portal_community([OsStr::new("mint"), source.as_os_str()]);
+    let minted = portal_cli([OsStr::new("mint"), source.as_os_str()]);
     assert!(minted.status.success(), "{}", stderr(&minted));
     assert!(stdout(&minted).contains(&stated_hash()));
     assert_eq!(
@@ -127,7 +86,7 @@ fn minting_writes_the_community_and_hash_files_beside_the_source() {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     );
     assert!(canonical(&community).contains("\n[protocol]\n"));
-    let validated = portal_community([OsStr::new("validate"), community.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
     assert!(validated.status.success(), "{}", stderr(&validated));
     assert!(stdout(&validated).contains(&stated_hash()));
 }
@@ -142,7 +101,7 @@ fn validate_rejects_a_mangled_community_file() {
     let file = fs::read_to_string(&community).unwrap();
     let mangled = scratch.file("mangled.community", format!("{file}\r\n"));
     scratch.file("mangled.hash", stated_hash());
-    let validated = portal_community([OsStr::new("validate"), mangled.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), mangled.as_os_str()]);
     assert!(!validated.status.success());
     assert!(stderr(&validated).contains("expected lowercase hexadecimal"));
 }
@@ -156,12 +115,12 @@ fn validate_requires_the_matching_hash_file() {
 
     let hash = scratch.path("manifest.hash");
     fs::write(&hash, stated_hash().replace('b', "c")).unwrap();
-    let validated = portal_community([OsStr::new("validate"), community.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
     assert!(!validated.status.success());
     assert!(stderr(&validated).contains("must hold this community's hash"));
 
     fs::remove_file(&hash).unwrap();
-    let validated = portal_community([OsStr::new("validate"), community.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
     assert!(!validated.status.success());
     assert!(stderr(&validated).contains("manifest.hash"));
 }
@@ -186,7 +145,7 @@ fn validate_reports_the_line_that_leaves_the_grammar() {
     let broken = scratch.file("broken.community", broken);
     scratch.file("broken.hash", stated_hash());
 
-    let validated = portal_community([OsStr::new("validate"), broken.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), broken.as_os_str()]);
     assert!(!validated.status.success());
     assert!(
         stderr(&validated).contains(&format!("line {line}: expected `slots_per_dropspot = `")),
@@ -200,7 +159,7 @@ fn validate_recognizes_a_complete_source() {
     let scratch = Scratch::new("source");
     let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
 
-    let validated = portal_community([OsStr::new("validate"), source.as_os_str()]);
+    let validated = portal_cli([OsStr::new("validate"), source.as_os_str()]);
     assert!(validated.status.success(), "{}", stderr(&validated));
     assert!(stdout(&validated).contains("is a complete manifest source"));
 }

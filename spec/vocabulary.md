@@ -105,9 +105,6 @@ Phase-owned handoffs carry operational authority.
 
 ## Terms
 
-- **Specification version**: the semantic version a validated step states
-  under its title. Only validated steps carry one, and any change to a
-  validated step's requirements changes its version.
 - **Dispatch boundary**: the point at which all writes of a round have been
   launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch
@@ -125,7 +122,8 @@ Phase-owned handoffs carry operational authority.
 
 ## Trust
 
-- **Minting**: producing a group's `PortalKey` before runtime operation.
+- **Minting**: producing, before runtime operation, a community's files
+  (Step 1) or a group's `PortalKey` (Step 2). Whoever mints is the minter.
 - **Preshared trust**: the `group_key`, which every member derives from the
   verified community hash, `group_label`, and `group_secret`. Only group
   members receive the secret. [Step 2](steps/02-mint-portal.md) provisions

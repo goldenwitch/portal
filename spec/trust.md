@@ -5,14 +5,20 @@ This contract states the security requirements that hold across every
 
 ## Runtime trust independence
 
-Minting gives every group member the same secret `PortalKey` containing the
-verified community, `group_label`, and `group_secret`.
+`PortalKey` minting gives every group member the same secret `PortalKey`
+containing the verified community, `group_label`, and `group_secret`.
 The verified community hash, label, and secret derive the `group_key` that
 authenticates discovery, establishes direct tunnels, and authorizes tunnel use.
 After opening `portal.key`, every verification decision uses the `PortalKey`, local
 environmental inputs, and evidence received from the peer. Verification keeps
 working while minting authorities, online revocation services, and external
 time services are unreachable.
+
+## Community separation
+
+Communities MUST be cryptographically separate: the community hash MUST enter
+every discovery and tunnel context, so no `Portal` can decrypt another
+community's pitches.
 
 ## Discovery
 

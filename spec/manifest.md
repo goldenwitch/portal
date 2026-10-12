@@ -3,8 +3,8 @@
 A community manifest is one byte string in canonical form. The grammar below
 admits one canonical form for each community, so a manifest that parses is
 complete and carries only known settings. Every manifest is also a valid TOML
-document. A minted community stores it in [files](#files) whose alphabet holds
-no whitespace, so storing and moving them leaves the bytes exact.
+document. A minted community stores it in files whose alphabet holds no
+whitespace, so storing and moving them leaves the bytes exact.
 
 ## Grammar
 
@@ -182,8 +182,7 @@ position is its index. `quorum_dropspot_count` is
 ## Community hash
 
 Let `M` be the manifest's canonical form and `L` the ASCII bytes of
-`portal.community.manifest`, with `U32` and `U64` as in
-[encoding.md](encoding.md):
+`portal.community.manifest`, with `U32` and `U64` as in the encoding:
 
 ```math
 \mathtt{community\_hash} =
@@ -195,20 +194,18 @@ The hash is the community's identity and is not stored in the manifest.
 
 ## Files
 
-A minted community is two files with one name, each holding only lowercase
-hexadecimal digits (`0`-`9`, `a`-`f`):
+A minted community is two files with one name, each in the encoding's
+lowercase hexadecimal, `Hex`:
 
-- `NAME.community` holds the canonical form, two digits per byte, high digit
-  first.
-- `NAME.hash` holds its community hash as 64 digits.
+- `NAME.community` holds `Hex` of the canonical form.
+- `NAME.hash` holds `Hex` of its community hash, 64 digits.
 
 A reader decodes the `.community` file, applies the grammar to the bytes it
 holds, and accepts a `.hash` file only when it matches.
 
 ## Test vector
 
-Minting [the example source](../portal-cli/examples/manifest.toml)
-gives a community whose hash is:
+Minting the example source gives a community whose hash is:
 
 ```text
 7f86dde917c9ecc984717305c64499ee2bdb5fadb3d02fbb764e058de7923c9c

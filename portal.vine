@@ -1,5 +1,23 @@
 vine 1.2.0
 ---
+[spec-style] Write the specification in the spec style (started)
+Steps 1 and 2, the index, spec/style.md, and the step tests follow the spec style.
+-> root
+-> reference-community
+-> spec-style-migrate
+> Only spec/index.md links; every other spec document names what it relies on, and the index says where each name lives.
+> Spec documents and step tests state only what stays true: no status, history, version stamps, or plans. Open work and decisions live in portal.vine.
+> The Specification version line and its vocabulary term are dropped: a version stamp is history, git versions the text, and the community hash decides interoperation.
+> Hex is defined once in spec/encoding.md and used by the community files and portal.key. Community separation lives in spec/trust.md.
+> A step opens with a plain-words paragraph, then bullets grouped by construction, then Hands on. Step-test modules are named sNN_ plus the step file's name, and each checks its step has no links.
+> Minimal text wins: a per-sentence test rule, a Names table in the index, and a Step 1 entry in every settings row were tried and cut.
+---
+[reference-community] Mint a reference community on CI-deployed Dropspots (planning)
+Choose a reference manifest whose Dropspots are CI-deployed hosts, with values for dropspots_written_per_round, dropspots_read_per_poll, quorum, required_contiguous_rounds, round_period_ms, round_gap_limit_ms, mean_poll_interval_ms, and dial_address_limit; they replace the Pending reference values in spec/settings.md.
+---
+[spec-style-migrate] Move the remaining documents to the spec style (notstarted)
+Steps 3-14, vocabulary, settings, manifest, encoding, formalism, and trust: replace links with names the index covers, fold Who and Settings sections into openings and the settings table, drop status words such as the settings table's Pending, and add a step-test module per step. Steps 5 and 8 link to Step 2's Group key heading. portal-cli/README.md says runtime networking is not implemented yet.
+---
 [root] Consolidate provisioning workflows in portal-cli (complete)
 Rename the community-only CLI package and executable to portal-cli and make it the single home for existing community and PortalKey provisioning/validation workflows.
 -> cli-rename-verify
