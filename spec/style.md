@@ -5,8 +5,7 @@ Spec documents and step tests follow these rules.
 ## Links
 
 - Only the index links. Every other document names what it relies on, such
-  as Step 2, the manifest grammar, or `group_key`, and the index says where
-  each name lives.
+  as Step 2 or the manifest grammar, and the index says where each name lives.
 - A heading keeps its text, so links to it hold.
 
 ## Evergreen
@@ -33,6 +32,7 @@ Spec documents and step tests follow these rules.
   thing, a `##` heading groups the bullets for each, and a construction's
   formula leads its section.
 - `## Hands on` closes the step: each output and the step that takes it.
+- A diagram may illustrate a step; it adds no requirements.
 - BCP 14 key words mark requirements. Formulas are rendered math in the
   encoding's notation.
 
@@ -42,5 +42,6 @@ Spec documents and step tests follow these rules.
   comment is the step's title.
 - A module checks what its step states, through `portal-cli` or the `portal`
   library, with expected values taken or computed from the spec, never copied
-  from the implementation.
+  from the implementation. Behavior no step states is tested beside the tool
+  that has it.
 - A module checks that its step carries no links.

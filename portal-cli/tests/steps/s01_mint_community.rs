@@ -1,38 +1,28 @@
 //! Step 1: Mint a community
 
-use std::{ffi::OsStr, fs, path::Path, process::Output};
+use std::{ffi::OsStr, fs, path::Path};
 
-use portal::manifest::Manifest;
 use portal_cli::EXAMPLE_SOURCE;
 
-use super::{Scratch, assert_no_links, portal_cli, stderr, stdout};
+use super::assert_no_links;
+use crate::support::{Scratch, from_hex, mint_example, portal_cli, stderr, to_hex};
 
-const SPECIFICATION: &str = include_str!("../../../spec/manifest.md");
-
+/// The example's community hash, as the manifest's test vector states it.
 fn stated_hash() -> String {
-    SPECIFICATION
+    include_str!("../../../spec/manifest.md")
         .replace("\r\n", "\n")
         .split("## Test vector")
         .nth(1)
         .and_then(|rest| rest.split("```text\n").nth(1))
         .and_then(|rest| rest.lines().next())
         .map(str::to_owned)
-        .expect("the specification states the example's hash")
+        .expect("the manifest states the example's hash")
 }
 
-fn mint(source: &Path, community: &Path) -> Output {
-    portal_cli([
-        OsStr::new("mint"),
-        source.as_os_str(),
-        community.as_os_str(),
-    ])
-}
-
-/// The canonical form a `.community` file encodes.
-fn canonical(community: &Path) -> String {
-    let file = fs::read(community).unwrap();
-    let manifest = Manifest::from_community_file(&file).expect("the file is a community");
-    String::from_utf8(manifest.as_bytes().to_vec()).unwrap()
+fn validates(community: &Path) -> bool {
+    portal_cli([OsStr::new("validate"), community.as_os_str()])
+        .status
+        .success()
 }
 
 #[test]
@@ -41,125 +31,64 @@ fn the_step_carries_no_links() {
 }
 
 #[test]
-fn init_writes_the_example_source_once() {
-    let scratch = Scratch::new("init");
-    let source = scratch.path("manifest.toml");
+fn minting_writes_the_manifest_and_its_community_hash() {
+    let scratch = Scratch::new("mint");
+    let community = mint_example(&scratch);
 
-    assert!(
-        portal_cli([OsStr::new("init"), source.as_os_str()])
-            .status
-            .success()
+    let manifest = String::from_utf8(from_hex(&fs::read(&community).unwrap())).unwrap();
+    assert!(manifest.starts_with("[manifest]\n"));
+    assert!(manifest.contains("\n[protocol]\n"));
+    assert_eq!(
+        fs::read_to_string(community.with_extension("hash")).unwrap(),
+        stated_hash()
     );
-    assert_eq!(fs::read_to_string(&source).unwrap(), EXAMPLE_SOURCE);
-
-    let again = portal_cli([OsStr::new("init"), source.as_os_str()]);
-    assert!(!again.status.success());
-    assert!(stderr(&again).contains("already exists"));
-    assert!(
-        portal_cli([
-            OsStr::new("init"),
-            source.as_os_str(),
-            OsStr::new("--force")
-        ])
-        .status
-        .success()
-    );
+    assert!(validates(&community));
 }
 
 #[test]
-fn minting_writes_the_community_and_hash_files_beside_the_source() {
-    let scratch = Scratch::new("mint");
-    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
+fn a_community_is_only_its_canonical_manifest_in_hex() {
+    let scratch = Scratch::new("canonical");
+    let community = mint_example(&scratch);
+    let file = fs::read_to_string(&community).unwrap();
+    let manifest = String::from_utf8(from_hex(file.as_bytes())).unwrap();
+    let noncanonical = manifest.replace("slots_per_dropspot = 16", "slots_per_dropspot = 016");
+    assert_ne!(noncanonical, manifest);
+
+    for (name, variant) in [
+        ("crlf", format!("{file}\r\n")),
+        ("uppercase", file.to_uppercase()),
+        ("noncanonical", to_hex(noncanonical.as_bytes())),
+    ] {
+        let path = scratch.file(&format!("{name}.community"), variant);
+        scratch.file(&format!("{name}.hash"), stated_hash());
+        assert!(!validates(&path), "{name}");
+    }
+}
+
+#[test]
+fn the_hash_file_holds_the_community_hash() {
+    let scratch = Scratch::new("hash");
+    let community = mint_example(&scratch);
+
+    fs::write(
+        community.with_extension("hash"),
+        stated_hash().replace('b', "c"),
+    )
+    .unwrap();
+    assert!(!validates(&community));
+}
+
+#[test]
+fn changing_anything_even_the_name_makes_a_different_community() {
+    let scratch = Scratch::new("rename");
+    let renamed = EXAMPLE_SOURCE.replace("example-community", "another-community");
+    assert_ne!(renamed, EXAMPLE_SOURCE);
+    let source = scratch.file("renamed.toml", renamed);
 
     let minted = portal_cli([OsStr::new("mint"), source.as_os_str()]);
     assert!(minted.status.success(), "{}", stderr(&minted));
-    assert!(stdout(&minted).contains(&stated_hash()));
-    assert_eq!(
-        fs::read_to_string(scratch.path("manifest.hash")).unwrap(),
+    assert_ne!(
+        fs::read_to_string(scratch.path("renamed.hash")).unwrap(),
         stated_hash()
     );
-
-    let community = scratch.path("manifest.community");
-    let file = fs::read_to_string(&community).unwrap();
-    assert!(
-        file.bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    );
-    assert!(canonical(&community).contains("\n[protocol]\n"));
-    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
-    assert!(validated.status.success(), "{}", stderr(&validated));
-    assert!(stdout(&validated).contains(&stated_hash()));
-}
-
-#[test]
-fn validate_rejects_a_mangled_community_file() {
-    let scratch = Scratch::new("mangled");
-    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
-    let community = scratch.path("manifest.community");
-    assert!(mint(&source, &community).status.success());
-
-    let file = fs::read_to_string(&community).unwrap();
-    let mangled = scratch.file("mangled.community", format!("{file}\r\n"));
-    scratch.file("mangled.hash", stated_hash());
-    let validated = portal_cli([OsStr::new("validate"), mangled.as_os_str()]);
-    assert!(!validated.status.success());
-    assert!(stderr(&validated).contains("expected lowercase hexadecimal"));
-}
-
-#[test]
-fn validate_requires_the_matching_hash_file() {
-    let scratch = Scratch::new("hash");
-    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
-    let community = scratch.path("manifest.community");
-    assert!(mint(&source, &community).status.success());
-
-    let hash = scratch.path("manifest.hash");
-    fs::write(&hash, stated_hash().replace('b', "c")).unwrap();
-    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
-    assert!(!validated.status.success());
-    assert!(stderr(&validated).contains("must hold this community's hash"));
-
-    fs::remove_file(&hash).unwrap();
-    let validated = portal_cli([OsStr::new("validate"), community.as_os_str()]);
-    assert!(!validated.status.success());
-    assert!(stderr(&validated).contains("manifest.hash"));
-}
-
-#[test]
-fn validate_reports_the_line_that_leaves_the_grammar() {
-    let scratch = Scratch::new("grammar");
-    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
-    let community = scratch.path("manifest.community");
-    assert!(mint(&source, &community).status.success());
-
-    let canonical = canonical(&community);
-    let line = 1 + canonical
-        .lines()
-        .position(|line| line.starts_with("slots_per_dropspot = "))
-        .unwrap();
-    let broken: String = canonical
-        .replace("slots_per_dropspot = 16", "slots_per_dropspot = 016")
-        .bytes()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let broken = scratch.file("broken.community", broken);
-    scratch.file("broken.hash", stated_hash());
-
-    let validated = portal_cli([OsStr::new("validate"), broken.as_os_str()]);
-    assert!(!validated.status.success());
-    assert!(
-        stderr(&validated).contains(&format!("line {line}: expected `slots_per_dropspot = `")),
-        "{}",
-        stderr(&validated)
-    );
-}
-
-#[test]
-fn validate_recognizes_a_complete_source() {
-    let scratch = Scratch::new("source");
-    let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);
-
-    let validated = portal_cli([OsStr::new("validate"), source.as_os_str()]);
-    assert!(validated.status.success(), "{}", stderr(&validated));
-    assert!(stdout(&validated).contains("is a complete manifest source"));
 }

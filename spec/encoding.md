@@ -36,8 +36,8 @@ manifest decides every schema.
 
 An action id is a nonempty UTF-8 value of at most 255 bytes that
 also satisfies HTTP header-value constraints. Binary values in HTTP headers are
-exactly 64 lowercase hexadecimal characters for 32 bytes, and proofs are
-compared as fixed-length bytes in constant time.
+`Hex` of exactly 32 bytes, and proofs are compared as fixed-length bytes in
+constant time.
 
 ## Bootstrap
 

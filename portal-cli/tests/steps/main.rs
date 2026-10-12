@@ -1,59 +1,14 @@
-//! One module per step, named after the step's file.
+//! Step tests: each module is named after its step's file.
+
+#[path = "../support/mod.rs"]
+mod support;
 
 mod s01_mint_community;
 mod s02_mint_portal;
 
-use std::{
-    ffi::OsStr,
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
+use std::{fs, path::Path};
 
-fn portal_cli(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_portal-cli"))
-        .args(arguments)
-        .output()
-        .expect("the binary runs")
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(test: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("portal-cli-{test}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("the scratch directory is created");
-        Self(directory)
-    }
-
-    fn file(&self, name: &str, contents: impl AsRef<[u8]>) -> PathBuf {
-        let path = self.path(name);
-        fs::write(&path, contents).expect("the scratch file is written");
-        path
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Only the index links: outside code, a step holds no Markdown link.
+/// Only the index links: outside code, a step holds no link or URL.
 fn assert_no_links(step: &str) {
     let mut fenced = false;
     for line in step.lines() {
@@ -61,7 +16,8 @@ fn assert_no_links(step: &str) {
             fenced = !fenced;
         }
         let prose: String = line.split('`').step_by(2).collect();
-        assert!(fenced || !prose.contains("]("), "a link: {line}");
+        let link = prose.contains("](") || prose.contains("://") || prose.contains("]:");
+        assert!(fenced || !link, "a link: {line}");
     }
 }
 
