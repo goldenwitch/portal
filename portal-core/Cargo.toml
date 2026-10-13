@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+hmac.workspace = true
 sha2 = { version = "0.11", default-features = false }
+zeroize.workspace = true
 
 [lints]
 workspace = true

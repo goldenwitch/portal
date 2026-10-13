@@ -3,8 +3,8 @@
 A community manifest is one byte string in canonical form. The grammar below
 admits one canonical form for each community, so a manifest that parses is
 complete and carries only known settings. Every manifest is also a valid TOML
-document. A minted community stores it in [files](#files) whose alphabet holds
-no whitespace, so storing and moving them leaves the bytes exact.
+document. A minted community stores it in files whose alphabet holds no
+whitespace, so storing and moving them leaves the bytes exact.
 
 ## Grammar
 
@@ -86,18 +86,15 @@ bootstrap_address_count_encoding = "u8"
 bootstrap_address_family_encoding = "u8"
 bootstrap_port_encoding = "u16-big-endian"
 bootstrap_nonce_bytes = 32
-canonical_name_max_bytes = 253
-canonical_label_max_bytes = 63
-channel_text_max_bytes = 255
-channel_secret_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
 action_id_max_bytes = 255
 cleartext_version_marker = false
 reserves_extension_space = false
-tunnel_authorization = "HMAC-SHA256 keyed by the channel secret and bound to a TLS exporter"
+tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
+group_secret_bytes = 32
 bootstrap_ipv6_scope_id = 0
 bootstrap_address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
@@ -107,30 +104,38 @@ proof_comparison_constant_time = true
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
+scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
 binary_header_encoding = "lowercase-hex-32-bytes"
 
 [protocol.labels]
-discovery_context = "portal.discovery.context"
-discovery_signature = "portal.discovery.signature"
-discovery_hpke = "portal.discovery.hpke"
+group = "portal.group"
+pitch_key = "portal.pitch.key"
+knock_round_key = "portal.knock.round_key"
+knock_nonce = "portal.knock.nonce"
+knock = "portal.knock"
+knock_reply = "portal.knock.reply"
+tunnel_key = "portal.tunnel.key"
 tunnel_context = "portal.tunnel.context"
 tunnel_proof = "portal.tunnel.proof"
 tls_exporter = "EXPORTER-Portal-Authorization"
 
-[protocol.pitch_crypto]
-hpke_mode = "base"
-hpke_kem = "DHKEM(X25519, HKDF-SHA256)"
-hpke_kem_id = "0x0020"
-hpke_kdf = "HKDF-SHA256"
-hpke_kdf_id = "0x0001"
-hpke_aead = "ChaCha20Poly1305"
-hpke_aead_id = "0x0003"
-signature = "Ed25519"
+[protocol.sealing]
+key_derivation = "HMAC-SHA256"
+aead = "ChaCha20Poly1305"
+salt_bytes = 32
+nonce = "zero"
+
+[protocol.knock_material]
+sharing = "Shamir over the Ed25519 scalar field"
+share_bytes = 32
+
+[protocol.polling]
+gaps = "exponential"
 
 [protocol.certificates]
 version = "X.509 v3"
-identity_key = "P-256"
-identity_signature = "ECDSA-SHA256"
+leaf_key = "P-256"
+leaf_signature = "ECDSA-SHA256"
 tunnel_leaf_serial_random_bytes = 16
 
 [protocol.tls]
@@ -150,10 +155,6 @@ header_prefix = "portal-"
 [protocol.actions]
 header_prefix = "portal-action-"
 ```
-
-Settings whose values are pending, the poll-schedule noise and the
-`knock_material`
-choices, enter the grammar when they are decided.
 
 ## Constraints
 
@@ -181,32 +182,31 @@ position is its index. `quorum_dropspot_count` is
 ## Community hash
 
 Let `M` be the manifest's canonical form and `L` the ASCII bytes of
-`portal.community.manifest`, with `U32` and `U64` as in
-[encoding.md](encoding.md):
+`portal.community.manifest`, with `U32` and `U64` as in the encoding:
 
-```text
-community_hash = SHA256(U32(|L|) || L || U64(|M|) || M)
+```math
+\mathtt{community\_hash} =
+  \operatorname{SHA256}(\operatorname{U32}(|L|) \Vert L \Vert
+    \operatorname{U64}(|M|) \Vert M)
 ```
 
 The hash is the community's identity and is not stored in the manifest.
 
 ## Files
 
-A minted community is two files with one name, each holding only lowercase
-hexadecimal digits (`0`-`9`, `a`-`f`):
+A minted community is two files with one name, each in the encoding's
+lowercase hexadecimal, `Hex`:
 
-- `NAME.community` holds the canonical form, two digits per byte, high digit
-  first.
-- `NAME.hash` holds its community hash as 64 digits.
+- `NAME.community` holds `Hex` of the canonical form.
+- `NAME.hash` holds `Hex` of its community hash, 64 digits.
 
 A reader decodes the `.community` file, applies the grammar to the bytes it
 holds, and accepts a `.hash` file only when it matches.
 
 ## Test vector
 
-Minting [the example source](../portal-community-cli/examples/manifest.toml)
-gives a community whose hash is:
+Minting the example source gives a community whose hash is:
 
 ```text
-15ee8ecb8cfe77bb22c746d80947a9400e340d59e83b696b319f69f542f830a2
+7f86dde917c9ecc984717305c64499ee2bdb5fadb3d02fbb764e058de7923c9c
 ```

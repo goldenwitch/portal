@@ -4,7 +4,7 @@ use portal::manifest::{
 };
 use toml::{Table, Value};
 
-/// An example community manifest source, as `init` writes it.
+/// An example community manifest source, as `portal-cli init` writes it.
 pub const EXAMPLE_SOURCE: &str = include_str!("../examples/manifest.toml");
 
 const DROPSPOT_KEYS: [&str; 1] = ["host"];

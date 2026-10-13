@@ -1,7 +1,7 @@
 # Step 14: Retire and close
 
-Publications, profile snapshots, and tunnels end, and their resources are
-released.
+Runtime `Portal`s, publications, and tunnels end, and their runtime resources
+are released. The secret `portal.key` file remains unchanged.
 
 ## Who
 
@@ -18,26 +18,25 @@ The catcher and the pitcher.
 **Publications**
 
 - A publication retires at expiry, on `PublicationHandle::retire` or the
-  session's `retire`, when its final owner drops, or on profile replacement.
+  session's `retire`, when its final owner drops, or on portal replacement.
 - Retirement stops emission and closes pending negotiations that use the
   publication. Ready connections keep their own deadlines.
 - Process restart begins with an empty registry and fresh publication nonces.
 
-**Profile replacement**
+**Portal replacement**
 
-- Installing a replacement profile snapshot closes the sessions and retires the
-  publications that use the replaced snapshot. Removing a grant takes effect
-  through that operation.
-- The runtime owner tracks whether each snapshot is active or retired.
+- Opening a replacement `Portal` from a new `portal.key` closes the previous
+  Portal's sessions and retires its publications.
+- The runtime owner tracks whether each `Portal` is active or retired.
   Publication registration, promotion to ready, and action release are
-  serialized with retirement, and each requires its snapshot to be active at
-  its own commit point. A retained `Arc` keeps memory alive but grants no
-  authority.
+  serialized with retirement, and each requires its `Portal` to be
+  active at its own commit point. A retained `Arc` keeps memory alive but
+  grants no authority.
 - After retirement, pending handshakes are cancelled and established
   connections are closed. An action released earlier may still be executing;
   cancelling it is the application's choice.
-- A deployment's protected local provisioning mechanism owns update
-  authorization and rollback resistance.
+- A deployment's protected local storage owns update authorization and
+  rollback resistance.
 
 **Close**
 

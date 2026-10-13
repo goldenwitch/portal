@@ -1,10 +1,13 @@
 # Portal Specifications
 
+Spec documents name what they rely on, such as Step 2 or the manifest grammar,
+and this index says where each name lives.
+
 ## Steps
 
 1. [Mint a community](steps/01-mint-community.md)
-2. [Mint a portal](steps/02-mint-portal.md)
-3. [Open a session](steps/03-open-session.md)
+2. [Mint a portal key](steps/02-mint-portal.md)
+3. [Open a portal](steps/03-open-session.md)
 4. [Publish](steps/04-publish.md)
 5. [Seal pitches](steps/05-seal-pitches.md)
 6. [Write and store](steps/06-write-and-store.md)
@@ -19,9 +22,25 @@
 
 ## Reference
 
-- [Vocabulary](vocabulary.md)
-- [Settings](settings.md)
-- [Manifest](manifest.md)
-- [Encoding](encoding.md)
-- [Discovery formalism](formalism.md)
-- [Trust contract](trust.md)
+- [Vocabulary](vocabulary.md): roles, objects, terms, and the BCP 14 key words.
+- [Settings](settings.md): every setting, its reference value, and the steps
+  that use it.
+- [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
+  block, the community hash, a community's files, and the test vector.
+- [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, and the byte formats
+  that more than one document uses.
+- [Discovery formalism](formalism.md): what discovery costs.
+- [Trust contract](trust.md): security that holds across steps, including
+  community separation, secure entropy, and the failure categories such as
+  `InvalidPortalKey`.
+- [Style](style.md): how spec documents and step tests are written.
+
+## Code
+
+- [`portal-cli`](../portal-cli/README.md) mints communities from a TOML source
+  and mints portal keys.
+- [The example source](../portal-cli/examples/manifest.toml) mints the
+  community of the test vector.
+- [The step tests](../portal-cli/tests/steps/main.rs).
+- [`portal.vine`](../portal.vine) holds open work and the decisions behind the
+  specification.

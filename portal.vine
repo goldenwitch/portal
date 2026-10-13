@@ -1,0 +1,219 @@
+vine 1.2.0
+---
+[spec-style] Write the specification in the spec style (started)
+Steps 1 and 2, the index, spec/style.md, and the step tests follow the spec style.
+-> root
+-> reference-community
+-> spec-style-migrate
+> Only spec/index.md links; every other spec document names what it relies on, and the index says where each name lives.
+> Spec documents and step tests state only what stays true: no status, history, version stamps, or plans. Open work and decisions live in portal.vine.
+> The Specification version line and its vocabulary term are dropped: a version stamp is history, git versions the text, and the community hash decides interoperation.
+> Hex is defined once in spec/encoding.md and used by the community files and portal.key. Community separation lives in spec/trust.md.
+> A step opens in plain words with its role in the whole (what it gives portals, where it sits among the steps), then who acts, inputs, outputs, and the one idea; then bullets grouped by construction, then Hands on. The opening adds no requirements.
+> Two portals SHOULD be able to find and reach each other when they share a community and a group; Step 2 states it. A diagram illustrates and adds no requirements.
+> Step-test modules are named sNN_ plus the step file's name, check only what their step states with expected values from the spec, and check that their step has no links. portal-cli behavior no step states is tested in portal-cli/tests/cli.rs.
+> A Dropspot's index is its zero-based position in the list, matching Step 4's share f(index + 1).
+> Minimal text wins: a per-sentence test rule, a Names table in the index, and a Step 1 entry in every settings row were tried and cut.
+---
+[reference-community] Mint a reference community on CI-deployed Dropspots (planning)
+Choose a reference manifest whose Dropspots are CI-deployed hosts, with values for dropspots_written_per_round, dropspots_read_per_poll, quorum, required_contiguous_rounds, round_period_ms, round_gap_limit_ms, mean_poll_interval_ms, and dial_address_limit; they replace the Pending reference values in spec/settings.md.
+---
+[spec-style-migrate] Move the remaining documents to the spec style (notstarted)
+Steps 3-14, vocabulary, settings, manifest, encoding, formalism, and trust: replace links with names the index covers, fold Who and Settings sections into openings and the settings table, drop status words such as the settings table's Pending, and add a step-test module per step. Steps 5 and 8 link to Step 2's Group key heading. Step 3's title, Open a portal, differs from its file, 03-open-session.md. portal-cli/README.md says runtime networking is not implemented yet.
+---
+[root] Consolidate provisioning workflows in portal-cli (complete)
+Rename the community-only CLI package and executable to portal-cli and make it the single home for existing community and PortalKey provisioning/validation workflows.
+-> cli-rename-verify
+-> clippy-fix
+-> commit
+-> label-commit
+-> notation
+-> pr-review-check
+-> secret-length
+-> solid-verify
+-> step2-check
+-> verify-portal-terms
+-> verify-review
+-> verify-step12-code
+> The package, directory, Rust crate, and binary are named portal-cli.
+> portal-cli owns community initialization/mint/validation and PortalKey mint/validation. Portal::open provides key-opening validation; transport/network operations remain outside current implementation scope.
+---
+[notation] Plan and align specification notation (complete)
+Coordinate the notation inventory, policy, specification edits, and review. Keep changes limited to notation and preserve the exact meaning of every encoding and cryptographic construction.
+-> inventory
+-> normalize
+-> policy
+-> verify
+---
+[verify] Verify notation and semantic preservation (complete)
+Verified no raw || or && remains in spec/, no tab-corrupted TeX commands, and no whitespace errors. All 23 workspace tests pass. GPT-6 Luna's static review found only the algorithm-name hyphen typography issue, now fixed. No local KaTeX renderer was available, so rendered output remains unverified; the independent reviewer found the math syntax otherwise consistent.
+-> normalize
+---
+[normalize] Normalize byte-construction formulas (complete)
+Converted byte-construction equations in spec/encoding.md, spec/manifest.md, and steps 02, 05, 10, and 12 to rendered math using \Vert. Added explicit text hyphens in algorithm names after review. Wire field order and encodings are unchanged; the existing Step 2 parameter-row deletion is preserved.
+-> policy
+---
+[policy] Set notation policy (complete)
+Adopt one notation policy for the concrete normalization pass.
+-> inventory
+> Use rendered mathematical notation for protocol construction equations, matching the existing fenced math style in spec/formalism.md.
+> Use \Vert for left-to-right concatenation of octet strings, defined once in spec/encoding.md.
+> Use 'and'/'or' in normative prose; reserve \land and \lor for actual logical formulas. Do not use Rust && in specification prose.
+> Use \text{-} for hyphens within rendered algorithm names so they cannot be mistaken for subtraction.
+> Do not change byte encodings, field order, algorithms, or source-code operators; this pass covers normative spec/ only.
+---
+[inventory] Inventory current notation (complete)
+Initial pre-edit scan found `||` as octet concatenation in six normative spec files: encoding.md, manifest.md, and steps 02, 05, 10, and 12. It found no `&&`, `\land`, `\lor`, or `\Vert` in spec/ before this work. formalism.md already had 14 fenced math blocks. Rust operators and the non-normative proposal are outside this pass. Preserve the user's uncommitted removal of the group_key parameter-table row in Step 2.
+-> baseline
+---
+[baseline] Keep baseline history intact (complete)
+The prior pending changes are already committed; subsequent notation work is separate.
+---
+[parameters] Align Step 2 parameter definitions (complete)
+Replaced the incomplete Step 2 table with definitions for the human-readable group_label, community-defined group_secret_bytes, randomly minted shared group_secret, and derived group_key. States that the label is a group-key input and the same label is provisioned to all members. Preserved the derivation and earlier row removal.
+-> notation
+> The adopted group_key formula is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> group_label is human-readable, non-unique, and part of group_key.
+> group_secret_bytes is the fixed protocol value established in the community Protocol block; Step 2 refers to it without repeating the numeric value.
+> group_secret is randomly minted and stored; group_key is derived preshared trust, not independently chosen or stored.
+---
+[commit] Commit verified notation and parameter edits (complete)
+After focused review, tests, and spec scans pass, commit the related notation and Step 2 parameter changes together with the updated VINE task record. Leave unrelated work untouched.
+-> parameters
+---
+[label-design] Define group-label encoding and placement (complete)
+Use PortalKey for the verified credential stored as secret portal.key. Use a nonempty UTF-8 group_label with exact input bytes and no Unicode normalization. Encode Text(group_label) after community_hash in group_key and after community_hash in PortalKey serialization. Portal::open reads the key file and constructs runtime Portal.
+> The adopted key is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> The secret portal.key file serializes the PortalKey fields as Prefixed(manifest) || community_hash || Text(group_label) || group_secret.
+> Portal is a runtime object opened from portal.key and owns the validated PortalKey.
+> group_label is nonempty UTF-8, encoded exactly as supplied with no Unicode normalization; it is not secret or unique.
+> Because the non-adopted epoch proposal replaces group_key, its epoch_key derivation and proposed PortalKey serialization also retain Text(group_label).
+---
+[label-spec] Propagate label through provisioning and trust specs (complete)
+Updated Step 2 to mint PortalKey into secret portal.key, preserve the label-bound derivation and field order, and describe opening runtime Portal from that file. Propagated the distinction through session, publication, handshake, authorization, retirement, trust, vocabulary, index, and proposal text.
+-> label-design
+---
+[label-verify] Verify group-label key contract (complete)
+Verified the adopted and proposed derivations include Text(group_label), and both credential formats store it after community_hash. Cross-file search found no secret-only group-key descriptions; all 23 workspace tests pass and git diff --check is clean. Final diff review confirms field order and UTF-8/no-normalization behavior.
+-> label-spec
+---
+[label-commit] Commit group-label key correction (complete)
+Commit the verified group-label derivation and stored-form correction with its VINE record, keeping it separate from the previous notation/parameter commit.
+-> label-verify
+---
+[secret-length] Defer group secret length to community (complete)
+Step 2 now calls group_secret_bytes the community-defined length of group_secret and points to the Protocol block without repeating the numeric value. The value remains established as 32 in spec/manifest.md and referenced by spec/settings.md.
+-> label-spec
+-> parameters
+> The authoritative numeric group_secret_bytes value remains in the community Protocol block and its settings reference.
+> Step 2 describes group_secret_bytes as the community-defined length of group_secret and does not repeat 32 bytes.
+---
+[step2-review] Review Step 2 coherence and redundancy (complete)
+Found the opening paragraph's decryptability description conflicts with the normative membership definition; found the Parameters table repeats details already specified under Group and Stored form. The group-key formula and stored field order are consistent.
+-> secret-length
+---
+[step2-edit] Tighten Step 2 introduction and table (complete)
+Replaced the confusing decryptability intro with a concise statement that Step 2 mints a group credential from a verified community. Shortened the Parameters table to summaries; detailed UTF-8, entropy, derivation, and serialization rules remain in their dedicated sections. The length row refers to the community Protocol block without repeating 32.
+-> step2-review
+---
+[step2-check] Verify Step 2 review edits (complete)
+Confirmed the opener no longer defines membership by decryptability; Parameters is a concise summary; Step 2 does not repeat the secret length; community Protocol/settings remain authoritative; group-key formula and stored field order are unchanged. Focused searches and git diff --check pass; VINE validates.
+-> step2-edit
+---
+[key-model] Define key-file and runtime boundary (complete)
+Use PortalKey for the verified secret credential stored as portal.key. Portal::open reads and validates that file, then constructs the runtime Portal, which owns the PortalKey. Keep group_key as a derived key inside the credential/runtime, not as the file itself.
+-> step2-check
+> The adopted key is HMAC-SHA256(group_secret, Text("portal.group") || community_hash || Text(group_label)).
+> portal.key stores lowercase hex of Prefixed(manifest) || community_hash || Text(group_label) || group_secret.
+> group_label is nonempty UTF-8 exact bytes without normalization; it is not secret or unique.
+> group_secret_bytes is the fixed community Protocol value (32 bytes), and OS secure entropy is acquired in the CLI, not in no_std core.
+> PortalKey is the validated secret credential; Portal::open is the runtime constructor and Portal owns PortalKey.
+---
+[key-spec] Rename credential and secret file in Step 2 (complete)
+Step 2 mints PortalKey into the secret portal.key file, explicitly restricts distribution, uses InvalidPortalKey, and hands the key file to Step 3 for opening. The label-bound formula and byte field order are preserved.
+-> key-model
+---
+[portal-runtime] Define Portal opening and ownership (complete)
+Step 3 opens the runtime Portal from secret portal.key, owns PortalKey, and binds sessions/providers to Arc<Portal>. Propagated runtime versus credential ownership through steps 4, 11, 12, 14, trust, vocabulary, index, README, guidance, and proposal.
+-> key-spec
+---
+[verify-portal-terms] Verify credential and runtime vocabulary (complete)
+Repository scans confirmed the previous credential type, filename, error, and workflow terminology were removed from Portal-owned docs. portal.key is identified as secret; PortalKey is the credential; Portal::open creates the runtime Portal. All 23 workspace tests, cargo check, no_std build, and diff checks passed; Clippy was blocked by Windows Application Control.
+-> portal-runtime
+---
+[step1-audit] Confirm Step 1 implementation boundary (complete)
+portal-core provides canonical Manifest parsing, constraints, hash, and .community/.hash readers; portal-cli owns community minting/validation and PortalKey provisioning/validation. Keep this path intact.
+---
+[portal-key-core] Implement no-std PortalKey codec and derivation (complete)
+Implemented no-std PortalKey with the Step 2 HMAC input, strict canonical manifest/hash/label/secret parsing, lowercase-hex portal.key serialization, redacted Debug, and zeroized secret/key/file buffers. Six focused PortalKey unit tests pass; group_secret_bytes is checked against PROTOCOL_BLOCK.
+-> key-model
+-> step1-audit
+---
+[portal-key-cli] Mint portal.key from community files (complete)
+Added mint-key and portal.key validation. The CLI verifies community files, draws OS entropy, refuses overwrite unless forced, rejects symlink/non-regular targets, creates Unix key files with mode 0600, relies on inherited ACLs on Windows, and zeroizes transient buffers. Step 2 CLI integration test passes.
+-> portal-key-core
+---
+[portal-open-runtime] Open runtime Portal from portal.key (complete)
+Implemented Portal::open(path) returning Arc<Portal>, with Portal owning PortalKey and the file-read buffer zeroized. Invalid keys fail before networking.
+-> portal-key-core
+---
+[verify-step12-code] Verify Step 1/2 code paths (complete)
+Final scan finds no legacy credential/file/error/workflow names in Portal-owned code or documentation. All 30 workspace tests, cargo check --workspace --all-targets, portal-core thumbv7em-none-eabi build, standalone rustfmt --check, and git diff --check pass. cargo clippy could not run because Windows Application Control blocked cargo-clippy.
+-> portal-key-cli
+-> portal-open-runtime
+---
+[naive-review] Evaluate naive review findings (complete)
+Read-only review found mutable portal.key via --force, transient secret/key stack copies, redundant TOCTOU symlink checks in the force path, lack of a repository ignore entry, and no fixed HMAC known-answer test.
+> Accept immutable portal.key: remove --force from mint-key and always use atomic create_new; no replacement or truncation path.
+> Accept secret-copy cleanup: wrap group-key and stored-secret temporaries in Zeroizing and clear HMAC intermediate output.
+> Treat explicit symlink/regular-file preflight as unnecessary complexity once create_new is the only writer; it fails for any existing path without following it. Keep Unix 0600 and inherited Windows directory ACL.
+> Accept accidental-commit risk: ignore portal.key and retain README's warning to keep the credential private.
+> Accept fixed HMAC vector test because label/order/prefix regressions matter and relational tests alone do not prove the specified message bytes.
+---
+[apply-review] Apply minimal review improvements (complete)
+Removed mint-key --force and uses atomic create_new; eliminated the force-specific symlink/ACL preflight, retaining Unix 0600 and inherited Windows ACLs. Zeroized local secret/key temporaries, ignored portal.key, documented create-only behavior, and added an independently calculated HMAC known-answer test plus immutable-file assertion.
+-> naive-review
+---
+[verify-review] Verify reviewed Step 1/2 implementation (complete)
+Final results: all 31 workspace tests pass; cargo build -p portal-core --target thumbv7em-none-eabi passes; standalone rustfmt --check and git diff --check pass; portal.key is ignored; stale-name scan is clean. cargo clippy could not run because Windows Application Control blocked cargo-clippy.
+-> apply-review
+---
+[pr-size-bound] Evaluate portal.key read-size finding (complete)
+The key format has a U32-length-prefixed label with no tighter cap. Portal::open uses fs::read and PortalKey::from_file hex-decodes into another allocation, so a huge malformed local file can exhaust memory. This is a real resource-bound issue, though opening is local and the current spec has no cap.
+-> verify-step12-code
+> Leave a non-blocking inline review comment asking for a practical serialized-size/label bound or bounded streaming read/parser.
+> Do not add an arbitrary limit in this PR without updating Step 2's UTF-8 label contract; defer the exact cap/streaming design to the author.
+---
+[pr-inline-comment] Post GitHub inline review comment (complete)
+Posted inline comment on PR #13 at portal/src/lib.rs:21 asking for a practical portal.key size bound or bounded/streaming parser because fs::read plus hex decoding allocates proportionally to untrusted file size. URL: https://github.com/goldenwitch/portal/pull/13#discussion_r4180714186
+-> pr-size-bound
+---
+[pr-review-check] Verify PR review comment (complete)
+gh api confirms the inline comment is attached to portal/src/lib.rs line 21 at https://github.com/goldenwitch/portal/pull/13#discussion_r4180714186. gh pr view confirms PR #13 remains open against main.
+-> pr-inline-comment
+---
+[clippy-fix] Align hex decoder with core idiom (complete)
+Replaced modulo/chunks_exact in PortalKey hex decoding with the existing as_chunks::<2>() pattern and added an odd-length rejection assertion. Workspace Clippy with -D warnings passes.
+-> verify-review
+---
+[solid-boundary] Choose first SOLID boundary (complete)
+Current CLI main mixes argument routing with the PortalKey provisioning workflow (community file reads, entropy acquisition, serialization, secure output, and validation reporting). Keep this first refactor to that cohesive command workflow; PortalKey core remains pure/no_std and Portal remains runtime owner.
+-> verify-step12-code
+---
+[solid-extract] Extract PortalKey CLI workflow (complete)
+Extracted PortalKey mint, validation/reporting, and secure file writing into the private portal-cli/src/portal_key.rs module. main.rs retains command definitions, parsing, routing, community workflows, and general reporting; no new traits or abstractions were added.
+-> solid-boundary
+---
+[solid-verify] Verify CLI boundary refactor (complete)
+The focused mint-key integration test, all 31 workspace tests, workspace Clippy with -D warnings, portal-core no_std target build, rustfmt --check on both changed CLI Rust files, and git diff --check pass. Behavior and secret-file protections are unchanged.
+-> solid-extract
+---
+[cli-rename] Rename and consolidate provisioning CLI (complete)
+Renamed the workspace package/directory and binary to portal-cli. Updated crate imports, test binary environment variables, CI, examples, specs, and docs. The CLI continues to own the currently implemented community and PortalKey provisioning commands; tunnel/network operations remain outside current runtime capability.
+-> verify-step12-code
+> Package, source directory, Rust crate, and executable name are portal-cli.
+> The current commands cover community source/init/mint/validate and PortalKey mint/validate/open. Runtime networking is not claimed as implemented.
+---
+[cli-rename-verify] Verify portal-cli rename (complete)
+Renamed directory, package, library crate, and executable to portal-cli; updated workspace, lockfile, tests, CI, specs, examples, and docs. All 31 workspace tests, Clippy with -D warnings, portal-core no_std build, rustfmt check, and diff checks pass. Scans find no old package/crate/binary references in active source or documentation.
+-> cli-rename

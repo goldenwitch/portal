@@ -3,6 +3,15 @@ Portal is a library that enables point to point peer tunneling without needing t
 
 Prefer reading files yourself and prefer reading the whole file to guessing the line count.
 
+Write spec documents and step tests to the style in spec/style.md.
+
+## Bacchus and .vine files
+Use .vine files as you work to encode facts and tasks.
+https://github.com/goldenwitch/bacchus/blob/main/docs/VINE/v1.2.0.md
+
+## Prompting
+When calling agents, use the minimal prompt you can imagine. Focus on outcomes and the abstraction level, let the agents reason for themselves and review their work for places you can improve, reduce, and consolidate.
+
 ## Hard Invariants
 - Tunneling MUST be http/3 over QUIC.
 - Discovery of peers MUST be done via the Dropspot community
@@ -22,5 +31,4 @@ Prefer reading files yourself and prefer reading the whole file to guessing the 
 - A catcher MUST dial only literal IP addresses taken from a pitch.
 - When attempting to discover a peer, portals SHOULD perform all of the rendezvouz operations in parallel.
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
-- Each portal MUST have a verifiable hash.
 - The pitcher MUST be able to verify that the catcher has consumed the correct number of contiguous rounds.

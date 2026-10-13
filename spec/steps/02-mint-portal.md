@@ -1,124 +1,83 @@
-# Step 2: Mint a portal
+# Step 2: Mint a portal key
 
-A portal is minted with everything it needs to verify discovery, tunnels, and
-actions locally, without reaching any authority at runtime.
+A group is the portals that can talk to each other within a community. Its
+`portal.key` completes the key that Step 1 began: portals that share a
+community and a group can find and reach each other, and no one else can.
+Every later step starts from this file, which Step 3 opens.
 
-## Who
+One minter takes a minted community and a `group_label`, draws a fresh
+`group_secret`, and writes all three into `portal.key`. Every member gets an
+identical copy, and holding a copy is all membership is: there is no member
+list and no revocation, so removing someone means minting a new group. From
+its copy, each member derives `group_key`, the group's preshared trust.
+`portal-cli mint-key` mints a portal key.
 
-Whoever provisions the portal, and the portal that receives the profile.
+## Minting
 
-Portal minting MUST take the minted community's `.community`
-[file](../manifest.md#files) from [step 1](01-mint-community.md) as input. It
-accepts only a
-[manifest](../manifest.md) and computes the community hash from its canonical
-form before generating Portal credentials. Given an expected community hash, it
-rejects a manifest with any other hash.
+- Minting MUST take Step 1's `NAME.community` and `NAME.hash`, and MUST accept
+  them only when the manifest matches the manifest grammar, satisfies its
+  constraints, and has the community hash that `NAME.hash` holds.
+- Minting MUST take a nonempty UTF-8 `group_label`, a human-readable name that
+  need be neither secret nor unique. Wherever the label enters a byte string,
+  it MUST be `Text` of its exact UTF-8 bytes, without Unicode normalization.
+- Minting MUST draw `group_secret` as `group_secret_bytes` bytes of secure
+  entropy, never from a passphrase, another group, or material the members
+  contribute or negotiate.
+- One minter MUST mint the whole group. Once `portal.key` is written, minting
+  MUST erase `group_secret` and keep no other copy.
 
-## Settings
+## Key file
 
-| Setting | Used for |
-| --- | --- |
-| Certificate algorithms (X.509 v3, P-256, ECDSA with SHA-256) | Root and identity certificates |
-| Discovery keys (X25519, Ed25519) | Pitch encryption and signing keys |
-| Canonical name limits (253-byte name, 63-byte label) | Local and peer names |
-| Channel id and domain limit (255 bytes) and 32-byte channel secret | Channel grants |
-| Lifecycle parameters and resource caps | From [step 4](04-publish.md) on |
+```math
+\mathtt{portal\_key} =
+  \operatorname{Prefixed}(\mathtt{manifest}) \Vert
+  \mathtt{community\_hash} \Vert
+  \operatorname{Text}(\mathtt{group\_label}) \Vert
+  \mathtt{group\_secret}
+```
 
-## Requirements
+- `portal.key` holds $\operatorname{Hex}(\mathtt{portal\_key})$ and never
+  changes after minting. Reading it yields a `PortalKey`.
+- A reader MUST reject `portal.key` unless it holds exactly that, with a
+  manifest that matches the manifest grammar and satisfies its constraints,
+  that manifest's community hash, a nonempty UTF-8 `group_label`, and
+  `group_secret_bytes` bytes of `group_secret`.
+- Minting and reading MUST fail with `InvalidPortalKey`, before any network
+  activity, when any check fails.
+- A `PortalKey` MUST redact its diagnostics and MUST expose `group_secret` and
+  `group_key` only to consumers with the necessary scope.
+- The file is secret: the minter MUST give it only to intended members.
 
-### Algorithms and keys
+## Group key
 
-| Purpose | Construction |
-| --- | --- |
-| Identity and tunnel certificates | X.509 v3, P-256 keys, ECDSA with SHA-256 |
-| Direct transport | QUIC with TLS 1.3, ALPN `h3`, mutual certificate authentication |
-| TLS key exchange | X25519 or secp256r1 ephemeral key exchange |
-| TLS cipher suites | TLS_AES_128_GCM_SHA256 or TLS_CHACHA20_POLY1305_SHA256 |
-| Pitch encryption | RFC 9180 HPKE Base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, ChaCha20Poly1305 `0x0003`; `Uniform(encapsulated_key)` carries the encapsulated key as required by [step 5](05-seal-pitches.md) |
-| Pitch authentication | RFC 8032 Ed25519 signatures, using a dedicated keypair |
-| Tunnel authorization | HMAC-SHA256 keyed by the provisioned channel key, bound to a TLS exporter |
-| Digests | SHA-256 |
+```math
+\mathtt{group\_key} =
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_secret},
+    \operatorname{Text}(\mathtt{"portal.group"}) \Vert
+    \mathtt{community\_hash} \Vert
+    \operatorname{Text}(\mathtt{group\_label}))
+```
 
-Each portal owns separate identity-signing, discovery-decryption, and
-discovery-signing keys.
+- Discovery MUST seal and open pitches under keys derived from `group_key`
+  (Steps 5 and 8), and `group_secret` MUST serve only to derive it.
+- The community hash and `group_label` make the same `group_secret` yield an
+  unrelated key in any other community or under any other label.
+- `group_key` has no time input, so every member derives the same key
+  whatever its clock reads.
+- Knocks and tunnel proofs key from the `knock_material` that discovery
+  delivers (Steps 10 and 12), not from `group_key`.
 
-### Provisioning bundle
+## Group
 
-| Component | Contents and purpose |
-| --- | --- |
-| Own identity | Identity certificate, its portal hash, and private signing capability |
-| Issuance authority | Permission for that identity to issue tunnel certificates |
-| Peer trust | Public trust anchors and the identities and roles authorized under them by portal hash |
-| Discovery credentials | Own private decryption capability, peers' public encryption keys, and the material needed to authenticate pitchers |
-| Verification policy | Algorithms, delegation constraints, peer selection, validity, clock, and lifecycle rules |
-
-Portals minted under a common authority share a public trust anchor. Each
-portal retains its own private credentials.
-
-### `PortalTrustProfile`
-
-`PortalTrustProfile` is an immutable, validated local configuration minted
-against the required community manifest. It retains the verified manifest,
-including its version and 32-byte community hash. Its logical fields are:
-
-- one root trust anchor and the local CA-capable portal identity certificate
-  with its matching private signing capability;
-- the local canonical name, X25519 discovery private key, and Ed25519 discovery
-  signing key, with the corresponding public keys checked on construction;
-- pitcher policy records indexed by canonical `server_name`, each holding the
-  pitcher's portal hash, its X25519 encryption and Ed25519 verification keys,
-  and its permitted grants;
-- catcher policy records mapping each permitted catcher's portal hash to its
-  canonical name, discovery public keys, and permitted grants;
-- channel grants, each holding an id, a domain, a 32-byte secret, and the
-  ordered catcher/pitcher identity pair it authorizes. The pair names which
-  portal pitches in the grant's rendezvous;
-- the lifecycle parameters and resource caps listed below, and a local clock
-  interface that can report an unavailable or untrusted time sample.
-
-The portal hash is the SHA-256 digest of the exact provisioned identity
-certificate DER. Policy selects peers by portal hash. A portal may hold
-records for both roles, and each selected grant and role resolves to one
-expected identity and key mapping.
-
-### Canonical names
-
-A canonical name is an ASCII lowercase DNS name of 1..253 bytes, with labels of
-1..63 letters, digits, or hyphens that start and end with a letter or digit.
-The final label contains a letter. Provisioning rejects wildcard,
-trailing-dot, IP-literal, and noncanonical forms. Names are local identity
-selectors and are never resolved. `server_name` is the sole identity selector a
-bootstrap carries.
-
-### Identity certificate
-
-The portal identity certificate has critical `basicConstraints CA=true,
-pathLen=0` and critical key usage containing `keyCertSign`, and is signed by
-the provisioned root. Identity extended-key-usage constraints, when present,
-permit the leaf purposes. Minting can establish the root through an external
-provisioning ceremony.
-
-### Lifecycle parameters
-
-The manifest supplies `leaf_lifetime_seconds`, `max_peer_leaf_span_seconds`,
-`publication_lifetime_seconds`, `handshake_budget_seconds`,
-`max_connection_seconds`, `clock_skew_seconds`, and the caps for concurrent
-handshakes, active publications, and pending verifications.
-
-### Validation
-
-Provisioning validates key/certificate matches, chain and delegation
-constraints, unique mappings, the matching root, and every parameter.
-Ambiguous mappings or unsupported cryptography produce `InvalidTrustProfile`
-before any network activity. Secret-bearing objects redact their diagnostics
-and expose signing, decryption, or MAC capabilities only to consumers with the
-necessary scope.
+- Two portals SHOULD be able to find and reach each other when they share a
+  community and a group.
+- A group has no member list, member identities, lifetime, or revocation:
+  whoever holds a copy of `portal.key` is a member, and members are
+  indistinguishable.
+- Removing a member, or recovering from a leaked copy, MUST be done by minting
+  a new group and replacing every remaining member's `PortalKey` (Step 14).
 
 ## Hands on
 
-One `Arc<PortalTrustProfile>`, shared unchanged by the session, discovery, and
-TLS configuration in every later step. Discovery and tunnel contexts bind the
-verified community hash, so a portal minted in one community cannot open
-pitches from another.
-
-This profile defines the preshared trust used by discovery and direct contact.
+`portal.key`, which Step 3 opens as a `Portal` that owns the `PortalKey` and
+its `group_key`.

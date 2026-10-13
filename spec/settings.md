@@ -19,24 +19,23 @@ version marker.
 | `dropspots_written_per_round` | Pending | 1, 4, 5, 6 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count` | Pending | 1, 4, 5, 9, 12 |
-| `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 9, 12 |
+| `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 4, 9, 12 |
 | `round_period_ms` | Pending | 1, 4, 10 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
-| Poll noise | Pending | 1, 7 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 6, 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
-| Discovery and tunnel labels | `portal.discovery.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 5, 8, 12 |
-| Pitch cryptography | HPKE `0x0020`/`0x0001`/`0x0003`, Ed25519 | 2, 5, 8 |
+| `group_secret_bytes` | 32 | 2 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 5, 10, 12 |
+| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 5, 8 |
+| Poll gaps | Exponential | 7 |
 | Index encoding | `U16` | 5, 8 |
-| `knock_material` threshold shares, correct-opening proof, and `knock_material_share_block` schema | One index-specific share per written Dropspot at threshold `quorum_dropspot_count`; proof of opening; canonical encodings pending | 4, 5, 8, 9, 12 |
-| Bootstrap schema and nonce width | Address list, name, 32-byte nonce | 4, 5, 8, 12 |
-| Canonical name limits | 253-byte name, 63-byte label | 2, 4 |
-| Channel id and domain limit, channel secret | 255 bytes, 32 bytes | 2, 3 |
-| Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 2, 11 |
+| `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
+| Bootstrap schema and nonce width | Address list, 32-byte nonce | 4, 5, 8, 12 |
+| Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
 | Clock uncertainty | 250 ms | 12 |
@@ -49,5 +48,5 @@ version marker.
 | `max_connection_seconds` | 3600 | 11, 12 |
 | `clock_skew_seconds` | 30 | 11 |
 | `max_concurrent_handshakes` | 64 | 11 |
-| `max_active_publications` | 64 | 4 |
+| `max_active_publications` | 64 | 4, 10 |
 | `max_pending_verifications` | 256 | 11 |

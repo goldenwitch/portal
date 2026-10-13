@@ -9,12 +9,14 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use portal::manifest::Manifest;
-use portal_community_cli::{EXAMPLE_SOURCE, error_messages, mint};
+use portal_cli::{EXAMPLE_SOURCE, error_messages, mint};
+
+mod portal_key;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "portal-community",
-    about = "Define and mint a Portal community"
+    name = "portal-cli",
+    about = "Provision and validate Portal communities and keys"
 )]
 struct Arguments {
     #[command(subcommand)]
@@ -45,6 +47,15 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Create a secret portal.key from a verified community.
+    MintKey {
+        #[arg(value_name = "COMMUNITY")]
+        community: PathBuf,
+        #[arg(long, value_name = "LABEL")]
+        group_label: String,
+        #[arg(long = "output-dir", value_name = "DIRECTORY", default_value = ".")]
+        output_directory: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -69,6 +80,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             let community = community.unwrap_or_else(|| source.with_extension("community"));
             mint_community(&source, &community, force)
         }
+        Command::MintKey {
+            community,
+            group_label,
+            output_directory,
+        } => portal_key::mint(&community, &group_label, &output_directory),
     }
 }
 
@@ -80,6 +96,10 @@ fn initialize(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {
 }
 
 fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
+    if path.extension().is_some_and(|extension| extension == "key") {
+        return portal_key::validate(path);
+    }
+
     let bytes = fs::read(path)?;
     if path
         .extension()
@@ -101,7 +121,7 @@ fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
     match mint(&source) {
         Ok(_) => {
             println!(
-                "{} is a complete manifest source; run `portal-community mint` to write its .community and .hash files",
+                "{} is a complete manifest source; run `portal-cli mint` to write its .community and .hash files",
                 path.display()
             );
             Ok(())

@@ -81,8 +81,7 @@ dotted IPv4 literal or a bracketed IPv6 literal, at the well-known port,
 connected to directly without SNI.
 
 Network metadata (caller addresses, timing, request sizes) is visible to the
-Dropspot and to the path. The Dropspot learns no identity, channel, or pitch
-content.
+Dropspot and to the path. The Dropspot learns no group or pitch content.
 
 ## Hands on
 
