@@ -73,7 +73,12 @@ its copy, each member derives `group_key`, the group's preshared trust.
 - Removing a member, or recovering from a leaked copy, MUST be done by minting
   a new group and replacing every remaining member's `PortalKey` (Step 14).
 
-## Hands on
+## Consumes
 
-`portal.key`, which Step 3 opens as a `Portal` that owns the `PortalKey` and
-its `group_key`.
+- `NAME.community` and `NAME.hash`, from Step 1.
+- A `group_label`, from the minter.
+- Secure entropy, from the platform.
+
+## Produces
+
+- `portal.key`, one identical copy for each member.

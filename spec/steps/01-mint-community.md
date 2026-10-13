@@ -24,6 +24,10 @@ changing anything, even the name, makes a different community.
 - The community hash MUST identify the community: communities whose manifests
   differ, even only in name or version, MUST NOT interoperate.
 
-## Hands on
+## Consumes
 
-`NAME.community` and `NAME.hash`, which Step 2 takes as input.
+- The name, version, Dropspot list, and settings the minter chooses.
+
+## Produces
+
+- `NAME.community` and `NAME.hash`.

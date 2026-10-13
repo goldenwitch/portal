@@ -32,7 +32,9 @@ Spec documents and step tests follow these rules.
 - Requirements follow. When a step builds or governs more than one thing, a
   `##` heading groups them for each, led by its formula or pseudocode, with
   bullets for what those cannot say.
-- `## Hands on` closes the step: each output and the step that takes it.
+- `## Consumes` and `## Produces` close the step. Consumes lists each input
+  and the step or party it comes from; Produces lists each output. Produces
+  names no later step, because each consumer names its producer.
 - A diagram may illustrate a step; it adds no requirements.
 - BCP 14 key words mark requirements. Byte constructions are rendered math
   in the encoding's notation.

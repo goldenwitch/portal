@@ -26,6 +26,10 @@ open(path) -> Portal
 - Opening MUST NOT modify `portal.key`.
 - A `Portal` MUST own its `PortalKey` for its whole life.
 
-## Hands on
+## Consumes
 
-The `Portal`, which a pitcher uses from Step 4 and a catcher from Step 7.
+- `portal.key`, from Step 2.
+
+## Produces
+
+- A `Portal` that owns the `PortalKey`, including its `group_key`.
