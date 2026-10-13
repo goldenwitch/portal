@@ -1,24 +1,13 @@
 //! Step 2: Mint a portal key
 
-use std::{ffi::OsStr, fs, path::Path, process::Output};
+use std::fs;
 
 use portal::{Portal, PortalOpenError};
 
 use super::assert_no_links;
-use crate::support::{Scratch, from_hex, mint_example, portal_cli, stderr, to_hex};
+use crate::support::{Scratch, from_hex, mint_example, mint_key, stderr, to_hex};
 
 const LABEL: &str = "team-雪";
-
-fn mint_key(community: &Path, group_label: &str, directory: &Path) -> Output {
-    portal_cli([
-        OsStr::new("mint-key"),
-        community.as_os_str(),
-        OsStr::new("--group-label"),
-        OsStr::new(group_label),
-        OsStr::new("--output-dir"),
-        directory.as_os_str(),
-    ])
-}
 
 /// Mints the example community and a `portal.key` for `LABEL` in `scratch`.
 fn minted(scratch: &Scratch) -> Vec<u8> {

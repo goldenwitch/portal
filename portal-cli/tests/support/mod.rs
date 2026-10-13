@@ -4,7 +4,7 @@
 use std::{
     ffi::OsStr,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -75,6 +75,18 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Runs `portal-cli mint-key` for `community` into `directory`.
+pub fn mint_key(community: &Path, group_label: &str, directory: &Path) -> Output {
+    portal_cli([
+        OsStr::new("mint-key"),
+        community.as_os_str(),
+        OsStr::new("--group-label"),
+        OsStr::new(group_label),
+        OsStr::new("--output-dir"),
+        directory.as_os_str(),
+    ])
 }
 
 /// Mints the example source into `manifest.community` and `manifest.hash`.
