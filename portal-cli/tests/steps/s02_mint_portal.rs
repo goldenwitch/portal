@@ -2,20 +2,12 @@
 
 use std::fs;
 
-use portal::{Portal, PortalOpenError};
+use portal::Portal;
 
 use super::assert_no_links;
-use crate::support::{Scratch, from_hex, mint_example, mint_key, stderr, to_hex};
+use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, to_hex};
 
 const LABEL: &str = "team-雪";
-
-/// Mints the example community and a `portal.key` for `LABEL` in `scratch`.
-fn minted(scratch: &Scratch) -> Vec<u8> {
-    let community = mint_example(scratch);
-    let minted = mint_key(&community, LABEL, &scratch.0);
-    assert!(minted.status.success(), "{}", stderr(&minted));
-    fs::read(scratch.path("portal.key")).unwrap()
-}
 
 /// `Text(bytes)`, which is also `Prefixed(bytes)`.
 fn text(bytes: &[u8]) -> Vec<u8> {
@@ -40,7 +32,7 @@ fn the_step_carries_no_links() {
 #[test]
 fn portal_key_holds_hex_of_the_manifest_hash_label_and_secret() {
     let scratch = Scratch::new("key-file");
-    let key = from_hex(&minted(&scratch));
+    let key = from_hex(&minted_key(&scratch, LABEL));
 
     let community = scratch.path("manifest.community");
     let manifest = from_hex(&fs::read(&community).unwrap());
@@ -48,9 +40,6 @@ fn portal_key_holds_hex_of_the_manifest_hash_label_and_secret() {
     let fields = [text(&manifest), hash, text(LABEL.as_bytes())].concat();
     assert!(key.starts_with(&fields));
     assert_eq!(key.len(), fields.len() + group_secret_bytes());
-
-    let portal = Portal::open(scratch.path("portal.key")).unwrap();
-    assert_eq!(portal.key().group_label(), LABEL);
 }
 
 #[test]
@@ -91,45 +80,17 @@ fn each_minting_draws_a_fresh_group_secret() {
 #[test]
 fn portal_key_never_changes_after_minting() {
     let scratch = Scratch::new("immutable");
-    let key = minted(&scratch);
+    let key = minted_key(&scratch, LABEL);
     let community = scratch.path("manifest.community");
 
-    Portal::open(scratch.path("portal.key")).unwrap();
     assert!(!mint_key(&community, LABEL, &scratch.0).status.success());
     assert_eq!(fs::read(scratch.path("portal.key")).unwrap(), key);
 }
 
 #[test]
-fn a_reader_rejects_anything_but_the_exact_layout() {
-    let scratch = Scratch::new("reader");
-    let key = minted(&scratch);
-    let manifest = from_hex(&fs::read(scratch.path("manifest.community")).unwrap());
-
-    let mut wrong_hash = from_hex(&key);
-    wrong_hash[4 + manifest.len()] ^= 1;
-    let mut trailing = key.clone();
-    trailing.extend_from_slice(b"00");
-    for (name, variant) in [
-        ("uppercase", key.to_ascii_uppercase()),
-        ("trailing", trailing),
-        ("short", key[..key.len() - 2].to_vec()),
-        ("hash", to_hex(&wrong_hash).into_bytes()),
-    ] {
-        let path = scratch.file(&format!("{name}.key"), variant);
-        assert!(
-            matches!(
-                Portal::open(&path),
-                Err(PortalOpenError::InvalidPortalKey(_))
-            ),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn a_portal_key_redacts_its_diagnostics() {
     let scratch = Scratch::new("redact");
-    let key = from_hex(&minted(&scratch));
+    let key = from_hex(&minted_key(&scratch, LABEL));
     let secret = &key[key.len() - group_secret_bytes()..];
 
     let shown = format!("{:?}", Portal::open(scratch.path("portal.key")).unwrap());

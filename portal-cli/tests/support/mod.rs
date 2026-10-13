@@ -89,6 +89,15 @@ pub fn mint_key(community: &Path, group_label: &str, directory: &Path) -> Output
     ])
 }
 
+/// Mints the example community and a `portal.key` for `group_label` in
+/// `scratch`, returning the key file.
+pub fn minted_key(scratch: &Scratch, group_label: &str) -> Vec<u8> {
+    let community = mint_example(scratch);
+    let minted = mint_key(&community, group_label, &scratch.0);
+    assert!(minted.status.success(), "{}", stderr(&minted));
+    fs::read(scratch.path("portal.key")).unwrap()
+}
+
 /// Mints the example source into `manifest.community` and `manifest.hash`.
 pub fn mint_example(scratch: &Scratch) -> PathBuf {
     let source = scratch.file("manifest.toml", EXAMPLE_SOURCE);

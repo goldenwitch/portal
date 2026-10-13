@@ -1,65 +1,31 @@
 # Step 3: Open a portal
 
-Opening a portal is the first runtime step. It turns a member's secret
-`portal.key` into a running `Portal`, which finds and reaches the group's
-other members. Everything after this runs through a session the portal starts
-here, as pitcher from Step 4 or as catcher from Step 7.
+Opening is the first thing a running portal does: it turns a member's copy of
+`portal.key` into a `Portal`, and every later step works through that
+`Portal`. Opening trusts nothing in the file until all of it checks out, so a
+damaged or forged key fails here, before the portal touches the network.
 
-A member opens `portal.key` and gets a `Portal` that owns its `PortalKey`.
-For each rendezvous, the portal starts a session in one role: a pitcher
-session announces and accepts, and a catcher session discovers and connects.
-One portal can pitch in one rendezvous while it catches in another.
-
-## Portal
+A member opens the `portal.key` that Step 2 minted. Opening decodes it, checks
+every field, and yields a `Portal` that owns the `PortalKey` the file holds.
+`Portal::open` opens a portal.
 
 ```text
 open(path) -> Portal
-    key = read portal.key at path        # Step 2's reader
-    return Portal { key }
-
-rendezvous(portal) -> Rendezvous         # the portal's community Dropspots
+    bytes = decode Hex(the file at path)
+    split bytes exactly as portal_key into          # Step 2's key file
+        manifest, community_hash, group_label, group_secret
+    check manifest matches the manifest grammar and satisfies its constraints
+    check community_hash is manifest's community hash
+    check group_label is nonempty UTF-8
+    check group_secret is group_secret_bytes bytes
+    return Portal { PortalKey { manifest, group_label, group_secret } }
 ```
 
-- A `Portal` MUST own its `PortalKey` for its whole life and use no other.
-- A portal MUST find peers only through its `Rendezvous` (Steps 4 to 9), and
-  reaches them over a separate direct tunnel (Steps 10 to 13).
-
-## Sessions
-
-```text
-Role  = Pitcher | Catcher
-State = Ready | Announced | Discovered | Connected | Closed
-
-start(portal, role, rendezvous) -> Session
-    if rendezvous is not rendezvous(portal): fail InvalidState
-    return Session { portal, role, rendezvous, state: Ready }
-
-operation               role     from               to          defined in
-announce                Pitcher  Ready, Announced   Announced   Step 4
-retire                  Pitcher  Announced          Ready       Step 14
-accept                  Pitcher  Announced          Connected   Steps 10 to 12
-discover                Catcher  Ready, Discovered  Discovered  Step 9
-connect                 Catcher  Discovered         Connected   Steps 10 to 12
-agreement, publication  either   Connected          Connected   Step 12
-send_request            Catcher  Connected          Connected   Step 13
-next_request            Pitcher  Connected          Connected   Step 13
-close                   either   any                Closed      Step 14
-
-perform(session, operation) -> output
-    if operation's role is not session.role and not either,
-            or session.state is not in operation's from:
-        fail InvalidState                # before any network activity
-    output = operation(session)
-    session.state = operation's to
-    return output
-```
-
-- Announcing again replaces the session's publication; discovering again
-  takes the next handoff. Closing a closed session does nothing.
-- Each operation's handoff, not the session's state, authorizes the next
-  operation.
+- Decoding, splitting, and every `check` MUST fail with `InvalidPortalKey`,
+  before any network activity.
+- Opening MUST NOT modify `portal.key`.
+- A `Portal` MUST own its `PortalKey` for its whole life.
 
 ## Hands on
 
-A session in one role: a pitcher session continues at Step 4, a catcher
-session at Step 7.
+The `Portal`, which a pitcher uses from Step 4 and a catcher from Step 7.

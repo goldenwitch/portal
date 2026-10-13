@@ -38,7 +38,8 @@ Spec documents and step tests follow these rules.
   in the encoding's notation.
 - Behavior is pseudocode in a `text` block, defined once in the step that
   owns it: `name(inputs) -> output`, indented steps, `fail Category` for a
-  local failure, and `#` comments that name where a called operation is
+  local failure, `check condition` for a step that fails when its condition
+  is false, and `#` comments that name where a called operation is
   defined. An implementation MUST behave as its pseudocode does, however its
   code is structured.
 

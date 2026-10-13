@@ -25,6 +25,8 @@ its copy, each member derives `group_key`, the group's preshared trust.
   contribute or negotiate.
 - One minter MUST mint the whole group. Once `portal.key` is written, minting
   MUST erase `group_secret` and keep no other copy.
+- Minting MUST fail with `InvalidPortalKey`, before any network activity,
+  when any check fails.
 
 ## Key file
 
@@ -37,13 +39,7 @@ its copy, each member derives `group_key`, the group's preshared trust.
 ```
 
 - `portal.key` holds $\operatorname{Hex}(\mathtt{portal\_key})$ and never
-  changes after minting. Reading it yields a `PortalKey`.
-- A reader MUST reject `portal.key` unless it holds exactly that, with a
-  manifest that matches the manifest grammar and satisfies its constraints,
-  that manifest's community hash, a nonempty UTF-8 `group_label`, and
-  `group_secret_bytes` bytes of `group_secret`.
-- Minting and reading MUST fail with `InvalidPortalKey`, before any network
-  activity, when any check fails.
+  changes after minting.
 - A `PortalKey` MUST redact its diagnostics and MUST expose `group_secret` and
   `group_key` only to consumers with the necessary scope.
 - The file is secret: the minter MUST give it only to intended members.
