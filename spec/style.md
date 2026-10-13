@@ -29,13 +29,21 @@ Spec documents and step tests follow these rules.
   step's role in the whole: what the step gives portals, and where it sits
   among the steps. Then it says who acts, what goes in, what comes out, and
   the one idea to hold. The opening adds no requirements.
-- Requirements follow as bullets. When a step builds or governs more than one
-  thing, a `##` heading groups the bullets for each, and a construction's
-  formula leads its section.
-- `## Hands on` closes the step: each output and the step that takes it.
+- Requirements follow. When a step builds or governs more than one thing, a
+  `##` heading groups them for each, led by its formula or pseudocode, with
+  bullets for what those cannot say.
+- `## Consumes` and `## Produces` close the step. Consumes lists each input
+  and the step or party it comes from; Produces lists each output. Produces
+  names no later step, because each consumer names its producer.
 - A diagram may illustrate a step; it adds no requirements.
-- BCP 14 key words mark requirements. Formulas are rendered math in the
-  encoding's notation.
+- BCP 14 key words mark requirements. Byte constructions are rendered math
+  in the encoding's notation.
+- Behavior is pseudocode in a `text` block, defined once in the step that
+  owns it: `name(inputs) -> output`, indented steps, `fail Category` for a
+  local failure, `check condition` for a step that fails when its condition
+  is false, and `#` comments that name where a called operation is
+  defined. An implementation MUST behave as its pseudocode does, however its
+  code is structured.
 
 ## Step tests
 

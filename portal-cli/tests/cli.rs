@@ -5,7 +5,7 @@ mod support;
 use std::{ffi::OsStr, fs};
 
 use portal_cli::EXAMPLE_SOURCE;
-use support::{Scratch, from_hex, mint_example, portal_cli, stderr, stdout, to_hex};
+use support::{Scratch, from_hex, mint_example, mint_key, portal_cli, stderr, stdout, to_hex};
 
 #[test]
 fn init_writes_the_example_source_once() {
@@ -87,17 +87,7 @@ fn validate_reports_the_line_that_leaves_the_grammar() {
 fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
     let scratch = Scratch::new("mint-key");
     let community = mint_example(&scratch);
-    let mint_key = || {
-        portal_cli([
-            OsStr::new("mint-key"),
-            community.as_os_str(),
-            OsStr::new("--group-label"),
-            OsStr::new("team"),
-            OsStr::new("--output-dir"),
-            scratch.0.as_os_str(),
-        ])
-    };
-    let minted = mint_key();
+    let minted = mint_key(&community, "team", &scratch.0);
     assert!(minted.status.success(), "{}", stderr(&minted));
     let key = scratch.path("portal.key");
     #[cfg(unix)]
@@ -108,7 +98,7 @@ fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
         assert_eq!(mode, 0o600);
     }
 
-    let again = mint_key();
+    let again = mint_key(&community, "team", &scratch.0);
     assert!(!again.status.success());
     assert!(stderr(&again).contains("already exists"));
 
