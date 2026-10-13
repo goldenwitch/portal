@@ -1,12 +1,16 @@
 # Step 1: Mint a community
 
-A minter chooses a URI as the community's name, a version, an ordered list of
-Dropspots by IP address, and the settings outside the fixed Protocol block,
-and mints them into the manifest: one canonical byte string, since the
-manifest grammar admits exactly one form for each community. The community is
-stored as two files with one name: `NAME.community` holds the manifest and
-`NAME.hash` holds its community hash. The hash is the community's identity,
-so changing anything, even the name, makes a different community.
+A community is a shared set of settings that portals use to find and reach
+each other: the Dropspots they meet through, and every parameter of discovery
+and tunnels. Its community hash is part of the key that decides who a portal
+can talk to; the group, minted in Step 2, supplies the rest.
+
+A minter chooses the community's name, a URI, and its version. It lists the
+Dropspots by IP address and sets every setting the Protocol block does not
+fix. Minting turns these into the manifest, one canonical byte string, and
+stores it as two files with one name: `NAME.community` holds the manifest, and
+`NAME.hash` holds its community hash. The hash is the community's identity, so
+changing anything, even the name, makes a different community.
 `portal-cli mint` mints a community from a TOML source.
 
 - A community MUST be exactly one manifest, holding its name, its version, its

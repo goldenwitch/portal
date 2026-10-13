@@ -25,9 +25,10 @@ Spec documents and step tests follow these rules.
 
 ## Steps
 
-- `# Step N: Verb phrase`, then an opening paragraph in plain words: who
-  acts, what goes in, what comes out, and the one idea to hold. The opening
-  adds no requirements.
+- `# Step N: Verb phrase`, then an opening in plain words. It first gives the
+  step's role in the whole: what the step gives portals, and where it sits
+  among the steps. Then it says who acts, what goes in, what comes out, and
+  the one idea to hold. The opening adds no requirements.
 - Requirements follow as bullets. When a step builds or governs more than one
   thing, a `##` heading groups the bullets for each, and a construction's
   formula leads its section.

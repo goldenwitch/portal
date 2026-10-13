@@ -1,11 +1,16 @@
 # Step 2: Mint a portal key
 
+A group is the portals that can talk to each other within a community. Its
+`portal.key` completes the key that Step 1 began: portals that share a
+community and a group can find and reach each other, and no one else can.
+Every later step starts from this file, which Step 3 opens.
+
 One minter takes a minted community and a `group_label`, draws a fresh
-`group_secret`, and writes all three into `portal.key`. Every member of the
-group gets an identical copy, and holding a copy is all membership is: there
-is no member list and no revocation, so removing someone means minting a new
-group. From its copy, each member derives `group_key`, the group's preshared
-trust. `portal-cli mint-key` mints a portal key.
+`group_secret`, and writes all three into `portal.key`. Every member gets an
+identical copy, and holding a copy is all membership is: there is no member
+list and no revocation, so removing someone means minting a new group. From
+its copy, each member derives `group_key`, the group's preshared trust.
+`portal-cli mint-key` mints a portal key.
 
 ## Minting
 
@@ -64,6 +69,8 @@ trust. `portal-cli mint-key` mints a portal key.
 
 ## Group
 
+- Two portals SHOULD be able to find and reach each other when they share a
+  community and a group.
 - A group has no member list, member identities, lifetime, or revocation:
   whoever holds a copy of `portal.key` is a member, and members are
   indistinguishable.
