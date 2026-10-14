@@ -48,11 +48,11 @@ store(body) -> status
 - Callers MUST NOT verify a Dropspot's certificate: a Dropspot is listed only
   by address and trusted for nothing, so there is nothing to verify it
   against.
-- A caller's request MUST carry no header or trailer fields and no query, only
-  the pseudo-header fields HTTP/3 requires. Any field could tell one caller
-  from another or link its requests, as `User-Agent`, `Accept-Language`, and
-  cookies can. None is needed: `slot_size_bytes` fixes a body's length and
-  HTTP/3 frames it, so a caller sends neither `content-length` nor
+- A caller's request SHOULD carry no header or trailer fields and no query,
+  only the pseudo-header fields HTTP/3 requires. Any field could tell one
+  caller from another or link its requests, as `User-Agent`, `Accept-Language`,
+  and cookies can. None is needed: `slot_size_bytes` fixes a body's length and
+  HTTP/3 frames it, so a caller need send neither `content-length` nor
   `user-agent`, though RFC 9110 recommends both.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response.
