@@ -50,8 +50,12 @@ store(body) -> status
 - A caller MUST open a new connection, from a new local UDP port, for each
   request, close it after the response, and carry no state from one
   connection to the next: both sides MUST disable resumption and 0-RTT, and a
-  caller MUST NOT send an address-validation token or an HTTP cookie from an
-  earlier connection.
+  caller MUST NOT send an address-validation token from an earlier connection.
+- A caller's request MUST carry no header or trailer fields and no query, only
+  the pseudo-header fields HTTP/3 requires. Any field could tell one caller
+  from another or link its requests, as `User-Agent`, `Accept-Language`, and
+  cookies can, and none is needed: `slot_size_bytes` fixes a body's length and
+  HTTP/3 frames it, so not even `content-length` is sent.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response. A deadline
   error MUST name the phase in which it expired.
