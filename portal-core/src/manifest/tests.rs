@@ -162,6 +162,10 @@ fn integers_above_the_bound_break_a_constraint() {
             "version = \"1.0.0\"",
             "version = \"1.9223372036854775808.0\"",
         ),
+        (
+            "numerator = 2\ndenominator = 3",
+            "numerator = 2\ndenominator = 9223372036854775808",
+        ),
     ] {
         assert!(
             matches!(
@@ -373,6 +377,17 @@ fn constraints_reject_settings_the_grammar_admits() {
             .any(|violation| violation.contains("round_quorum numerator must be at most"))
     );
     assert!(
+        violations(|settings| {
+            settings.community.round_quorum = Quorum {
+                numerator: 0,
+                denominator: 0,
+            };
+        })
+        .iter()
+        .any(|violation| violation
+            .contains("round_quorum numerator and denominator must be positive"))
+    );
+    assert!(
         violations(|settings| settings.community.window_rounds = 0)
             .iter()
             .any(|violation| violation.contains("window_rounds"))
@@ -393,19 +408,18 @@ fn quorum_count_is_the_exact_ceiling() {
         numerator: constraints::MAX_UINT,
         denominator: constraints::MAX_UINT,
     };
-    whole.community.dropspots_written_per_round = 4;
-    whole.community.dropspots_read_per_poll = 4;
     assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
 }
 
 #[test]
-fn a_window_needs_fewer_dropspots_than_a_round_writes_and_fewer_rounds_than_it_spans() {
+fn a_window_can_need_more_dropspots_than_a_round_touches_and_fewer_rounds_than_it_spans() {
     let mut narrow = settings();
     narrow.community.quorum = Quorum {
         numerator: 3,
         denominator: 4,
     };
     narrow.community.dropspots_written_per_round = 1;
+    narrow.community.dropspots_read_per_poll = 1;
     narrow.community.window_rounds = 7;
     let manifest = Manifest::new(narrow).unwrap();
     assert_eq!(manifest.quorum_dropspot_count(), 3);

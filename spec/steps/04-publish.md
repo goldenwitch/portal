@@ -11,7 +11,7 @@ chosen at random, so every pitch lands at a coordinate: its round and its
 Dropspot. A window is `window_rounds` contiguous rounds, and its key can be
 rebuilt only from pitches that cover enough distinct Dropspots and enough
 distinct rounds of the window, in any combination. The key unlocks the
-addresses where the pitcher accepts knocks. The one idea: the proof is spread
+addresses where the pitcher accepts knocks. The one idea: the key is spread
 across the grid, so whichever pitches survive the noise count toward it.
 
 ## Publication
@@ -22,13 +22,14 @@ publish(portal_key) -> Publication
     return Publication {
         id: publication_id_bytes of secure entropy,
         next_round: 0,
+        windows: none,
         expires: now + publication_lifetime_seconds,
     }
 ```
 
-- A publication is active until it expires or is retired, and emits one round
-  every `round_period_ms` while it is active.
-- A publication ends before 2^64 rounds.
+- A publication is active until it expires or is retired, and MUST emit one
+  round every `round_period_ms` while it is active.
+- A publication MUST end before round 2^64 - `window_rounds`.
 
 ## Window
 
@@ -37,31 +38,33 @@ through `w`. Let `Q` be `quorum_dropspot_count` and `K` be
 `round_quorum_count`.
 
 ```text
-open_window(w, addresses) -> Window              # when round first is emitted
+open_window(w, addresses) -> Window
     width  = polynomial mod ℓ of degree Q - 1, every coefficient random
     length = polynomial mod ℓ of degree K - 1, every coefficient random
     key = width(0) + length(0) mod ℓ
-    sealed_addresses = ChaCha20-Poly1305(address_key, nonce = 12 zero bytes,
-                                         aad = empty, Addresses(addresses))
-    return Window { w, first, width, length, key, sealed_addresses }
+    return Window { w, first, width, length, key, addresses, sealed_addresses }
 ```
 
 ```math
-\mathtt{address\_key} = \operatorname{HMAC\text{-}SHA256}(
+\begin{aligned}
+\mathtt{address\_key} &= \operatorname{HMAC\text{-}SHA256}(
   \operatorname{Scalar}(\mathtt{key}),
-  \operatorname{Text}(\mathtt{"portal.window.addresses"}))
+  \operatorname{Text}(\mathtt{"portal.window.addresses"})) \\
+\mathtt{sealed\_addresses} &= \operatorname{ChaCha20\text{-}Poly1305}(
+  \mathtt{address\_key}, \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
+  \mathtt{aad} = \mathrm{empty}, \operatorname{Addresses}(\mathtt{addresses}))
+\end{aligned}
 ```
 
-- Each random coefficient is 64 bytes of secure entropy reduced modulo ℓ, the
-  Ed25519 group order (RFC 8032).
-- `addresses` are 1 to `dial_address_limit` distinct literal IP socket
-  addresses where the pitcher accepts knocks, in its order of preference.
+- Each random coefficient MUST be 64 bytes of secure entropy reduced modulo ℓ.
+- `addresses` MUST be literal IP socket addresses where the pitcher accepts
+  knocks, in its order of preference.
 - Values of `width` at `Q` distinct points rebuild `width(0)`, and values of
   `length` at `K` distinct points rebuild `length(0)`, by Lagrange
   interpolation at 0; fewer reveal nothing about them (Shamir, "How to Share
   a Secret", CACM 1979).
-- A window's `key` and the addresses it unlocks are its `knock_material`. The
-  pitcher keeps each window's `key`.
+- A window's `key` is its `knock_material`. The pitcher MUST keep each
+  window's `key` and `addresses`.
 - Each `address_key` seals exactly once, so its zero nonce never repeats.
 
 ## Round
@@ -71,13 +74,12 @@ emit(publication, addresses) -> Round
     r = publication.next_round
     publication.next_round = r + 1
     witnessed_ms = the pitcher's clock, later than the previous round's
-    open_window(r + window_rounds - 1, addresses)
-    windows = the publication's windows whose first is at most r and w at least r
+    add open_window(r + window_rounds - 1, addresses) to publication.windows
+    windows = the publication's windows whose first is at most r and w at least r, in order of w
     indices = dropspots_written_per_round distinct Dropspot indices, uniformly at random
     for each index y in indices:
         pitch[y] = { publication.id, r, witnessed_ms,
                      for each window in windows:
-                         window.w,
                          window.width(y + 1),
                          window.length(r - window.first + 1),
                          window.sealed_addresses }
@@ -85,9 +87,8 @@ emit(publication, addresses) -> Round
     return Round { r, witnessed_ms, pitch }
 ```
 
-- A pitch carries the `width` share for the Dropspot it is written to and the
-  `length` share for its round, so pitches from any `Q` distinct Dropspots and
-  any `K` distinct rounds of a window rebuild its `key`.
+- Pitches from any `Q` distinct Dropspots and any `K` distinct rounds of a
+  window rebuild its `key`.
 
 ## Consumes
 
@@ -97,6 +98,6 @@ emit(publication, addresses) -> Round
 
 ## Produces
 
-- An active publication, and the `key` of each of its windows.
-- One round every `round_period_ms`: its number, its witnessed time, and the
-  contents of one pitch for each chosen Dropspot index.
+- An active publication, and each of its windows' `key` and `addresses`.
+- Its rounds: each one's number, witnessed time, and the contents of one pitch
+  for each chosen Dropspot index.

@@ -15,7 +15,7 @@ version marker.
 | `manifest.version` | Semantic version, fixed at minting | 1 |
 | Dropspot list: `dropspot_count` and index order | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | `slots_per_dropspot` | 16 | 1, 6, 7 |
-| `slot_size_bytes` | 65536 | 1, 5, 6, 7, 8 |
+| `slot_size_bytes` | 65536 | 1, 4, 5, 6, 7, 8 |
 | `dropspots_written_per_round` | Pending | 1, 4, 5, 6 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
@@ -31,7 +31,7 @@ version marker.
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
 | Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |
-| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 5, 8 |
+| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8 |
 | Poll gaps | Exponential | 7 |
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
