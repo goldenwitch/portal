@@ -37,7 +37,7 @@ version marker.
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |
-| Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 6, 11 |
+| Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
 | Clock uncertainty | 250 ms | 12 |
