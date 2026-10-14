@@ -47,9 +47,9 @@ store(body) -> status
   its `host` and `well_known_port`, without SNI, using TLS 1.3 and ALPN `h3`.
   TLS 1.3's mandatory cipher suite and key exchange let any two sides connect,
   so the contract names no others.
-- Callers MUST NOT verify a Dropspot's certificate: a Dropspot is listed only
-  by address and trusted for nothing, so there is nothing to verify it
-  against.
+- A Dropspot presents a certificate of its own, such as a self-signed one, and
+  callers MUST NOT verify it: a Dropspot is listed only by address and trusted
+  for nothing, so there is nothing to verify it against.
 - A caller's request SHOULD carry no header or trailer fields and no query,
   only the pseudo-header fields HTTP/3 requires. Any field could tell one
   caller from another or link its requests, as `User-Agent`, `Accept-Language`,
