@@ -3,7 +3,7 @@
 A group is the portals that can talk to each other within a community. Its
 `portal.key` completes the key that Step 1 began: portals that share a
 community and a group can find and reach each other, and no one else can.
-Every later step starts from this file, which Step 3 opens.
+Every later step starts from this file, which Step 3 turns.
 
 One minter takes a minted community and a `group_label`, draws a fresh
 `group_secret`, and writes all three into `portal.key`. Every member gets an
