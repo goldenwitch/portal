@@ -28,8 +28,8 @@ store(body) -> status
 ```
 
 - A Dropspot MUST answer each POST to `write_path`, whatever its `{index}`,
-  with `store` of its body, and any request other than that or a read of all
-  its slots with `405 Method Not Allowed`.
+  with `store` of its body, and any request that is neither that nor the read
+  Step 7 defines with `405 Method Not Allowed`.
 - A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
   bytes, and every slot MUST start as bytes drawn from secure entropy.
 - Each write's `slot` MUST be drawn uniformly from secure entropy,
