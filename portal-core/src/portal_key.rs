@@ -273,7 +273,7 @@ mod tests {
                 slot_size_bytes: 4096,
                 dropspots_written_per_round: 1,
                 dropspots_read_per_poll: 1,
-                required_contiguous_rounds: 1,
+                window_rounds: 1,
                 round_period_ms: 1,
                 round_gap_limit_ms: 2,
                 mean_poll_interval_ms: 1,
@@ -283,6 +283,10 @@ mod tests {
                 write_path: String::from("/dropspot/{index}/write"),
                 read_path: String::from("/dropspot/{index}/read"),
                 quorum: Quorum {
+                    numerator: 1,
+                    denominator: 1,
+                },
+                round_quorum: Quorum {
                     numerator: 1,
                     denominator: 1,
                 },
@@ -320,7 +324,7 @@ mod tests {
                 slot_size_bytes: 65_536,
                 dropspots_written_per_round: 3,
                 dropspots_read_per_poll: 3,
-                required_contiguous_rounds: 3,
+                window_rounds: 3,
                 round_period_ms: 1_000,
                 round_gap_limit_ms: 5_000,
                 mean_poll_interval_ms: 1_000,
@@ -332,6 +336,10 @@ mod tests {
                 quorum: Quorum {
                     numerator: 1,
                     denominator: 4,
+                },
+                round_quorum: Quorum {
+                    numerator: 2,
+                    denominator: 3,
                 },
             },
             lifecycle: Lifecycle::from_ordered([3_600, 86_400, 3_600, 30, 3_600, 30, 64, 64, 256]),
@@ -385,11 +393,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "7f86dde917c9ecc984717305c64499ee2bdb5fadb3d02fbb764e058de7923c9c"
+            "02e26d66141c8843515dcda8192f8a80c2221aa5d74d9e197afe163879ef1d6a"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"9589c18ff36a8af7f46e416b2259b06944b5d4a7eff6c5a1074442967d9ca708")
+            decode_hex(b"6d78cf674d636e8dc7d64ecda4bb6bcd1d32669552c3013084bacf26fcb75dae")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

@@ -7,7 +7,7 @@ and this index says where each name lives.
 
 1. [Mint a community](steps/01-mint-community.md)
 2. [Mint a portal key](steps/02-mint-portal.md)
-3. [Open a portal](steps/03-open-portal.md)
+3. [Turn a portal key](steps/03-turn-portal-key.md)
 4. [Publish](steps/04-publish.md)
 5. [Seal pitches](steps/05-seal-pitches.md)
 6. [Write and store](steps/06-write-and-store.md)
@@ -27,8 +27,8 @@ and this index says where each name lives.
   that use it.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
   block, the community hash, a community's files, and the test vector.
-- [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, and the byte formats
-  that more than one document uses.
+- [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, `Addresses`, `Scalar`, and
+  the byte formats that more than one document uses.
 - [Discovery formalism](formalism.md): what discovery costs.
 - [Trust contract](trust.md): security that holds across steps, including
   community separation, secure entropy, and the failure categories such as

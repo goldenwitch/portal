@@ -39,35 +39,29 @@ also satisfies HTTP header-value constraints. Binary values in HTTP headers are
 `Hex` of exactly 32 bytes, and proofs are compared as fixed-length bytes in
 constant time.
 
-## Bootstrap
-
-The `bootstrap` is:
+## Addresses
 
 ```math
 \begin{aligned}
 \mathtt{address} &= \operatorname{U8}(\mathtt{address\_family})
   \Vert \texttt{address\_octets} \Vert \operatorname{U16}(\texttt{port}) \\
-\mathtt{bootstrap} &= \operatorname{U8}(\mathtt{address\_count}) \Vert
+\operatorname{Addresses}(\texttt{addresses}) &= \operatorname{U8}(\mathtt{address\_count}) \Vert
   \underbrace{\texttt{address} \Vert \cdots \Vert \texttt{address}}
-    _{\texttt{address\_count}\ \text{copies}} \Vert
-  \mathtt{publication\_nonce}
+    _{\texttt{address\_count}\ \text{copies}}
 \end{aligned}
 ```
 
-- `address_count` is at least 1 and at most the community's dial-address limit,
-  and the addresses are distinct.
+- `address_count` is at least 1 and at most the community's
+  `dial_address_limit`, and the addresses are distinct.
 - `address_family` is 4 or 6, with respectively 4 or 16 network-order octets.
   The port is 1..65535. IPv6 uses scope id zero, and IPv4-mapped IPv6 is
   rejected so every address has one representation.
-- Every round of a publication carries its `bootstrap` verbatim, and
-  $\mathtt{bootstrap\_digest} =
-  \operatorname{SHA256}(\mathtt{bootstrap})$.
 
 ## Scalars
 
-`knock_material` and each `knock_material_share` are scalars modulo the Ed25519
-group order ℓ (RFC 8032), encoded as 32 bytes little-endian, the one
-exception to big-endian integers. A parser accepts only values below ℓ.
+A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
+`Scalar(x)` is its 32-byte little-endian encoding, the one exception to
+big-endian integers. A parser accepts only values below ℓ.
 
 ## Run block
 

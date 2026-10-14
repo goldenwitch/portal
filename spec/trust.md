@@ -104,7 +104,7 @@ whoever runs it.
 | Transition | Step | Required evidence | Result |
 | --- | --- | --- | --- |
 | Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
-| Open Portal | [3](steps/03-open-portal.md) | Validated secret `portal.key` | Runtime `Portal` owning the `PortalKey` |
+| Turn portal key | [3](steps/03-turn-portal-key.md) | Validated secret `portal.key` | `PortalKey` ready for discovery |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; handshake permitted |
 | Issue tunnel credential | [11](steps/11-handshake.md) | Fresh key generation | Per-tunnel credential and locally retained private key |

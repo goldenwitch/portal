@@ -1,9 +1,9 @@
 //! The constraints of `spec/manifest.md`, including the lexical forms, so that
 //! settings built by hand meet the same rules as parsed ones.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
-use super::{MAX_DROPSPOTS, ManifestSettings, quorum_count, syntax};
+use super::{MAX_DROPSPOTS, ManifestSettings, syntax};
 
 /// The bound on every `uint`, 2^63 - 1.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
@@ -34,13 +34,15 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.slot_size_bytes,
         community.dropspots_written_per_round,
         community.dropspots_read_per_poll,
-        community.required_contiguous_rounds,
+        community.window_rounds,
         community.round_period_ms,
         community.round_gap_limit_ms,
         community.mean_poll_interval_ms,
         community.request_deadline_ms,
         community.quorum.numerator,
         community.quorum.denominator,
+        community.round_quorum.numerator,
+        community.round_quorum.denominator,
     ];
     require(
         numbers
@@ -59,8 +61,8 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         "slot_size_bytes must be in 4096..65536",
     );
     require(
-        community.required_contiguous_rounds > 0,
-        "required_contiguous_rounds must be positive",
+        community.window_rounds > 0,
+        "window_rounds must be positive",
     );
     require(
         community.round_period_ms > 0,
@@ -94,25 +96,27 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.write_path != community.read_path,
         "write_path and read_path must differ",
     );
-    require(
-        community.quorum.numerator > 0 && community.quorum.denominator > 0,
-        "the quorum numerator and denominator must be positive",
-    );
-    require(
-        community.quorum.numerator <= community.quorum.denominator,
-        "the quorum numerator must be at most its denominator",
-    );
-    if (1..=community.quorum.denominator).contains(&community.quorum.numerator) {
-        let dropspots = settings.dropspots.len();
-        let selectable = quorum_count(community.quorum, dropspots)..=dropspots as u64;
+    for (name, quorum) in [
+        ("quorum", community.quorum),
+        ("round_quorum", community.round_quorum),
+    ] {
         require(
-            selectable.contains(&community.dropspots_written_per_round),
-            "dropspots_written_per_round must be in quorum_dropspot_count..dropspot_count",
+            quorum.numerator > 0 && quorum.denominator > 0,
+            &format!("the {name} numerator and denominator must be positive"),
         );
         require(
-            selectable.contains(&community.dropspots_read_per_poll),
-            "dropspots_read_per_poll must be in quorum_dropspot_count..dropspot_count",
+            quorum.numerator <= quorum.denominator,
+            &format!("the {name} numerator must be at most its denominator"),
         );
     }
+    let dropspots = 1..=settings.dropspots.len() as u64;
+    require(
+        dropspots.contains(&community.dropspots_written_per_round),
+        "dropspots_written_per_round must be in 1..dropspot_count",
+    );
+    require(
+        dropspots.contains(&community.dropspots_read_per_poll),
+        "dropspots_read_per_poll must be in 1..dropspot_count",
+    );
     violations
 }

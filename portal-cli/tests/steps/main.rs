@@ -5,7 +5,8 @@ mod support;
 
 mod s01_mint_community;
 mod s02_mint_portal;
-mod s03_open_portal;
+mod s03_turn_portal_key;
+mod s04_publish;
 
 use std::{fs, path::Path};
 

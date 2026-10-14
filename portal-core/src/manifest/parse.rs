@@ -50,7 +50,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     let slot_size_bytes = lines.uint("slot_size_bytes")?;
     let dropspots_written_per_round = lines.uint("dropspots_written_per_round")?;
     let dropspots_read_per_poll = lines.uint("dropspots_read_per_poll")?;
-    let required_contiguous_rounds = lines.uint("required_contiguous_rounds")?;
+    let window_rounds = lines.uint("window_rounds")?;
     let round_period_ms = lines.uint("round_period_ms")?;
     let round_gap_limit_ms = lines.uint("round_gap_limit_ms")?;
     let mean_poll_interval_ms = lines.uint("mean_poll_interval_ms")?;
@@ -67,6 +67,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     lines.expect("")?;
     lines.expect("[community.quorum]")?;
     let quorum = Quorum {
+        numerator: lines.uint("numerator")?,
+        denominator: lines.uint("denominator")?,
+    };
+
+    lines.expect("")?;
+    lines.expect("[community.round_quorum]")?;
+    let round_quorum = Quorum {
         numerator: lines.uint("numerator")?,
         denominator: lines.uint("denominator")?,
     };
@@ -93,7 +100,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             slot_size_bytes,
             dropspots_written_per_round,
             dropspots_read_per_poll,
-            required_contiguous_rounds,
+            window_rounds,
             round_period_ms,
             round_gap_limit_ms,
             mean_poll_interval_ms,
@@ -103,6 +110,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             write_path,
             read_path,
             quorum,
+            round_quorum,
         },
         lifecycle: Lifecycle::from_ordered(lifecycle),
     })

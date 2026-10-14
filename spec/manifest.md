@@ -16,7 +16,7 @@ manifest ends with the `LF` of its last line.
 
 ```abnf
 manifest          = manifest-table 1*65536dropspot community-table
-                    quorum-table protocol lifecycle
+                    quorum-table round-quorum-table protocol lifecycle
 
 manifest-table    = %s"[manifest]" LF
                     %s"name = " DQUOTE URI DQUOTE LF
@@ -30,7 +30,7 @@ community-table   = LF %s"[community]" LF
                     %s"slot_size_bytes = " uint LF
                     %s"dropspots_written_per_round = " uint LF
                     %s"dropspots_read_per_poll = " uint LF
-                    %s"required_contiguous_rounds = " uint LF
+                    %s"window_rounds = " uint LF
                     %s"round_period_ms = " uint LF
                     %s"round_gap_limit_ms = " uint LF
                     %s"mean_poll_interval_ms = " uint LF
@@ -41,6 +41,10 @@ community-table   = LF %s"[community]" LF
                     %s"read_path = " DQUOTE dropspot-path DQUOTE LF
 
 quorum-table      = LF %s"[community.quorum]" LF
+                    %s"numerator = " uint LF
+                    %s"denominator = " uint LF
+
+round-quorum-table = LF %s"[community.round_quorum]" LF
                     %s"numerator = " uint LF
                     %s"denominator = " uint LF
 
@@ -82,10 +86,10 @@ The Protocol block is these lines, each ending in `LF`:
 [protocol]
 round_coordinate_encoding = "u64-big-endian"
 index_encoding = "u16-big-endian"
-bootstrap_address_count_encoding = "u8"
-bootstrap_address_family_encoding = "u8"
-bootstrap_port_encoding = "u16-big-endian"
-bootstrap_nonce_bytes = 32
+address_count_encoding = "u8"
+address_family_encoding = "u8"
+address_port_encoding = "u16-big-endian"
+publication_id_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
@@ -95,8 +99,8 @@ reserves_extension_space = false
 tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
 group_secret_bytes = 32
-bootstrap_ipv6_scope_id = 0
-bootstrap_address_families = [4, 6]
+address_ipv6_scope_id = 0
+address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
 proof_comparison_constant_time = true
 
@@ -110,6 +114,7 @@ binary_header_encoding = "lowercase-hex-32-bytes"
 [protocol.labels]
 group = "portal.group"
 pitch_key = "portal.pitch.key"
+window_addresses = "portal.window.addresses"
 knock_round_key = "portal.knock.round_key"
 knock_nonce = "portal.knock.nonce"
 knock = "portal.knock"
@@ -164,20 +169,22 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `IPv6address` is in its RFC 5952 canonical text form.
 - `slots_per_dropspot` is at least 2, and `slot_size_bytes` is in
   4096..65536.
-- `required_contiguous_rounds`, `round_period_ms`, `mean_poll_interval_ms`,
-  and `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
+- `window_rounds`, `round_period_ms`, `mean_poll_interval_ms`, and
+  `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
   `round_period_ms`.
 - `dial_address_limit` and `well_known_port` are positive.
-- `numerator` and `denominator` are positive, and `numerator` is at most
-  `denominator`.
+- In each quorum table, `numerator` and `denominator` are positive, and
+  `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
-  `quorum_dropspot_count`..`dropspot_count`.
+  1..`dropspot_count`.
 - `write_path` and `read_path` each contain exactly one `{index}` segment, and
   they differ.
 
 `dropspot_count` is the number of `[[dropspots]]` tables, and each entry's
 position is its index. `quorum_dropspot_count` is
-`ceil(numerator x dropspot_count / denominator)`, computed, never stored.
+`ceil(numerator x dropspot_count / denominator)` of `[community.quorum]`, and
+`round_quorum_count` is `ceil(numerator x window_rounds / denominator)` of
+`[community.round_quorum]`, both computed, never stored.
 
 ## Community hash
 
@@ -208,5 +215,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-7f86dde917c9ecc984717305c64499ee2bdb5fadb3d02fbb764e058de7923c9c
+02e26d66141c8843515dcda8192f8a80c2221aa5d74d9e197afe163879ef1d6a
 ```

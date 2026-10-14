@@ -1,4 +1,4 @@
-//! Step 3: Open a portal
+//! Step 3: Turn a portal key
 
 use std::fs;
 
@@ -9,11 +9,11 @@ use crate::support::{Scratch, from_hex, minted_key, to_hex};
 
 #[test]
 fn the_step_carries_no_links() {
-    assert_no_links(include_str!("../../../spec/steps/03-open-portal.md"));
+    assert_no_links(include_str!("../../../spec/steps/03-turn-portal-key.md"));
 }
 
 #[test]
-fn an_opened_portal_owns_its_portal_key() {
+fn turning_yields_the_portal_key() {
     let scratch = Scratch::new("open");
     minted_key(&scratch, "team");
 
@@ -26,7 +26,7 @@ fn an_opened_portal_owns_its_portal_key() {
 }
 
 #[test]
-fn opening_does_not_modify_portal_key() {
+fn turning_does_not_modify_portal_key() {
     let scratch = Scratch::new("unmodified");
     let key = minted_key(&scratch, "team");
 
@@ -35,7 +35,7 @@ fn opening_does_not_modify_portal_key() {
 }
 
 #[test]
-fn opening_rejects_anything_but_the_exact_key_file() {
+fn turning_rejects_anything_but_the_exact_key_file() {
     let scratch = Scratch::new("reader");
     let key = minted_key(&scratch, "team");
     let manifest = from_hex(&fs::read(scratch.path("manifest.community")).unwrap());

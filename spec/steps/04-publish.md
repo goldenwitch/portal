@@ -1,95 +1,103 @@
 # Step 4: Publish
 
-The pitcher registers what it wants to hand over and starts emitting rounds.
+Publishing is how a portal makes itself findable. It is the writing half of
+discovery, the process by which members of a group find each other through
+their community's Dropspots. The portal that publishes is the pitcher of the
+rendezvous: it writes to Dropspots and never reads them.
 
-## Who
+A pitcher starts a publication and emits one round every `round_period_ms`.
+Each round writes one pitch to each of `dropspots_written_per_round` Dropspots
+chosen at random, so every pitch lands at a coordinate: its round and its
+Dropspot. A window is `window_rounds` contiguous rounds, and its key can be
+rebuilt only from pitches that cover enough distinct Dropspots and enough
+distinct rounds of the window, in any combination. The key unlocks the
+addresses where the pitcher accepts knocks. The one idea: the key is spread
+across the grid, so whichever pitches survive the noise count toward it.
 
-A pitcher session.
+## Publication
 
-## Settings
+```text
+publish(portal_key) -> Publication
+    if max_active_publications publications are active: fail CapacityExceeded
+    return Publication {
+        id: publication_id_bytes of secure entropy,
+        next_round: 0,
+        windows: none,
+        expires: now + publication_lifetime_seconds,
+    }
+```
 
-| Setting | Used for |
-| --- | --- |
-| `quorum_dropspot_count` | `knock_material` share threshold |
-| `required_contiguous_rounds` | Retained `knock_material` per publication |
-| `dropspots_written_per_round` | The round's Dropspots and index-specific shares |
-| `round_period_ms` | One round per period |
-| Round coordinate (`U64`, starting at 0) | Round numbers within a publication |
-| `dial_address_limit` | Maximum addresses in the bootstrap |
-| Bootstrap schema and 32-byte publication nonce | The `bootstrap` |
-| `publication_lifetime_seconds` | Publication expiry |
-| `max_active_publications` | Registry cap |
+- A publication is active until it expires or is retired, and MUST emit one
+  round every `round_period_ms` while it is active.
+- A publication MUST end before round 2^64 - `window_rounds`.
 
-## Requirements
+## Window
 
-**Bootstrap**
+Window `w` of a publication covers its rounds `first = w - window_rounds + 1`
+through `w`. Let `Q` be `quorum_dropspot_count` and `K` be
+`round_quorum_count`.
 
-`RendezvousContext` carries the `bootstrap` a pitcher publishes. It is valid
-only when:
+```text
+open_window(w, addresses) -> Window
+    width  = polynomial mod ℓ of degree Q - 1, every coefficient random
+    length = polynomial mod ℓ of degree K - 1, every coefficient random
+    key = width(0) + length(0) mod ℓ
+    return Window { w, first, width, length, key, addresses, sealed_addresses }
+```
 
-- `addresses` are one or more distinct literal IP socket addresses, at most the
-  dial-address limit, in the pitcher's order of preference, never names that
-  need resolving;
-- `publication_nonce` is exactly 32 bytes of secure entropy.
+```math
+\begin{aligned}
+\mathtt{address\_key} &= \operatorname{HMAC\text{-}SHA256}(
+  \operatorname{Scalar}(\mathtt{key}),
+  \operatorname{Text}(\mathtt{"portal.window.addresses"})) \\
+\mathtt{sealed\_addresses} &= \operatorname{ChaCha20\text{-}Poly1305}(
+  \mathtt{address\_key}, \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
+  \mathtt{aad} = \mathrm{empty}, \operatorname{Addresses}(\mathtt{addresses}))
+\end{aligned}
+```
 
-`RendezvousContext::new` generates the nonce; `new_with_nonce` accepts one for
-deterministic tests. Its canonical bytes `bootstrap` follow the
-[bootstrap schema](../encoding.md#bootstrap). `encode_dropspot_payload`
-produces `bootstrap`; `decode_dropspot_payload` accepts only
-bytes that also satisfy the constructor invariants and otherwise returns
-`ProtocolError::InvalidMessage`.
+- Each random coefficient MUST be 64 bytes of secure entropy reduced modulo ℓ.
+- `addresses` MUST be literal IP socket addresses where the pitcher accepts
+  knocks, in its order of preference.
+- Values of `width` at `Q` distinct points rebuild `width(0)`, and values of
+  `length` at `K` distinct points rebuild `length(0)`, by Lagrange
+  interpolation at 0; fewer reveal nothing about them (Shamir, "How to Share
+  a Secret", CACM 1979).
+- A window's `key` is its `knock_material`. The pitcher MUST keep each
+  window's `key` and `addresses`.
+- Each `address_key` seals exactly once, so its zero nonce never repeats.
 
-**Registration**
+## Round
 
-- Before its first round, the pitcher registers an active publication holding
-  `bootstrap` and a monotonic expiry `publication_lifetime_seconds` ahead.
-- The publication nonce identifies one `bootstrap` within a `PortalKey`.
-  Registration rejects a nonce collision with different content, and
-  enforces `max_active_publications`. Re-registering the same bootstrap
-  returns the existing publication and keeps its original expiry.
-- `PublicationRegistry` is cloneable; its clones share one nonce-keyed map and
-  `PortalKey`. `register`/`register_at` add or return an owning
-  `PublicationHandle`; `lookup`/`lookup_at` find a live nonce; `retire`,
-  `retire_expired`/`retire_expired_at`, `retire_all`, and `replace_portal`
-  remove entries; `active_len` reports the map size without sweeping.
-  Register and lookup sweep expired entries lazily.
+```text
+emit(publication, addresses) -> Round
+    r = publication.next_round
+    publication.next_round = r + 1
+    witnessed_ms = the pitcher's clock, later than the previous round's
+    add open_window(r + window_rounds - 1, addresses) to publication.windows
+    windows = the publication's windows whose first is at most r and w at least r, in order of w
+    indices = dropspots_written_per_round distinct Dropspot indices, uniformly at random
+    for each index y in indices:
+        pitch[y] = { publication.id, r, witnessed_ms,
+                     for each window in windows:
+                         window.width(y + 1),
+                         window.length(r - window.first + 1),
+                         window.sealed_addresses }
+    check every pitch[y] fits in one pitch, else fail and write nothing
+    return Round { r, witnessed_ms, pitch }
+```
 
-**Emission**
+- Pitches from any `Q` distinct Dropspots and any `K` distinct rounds of a
+  window rebuild its `key`.
 
-- `PortalSession::announce` registers the publication, starts emission, and
-  completes at the dispatch boundary of the first round.
-- The pitcher emits one round every `round_period_ms` while the publication is
-  active. Each round goes to [step 5](05-seal-pitches.md).
-- Each publication is an independent axis, identified by its publication nonce.
-  A round's number is its `U64` coordinate on that axis: 0 for the first round
-  and one more for each round after it. A publication ends before 2^64 rounds.
-- Each round takes one witnessed time from the pitcher's own clock, strictly
-  increasing with the round number.
-- Each round chooses `dropspots_written_per_round` Dropspots uniformly at
-  random from the list, fresh for every round.
-- Before sealing each round, the pitcher MUST draw fresh `knock_material`: a
-  scalar modulo the Ed25519 group order ℓ (RFC 8032), reduced from 64 bytes of
-  secure entropy. The round key and knock nonce that [step 10](10-knock.md)
-  uses derive from it.
-- The pitcher MUST split `knock_material` by Shamir secret sharing (Shamir,
-  "How to Share a Secret", CACM 1979) at threshold `quorum_dropspot_count`: it
-  draws a polynomial `f` modulo ℓ of degree `quorum_dropspot_count - 1` with
-  `f(0) = knock_material` and every other coefficient drawn the same way, and
-  the share for Dropspot `index` is `f(index + 1)`. Any quorum of distinct
-  shares reconstructs `knock_material` by Lagrange interpolation at 0, and
-  fewer shares reveal no information about it. Each pitch carries only its
-  Dropspot's share.
-- The pitcher MUST keep the `knock_material` of each publication's latest
-  `required_contiguous_rounds` rounds while the publication is active, for
-  [step 12](12-authorize-and-agree-time.md) to check.
-- A pitcher may run several publications in parallel, up to
-  `max_active_publications`. A restarted pitcher begins a new publication with
-  a fresh publication nonce, so no round counter survives a restart.
-- The pitcher never reads a Dropspot, and per-write outcomes are telemetry
-  only.
-- Emission stops when the publication retires ([step 14](14-retire-and-close.md)).
+## Consumes
 
-## Hands on
+- The `PortalKey`, from Step 3.
+- The addresses where the pitcher accepts knocks, from the platform.
+- Secure entropy and a clock, from the platform.
 
-Each round's number, witnessed time, `bootstrap`, and the index-specific
-shares of `knock_material`, to [step 5](05-seal-pitches.md).
+## Produces
+
+- An active publication, and each of its windows' `key` and `addresses`.
+- Its rounds: each one's number, witnessed time, and the contents of one pitch
+  for each chosen Dropspot index.

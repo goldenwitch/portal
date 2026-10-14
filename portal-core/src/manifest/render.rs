@@ -37,11 +37,7 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
         "dropspots_read_per_poll = {}",
         community.dropspots_read_per_poll
     )?;
-    writeln!(
-        out,
-        "required_contiguous_rounds = {}",
-        community.required_contiguous_rounds
-    )?;
+    writeln!(out, "window_rounds = {}", community.window_rounds)?;
     writeln!(out, "round_period_ms = {}", community.round_period_ms)?;
     writeln!(out, "round_gap_limit_ms = {}", community.round_gap_limit_ms)?;
     writeln!(
@@ -63,6 +59,11 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
     writeln!(out, "[community.quorum]")?;
     writeln!(out, "numerator = {}", community.quorum.numerator)?;
     writeln!(out, "denominator = {}", community.quorum.denominator)?;
+
+    writeln!(out)?;
+    writeln!(out, "[community.round_quorum]")?;
+    writeln!(out, "numerator = {}", community.round_quorum.numerator)?;
+    writeln!(out, "denominator = {}", community.round_quorum.denominator)?;
 
     writeln!(out)?;
     out.push_str(PROTOCOL_BLOCK);

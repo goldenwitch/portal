@@ -26,9 +26,9 @@ When calling agents, use the minimal prompt you can imagine. Focus on outcomes a
 - A catcher (the portal looking for a pitcher) MUST NOT write to Dropspots.
 - Every byte of a pitch MUST be indistinguishable from random to anyone without the keys.
 - Each pitch MUST be sealed with the index of the Dropspot it is written to and opened with the index of the Dropspot it was read from.
-- A round MUST count as observed only when its pitch opens from at least the community's quorum of distinct Dropspots.
+- A window MUST count as observed only when its pitches open from at least the community's quorum of distinct Dropspots and its quorum of distinct rounds.
 - A pitcher MUST NOT respond to direct contact that does not prove the preshared trust.
 - A catcher MUST dial only literal IP addresses taken from a pitch.
 - When attempting to discover a peer, portals SHOULD perform all of the rendezvouz operations in parallel.
 - When starting up the tunnel, clock agreement MUST be negotiated as an offset, and that mutual offset SHOULD be valid for the rest of the tunnel's life.
-- The pitcher MUST be able to verify that the catcher has consumed the correct number of contiguous rounds.
+- The pitcher MUST be able to verify that the catcher has observed a window.

@@ -25,7 +25,7 @@ slots_per_dropspot = 16
 slot_size_bytes = 65536
 dropspots_written_per_round = 3
 dropspots_read_per_poll = 3
-required_contiguous_rounds = 3
+window_rounds = 3
 round_period_ms = 1000
 round_gap_limit_ms = 5000
 mean_poll_interval_ms = 1000
@@ -35,9 +35,15 @@ well_known_port = 443
 write_path = "/dropspot/{index}/write"
 read_path = "/dropspot/{index}/read"
 
+# A window needs pitches from quorum x dropspot_count distinct Dropspots
+# and round_quorum x window_rounds distinct rounds.
 [community.quorum]
 numerator = 1 # quorum = 1/4
 denominator = 4
+
+[community.round_quorum]
+numerator = 2 # round_quorum = 2/3
+denominator = 3
 
 [lifecycle]
 leaf_lifetime_seconds = 3600

@@ -8,12 +8,12 @@ use toml::{Table, Value};
 pub const EXAMPLE_SOURCE: &str = include_str!("../examples/manifest.toml");
 
 const DROPSPOT_KEYS: [&str; 1] = ["host"];
-const COMMUNITY_KEYS: [&str; 14] = [
+const COMMUNITY_KEYS: [&str; 15] = [
     "slots_per_dropspot",
     "slot_size_bytes",
     "dropspots_written_per_round",
     "dropspots_read_per_poll",
-    "required_contiguous_rounds",
+    "window_rounds",
     "round_period_ms",
     "round_gap_limit_ms",
     "mean_poll_interval_ms",
@@ -23,6 +23,7 @@ const COMMUNITY_KEYS: [&str; 14] = [
     "write_path",
     "read_path",
     "quorum",
+    "round_quorum",
 ];
 
 /// Turns a complete source into a manifest.
@@ -130,7 +131,7 @@ impl SourceReader {
         let slot_size_bytes = self.uint(table, prefix, "slot_size_bytes");
         let dropspots_written_per_round = self.uint(table, prefix, "dropspots_written_per_round");
         let dropspots_read_per_poll = self.uint(table, prefix, "dropspots_read_per_poll");
-        let required_contiguous_rounds = self.uint(table, prefix, "required_contiguous_rounds");
+        let window_rounds = self.uint(table, prefix, "window_rounds");
         let round_period_ms = self.uint(table, prefix, "round_period_ms");
         let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
         let mean_poll_interval_ms = self.uint(table, prefix, "mean_poll_interval_ms");
@@ -139,23 +140,15 @@ impl SourceReader {
         let well_known_port = self.narrow(table, prefix, "well_known_port");
         let write_path = self.string(table, prefix, "write_path").map(str::to_owned);
         let read_path = self.string(table, prefix, "read_path").map(str::to_owned);
-        let quorum = self
-            .table(table, prefix, "quorum", &["numerator", "denominator"])
-            .and_then(|quorum| {
-                let numerator = self.uint(quorum, "community.quorum", "numerator");
-                let denominator = self.uint(quorum, "community.quorum", "denominator");
-                Some(Quorum {
-                    numerator: numerator?,
-                    denominator: denominator?,
-                })
-            });
+        let quorum = self.quorum(table, "quorum");
+        let round_quorum = self.quorum(table, "round_quorum");
 
         Some(Community {
             slots_per_dropspot: slots_per_dropspot?,
             slot_size_bytes: slot_size_bytes?,
             dropspots_written_per_round: dropspots_written_per_round?,
             dropspots_read_per_poll: dropspots_read_per_poll?,
-            required_contiguous_rounds: required_contiguous_rounds?,
+            window_rounds: window_rounds?,
             round_period_ms: round_period_ms?,
             round_gap_limit_ms: round_gap_limit_ms?,
             mean_poll_interval_ms: mean_poll_interval_ms?,
@@ -165,6 +158,18 @@ impl SourceReader {
             write_path: write_path?,
             read_path: read_path?,
             quorum: quorum?,
+            round_quorum: round_quorum?,
+        })
+    }
+
+    fn quorum(&mut self, community: &Table, key: &str) -> Option<Quorum> {
+        let prefix = format!("community.{key}");
+        let table = self.table(community, "community", key, &["numerator", "denominator"])?;
+        let numerator = self.uint(table, &prefix, "numerator");
+        let denominator = self.uint(table, &prefix, "denominator");
+        Some(Quorum {
+            numerator: numerator?,
+            denominator: denominator?,
         })
     }
 
