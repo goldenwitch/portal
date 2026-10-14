@@ -54,8 +54,9 @@ store(body) -> status
   and cookies can. None is needed: `slot_size_bytes` fixes a body's length and
   HTTP/3 frames it, so a caller need send neither `content-length` nor
   `user-agent`, though RFC 9110 recommends both.
-- One request MUST have one deadline, `request_deadline_ms`, shared by every
-  QUIC connection attempt, the HTTP/3 request, and its response.
+- A caller MUST give up on a request `request_deadline_ms` after starting it,
+  counting connecting, sending, and receiving together, so a slow Dropspot
+  cannot hold the caller.
 
 ## Writing
 
