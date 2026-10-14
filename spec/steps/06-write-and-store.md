@@ -2,18 +2,26 @@
 
 Writing is where a pitch leaves its pitcher and enters the commons. Each
 Dropspot keeps every pitch it receives in a slot it picks at random, where a
-reader can find it until a later write lands on the same slot.
+reader can find it until a later write lands on the same slot. This step is
+the source of truth for the Dropspot write contract, which every Dropspot and
+every writer follow: the slots, the write request and its responses, and the
+transport.
 
 The pitcher writes each pitch from Step 5 to the Dropspot index it was sealed
 for. The Dropspot replaces one of its slots, chosen at random, with the pitch,
 and answers without saying which slot it replaced. The one idea: nobody
 chooses where a pitch lands, so displacing a pitch takes writing broadly.
 
-## Dropspot
+## Dropspot write contract
 
 ```text
+write(y, body) -> status or error
+    POST body to the host of Dropspot index y, at write_path
+        with {index} = y in decimal, without leading zeros
+    return the POST's status or error
+
 store(body) -> status
-    if |body| > slot_size_bytes: return 413 Payload Too Large
+    if |body| > slot_size_bytes: return 413 Content Too Large
     if |body| < slot_size_bytes: return 400 Bad Request
     slot = an integer in 0 .. slots_per_dropspot - 1
     slots[slot] = body
@@ -32,22 +40,7 @@ store(body) -> status
 - A Dropspot MUST NOT require a caller to identify itself, MUST NOT decrypt or
   validate slot contents, and MUST NOT emit logs, telemetry, or diagnostics.
 
-## Writing
-
-```text
-write(pitches) -> outcomes
-    for each pitch, all launched at once:
-        POST pitch to the host of its Dropspot index y, at write_path
-            with {index} = y in decimal, without leading zeros
-    return each POST's status or error
-```
-
-- The pitcher MUST write each pitch to the index it was sealed for, because a
-  pitch counts toward a window's quorum only there.
-- The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
-  a write's status or error is telemetry only.
-
-## Transport
+### Transport
 
 - A Dropspot MUST serve, and callers MUST reach it, over HTTP/3 on QUIC at
   its `host` and `well_known_port`, without SNI, using TLS 1.3, ALPN `h3`, and
@@ -58,11 +51,25 @@ write(pitches) -> outcomes
 - A caller MUST open a new connection, from a new local UDP port, for each
   request, close it after the response, and carry no state from one
   connection to the next: both sides MUST disable resumption and 0-RTT, and a
-  caller MUST NOT send an address-validation token or a cookie from an
+  caller MUST NOT send an address-validation token or an HTTP cookie from an
   earlier connection.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response. A deadline
   error MUST name the phase in which it expired.
+
+## Writing
+
+```text
+write_round(pitches) -> outcomes
+    for each pitch, all launched at once:
+        write(y, pitch) for its Dropspot index y
+    return each write's status or error
+```
+
+- The pitcher MUST write each pitch to the index it was sealed for, because a
+  pitch counts toward a window's quorum only there.
+- The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
+  a write's status or error is telemetry only.
 
 ## Consumes
 
@@ -73,6 +80,6 @@ write(pitches) -> outcomes
 
 ## Produces
 
-- Each pitch, held in a random slot of its Dropspot until a later write
-  replaces it.
+- Each Dropspot's slots, each holding its starting bytes or the last body
+  written to it.
 - Each write's status or error.

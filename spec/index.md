@@ -10,7 +10,8 @@ and this index says where each name lives.
 3. [Turn a portal key](steps/03-turn-portal-key.md)
 4. [Publish](steps/04-publish.md)
 5. [Seal pitches](steps/05-seal-pitches.md)
-6. [Write and store](steps/06-write-and-store.md)
+6. [Write and store](steps/06-write-and-store.md): the source of truth for the
+   Dropspot write contract.
 7. [Poll](steps/07-poll.md)
 8. [Open slots](steps/08-open-slots.md)
 9. [Observe and hand off](steps/09-observe-and-hand-off.md)
