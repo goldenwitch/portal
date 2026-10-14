@@ -33,33 +33,29 @@ the bytes, so a pitch counts only where it was written.
 ```
 
 - $w_1 < \cdots < w_n$ are the windows that cover round `r`:
-  `max(r, window_rounds - 1)` through `r + window_rounds - 1`, so
-  $n = \min(r + 1, \mathtt{window\_rounds})$.
+  `max(r, window_rounds - 1)` through `r + window_rounds - 1`.
 - The zero bytes make $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$.
   A round's contents fit in one pitch when
   $\lvert\mathtt{round\_data}\rvert \le \mathtt{slot\_size\_bytes} - 48$.
-- The fresh `salt` gives every pitch its own `sealing_key`, so the zero nonce
-  never repeats under a key. The pitches of a round share no bytes, so
-  colluding Dropspots cannot link them.
-- `y` enters only `sealing_key`. A pitch copied to another Dropspot fails to
-  open there and adds no width share, so rebuilding a window takes
-  `quorum_dropspot_count` distinct Dropspots, each holding a pitch sealed to
-  its own index.
+- Each pitch MUST draw its own `salt`, which gives it its own `sealing_key`,
+  so the zero nonce never repeats under a key. The pitches of a round are
+  sealed under unrelated keys, so nothing in their bytes links them.
+- `y` is in no byte of a pitch: it enters `sealing_key` and picks each width
+  share. A pitch copied to another Dropspot fails to open there and adds no
+  width share, so rebuilding a window takes `quorum_dropspot_count` distinct
+  Dropspots, each holding a pitch sealed to its own index.
 - Only a member of the group holds `group_key`, so only a member can open a
-  pitch, and its tag shows that a member sealed it for `y`. A portal of
-  another group or community derives a different `group_key`.
-- A pitch has no magic, version, or length field. The salt is uniform and the
-  ciphertext and tag are pseudorandom (ChaCha20-Poly1305, RFC 8439), so every
-  byte of a pitch is indistinguishable from random to anyone without
-  `group_key`.
+  pitch, and its tag shows that a member sealed it for `y`.
+- Nothing in a pitch is in the clear: the salt is uniform, and the ciphertext
+  and tag are pseudorandom (RFC 8439), so every byte of a pitch is
+  indistinguishable from random to anyone without `group_key`.
 
 ## Consumes
 
 - Each round's pitch contents, from Step 4.
-- `group_key`, from Step 3.
+- The `PortalKey`, including its `group_key`, from Step 3.
 - Secure entropy, from the platform.
 
 ## Produces
 
-- One pitch for each chosen Dropspot index, exactly `slot_size_bytes` long and
-  tagged with its index.
+- One pitch for each chosen Dropspot index.
