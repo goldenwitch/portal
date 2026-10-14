@@ -48,9 +48,6 @@ store(body) -> status
 - Callers MUST NOT verify a Dropspot's certificate: a Dropspot is listed only
   by address and trusted for nothing, so there is nothing to verify it
   against.
-- A caller MUST use a new connection for each request and carry nothing from
-  one connection to the next, such as a session ticket or a token, because
-  anything carried over would let a Dropspot link the caller's requests.
 - A caller's request MUST carry no header or trailer fields and no query, only
   the pseudo-header fields HTTP/3 requires. Any field could tell one caller
   from another or link its requests, as `User-Agent`, `Accept-Language`, and
