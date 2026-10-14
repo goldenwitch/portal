@@ -16,8 +16,7 @@ chooses where a pitch lands, so displacing a pitch takes writing broadly.
 
 ```text
 write(y, body) -> status or error
-    POST body to the host of Dropspot index y, at write_path
-        with {index} = y in decimal, without leading zeros
+    POST body to the host of Dropspot index y, at write_path with {index} = y
     return the POST's status or error
 
 store(body) -> status
