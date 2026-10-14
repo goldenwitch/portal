@@ -23,7 +23,7 @@ fn settings() -> ManifestSettings {
             slot_size_bytes: 65_536,
             dropspots_written_per_round: 3,
             dropspots_read_per_poll: 3,
-            required_contiguous_rounds: 3,
+            window_rounds: 3,
             round_period_ms: 1_000,
             round_gap_limit_ms: 5_000,
             mean_poll_interval_ms: 1_000,
@@ -35,6 +35,10 @@ fn settings() -> ManifestSettings {
             quorum: Quorum {
                 numerator: 1,
                 denominator: 4,
+            },
+            round_quorum: Quorum {
+                numerator: 2,
+                denominator: 3,
             },
         },
         lifecycle: Lifecycle::from_ordered([3_600, 86_400, 3_600, 30, 3_600, 30, 64, 64, 256]),
@@ -359,12 +363,19 @@ fn constraints_reject_settings_the_grammar_admits() {
             .any(|violation| violation.contains("dropspots_read_per_poll"))
     );
     assert!(
-        violations(|settings| {
-            settings.community.quorum.numerator = 3;
-            settings.community.dropspots_written_per_round = 2;
-        })
-        .iter()
-        .any(|violation| violation.contains("dropspots_written_per_round"))
+        violations(|settings| settings.community.dropspots_written_per_round = 0)
+            .iter()
+            .any(|violation| violation.contains("dropspots_written_per_round"))
+    );
+    assert!(
+        violations(|settings| settings.community.round_quorum.numerator = 4)
+            .iter()
+            .any(|violation| violation.contains("round_quorum numerator must be at most"))
+    );
+    assert!(
+        violations(|settings| settings.community.window_rounds = 0)
+            .iter()
+            .any(|violation| violation.contains("window_rounds"))
     );
 }
 
@@ -385,4 +396,18 @@ fn quorum_count_is_the_exact_ceiling() {
     whole.community.dropspots_written_per_round = 4;
     whole.community.dropspots_read_per_poll = 4;
     assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
+}
+
+#[test]
+fn a_window_needs_fewer_dropspots_than_a_round_writes_and_fewer_rounds_than_it_spans() {
+    let mut narrow = settings();
+    narrow.community.quorum = Quorum {
+        numerator: 3,
+        denominator: 4,
+    };
+    narrow.community.dropspots_written_per_round = 1;
+    narrow.community.window_rounds = 7;
+    let manifest = Manifest::new(narrow).unwrap();
+    assert_eq!(manifest.quorum_dropspot_count(), 3);
+    assert_eq!(manifest.round_quorum_count(), 5);
 }

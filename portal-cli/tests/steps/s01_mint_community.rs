@@ -70,9 +70,11 @@ fn the_hash_file_holds_the_community_hash() {
     let scratch = Scratch::new("hash");
     let community = mint_example(&scratch);
 
+    let hash = stated_hash();
+    let tampered = if hash.starts_with('0') { "1" } else { "0" };
     fs::write(
         community.with_extension("hash"),
-        stated_hash().replace('b', "c"),
+        format!("{tampered}{}", &hash[1..]),
     )
     .unwrap();
     assert!(!validates(&community));

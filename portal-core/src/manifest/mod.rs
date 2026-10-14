@@ -98,9 +98,15 @@ impl Manifest {
         self.settings.dropspots.len()
     }
 
-    /// `ceil(quorum x dropspot_count)`.
+    /// `ceil(quorum x dropspot_count)`: the distinct Dropspots a window needs.
     pub fn quorum_dropspot_count(&self) -> u64 {
-        quorum_count(self.settings.community.quorum, self.dropspot_count())
+        quorum_count(self.settings.community.quorum, self.dropspot_count() as u64)
+    }
+
+    /// `ceil(round_quorum x window_rounds)`: the distinct rounds a window needs.
+    pub fn round_quorum_count(&self) -> u64 {
+        let community = &self.settings.community;
+        quorum_count(community.round_quorum, community.window_rounds)
     }
 }
 
@@ -166,7 +172,7 @@ pub struct Community {
     pub slot_size_bytes: u64,
     pub dropspots_written_per_round: u64,
     pub dropspots_read_per_poll: u64,
-    pub required_contiguous_rounds: u64,
+    pub window_rounds: u64,
     pub round_period_ms: u64,
     pub round_gap_limit_ms: u64,
     pub mean_poll_interval_ms: u64,
@@ -176,6 +182,7 @@ pub struct Community {
     pub write_path: String,
     pub read_path: String,
     pub quorum: Quorum,
+    pub round_quorum: Quorum,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,11 +289,11 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `ceil(numerator x dropspots / denominator)` for `0 < numerator <= denominator`.
-fn quorum_count(quorum: Quorum, dropspots: usize) -> u64 {
-    let scaled = u128::from(quorum.numerator) * dropspots as u128;
+/// `ceil(numerator x total / denominator)` for `0 < numerator <= denominator`.
+fn quorum_count(quorum: Quorum, total: u64) -> u64 {
+    let scaled = u128::from(quorum.numerator) * u128::from(total);
     u64::try_from(scaled.div_ceil(u128::from(quorum.denominator)))
-        .expect("quorum count is at most the Dropspot count")
+        .expect("a quorum count is at most its total")
 }
 
 /// `SHA256(U32(|L|) || L || U64(|M|) || M)` with `L` the hash domain and `M` the canonical form.

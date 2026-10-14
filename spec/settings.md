@@ -18,8 +18,9 @@ version marker.
 | `slot_size_bytes` | 65536 | 1, 5, 6, 7, 8 |
 | `dropspots_written_per_round` | Pending | 1, 4, 5, 6 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
-| `quorum`, the fraction that sets `quorum_dropspot_count` | Pending | 1, 4, 5, 9, 12 |
-| `required_contiguous_rounds`, for discovery and readiness proof | Pending | 1, 4, 9, 12 |
+| `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
+| `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 9, 12 |
+| `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
@@ -29,12 +30,12 @@ version marker.
 | `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 5, 10, 12 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 5, 8 |
 | Poll gaps | Exponential | 7 |
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
-| Bootstrap schema and nonce width | Address list, 32-byte nonce | 4, 5, 8, 12 |
+| Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |
 | Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |

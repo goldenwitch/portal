@@ -3,10 +3,10 @@
 pub const PROTOCOL_BLOCK: &str = r#"[protocol]
 round_coordinate_encoding = "u64-big-endian"
 index_encoding = "u16-big-endian"
-bootstrap_address_count_encoding = "u8"
-bootstrap_address_family_encoding = "u8"
-bootstrap_port_encoding = "u16-big-endian"
-bootstrap_nonce_bytes = 32
+address_count_encoding = "u8"
+address_family_encoding = "u8"
+address_port_encoding = "u16-big-endian"
+publication_id_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
@@ -16,8 +16,8 @@ reserves_extension_space = false
 tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
 group_secret_bytes = 32
-bootstrap_ipv6_scope_id = 0
-bootstrap_address_families = [4, 6]
+address_ipv6_scope_id = 0
+address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
 proof_comparison_constant_time = true
 
@@ -31,6 +31,7 @@ binary_header_encoding = "lowercase-hex-32-bytes"
 [protocol.labels]
 group = "portal.group"
 pitch_key = "portal.pitch.key"
+window_addresses = "portal.window.addresses"
 knock_round_key = "portal.knock.round_key"
 knock_nonce = "portal.knock.nonce"
 knock = "portal.knock"
