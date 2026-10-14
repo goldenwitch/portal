@@ -16,10 +16,10 @@ version marker.
 | Dropspot list: `dropspot_count` and index order | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | `slots_per_dropspot` | 16 | 1, 6, 7 |
 | `slot_size_bytes` | 65536 | 1, 4, 5, 6, 7, 8 |
-| `dropspots_written_per_round` | Pending | 1, 4, 5, 6 |
+| `dropspots_written_per_round` | Pending | 1, 4, 6 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
-| `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 9, 12 |
+| `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |

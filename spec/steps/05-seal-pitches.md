@@ -1,84 +1,61 @@
 # Step 5: Seal pitches
 
-The pitcher turns one round into one pitch per Dropspot chosen for the round,
-each bound to the Dropspot it will be written to.
+Sealing is what makes a pitch safe to hand to a hostile Dropspot. Each pitch
+is exactly one slot of bytes that look like random noise: only a member of
+the group can open it, and it opens only at the Dropspot it was written to.
 
-## Who
+The pitcher seals each pitch of a round from Step 4 for the Dropspot `y` it
+will be written to. A pitch holds the round's publication id, number, and
+witnessed time, and one window share for each window that covers the round:
+that window's width share for `y`, its length share for the round, and its
+sealed addresses. The one idea: the Dropspot index is in the key, never in
+the bytes, so a pitch counts only where it was written.
 
-A pitcher.
-
-## Settings
-
-| Setting | Used for |
-| --- | --- |
-| `dropspots_written_per_round` and the Dropspot list | One pitch per chosen index |
-| `slot_size_bytes` | Exact pitch size |
-| Group key ([step 2](02-mint-portal.md#group-key)) | Sealing |
-| `[protocol.sealing]`, `pitch_key` label | Sealing construction |
-| Index encoding (`U16`) | Index binding |
-
-## Requirements
-
-For one round sealed to Dropspot `index`:
+## Pitch
 
 ```math
 \begin{aligned}
-\mathtt{round\_data} &= \operatorname{U64}(\mathtt{round}) \Vert
+\mathtt{window\_share}_w &= \operatorname{Scalar}(\mathtt{width}_w(y + 1)) \Vert
+  \operatorname{Scalar}(\mathtt{length}_w(r - \mathtt{first}_w + 1)) \Vert
+  \operatorname{Prefixed}(\mathtt{sealed\_addresses}_w) \\
+\mathtt{round\_data} &= \mathtt{publication\_id} \Vert \operatorname{U64}(r) \Vert
   \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert
-  \operatorname{Prefixed}(\mathtt{bootstrap}) \\
-&\quad\Vert \mathtt{knock\_material\_share} \\
+  \mathtt{window\_share}_{w_1} \Vert \cdots \Vert \mathtt{window\_share}_{w_n} \\
 \mathtt{salt} &= 32\,\mathrm{bytes\ of\ secure\ entropy} \\
 \mathtt{sealing\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_key},
   \operatorname{Text}(\mathtt{"portal.pitch.key"}) \Vert
-  \operatorname{U16}(\mathtt{index}) \Vert \mathtt{salt}) \\
-\mathtt{plaintext} &= \operatorname{Prefixed}(\mathtt{round\_data}) \Vert
-  \mathrm{zero\ bytes} \\
+  \operatorname{U16}(y) \Vert \mathtt{salt}) \\
 \mathtt{pitch} &= \mathtt{salt} \Vert
   \operatorname{ChaCha20\text{-}Poly1305}(\mathtt{sealing\_key},
     \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
-    \mathtt{aad} = \mathrm{empty}, \mathtt{plaintext})
+    \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathrm{zero\ bytes})
 \end{aligned}
 ```
 
-Encodings follow [encoding.md](../encoding.md). `knock_material_share` is the
-32-byte scalar [step 4](04-publish.md) computes for `index`. ChaCha20-Poly1305
-is RFC 8439, and the zero bytes make
-$\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$:
-$\lvert\mathtt{plaintext}\rvert = \mathtt{slot\_size\_bytes} - 48$.
+- $w_1 < \cdots < w_n$ are the windows that cover round `r`:
+  `max(r, window_rounds - 1)` through `r + window_rounds - 1`.
+- The zero bytes make $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$.
+  A round's contents fit in one pitch when
+  $\lvert\mathtt{round\_data}\rvert \le \mathtt{slot\_size\_bytes} - 48$.
+- Each pitch MUST draw its own `salt`, which gives it its own `sealing_key`,
+  so the zero nonce never repeats under a key. The pitches of a round are
+  sealed under unrelated keys, so nothing in their bytes links them.
+- `y` is in no byte of a pitch: it enters `sealing_key` and picks each width
+  share. A pitch copied to another Dropspot fails to open there and adds no
+  width share, so rebuilding a window takes `quorum_dropspot_count` distinct
+  Dropspots, each holding a pitch sealed to its own index.
+- Only a member of the group holds `group_key`, so only a member can open a
+  pitch, and its tag shows that a member sealed it for `y`.
+- Nothing in a pitch is in the clear: the salt is uniform, and the ciphertext
+  and tag are pseudorandom (RFC 8439), so every byte of a pitch is
+  indistinguishable from random to anyone without `group_key`.
 
-- The fresh `salt` gives every pitch its own `sealing_key`, so the zero nonce
-  never repeats under a key. The pitches of a round share no bytes, and
-  colluding Dropspots cannot link them. No pitch is ever resealed or
-  retransmitted.
-- Only a member of the group holds `group_key`, so only a member can open
-  the pitch, and the authentication tag shows that a member sealed it for that
-  index.
-- `index` never appears in the pitch bytes. A pitch copied to another Dropspot
-  therefore fails to open there. This binding is what makes a quorum count
-  distinct Dropspots: anyone can read one Dropspot and write its bytes to
-  another, and such a copy contributes no share, so presenting a recorded
-  round at quorum takes `quorum_dropspot_count` distinct indices, each holding
-  a pitch sealed to its own index.
-- A portal of another group or community derives a different group key and
-  cannot open this pitch.
-- `round`, `witnessed_ms`, and `bootstrap` come from [step 4](04-publish.md).
-  The publication nonce inside `bootstrap` identifies the publication, so each
-  pitch carries one point on one publication's axis. All pitches of one round
-  share `round`, `witnessed_ms`, and `bootstrap`; each carries its own
-  `knock_material_share` for its `index`.
-- The pitch has no magic, version, or length field. The salt is uniform and
-  the ciphertext and tag are pseudorandom, so every byte of a pitch is
-  indistinguishable from random to anyone without the group key.
-- The largest `bootstrap` and `round_data` follow from `dial_address_limit`,
-  and remain parse limits inside the pitch.
+## Consumes
 
-**Randomness check**
+- Each round's pitch contents, from Step 4.
+- The `PortalKey`, including its `group_key`, from Step 3.
+- Secure entropy, from the platform.
 
-A test seals 1,000 pitches and draws 1,000 random slots of the same size. It
-applies a byte-frequency chi-squared test and a monobit test to each set at
-significance 0.001, and fails if either test rejects the sealed pitches.
+## Produces
 
-## Hands on
-
-One pitch per chosen index, each tagged with its index, to
-[step 6](06-write-and-store.md).
+- One pitch for each chosen Dropspot index.
