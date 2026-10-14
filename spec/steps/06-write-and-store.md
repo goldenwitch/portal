@@ -45,12 +45,12 @@ store(body) -> status
   its `host` and `well_known_port`, without SNI, using TLS 1.3 and ALPN `h3`.
   TLS 1.3's mandatory cipher suite and key exchange let any two sides connect,
   so the contract names no others.
-- Callers MUST NOT verify a Dropspot's certificate, and a Dropspot MUST NOT
-  request a client certificate.
-- A caller MUST open a new connection, from a new local UDP port, for each
-  request, close it after the response, and carry no state from one
-  connection to the next: both sides MUST disable resumption and 0-RTT, and a
-  caller MUST NOT send an address-validation token from an earlier connection.
+- Callers MUST NOT verify a Dropspot's certificate: a Dropspot is listed only
+  by address and trusted for nothing, so there is nothing to verify it
+  against.
+- A caller MUST use a new connection for each request and carry nothing from
+  one connection to the next, such as a session ticket or a token, because
+  anything carried over would let a Dropspot link the caller's requests.
 - A caller's request MUST carry no header or trailer fields and no query, only
   the pseudo-header fields HTTP/3 requires. Any field could tell one caller
   from another or link its requests, as `User-Agent`, `Accept-Language`, and
