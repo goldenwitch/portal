@@ -176,7 +176,6 @@ A manifest that matches the grammar is valid when it also satisfies:
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
   1..`dropspot_count`.
-- `write_path` and `read_path` differ.
 
 `dropspot_count` is the number of `[[dropspots]]` tables, and each entry's
 position is its index. `quorum_dropspot_count` is
