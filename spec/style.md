@@ -47,10 +47,10 @@ Spec documents and step tests follow these rules.
 
 ## Step tests
 
-- Each step has one module, `sNN_` plus the step file's name, whose doc
-  comment is the step's title.
+- Each step the code implements has one module, `sNN_` plus the step file's
+  name, whose doc comment is the step's title.
 - A module checks what its step states, through `portal-cli` or the `portal`
   library, with expected values taken or computed from the spec, never copied
   from the implementation. Behavior no step states is tested beside the tool
   that has it.
-- A module checks that its step carries no links.
+- Step tests check behavior, never the form of a spec document.

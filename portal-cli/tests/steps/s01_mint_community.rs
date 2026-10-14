@@ -4,7 +4,6 @@ use std::{ffi::OsStr, fs, path::Path};
 
 use portal_cli::EXAMPLE_SOURCE;
 
-use super::assert_no_links;
 use crate::support::{Scratch, from_hex, mint_example, portal_cli, stderr, to_hex};
 
 /// The example's community hash, as the manifest's test vector states it.
@@ -23,11 +22,6 @@ fn validates(community: &Path) -> bool {
     portal_cli([OsStr::new("validate"), community.as_os_str()])
         .status
         .success()
-}
-
-#[test]
-fn the_step_carries_no_links() {
-    assert_no_links(include_str!("../../../spec/steps/01-mint-community.md"));
 }
 
 #[test]
