@@ -76,7 +76,7 @@ write_round(pitches) -> outcomes
 
 - Each round's pitches, from Step 5.
 - Any other body, from any writer.
-- The `PortalKey`, from Step 3, at the pitcher.
+- The pitcher's `PortalKey`, from Step 3.
 - Each Dropspot's settings, from its operator.
 - Secure entropy, from each Dropspot's platform.
 
