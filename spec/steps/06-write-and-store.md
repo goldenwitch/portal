@@ -84,6 +84,6 @@ write_round(pitches) -> outcomes
 
 ## Produces
 
-- Each Dropspot's slots, each holding its starting bytes or the last body
-  written to it.
+- Each pitch, held in a random slot of the Dropspot it was sealed for until a
+  later write replaces it.
 - Each write's status or error.
