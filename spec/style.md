@@ -18,6 +18,8 @@ Spec documents and step tests follow these rules.
 
 - Each requirement, definition, and construction has one home; elsewhere,
   name it.
+- A byte format stores nothing a reader can compute from what it already
+  holds.
 - Security that no single step establishes lives in the trust contract. A
   byte format that more than one document uses lives in the encoding. Which
   steps use a setting lives in the settings table; a step names a setting
