@@ -46,8 +46,6 @@ write(pitches) -> outcomes
   pitch counts toward a window's quorum only there.
 - The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
   a write's status or error is telemetry only.
-- The pitcher MUST write a round from at most one IPv4 and one IPv6 source
-  address.
 
 ## Transport
 
