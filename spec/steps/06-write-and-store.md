@@ -1,64 +1,67 @@
 # Step 6: Write and store
 
 Writing is where a pitch leaves its pitcher and enters the commons. Each
-Dropspot keeps every pitch it receives in a slot it picks at random, where the
-pitch waits to be read until a later write lands on the same slot.
+Dropspot keeps every pitch it receives in a slot it picks at random, where a
+reader can find it until a later write lands on the same slot.
 
-The pitcher writes each pitch from Step 5 to the Dropspot it was sealed for.
-The Dropspot replaces one of its slots, chosen uniformly at random, with the
-pitch, and answers without saying which slot it replaced. The one idea:
-nobody chooses where a pitch lands, not even its pitcher, so displacing a
-pitch takes writing broadly.
+The pitcher writes each pitch from Step 5 to the Dropspot index it was sealed
+for. The Dropspot replaces one of its slots, chosen at random, with the pitch,
+and answers without saying which slot it replaced. The one idea: nobody
+chooses where a pitch lands, so displacing a pitch takes writing broadly.
 
 ## Dropspot
 
 ```text
-store(index, body) -> status                    # a POST to write_path
-    if this Dropspot does not serve index: return 400 Bad Request
+store(body) -> status                           # a POST to write_path
     if |body| > slot_size_bytes: return 413 Payload Too Large
     if |body| < slot_size_bytes: return 400 Bad Request
-    slot = an integer in 0 .. slots_per_dropspot - 1, uniformly at random
+    slot = an integer in 0 .. slots_per_dropspot - 1
     slots[slot] = body
     return 204 No Content
 ```
 
 - A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
   bytes, and every slot MUST start as bytes drawn from secure entropy.
-- The slot choice MUST be uniform for every `slots_per_dropspot`, with no
-  modulo bias, and MUST NOT depend on anything a caller sends. A write MAY
-  replace the slot written a moment ago.
-- A response MUST NOT reveal which slot a write replaced.
+- Each write's `slot` MUST be drawn uniformly from secure entropy,
+  independently of every other choice and of anything a caller sends.
+- A write MUST NOT reveal which slot it replaced, in its response or its
+  timing.
 - A Dropspot MUST NOT require a caller to identify itself, MUST NOT decrypt or
   validate slot contents, and MUST NOT emit logs, telemetry, or diagnostics.
-- Any other method or operation MUST return `405 Method Not Allowed`.
+- Any request other than a write or a read of all its slots MUST return
+  `405 Method Not Allowed`.
 
 ## Writing
 
 ```text
-write(pitches)                                  # one round's pitches, from Step 5
-    for each pitch, all launched at once, from one source address:
-        POST pitch to write_path, with {index} = the pitch's Dropspot index,
-             at that Dropspot's host
+write(pitches)
+    for each pitch, all launched at once:
+        POST pitch to the host of its Dropspot index y, at write_path
+            with {index} = y in decimal, without leading zeros
 ```
 
-- The pitcher MUST write each pitch exactly once, to the Dropspot it was
-  sealed for, and MUST NOT retry a write. A write's outcome is telemetry only.
+- The pitcher MUST write each pitch to the index it was sealed for, because a
+  pitch counts toward a window's quorum only there.
+- The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
+  a write's outcome is telemetry only.
+- The pitcher MUST write a round from one source address per address family.
 
 ## Transport
 
-- A Dropspot is reached over HTTP/3 on QUIC, with TLS 1.3 and ALPN `h3`, at
-  its `host` and `well_known_port`, connected to directly without SNI.
-- Callers MUST NOT verify a Dropspot's certificate: a Dropspot is hostile
-  storage by contract. A Dropspot requests no client certificate, and
-  resumption and 0-RTT are disabled.
-- One request has one deadline, `request_deadline_ms`, shared by every QUIC
-  connection attempt, the HTTP/3 request, and its response. A deadline error
-  names the phase in which it expired.
+- Callers MUST reach a Dropspot over HTTP/3 on QUIC, at its `host` and
+  `well_known_port`, connecting directly without SNI, with TLS 1.3, ALPN `h3`,
+  and the Protocol block's cipher suites and key exchange.
+- Callers MUST NOT verify a Dropspot's certificate. A Dropspot MUST NOT
+  request a client certificate, and both sides MUST disable resumption and
+  0-RTT.
+- One request MUST have one deadline, `request_deadline_ms`, shared by every
+  QUIC connection attempt, the HTTP/3 request, and its response. A deadline
+  error MUST name the phase in which it expired.
 
 ## Consumes
 
-- One round's pitches, each for one Dropspot index, from Step 5.
-- The `PortalKey`, whose manifest lists each Dropspot's `host`, from Step 3.
+- One round's pitches, from Step 5.
+- The `PortalKey`, from Step 3.
 - Secure entropy, from each Dropspot's platform.
 
 ## Produces
