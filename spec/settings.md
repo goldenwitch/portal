@@ -1,7 +1,8 @@
 # Settings
 
 The [community manifest](manifest.md) supplies the value of each setting in
-this table that its [grammar](manifest.md#grammar) holds.
+this table that its [grammar](manifest.md#grammar) holds. A Dropspot holds its
+own values of the settings it uses, set by its operator.
 
 `manifest.name` and `manifest.version` are part of the community's identity.
 They are identifiers: every Portal schema and value comes from the manifest's

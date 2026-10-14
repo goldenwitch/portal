@@ -45,7 +45,7 @@ write(pitches) -> outcomes
 - The pitcher MUST write each pitch to the index it was sealed for, because a
   pitch counts toward a window's quorum only there.
 - The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
-  its outcomes are telemetry only.
+  a write's status or error is telemetry only.
 - The pitcher MUST write a round from one source address per address family.
 
 ## Transport
@@ -53,13 +53,14 @@ write(pitches) -> outcomes
 - A Dropspot MUST serve, and callers MUST reach it, over HTTP/3 on QUIC at
   its `host` and `well_known_port`, without SNI, using TLS 1.3, ALPN `h3`, and
   every cipher suite and key-exchange group the Protocol block lists.
-- A Dropspot MUST present a certificate with the Protocol block's leaf key and
-  leaf signature, callers MUST NOT verify it, and a Dropspot MUST NOT request
-  a client certificate.
-- A caller MUST open a new connection for each request, close it after the
-  response, and carry no state from one connection to the next: both sides
-  MUST disable resumption and 0-RTT, and a caller MUST NOT send an
-  address-validation token or a cookie from an earlier connection.
+- A Dropspot MUST present an X.509 v3 certificate with the Protocol block's
+  leaf key and leaf signature, callers MUST NOT verify it, and a Dropspot
+  MUST NOT request a client certificate.
+- A caller MUST open a new connection, from a new local UDP port, for each
+  request, close it after the response, and carry no state from one
+  connection to the next: both sides MUST disable resumption and 0-RTT, and a
+  caller MUST NOT send an address-validation token or a cookie from an
+  earlier connection.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response. A deadline
   error MUST name the phase in which it expired.
@@ -75,3 +76,4 @@ write(pitches) -> outcomes
 
 - Each pitch, held in a random slot of its Dropspot until a later write
   replaces it.
+- Each write's status or error.
