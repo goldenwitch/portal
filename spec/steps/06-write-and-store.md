@@ -1,89 +1,67 @@
 # Step 6: Write and store
 
-The pitcher writes each pitch to its Dropspot, and the Dropspot stores it in a
-slot of its own choosing.
+Writing is where a pitch leaves its pitcher and enters the commons. Each
+Dropspot keeps every pitch it receives in a slot it picks at random, where the
+pitch waits to be read until a later write lands on the same slot.
 
-## Who
+The pitcher writes each pitch from Step 5 to the Dropspot it was sealed for.
+The Dropspot replaces one of its slots, chosen uniformly at random, with the
+pitch, and answers without saying which slot it replaced. The one idea:
+nobody chooses where a pitch lands, not even its pitcher, so displacing a
+pitch takes writing broadly.
 
-A pitcher, as writer, and each Dropspot.
-
-## Settings
-
-| Setting | Used for |
-| --- | --- |
-| `slots_per_dropspot` | Storage size and slot choice |
-| `slot_size_bytes` | Exact write size |
-| `dropspots_written_per_round` | Writes launched for a round |
-| `write_path` and `well_known_port` | Addressing a write to an index |
-| `request_deadline_ms` | One logical request |
-| TLS 1.3 and ALPN `h3` | Dropspot transport |
-
-## Requirements
-
-**Storage**
-
-A Dropspot holds exactly `slots_per_dropspot` slots of exactly
-`slot_size_bytes` bytes each and offers two operations, write and read, and
-nothing else.
-
-- Every slot starts as bytes drawn from secure entropy, so a never-written slot
-  cannot be told apart from a written one.
-- A write carries exactly `slot_size_bytes` bytes and replaces one slot. The
-  Dropspot chooses the slot uniformly at random from all its slots, including
-  one written a moment ago. The write names no slot, the caller cannot
-  influence the choice, and the response carries nothing about which slot was
-  replaced.
-- Uniform choice holds for every `slots_per_dropspot`. A selector that reduces
-  entropy modulo `slots_per_dropspot` rejects samples that would bias the
-  result. Deterministic selectors are test
-  fixtures only.
-- Neither operation requires the caller to identify itself.
-- A Dropspot never decrypts or validates slot contents, and it emits no logs,
-  telemetry, or diagnostics of any kind.
-
-**Why random slots matter**
-
-A write cannot target a slot, so a flooder who wants to displace a pitch must
-overwrite broadly, while a pitcher needs one write per chosen Dropspot per
-round. If slot choice were deterministic, caller-supplied, or predictable, one
-adversarial write per honest write would suffice. The
-[discovery formalism](../formalism.md) quantifies the survival of a pitch and
-the cost of flooding. A pitcher may overwrite its own earlier pitch; the next
-round serves as the retry.
-
-**Writing**
-
-- The pitcher writes each pitch once, to the index it was sealed for, from one
-  source address.
-- All writes of a round are launched in parallel. Writes are fire and
-  forget: no write is retried, and outcomes are telemetry only.
-
-**Transport**
-
-Each Dropspot is carried over QUIC/HTTP/3 with TLS 1.3 and ALPN `h3`. Callers do not verify its certificate:
-the Dropspot is hostile storage by contract. It requests no client
-certificate, and resumption and 0-RTT are disabled.
+## Dropspot
 
 ```text
-POST /dropspot/{index}/write
-POST /dropspot/{index}/read
+store(index, body) -> status                    # a POST to write_path
+    if this Dropspot does not serve index: return 400 Bad Request
+    if |body| > slot_size_bytes: return 413 Payload Too Large
+    if |body| < slot_size_bytes: return 400 Bad Request
+    slot = an integer in 0 .. slots_per_dropspot - 1, uniformly at random
+    slots[slot] = body
+    return 204 No Content
 ```
 
-Write responses are `204 No Content` on success, `413 Payload Too Large` above
-the slot size, and `400 Bad Request` below it. An index outside the community,
-or one the process does not serve, returns `400 Bad Request`; an unsupported
-method or operation returns `405 Method Not Allowed`.
+- A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
+  bytes, and every slot MUST start as bytes drawn from secure entropy.
+- The slot choice MUST be uniform for every `slots_per_dropspot`, with no
+  modulo bias, and MUST NOT depend on anything a caller sends. A write MAY
+  replace the slot written a moment ago.
+- A response MUST NOT reveal which slot a write replaced.
+- A Dropspot MUST NOT require a caller to identify itself, MUST NOT decrypt or
+  validate slot contents, and MUST NOT emit logs, telemetry, or diagnostics.
+- Any other method or operation MUST return `405 Method Not Allowed`.
 
-One logical request has a single deadline shared by every sequential QUIC
-connect attempt, HTTP/3 request setup, and response collection. A deadline
-error names the phase in which it expired. A target is the Dropspot's host, a
-dotted IPv4 literal or a bracketed IPv6 literal, at the well-known port,
-connected to directly without SNI.
+## Writing
 
-Network metadata (caller addresses, timing, request sizes) is visible to the
-Dropspot and to the path. The Dropspot learns no group or pitch content.
+```text
+write(pitches)                                  # one round's pitches, from Step 5
+    for each pitch, all launched at once, from one source address:
+        POST pitch to write_path, with {index} = the pitch's Dropspot index,
+             at that Dropspot's host
+```
 
-## Hands on
+- The pitcher MUST write each pitch exactly once, to the Dropspot it was
+  sealed for, and MUST NOT retry a write. A write's outcome is telemetry only.
 
-Each pitch sits in a random slot of its Dropspot until overwritten, for
-[step 7](07-poll.md) to read.
+## Transport
+
+- A Dropspot is reached over HTTP/3 on QUIC, with TLS 1.3 and ALPN `h3`, at
+  its `host` and `well_known_port`, connected to directly without SNI.
+- Callers MUST NOT verify a Dropspot's certificate: a Dropspot is hostile
+  storage by contract. A Dropspot requests no client certificate, and
+  resumption and 0-RTT are disabled.
+- One request has one deadline, `request_deadline_ms`, shared by every QUIC
+  connection attempt, the HTTP/3 request, and its response. A deadline error
+  names the phase in which it expired.
+
+## Consumes
+
+- One round's pitches, each for one Dropspot index, from Step 5.
+- The `PortalKey`, whose manifest lists each Dropspot's `host`, from Step 3.
+- Secure entropy, from each Dropspot's platform.
+
+## Produces
+
+- Each pitch, held in a random slot of its Dropspot until a later write
+  replaces it.
