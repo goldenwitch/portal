@@ -16,7 +16,7 @@ chooses where a pitch lands, so displacing a pitch takes writing broadly.
 
 ```text
 write(y, body) -> status or error
-    POST body to the host of Dropspot index y, at write_path with {index} = y
+    POST body to the host of Dropspot index y, at write_path
     return the POST's status or error
 
 store(body) -> status
@@ -27,9 +27,9 @@ store(body) -> status
     return 204 No Content
 ```
 
-- A Dropspot MUST answer each POST to `write_path`, whatever its `{index}`,
-  with `store` of its body, and any request that is neither that nor the read
-  Step 7 defines with `405 Method Not Allowed`.
+- A Dropspot MUST answer each POST to `write_path` with `store` of its body,
+  and any request that is neither that nor the read Step 7 defines with
+  `405 Method Not Allowed`.
 - A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
   bytes, and every slot MUST start as bytes drawn from secure entropy.
 - Each write's `slot` MUST be drawn uniformly from secure entropy,

@@ -161,24 +161,18 @@ pub(super) fn host(text: &str) -> Option<Host> {
     (format!("{address}") == text).then_some(Host::Ipv4(address))
 }
 
-/// `dropspot-path` holding exactly one `{index}` segment.
+/// `dropspot-path`.
 pub(super) fn dropspot_path(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('/') else {
         return false;
     };
-    let mut index_segments = 0;
-    let segments_valid = rest.split('/').all(|segment| {
-        if segment == "{index}" {
-            index_segments += 1;
-            return true;
-        }
+    rest.split('/').all(|segment| {
         let bytes = segment.as_bytes();
         bytes.first().is_some_and(|byte| lower_alnum(*byte))
             && bytes
                 .iter()
                 .all(|byte| lower_alnum(*byte) || matches!(byte, b'-' | b'.' | b'_'))
-    });
-    segments_valid && index_segments == 1
+    })
 }
 
 fn lower_alnum(byte: u8) -> bool {

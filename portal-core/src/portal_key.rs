@@ -280,8 +280,8 @@ mod tests {
                 dial_address_limit: 1,
                 request_deadline_ms: 1,
                 well_known_port: 443,
-                write_path: String::from("/dropspot/{index}/write"),
-                read_path: String::from("/dropspot/{index}/read"),
+                write_path: String::from("/dropspot/write"),
+                read_path: String::from("/dropspot/read"),
                 quorum: Quorum {
                     numerator: 1,
                     denominator: 1,
@@ -331,8 +331,8 @@ mod tests {
                 dial_address_limit: 8,
                 request_deadline_ms: 5_000,
                 well_known_port: 443,
-                write_path: String::from("/dropspot/{index}/write"),
-                read_path: String::from("/dropspot/{index}/read"),
+                write_path: String::from("/dropspot/write"),
+                read_path: String::from("/dropspot/read"),
                 quorum: Quorum {
                     numerator: 1,
                     denominator: 4,
@@ -393,11 +393,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "02e26d66141c8843515dcda8192f8a80c2221aa5d74d9e197afe163879ef1d6a"
+            "1380a10e2d85a5a3d910b5e7c5783c83c6ad179c9426566cc43cd86b7dd6aa0e"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"6d78cf674d636e8dc7d64ecda4bb6bcd1d32669552c3013084bacf26fcb75dae")
+            decode_hex(b"2d5988ec419b0f150e09b1e9e0ef8718e39015d635c9562cef3925d1a4b4bab8")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

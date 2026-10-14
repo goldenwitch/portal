@@ -30,8 +30,8 @@ fn settings() -> ManifestSettings {
             dial_address_limit: 8,
             request_deadline_ms: 5_000,
             well_known_port: 443,
-            write_path: String::from("/dropspot/{index}/write"),
-            read_path: String::from("/dropspot/{index}/read"),
+            write_path: String::from("/dropspot/write"),
+            read_path: String::from("/dropspot/read"),
             quorum: Quorum {
                 numerator: 1,
                 denominator: 4,
@@ -320,14 +320,14 @@ fn names_are_uris() {
 }
 
 #[test]
-fn dropspot_paths_hold_one_index_segment_and_no_dot_segments() {
+fn dropspot_paths_are_plain_segments() {
     for path in [
-        "/dropspot/write",
-        "/dropspot/{index}/{index}",
-        "/dropspot/../{index}/write",
-        "/dropspot/{index}/write/",
-        "dropspot/{index}/write",
-        "/dropspot/{index}/write?x",
+        "/dropspot/{index}/write",
+        "/dropspot/../write",
+        "/dropspot/write/",
+        "dropspot/write",
+        "/dropspot/write?x",
+        "/Dropspot/write",
     ] {
         let mut changed = settings();
         changed.community.write_path = String::from(path);

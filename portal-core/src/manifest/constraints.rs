@@ -90,7 +90,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     );
     require(
         syntax::dropspot_path(&community.write_path) && syntax::dropspot_path(&community.read_path),
-        "write_path and read_path must be Dropspot paths with one {index} segment",
+        "write_path and read_path must be Dropspot paths",
     );
     require(
         community.write_path != community.read_path,
