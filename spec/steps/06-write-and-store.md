@@ -12,7 +12,7 @@ chooses where a pitch lands, so displacing a pitch takes writing broadly.
 ## Dropspot
 
 ```text
-store(body) -> status                           # a POST to write_path
+store(body) -> status
     if |body| > slot_size_bytes: return 413 Payload Too Large
     if |body| < slot_size_bytes: return 400 Bad Request
     slot = an integer in 0 .. slots_per_dropspot - 1
@@ -20,6 +20,9 @@ store(body) -> status                           # a POST to write_path
     return 204 No Content
 ```
 
+- A Dropspot MUST answer each POST to `write_path`, whatever its `{index}`,
+  with `store` of its body, and any request other than that or a read of all
+  its slots with `405 Method Not Allowed`.
 - A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
   bytes, and every slot MUST start as bytes drawn from secure entropy.
 - Each write's `slot` MUST be drawn uniformly from secure entropy,
@@ -28,32 +31,35 @@ store(body) -> status                           # a POST to write_path
   timing.
 - A Dropspot MUST NOT require a caller to identify itself, MUST NOT decrypt or
   validate slot contents, and MUST NOT emit logs, telemetry, or diagnostics.
-- Any request other than a write or a read of all its slots MUST return
-  `405 Method Not Allowed`.
 
 ## Writing
 
 ```text
-write(pitches)
+write(pitches) -> outcomes
     for each pitch, all launched at once:
         POST pitch to the host of its Dropspot index y, at write_path
             with {index} = y in decimal, without leading zeros
+    return each POST's status or error
 ```
 
 - The pitcher MUST write each pitch to the index it was sealed for, because a
   pitch counts toward a window's quorum only there.
 - The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
-  a write's outcome is telemetry only.
+  its outcomes are telemetry only.
 - The pitcher MUST write a round from one source address per address family.
 
 ## Transport
 
-- Callers MUST reach a Dropspot over HTTP/3 on QUIC, at its `host` and
-  `well_known_port`, connecting directly without SNI, with TLS 1.3, ALPN `h3`,
-  and the Protocol block's cipher suites and key exchange.
-- Callers MUST NOT verify a Dropspot's certificate. A Dropspot MUST NOT
-  request a client certificate, and both sides MUST disable resumption and
-  0-RTT.
+- A Dropspot MUST serve, and callers MUST reach it, over HTTP/3 on QUIC at
+  its `host` and `well_known_port`, without SNI, using TLS 1.3, ALPN `h3`, and
+  every cipher suite and key-exchange group the Protocol block lists.
+- A Dropspot MUST present a certificate with the Protocol block's leaf key and
+  leaf signature, callers MUST NOT verify it, and a Dropspot MUST NOT request
+  a client certificate.
+- A caller MUST open a new connection for each request, close it after the
+  response, and carry no state from one connection to the next: both sides
+  MUST disable resumption and 0-RTT, and a caller MUST NOT send an
+  address-validation token or a cookie from an earlier connection.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response. A deadline
   error MUST name the phase in which it expired.
@@ -61,7 +67,8 @@ write(pitches)
 ## Consumes
 
 - One round's pitches, from Step 5.
-- The `PortalKey`, from Step 3.
+- The `PortalKey`, from Step 3, at the pitcher.
+- Each Dropspot's settings, from its operator.
 - Secure entropy, from each Dropspot's platform.
 
 ## Produces
