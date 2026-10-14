@@ -7,10 +7,10 @@ the source of truth for the Dropspot write contract, which every Dropspot and
 every writer follow: the slots, the write request and its responses, and the
 transport.
 
-The pitcher writes each pitch from Step 5 to the Dropspot index it was sealed
-for. The Dropspot replaces one of its slots, chosen at random, with the pitch,
-and answers without saying which slot it replaced. The one idea: nobody
-chooses where a pitch lands, so displacing a pitch takes writing broadly.
+The pitcher writes each pitch from Step 5 to the Dropspot it was sealed for.
+The Dropspot replaces one of its slots, chosen at random, with the pitch, and
+answers without saying which slot it replaced. The one idea: nobody chooses
+where a pitch lands, so displacing a pitch takes writing broadly.
 
 ## Dropspot write contract
 
@@ -67,7 +67,7 @@ write_round(pitches) -> outcomes
     return each write's status or error
 ```
 
-- The pitcher MUST write each pitch to the index it was sealed for, because a
+- The pitcher MUST write each pitch to the Dropspot it was sealed for, because a
   pitch counts toward a window's quorum only there.
 - The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
   a write's status or error is telemetry only.
