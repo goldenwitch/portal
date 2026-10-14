@@ -41,9 +41,7 @@ shown here.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
 - **Dropspot server target**: one network target mapped to one Dropspot index.
-- **Slot**: one cell of `slot_size_bytes` bytes in a Dropspot. Every slot
-  starts as random bytes, so a written slot cannot be told apart from an
-  unwritten one.
+- **Slot**: one cell of `slot_size_bytes` bytes in a Dropspot.
 - **Dropspot snapshot**: the `slots_per_dropspot` slots returned by one read,
   in slot order.
 - **Pitch**: one sealed message from a pitcher, exactly one slot in size and

@@ -31,7 +31,9 @@ store(body) -> status
   and any request that is neither that nor the read Step 7 defines with
   `405 Method Not Allowed`.
 - A Dropspot MUST hold exactly `slots_per_dropspot` slots of `slot_size_bytes`
-  bytes, and every slot MUST start as bytes drawn from secure entropy.
+  bytes, and every slot SHOULD start as bytes drawn from secure entropy, so
+  a written slot looks like an unwritten one. A Dropspot is trusted for
+  nothing, so nothing depends on it.
 - Each write's `slot` MUST be drawn uniformly from secure entropy,
   independently of every other choice and of anything a caller sends.
 - A write MUST NOT reveal which slot it replaced, in its response or its
