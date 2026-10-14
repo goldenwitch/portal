@@ -54,8 +54,9 @@ store(body) -> status
 - A caller's request MUST carry no header or trailer fields and no query, only
   the pseudo-header fields HTTP/3 requires. Any field could tell one caller
   from another or link its requests, as `User-Agent`, `Accept-Language`, and
-  cookies can, and none is needed: `slot_size_bytes` fixes a body's length and
-  HTTP/3 frames it, so not even `content-length` is sent.
+  cookies can. None is needed: `slot_size_bytes` fixes a body's length and
+  HTTP/3 frames it, so a caller sends neither `content-length` nor
+  `user-agent`, though RFC 9110 recommends both.
 - One request MUST have one deadline, `request_deadline_ms`, shared by every
   QUIC connection attempt, the HTTP/3 request, and its response. A deadline
   error MUST name the phase in which it expired.
