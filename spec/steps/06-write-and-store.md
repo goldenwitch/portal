@@ -74,7 +74,8 @@ write_round(pitches) -> outcomes
 
 ## Consumes
 
-- One round's pitches, from Step 5.
+- Each round's pitches, from Step 5.
+- Any other body, from any writer.
 - The `PortalKey`, from Step 3, at the pitcher.
 - Each Dropspot's settings, from its operator.
 - Secure entropy, from each Dropspot's platform.
