@@ -26,7 +26,7 @@ version marker.
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
 | `dial_address_limit` | Pending | 1, 4 |
-| `request_deadline_ms` | 5000 | 6, 7 |
+| `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |

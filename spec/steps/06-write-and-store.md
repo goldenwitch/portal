@@ -56,23 +56,21 @@ store(body) -> status
   and cookies can. None is needed: `slot_size_bytes` fixes a body's length and
   HTTP/3 frames it, so a caller need send neither `content-length` nor
   `user-agent`, though RFC 9110 recommends both.
-- A caller MUST give up on a request `request_deadline_ms` after starting it,
-  counting connecting, sending, and receiving together, so a slow Dropspot
-  cannot hold the caller.
 
 ## Writing
 
 ```text
-write_round(pitches) -> outcomes
-    for each pitch, all launched at once:
+write_round(pitches) -> nothing
+    for each pitch, all launched at once, waiting on none:
         write(y, pitch) for its Dropspot index y
-    return each write's status or error
 ```
 
 - The pitcher MUST write each pitch to the Dropspot it was sealed for, because a
   pitch counts toward a window's quorum only there.
-- The pitcher MUST write each pitch exactly once and MUST NOT retry a write;
-  a write's status or error is telemetry only.
+- The pitcher MUST write each pitch exactly once and MUST NOT retry a write.
+  Writes are fire and forget, so that rendezvous runs in parallel: nothing
+  waits for a Dropspot to accept a pitch, and a write's status or error is
+  telemetry only.
 
 ## Consumes
 
@@ -86,4 +84,3 @@ write_round(pitches) -> outcomes
 
 - Each pitch, held in a random slot of the Dropspot it was sealed for until a
   later write replaces it.
-- Each write's status or error.
