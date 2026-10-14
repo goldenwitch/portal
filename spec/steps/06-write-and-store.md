@@ -42,8 +42,9 @@ store(body) -> status
 ### Transport
 
 - A Dropspot MUST serve, and callers MUST reach it, over HTTP/3 on QUIC at
-  its `host` and `well_known_port`, without SNI, using TLS 1.3, ALPN `h3`, and
-  the Protocol block's cipher suites and key exchange.
+  its `host` and `well_known_port`, without SNI, using TLS 1.3 and ALPN `h3`.
+  TLS 1.3's mandatory cipher suite and key exchange let any two sides connect,
+  so the contract names no others.
 - Callers MUST NOT verify a Dropspot's certificate, and a Dropspot MUST NOT
   request a client certificate.
 - A caller MUST open a new connection, from a new local UDP port, for each
