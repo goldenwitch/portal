@@ -1,7 +1,8 @@
 # Settings
 
 The [community manifest](manifest.md) supplies the value of each setting in
-this table that its [grammar](manifest.md#grammar) holds.
+this table that its [grammar](manifest.md#grammar) holds. A Dropspot holds its
+own values of the settings it uses, set by its operator.
 
 `manifest.name` and `manifest.version` are part of the community's identity.
 They are identifiers: every Portal schema and value comes from the manifest's
@@ -16,7 +17,7 @@ version marker.
 | Dropspot list: `dropspot_count` and index order | 16 Dropspots | 1, 4, 5, 6, 7, 9, 12 |
 | `slots_per_dropspot` | 16 | 1, 6, 7 |
 | `slot_size_bytes` | 65536 | 1, 4, 5, 6, 7, 8 |
-| `dropspots_written_per_round` | Pending | 1, 4, 6 |
+| `dropspots_written_per_round` | Pending | 1, 4 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
 | `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
@@ -25,9 +26,9 @@ version marker.
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
 | `mean_poll_interval_ms` | Pending | 1, 7 |
 | `dial_address_limit` | Pending | 1, 4 |
-| `request_deadline_ms` | 5000 | 6, 7 |
+| `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
-| `write_path`, `read_path` | `/dropspot/{index}/write`, `/dropspot/{index}/read` | 6, 7 |
+| `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
 | Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |

@@ -19,7 +19,7 @@ When calling agents, use the minimal prompt you can imagine. Focus on outcomes a
     A. Write a provided single fixed size packet to a slot chosen uniformly at random.
     B. Read all of the slots that Dropspot has.
 - A Dropspot write MUST NOT reveal which slot it replaced.
-- Every Dropspot slot MUST start as random bytes.
+- Every Dropspot slot SHOULD start as random bytes.
 - Each Dropspot MUST support access from clients that do not provide their identity
 - Every portal and Dropspot in a community MUST use identical community parameters.
 - A pitcher (the portal that wants to be found) MUST NOT read from Dropspots.

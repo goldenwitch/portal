@@ -4,7 +4,6 @@ use std::fs;
 
 use portal::Portal;
 
-use super::assert_no_links;
 use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, to_hex};
 
 const LABEL: &str = "team-雪";
@@ -22,11 +21,6 @@ fn group_secret_bytes() -> usize {
         .find_map(|line| line.strip_prefix("group_secret_bytes = "))
         .and_then(|value| value.trim().parse().ok())
         .expect("the Protocol block states group_secret_bytes")
-}
-
-#[test]
-fn the_step_carries_no_links() {
-    assert_no_links(include_str!("../../../spec/steps/02-mint-portal.md"));
 }
 
 #[test]

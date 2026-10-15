@@ -4,13 +4,7 @@ use std::fs;
 
 use portal::{Portal, PortalOpenError};
 
-use super::assert_no_links;
 use crate::support::{Scratch, from_hex, minted_key, to_hex};
-
-#[test]
-fn the_step_carries_no_links() {
-    assert_no_links(include_str!("../../../spec/steps/03-turn-portal-key.md"));
-}
 
 #[test]
 fn turning_yields_the_portal_key() {

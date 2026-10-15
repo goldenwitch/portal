@@ -76,8 +76,7 @@ dec-octet         = DIGIT / %x31-39 DIGIT / "1" 2DIGIT
                   / "2" %x30-34 DIGIT / "25" %x30-35
 
 dropspot-path     = 1*( "/" path-segment )
-path-segment      = %s"{index}"
-                  / lower-alnum *( lower-alnum / "-" / "." / "_" )
+path-segment      = lower-alnum *( lower-alnum / "-" / "." / "_" )
 ```
 
 The Protocol block is these lines, each ending in `LF`:
@@ -177,8 +176,6 @@ A manifest that matches the grammar is valid when it also satisfies:
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
   1..`dropspot_count`.
-- `write_path` and `read_path` each contain exactly one `{index}` segment, and
-  they differ.
 
 `dropspot_count` is the number of `[[dropspots]]` tables, and each entry's
 position is its index. `quorum_dropspot_count` is
@@ -215,5 +212,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-02e26d66141c8843515dcda8192f8a80c2221aa5d74d9e197afe163879ef1d6a
+1380a10e2d85a5a3d910b5e7c5783c83c6ad179c9426566cc43cd86b7dd6aa0e
 ```
