@@ -30,6 +30,7 @@ community-table   = LF %s"[community]" LF
                     %s"slot_size_bytes = " uint LF
                     %s"dropspots_written_per_round = " uint LF
                     %s"dropspots_read_per_poll = " uint LF
+                    %s"journal_entries = " uint LF
                     %s"window_rounds = " uint LF
                     %s"round_period_ms = " uint LF
                     %s"round_gap_limit_ms = " uint LF
@@ -164,8 +165,8 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `IPv6address` is in its RFC 5952 canonical text form.
 - `slots_per_dropspot` is at least 2, and `slot_size_bytes` is in
   4096..65536.
-- `window_rounds`, `round_period_ms`, and `request_deadline_ms` are
-  positive, and `round_gap_limit_ms` exceeds
+- `journal_entries`, `window_rounds`, `round_period_ms`, and
+  `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
   `round_period_ms`.
 - `dial_address_limit` and `well_known_port` are positive.
 - In each quorum table, `numerator` and `denominator` are positive, and
@@ -208,5 +209,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-e1657ea0ac8d8b59b39d94de053fce9296b54fa2b1f7ba1f89a6d043479f80fe
+00b76c36c7826806805d07b862dd8c3d1a4e75f35e8d810437efe194a6671605
 ```

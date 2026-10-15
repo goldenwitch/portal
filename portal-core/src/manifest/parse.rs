@@ -50,6 +50,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     let slot_size_bytes = lines.uint("slot_size_bytes")?;
     let dropspots_written_per_round = lines.uint("dropspots_written_per_round")?;
     let dropspots_read_per_poll = lines.uint("dropspots_read_per_poll")?;
+    let journal_entries = lines.uint("journal_entries")?;
     let window_rounds = lines.uint("window_rounds")?;
     let round_period_ms = lines.uint("round_period_ms")?;
     let round_gap_limit_ms = lines.uint("round_gap_limit_ms")?;
@@ -99,6 +100,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             slot_size_bytes,
             dropspots_written_per_round,
             dropspots_read_per_poll,
+            journal_entries,
             window_rounds,
             round_period_ms,
             round_gap_limit_ms,

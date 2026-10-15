@@ -273,6 +273,7 @@ mod tests {
                 slot_size_bytes: 4096,
                 dropspots_written_per_round: 1,
                 dropspots_read_per_poll: 1,
+                journal_entries: 1,
                 window_rounds: 1,
                 round_period_ms: 1,
                 round_gap_limit_ms: 2,
@@ -323,6 +324,7 @@ mod tests {
                 slot_size_bytes: 65_536,
                 dropspots_written_per_round: 3,
                 dropspots_read_per_poll: 3,
+                journal_entries: 64,
                 window_rounds: 3,
                 round_period_ms: 1_000,
                 round_gap_limit_ms: 5_000,
@@ -391,11 +393,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "e1657ea0ac8d8b59b39d94de053fce9296b54fa2b1f7ba1f89a6d043479f80fe"
+            "00b76c36c7826806805d07b862dd8c3d1a4e75f35e8d810437efe194a6671605"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"3726333044a56e3a7387bc50e510446a5895502dfbdeace779178964ff8f9e93")
+            decode_hex(b"6bb023ffa1ed79de75f3955b24ee807c5066375f87e52e569aecffa4da00a8e8")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

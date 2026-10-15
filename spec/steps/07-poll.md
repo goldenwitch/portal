@@ -45,7 +45,9 @@ read_loop(journal) -> never returns
 - Each journal entry MUST hold the index the catcher chose to read, never one
   taken from a response, because a pitch opens only under the index it was
   sealed for.
-- The journal is append-only: an entry MUST NOT change once appended.
+- The journal is append-only: an entry MUST NOT change once appended. It
+  MUST hold at most `journal_entries` entries, and an append to a full
+  journal MUST drop the oldest.
 
 ## Consumes
 
@@ -55,5 +57,5 @@ read_loop(journal) -> never returns
 
 ## Produces
 
-- The journal: for each read that succeeded, the index read and that
-  Dropspot's slots as one blob.
+- The journal: for each of the newest `journal_entries` reads that
+  succeeded, the index read and that Dropspot's slots as one blob.

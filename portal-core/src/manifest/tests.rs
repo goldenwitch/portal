@@ -23,6 +23,7 @@ fn settings() -> ManifestSettings {
             slot_size_bytes: 65_536,
             dropspots_written_per_round: 3,
             dropspots_read_per_poll: 3,
+            journal_entries: 64,
             window_rounds: 3,
             round_period_ms: 1_000,
             round_gap_limit_ms: 5_000,
