@@ -25,18 +25,18 @@ version marker.
 | `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
-| `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
+| `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 10 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 8, 10, 12 |
-| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 8, 9, 10, 12 |
+| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8, 9 |
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 8, 9, 12 |
-| Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |
+| Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 12 |
 | Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
