@@ -51,9 +51,6 @@ nonce = "zero"
 sharing = "Shamir over the Ed25519 scalar field"
 share_bytes = 32
 
-[protocol.polling]
-gaps = "exponential"
-
 [protocol.certificates]
 version = "X.509 v3"
 leaf_key = "P-256"

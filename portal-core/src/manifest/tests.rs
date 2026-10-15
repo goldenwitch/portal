@@ -26,7 +26,6 @@ fn settings() -> ManifestSettings {
             window_rounds: 3,
             round_period_ms: 1_000,
             round_gap_limit_ms: 5_000,
-            mean_poll_interval_ms: 1_000,
             dial_address_limit: 8,
             request_deadline_ms: 5_000,
             well_known_port: 443,

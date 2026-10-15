@@ -175,7 +175,6 @@ pub struct Community {
     pub window_rounds: u64,
     pub round_period_ms: u64,
     pub round_gap_limit_ms: u64,
-    pub mean_poll_interval_ms: u64,
     pub dial_address_limit: u8,
     pub request_deadline_ms: u64,
     pub well_known_port: u16,

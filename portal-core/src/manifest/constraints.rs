@@ -37,7 +37,6 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.window_rounds,
         community.round_period_ms,
         community.round_gap_limit_ms,
-        community.mean_poll_interval_ms,
         community.request_deadline_ms,
         community.quorum.numerator,
         community.quorum.denominator,
@@ -71,10 +70,6 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     require(
         community.round_gap_limit_ms > community.round_period_ms,
         "round_gap_limit_ms must exceed round_period_ms",
-    );
-    require(
-        community.mean_poll_interval_ms > 0,
-        "mean_poll_interval_ms must be positive",
     );
     require(
         community.request_deadline_ms > 0,

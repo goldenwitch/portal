@@ -8,7 +8,7 @@ use toml::{Table, Value};
 pub const EXAMPLE_SOURCE: &str = include_str!("../examples/manifest.toml");
 
 const DROPSPOT_KEYS: [&str; 1] = ["host"];
-const COMMUNITY_KEYS: [&str; 15] = [
+const COMMUNITY_KEYS: [&str; 14] = [
     "slots_per_dropspot",
     "slot_size_bytes",
     "dropspots_written_per_round",
@@ -16,7 +16,6 @@ const COMMUNITY_KEYS: [&str; 15] = [
     "window_rounds",
     "round_period_ms",
     "round_gap_limit_ms",
-    "mean_poll_interval_ms",
     "dial_address_limit",
     "request_deadline_ms",
     "well_known_port",
@@ -134,7 +133,6 @@ impl SourceReader {
         let window_rounds = self.uint(table, prefix, "window_rounds");
         let round_period_ms = self.uint(table, prefix, "round_period_ms");
         let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
-        let mean_poll_interval_ms = self.uint(table, prefix, "mean_poll_interval_ms");
         let dial_address_limit = self.narrow(table, prefix, "dial_address_limit");
         let request_deadline_ms = self.uint(table, prefix, "request_deadline_ms");
         let well_known_port = self.narrow(table, prefix, "well_known_port");
@@ -151,7 +149,6 @@ impl SourceReader {
             window_rounds: window_rounds?,
             round_period_ms: round_period_ms?,
             round_gap_limit_ms: round_gap_limit_ms?,
-            mean_poll_interval_ms: mean_poll_interval_ms?,
             dial_address_limit: dial_address_limit?,
             request_deadline_ms: request_deadline_ms?,
             well_known_port: well_known_port?,

@@ -33,7 +33,6 @@ community-table   = LF %s"[community]" LF
                     %s"window_rounds = " uint LF
                     %s"round_period_ms = " uint LF
                     %s"round_gap_limit_ms = " uint LF
-                    %s"mean_poll_interval_ms = " uint LF
                     %s"dial_address_limit = " dec-octet LF
                     %s"request_deadline_ms = " uint LF
                     %s"well_known_port = " port-number LF
@@ -133,9 +132,6 @@ nonce = "zero"
 sharing = "Shamir over the Ed25519 scalar field"
 share_bytes = 32
 
-[protocol.polling]
-gaps = "exponential"
-
 [protocol.certificates]
 version = "X.509 v3"
 leaf_key = "P-256"
@@ -168,8 +164,8 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `IPv6address` is in its RFC 5952 canonical text form.
 - `slots_per_dropspot` is at least 2, and `slot_size_bytes` is in
   4096..65536.
-- `window_rounds`, `round_period_ms`, `mean_poll_interval_ms`, and
-  `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
+- `window_rounds`, `round_period_ms`, and `request_deadline_ms` are
+  positive, and `round_gap_limit_ms` exceeds
   `round_period_ms`.
 - `dial_address_limit` and `well_known_port` are positive.
 - In each quorum table, `numerator` and `denominator` are positive, and
@@ -212,5 +208,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-1380a10e2d85a5a3d910b5e7c5783c83c6ad179c9426566cc43cd86b7dd6aa0e
+e1657ea0ac8d8b59b39d94de053fce9296b54fa2b1f7ba1f89a6d043479f80fe
 ```

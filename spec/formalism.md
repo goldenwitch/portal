@@ -17,7 +17,7 @@ below.
 | $q$ | `quorum`, the manifest's fraction |
 | $Q$ | `quorum_dropspot_count`, $\lceil qN \rceil$: distinct Dropspots a round's pitch opens from |
 | $T$ | `round_period_ms` |
-| $L$ | `mean_poll_interval_ms` |
+| $L$ | The time one poll takes; a catcher's polls run back to back |
 | $P$ | `required_contiguous_rounds` |
 | $K$ | Writes landing on one Dropspot in one poll interval |
 | $A$ | Open publications writing to these Dropspots, across every community |
@@ -81,9 +81,8 @@ D = (J - 1)\,T + V + \delta
 
 where V is the wait from the final round's writes to the catcher's next poll,
 and δ is the read: its request round trip, the transfer of $R M S$ bytes, and
-$R M$ trial openings. With a fixed poll interval at a uniform phase,
-$V \sim \mathrm{Uniform}(0, L)$; with exponential poll gaps,
-$V \sim \mathrm{Exponential}$ with mean L. Since $J \ge P$, a handoff comes no
+$R M$ trial openings. Polls run back to back, so at a uniform phase
+$V \sim \mathrm{Uniform}(0, L)$. Since $J \ge P$, a handoff comes no
 sooner than $(P - 1)\,T$ after the first round the catcher observes.
 
 ## Load
