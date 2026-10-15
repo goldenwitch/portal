@@ -1,46 +1,70 @@
 # Step 7: Poll
 
-The catcher reads every slot of `dropspots_read_per_poll` randomly chosen
-Dropspots on a schedule that depends on nothing it reads.
+Polling is the reading half of discovery: how a catcher gathers what pitchers
+have written, without telling any Dropspot what it looks for. The portal that
+polls is the catcher of the rendezvous: it reads Dropspots and never writes to
+them.
 
-## Who
+The catcher reads `dropspots_read_per_poll` Dropspots chosen at random, all at
+once, and starts the next poll as soon as those reads end. Each read returns
+every slot of one Dropspot as a single blob, and the catcher appends the blob,
+with the index it chose to read, to its journal. Nothing is opened while
+polling; the journal is read on its own schedule. The one idea: a catcher
+reads everything, as fast as it can, so its reads say nothing about what it
+finds.
 
-A catcher, through its discovery provider.
+## Dropspot read contract
 
-## Settings
+```text
+read(y) -> blob or error
+    GET read_path from the host of Dropspot index y
+    check the status is 200 and the body is slots_per_dropspot x slot_size_bytes bytes
+    return the body
 
-| Setting | Used for |
-| --- | --- |
-| `mean_poll_interval_ms` | Poll schedule |
-| `[protocol.polling]` | Gap distribution |
-| `dropspots_read_per_poll` and the Dropspot list | Which Dropspots a poll reads |
-| `slots_per_dropspot` and `slot_size_bytes` | Expected read size |
-| `read_path`, `well_known_port`, and `request_deadline_ms` | Read requests |
+snapshot() -> status and body
+    return 200 OK with slots[0] ‖ slots[1] ‖ … ‖ slots[slots_per_dropspot - 1]
+```
 
-## Requirements
+- A Dropspot MUST answer each GET to `read_path` with `snapshot`, which
+  changes no slot.
+- A snapshot MUST hold each slot whole, as it stood before or after any
+  write, because a slot torn between two writes opens as neither.
+- The body MUST be the slots alone, in slot order: `slot_size_bytes` fixes
+  where each slot starts, so a read carries no framing or per-slot metadata.
+- A read MUST use Step 6's Dropspot transport.
 
-- A poll reads `dropspots_read_per_poll` Dropspots chosen uniformly at random
-  from the list, fresh for every poll. The reads of a poll are launched in
-  parallel.
-- The gaps between polls MUST be independent and exponentially distributed
-  with mean `mean_poll_interval_ms`, drawn from secure entropy, so every
-  catcher looks the same to a Dropspot and no persistent phase exists.
-- Poll timing does not depend on the content of any slot, on any pitcher's
-  timing, or on whether the catcher has found what it wants.
-- The poller belongs to the discovery provider, not to one `discover` call.
-  It continues unchanged after a handoff, a knock, or a tunnel, and stops only
-  when the provider is dropped.
-- A failed read is not retried outside the schedule; the next poll serves as
-  the retry.
-- A read returns `200 OK` with a body of exactly
-  `slots_per_dropspot x slot_size_bytes` bytes, the slots in slot order, with
-  no framing or per-slot metadata. The catcher rejects any other length.
-- The catcher never writes to a Dropspot.
+## Polling
 
-One poll costs `dropspots_read_per_poll x slots_per_dropspot x slot_size_bytes`
-bytes.
+```text
+poll(journal) -> never returns
+    repeat:
+        indices = dropspots_read_per_poll distinct Dropspot indices, uniformly at random
+        for each index y in indices, all launched at once:
+            blob = read(y), abandoned after request_deadline_ms
+            unless the read failed: append (y, blob) to journal
+        wait until every read of this poll has ended
+```
 
-## Hands on
+- Each poll MUST draw its indices from secure entropy, fresh for every poll,
+  so no Dropspot can predict which catchers read it.
+- Polling MUST NOT depend on the journal, on any slot's contents, or on
+  whether the catcher has found anything, because every Dropspot sees when
+  each catcher reads it.
+- The catcher MUST NOT retry a failed read: a retry reads a Dropspot the
+  draw did not choose. The next poll reads afresh.
+- Each journal entry MUST hold the index the catcher chose to read, never one
+  taken from a response, because a pitch opens only under the index it was
+  sealed for.
+- The journal is append-only: an entry MUST NOT change or move once
+  appended, and polling MUST NOT wait on anything that reads the journal.
 
-The slots of each Dropspot read, each tagged with the index the read was
-addressed to, to [step 8](08-open-slots.md).
+## Consumes
+
+- Each Dropspot's slots, from Step 6.
+- The catcher's `PortalKey`, from Step 3.
+- Secure entropy, from the catcher's platform.
+
+## Produces
+
+- The journal: for each read that succeeded, the index read and that
+  Dropspot's slots as one blob, in the order the reads ended.
