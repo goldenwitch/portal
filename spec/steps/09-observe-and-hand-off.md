@@ -47,4 +47,4 @@ observe(opened) -> never returns
 ## Produces
 
 - One discovery for each window observed: its publication id, window number,
-  `key`, which is its `knock_material`, and `addresses`.
+  `key`, and `addresses`.

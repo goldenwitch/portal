@@ -25,7 +25,7 @@ version marker.
 | `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
-| `round_gap_limit_ms`, knock nonce lifetime | Pending | 1, 10 |
+| `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 10 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
