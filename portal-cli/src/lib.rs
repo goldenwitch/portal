@@ -13,10 +13,10 @@ const COMMUNITY_KEYS: [&str; 15] = [
     "slot_size_bytes",
     "dropspots_written_per_round",
     "dropspots_read_per_poll",
+    "journal_entries",
     "window_rounds",
     "round_period_ms",
     "round_gap_limit_ms",
-    "mean_poll_interval_ms",
     "dial_address_limit",
     "request_deadline_ms",
     "well_known_port",
@@ -131,10 +131,10 @@ impl SourceReader {
         let slot_size_bytes = self.uint(table, prefix, "slot_size_bytes");
         let dropspots_written_per_round = self.uint(table, prefix, "dropspots_written_per_round");
         let dropspots_read_per_poll = self.uint(table, prefix, "dropspots_read_per_poll");
+        let journal_entries = self.uint(table, prefix, "journal_entries");
         let window_rounds = self.uint(table, prefix, "window_rounds");
         let round_period_ms = self.uint(table, prefix, "round_period_ms");
         let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
-        let mean_poll_interval_ms = self.uint(table, prefix, "mean_poll_interval_ms");
         let dial_address_limit = self.narrow(table, prefix, "dial_address_limit");
         let request_deadline_ms = self.uint(table, prefix, "request_deadline_ms");
         let well_known_port = self.narrow(table, prefix, "well_known_port");
@@ -148,10 +148,10 @@ impl SourceReader {
             slot_size_bytes: slot_size_bytes?,
             dropspots_written_per_round: dropspots_written_per_round?,
             dropspots_read_per_poll: dropspots_read_per_poll?,
+            journal_entries: journal_entries?,
             window_rounds: window_rounds?,
             round_period_ms: round_period_ms?,
             round_gap_limit_ms: round_gap_limit_ms?,
-            mean_poll_interval_ms: mean_poll_interval_ms?,
             dial_address_limit: dial_address_limit?,
             request_deadline_ms: request_deadline_ms?,
             well_known_port: well_known_port?,

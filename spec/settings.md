@@ -19,12 +19,12 @@ version marker.
 | `slot_size_bytes` | 65536 | 1, 4, 5, 6, 7, 8 |
 | `dropspots_written_per_round` | Pending | 1, 4 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
+| `journal_entries`, the most entries a catcher's journal holds | Pending | 1, 7 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
 | `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
 | `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 9, 10 |
-| `mean_poll_interval_ms` | Pending | 1, 7 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
@@ -33,7 +33,6 @@ version marker.
 | `group_secret_bytes` | 32 | 2 |
 | Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8 |
-| Poll gaps | Exponential | 7 |
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |

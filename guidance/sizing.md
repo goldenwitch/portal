@@ -6,7 +6,7 @@
 | --- | --- |
 | Pitcher | `dropspots_written_per_round x slot_size_bytes` bytes written per round |
 | Catcher | `dropspots_read_per_poll x slots_per_dropspot x slot_size_bytes` bytes read per poll |
-| Each Dropspot | `catchers x (dropspots_read_per_poll / dropspot_count) x slots_per_dropspot x slot_size_bytes` bytes sent per `mean_poll_interval_ms` |
+| Each Dropspot | `catchers x (dropspots_read_per_poll / dropspot_count) x slots_per_dropspot x slot_size_bytes` bytes sent per poll |
 
 These are the [costs](../spec/formalism.md#costs). With 16 Dropspots written
 and read, 16 slots per Dropspot, and 64 KiB slots, a pitcher writes 1 MiB per
@@ -30,9 +30,9 @@ leaves a pitch in place with probability `1 - 1 / slots_per_dropspot`
 ([survival](../spec/formalism.md#survival)). The writes between a pitch and
 the next read come from the community's pitchers, other communities using the
 same Dropspots, and flooders alike, so the community sets the terms of
-survival through `slots_per_dropspot`, `dropspots_written_per_round`,
-`mean_poll_interval_ms`, and `round_period_ms` while the load itself comes
-from the commons.
+survival through `slots_per_dropspot`, `dropspots_written_per_round`, and
+`round_period_ms`, and each catcher through how fast its polls complete,
+while the load itself comes from the commons.
 
 ## `slots_per_dropspot`
 
@@ -49,11 +49,11 @@ sets the absolute price of flooding for a given `quorum`.
 with it, the flooder's included, so smaller slots make the community cheaper
 for everyone.
 
-## `round_period_ms`, `mean_poll_interval_ms`, and `round_gap_limit_ms`
+## `round_period_ms` and `round_gap_limit_ms`
 
 - A pitcher writes one round every `round_period_ms`.
-- A shorter `mean_poll_interval_ms` reads pitches sooner, raising survival,
-  and raises each Dropspot's egress.
+- A catcher polls back to back, so a faster link reads pitches sooner,
+  raising survival, and raises each Dropspot's egress.
 - `round_gap_limit_ms` bounds the witnessed time between consecutive rounds of
   a run ([step 9](../spec/steps/09-observe-and-hand-off.md)), is the knock
   nonce lifetime, and exceeds `round_period_ms`.

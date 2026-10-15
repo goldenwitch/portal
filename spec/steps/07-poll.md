@@ -1,46 +1,61 @@
 # Step 7: Poll
 
-The catcher reads every slot of `dropspots_read_per_poll` randomly chosen
-Dropspots on a schedule that depends on nothing it reads.
+Polling is the reading half of discovery: how a catcher gathers what pitchers
+have written, without telling any Dropspot what it looks for. The portal that
+polls is the catcher of the rendezvous: it reads Dropspots and never writes to
+them.
 
-## Who
+The catcher runs `dropspots_read_per_poll` read loops in parallel. Each loop
+reads a Dropspot chosen at random, then another, as often as it can. A read
+returns every slot of one Dropspot as a single blob, and the loop appends the
+blob, with the index it chose to read, to the catcher's journal. Nothing is
+opened while polling; the journal is read on its own schedule. The one idea:
+reading never waits on anything, so the catcher keeps up with the pitchers.
 
-A catcher, through its discovery provider.
+## Dropspot read contract
 
-## Settings
+```text
+read(y) -> blob or error
+    GET read_path from the host of Dropspot index y
+    check the status is 200 and the body is slots_per_dropspot x slot_size_bytes bytes
+    return the body
 
-| Setting | Used for |
-| --- | --- |
-| `mean_poll_interval_ms` | Poll schedule |
-| `[protocol.polling]` | Gap distribution |
-| `dropspots_read_per_poll` and the Dropspot list | Which Dropspots a poll reads |
-| `slots_per_dropspot` and `slot_size_bytes` | Expected read size |
-| `read_path`, `well_known_port`, and `request_deadline_ms` | Read requests |
+snapshot() -> status and body
+    return 200 OK with slots[0] ‖ slots[1] ‖ … ‖ slots[slots_per_dropspot - 1]
+```
 
-## Requirements
+- A Dropspot MUST answer each GET to `read_path` with `snapshot`.
+- A read MUST use Step 6's Dropspot transport.
 
-- A poll reads `dropspots_read_per_poll` Dropspots chosen uniformly at random
-  from the list, fresh for every poll. The reads of a poll are launched in
-  parallel.
-- The gaps between polls MUST be independent and exponentially distributed
-  with mean `mean_poll_interval_ms`, drawn from secure entropy, so every
-  catcher looks the same to a Dropspot and no persistent phase exists.
-- Poll timing does not depend on the content of any slot, on any pitcher's
-  timing, or on whether the catcher has found what it wants.
-- The poller belongs to the discovery provider, not to one `discover` call.
-  It continues unchanged after a handoff, a knock, or a tunnel, and stops only
-  when the provider is dropped.
-- A failed read is not retried outside the schedule; the next poll serves as
-  the retry.
-- A read returns `200 OK` with a body of exactly
-  `slots_per_dropspot x slot_size_bytes` bytes, the slots in slot order, with
-  no framing or per-slot metadata. The catcher rejects any other length.
-- The catcher never writes to a Dropspot.
+## Polling
 
-One poll costs `dropspots_read_per_poll x slots_per_dropspot x slot_size_bytes`
-bytes.
+```text
+poll(journal) -> never returns
+    run dropspots_read_per_poll copies of read_loop(journal), in parallel
 
-## Hands on
+read_loop(journal) -> never returns
+    repeat:
+        y = a Dropspot index, uniformly at random from secure entropy
+        blob = read(y), abandoned after request_deadline_ms
+        unless the read failed: append (y, blob) to journal
+```
 
-The slots of each Dropspot read, each tagged with the index the read was
-addressed to, to [step 8](08-open-slots.md).
+- Polling MUST NOT depend on the journal or on whether the catcher has found
+  anything, because every Dropspot sees when each catcher reads it.
+- Each journal entry MUST hold the index the catcher chose to read, never one
+  taken from a response, because a pitch opens only under the index it was
+  sealed for.
+- The journal is append-only: an entry MUST NOT change once appended. It
+  MUST hold at most `journal_entries` entries, and an append to a full
+  journal MUST drop the oldest.
+
+## Consumes
+
+- Each Dropspot's slots, from Step 6.
+- The catcher's `PortalKey`, from Step 3.
+- Secure entropy, from the catcher's platform.
+
+## Produces
+
+- The journal: for each of the newest `journal_entries` reads that
+  succeeded, the index read and that Dropspot's slots as one blob.
