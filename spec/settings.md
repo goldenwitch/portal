@@ -31,10 +31,10 @@ version marker.
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 8, 10, 12 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8 |
 | Index encoding | `U16` | 5, 8 |
-| `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
+| `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 8, 9, 12 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |
 | Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
