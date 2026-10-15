@@ -35,6 +35,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.dropspots_written_per_round,
         community.dropspots_read_per_poll,
         community.journal_entries,
+        community.opened_journal_entries,
         community.window_rounds,
         community.round_period_ms,
         community.round_gap_limit_ms,
@@ -75,6 +76,10 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     require(
         community.journal_entries > 0,
         "journal_entries must be positive",
+    );
+    require(
+        community.opened_journal_entries > 0,
+        "opened_journal_entries must be positive",
     );
     require(
         community.request_deadline_ms > 0,

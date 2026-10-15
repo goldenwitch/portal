@@ -20,6 +20,7 @@ version marker.
 | `dropspots_written_per_round` | Pending | 1, 4 |
 | `dropspots_read_per_poll` | Pending | 1, 7 |
 | `journal_entries`, the most entries a catcher's journal holds | Pending | 1, 7 |
+| `opened_journal_entries`, the most entries a catcher's opened journal holds | Pending | 1, 8 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
 | `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
@@ -31,10 +32,10 @@ version marker.
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 10, 12 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 8, 10, 12 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8 |
 | Index encoding | `U16` | 5, 8 |
-| `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 9, 12 |
+| `knock_material` sharing and `run_block` schema | Shamir over the Ed25519 scalar field; 32-byte scalars; one record per round | 4, 5, 8, 9, 12 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 12 |
 | Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
