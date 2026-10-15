@@ -26,6 +26,7 @@ slot_size_bytes = 65536
 dropspots_written_per_round = 3
 dropspots_read_per_poll = 3
 journal_entries = 64
+opened_journal_entries = 1024
 window_rounds = 3
 round_period_ms = 1000
 round_gap_limit_ms = 5000

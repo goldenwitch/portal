@@ -38,6 +38,11 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
         community.dropspots_read_per_poll
     )?;
     writeln!(out, "journal_entries = {}", community.journal_entries)?;
+    writeln!(
+        out,
+        "opened_journal_entries = {}",
+        community.opened_journal_entries
+    )?;
     writeln!(out, "window_rounds = {}", community.window_rounds)?;
     writeln!(out, "round_period_ms = {}", community.round_period_ms)?;
     writeln!(out, "round_gap_limit_ms = {}", community.round_gap_limit_ms)?;

@@ -24,6 +24,7 @@ fn settings() -> ManifestSettings {
             dropspots_written_per_round: 3,
             dropspots_read_per_poll: 3,
             journal_entries: 64,
+            opened_journal_entries: 1_024,
             window_rounds: 3,
             round_period_ms: 1_000,
             round_gap_limit_ms: 5_000,

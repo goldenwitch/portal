@@ -8,12 +8,13 @@ use toml::{Table, Value};
 pub const EXAMPLE_SOURCE: &str = include_str!("../examples/manifest.toml");
 
 const DROPSPOT_KEYS: [&str; 1] = ["host"];
-const COMMUNITY_KEYS: [&str; 15] = [
+const COMMUNITY_KEYS: [&str; 16] = [
     "slots_per_dropspot",
     "slot_size_bytes",
     "dropspots_written_per_round",
     "dropspots_read_per_poll",
     "journal_entries",
+    "opened_journal_entries",
     "window_rounds",
     "round_period_ms",
     "round_gap_limit_ms",
@@ -132,6 +133,7 @@ impl SourceReader {
         let dropspots_written_per_round = self.uint(table, prefix, "dropspots_written_per_round");
         let dropspots_read_per_poll = self.uint(table, prefix, "dropspots_read_per_poll");
         let journal_entries = self.uint(table, prefix, "journal_entries");
+        let opened_journal_entries = self.uint(table, prefix, "opened_journal_entries");
         let window_rounds = self.uint(table, prefix, "window_rounds");
         let round_period_ms = self.uint(table, prefix, "round_period_ms");
         let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
@@ -149,6 +151,7 @@ impl SourceReader {
             dropspots_written_per_round: dropspots_written_per_round?,
             dropspots_read_per_poll: dropspots_read_per_poll?,
             journal_entries: journal_entries?,
+            opened_journal_entries: opened_journal_entries?,
             window_rounds: window_rounds?,
             round_period_ms: round_period_ms?,
             round_gap_limit_ms: round_gap_limit_ms?,

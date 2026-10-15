@@ -173,6 +173,7 @@ pub struct Community {
     pub dropspots_written_per_round: u64,
     pub dropspots_read_per_poll: u64,
     pub journal_entries: u64,
+    pub opened_journal_entries: u64,
     pub window_rounds: u64,
     pub round_period_ms: u64,
     pub round_gap_limit_ms: u64,

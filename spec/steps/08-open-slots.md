@@ -34,7 +34,9 @@ open(y, slot) -> Pitch
 
 - A slot that fails to open or split MUST add nothing: a copied pitch,
   another group's pitch, and a slot never written look alike.
-- The opened journal is append-only: an entry MUST NOT change once appended.
+- The opened journal is append-only: an entry MUST NOT change once
+  appended. It MUST hold at most `opened_journal_entries` entries, and an
+  append to a full opened journal MUST drop the oldest.
 
 ## Consumes
 
@@ -43,6 +45,7 @@ open(y, slot) -> Pitch
 
 ## Produces
 
-- The opened journal: for each pitch that opened, its index, publication id,
-  round number, witnessed time, and for each window that covers its round,
-  the window number, width share, length share, and sealed addresses.
+- The opened journal: for each of the newest `opened_journal_entries` pitches
+  that opened, its index, publication id, round number, witnessed time, and
+  for each window that covers its round, the window number, width share,
+  length share, and sealed addresses.
