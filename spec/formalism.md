@@ -13,11 +13,11 @@ below.
 | $M$ | `slots_per_dropspot` |
 | $S$ | `slot_size_bytes` |
 | $W$ | `dropspots_written_per_round`, chosen uniformly at random and fresh each round |
-| $R$ | `dropspots_read_per_poll`, chosen uniformly at random and fresh each poll |
+| $R$ | `dropspots_read_per_poll`, the catcher's read loops, each reading a Dropspot chosen uniformly at random |
 | $q$ | `quorum`, the manifest's fraction |
 | $Q$ | `quorum_dropspot_count`, $\lceil qN \rceil$: distinct Dropspots a round's pitch opens from |
 | $T$ | `round_period_ms` |
-| $L$ | The time one poll takes; a catcher's polls run back to back |
+| $L$ | The time one read takes, so a catcher reads R Dropspots, one poll, every L |
 | $P$ | `required_contiguous_rounds` |
 | $K$ | Writes landing on one Dropspot in one poll interval |
 | $A$ | Open publications writing to these Dropspots, across every community |
@@ -81,8 +81,8 @@ D = (J - 1)\,T + V + \delta
 
 where V is the wait from the final round's writes to the catcher's next poll,
 and δ is the read: its request round trip, the transfer of $R M S$ bytes, and
-$R M$ trial openings. Polls run back to back, so at a uniform phase
-$V \sim \mathrm{Uniform}(0, L)$. Since $J \ge P$, a handoff comes no
+$R M$ trial openings. Each read loop reads again as soon as a read ends,
+so at a uniform phase $V \sim \mathrm{Uniform}(0, L)$. Since $J \ge P$, a handoff comes no
 sooner than $(P - 1)\,T$ after the first round the catcher observes.
 
 ## Load
