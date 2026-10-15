@@ -44,9 +44,8 @@ store(body) -> status
 ### Transport
 
 - A Dropspot MUST serve, and callers MUST reach it, over HTTP/3 on QUIC at
-  its `host` and `well_known_port`, without SNI, using TLS 1.3 and ALPN `h3`.
-  TLS 1.3's mandatory cipher suite and key exchange let any two sides connect,
-  so the contract names no others.
+  its `host` and `well_known_port`, without SNI, using TLS 1.3, ALPN `h3`, and
+  the Protocol block's cipher suites and key exchange.
 - A Dropspot presents a certificate of its own, such as a self-signed one, and
   callers MUST NOT verify it: a Dropspot is listed only by address and trusted
   for nothing, so there is nothing to verify it against.
