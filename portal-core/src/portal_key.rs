@@ -39,6 +39,9 @@ impl PortalKey {
     ) -> Result<Self, InvalidPortalKey> {
         let secret = Zeroizing::new(*group_secret);
         group_secret.zeroize();
+        // to_file writes both the manifest and the label as Prefixed, so both must fit one.
+        encoding::length_prefix(manifest.as_bytes())
+            .map_err(|_| InvalidPortalKey::InvalidCommunity)?;
         let text = group_label.as_bytes();
         let prefix = encoding::length_prefix(text)
             .ok()
@@ -83,14 +86,14 @@ impl PortalKey {
 
     /// Serializes this credential as lowercase hexadecimal, clearing the
     /// returned secret-bearing buffer when it is dropped.
-    pub fn to_file(&self) -> Result<Zeroizing<Vec<u8>>, InvalidPortalKey> {
-        let length = |_| InvalidPortalKey::Length;
+    pub fn to_file(&self) -> Zeroizing<Vec<u8>> {
+        let fits = "from_secret checked that both fit a Prefixed";
         let mut bytes = Zeroizing::new(Vec::new());
-        encoding::prefixed(&mut bytes, self.manifest.as_bytes()).map_err(length)?;
+        encoding::prefixed(&mut bytes, self.manifest.as_bytes()).expect(fits);
         bytes.extend_from_slice(self.manifest.community_hash());
-        encoding::prefixed(&mut bytes, self.group_label.as_bytes()).map_err(length)?;
+        encoding::prefixed(&mut bytes, self.group_label.as_bytes()).expect(fits);
         bytes.extend_from_slice(&*self.group_secret);
-        Ok(Zeroizing::new(encoding::hex(&bytes).into_bytes()))
+        Zeroizing::new(encoding::hex(&bytes).into_bytes())
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -126,7 +129,6 @@ pub enum InvalidPortalKey {
     CommunityHashMismatch,
     InvalidGroupLabel,
     Malformed,
-    Length,
 }
 
 impl fmt::Display for InvalidPortalKey {
@@ -137,7 +139,6 @@ impl fmt::Display for InvalidPortalKey {
             Self::CommunityHashMismatch => "portal.key community hash does not match its manifest",
             Self::InvalidGroupLabel => "portal.key group_label must be nonempty UTF-8",
             Self::Malformed => "portal.key has an invalid or incomplete encoding",
-            Self::Length => "portal.key value exceeds its encoded length limit",
         })
     }
 }
@@ -164,7 +165,7 @@ mod tests {
         let manifest = manifest();
         let expected_hash = *manifest.community_hash();
         let key = portal_key(manifest, "group-雪", 0x5a);
-        let file = key.to_file().unwrap();
+        let file = key.to_file();
 
         assert!(
             file.iter()
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn portal_key_rejects_noncanonical_hex_tampering_and_trailing_bytes() {
         let key = portal_key(manifest(), "group-a", 0x71);
-        let file = key.to_file().unwrap();
+        let file = key.to_file();
         // Where the community hash and the group label start, in hex digits.
         let hash_at = 2 * (4 + key.manifest().as_bytes().len());
         let label_at = hash_at + 2 * (32 + 4);

@@ -36,12 +36,8 @@ pub(super) fn mint(
         .map_err(|error| invalid(format!("secure entropy unavailable: {error}")))?;
     let portal_key = PortalKey::from_secret(manifest, group_label.to_owned(), &mut group_secret)
         .map_err(|error| invalid(error.to_string()))?;
-    let portal_key_file = portal_key
-        .to_file()
-        .map_err(|error| invalid(error.to_string()))?;
 
-    write_key_file(&output_path, &portal_key_file)?;
-    drop(portal_key_file);
+    write_key_file(&output_path, &portal_key.to_file())?;
     drop(portal_key);
     println!("Minted secret PortalKey at {}", output_path.display());
     Ok(())
