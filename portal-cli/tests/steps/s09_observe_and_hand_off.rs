@@ -1,47 +1,75 @@
 //! Step 9: Observe and hand off
 
-use std::time::Duration;
+use portal::Portal;
 
-use crate::support::network::{
-    RENDEZVOUS, deploy, discover, echo, exchange, group, knock, loopback, send_and_listen,
+use crate::support::{
+    network::{Discoveries, deploy, echo, exchange, group, knock, loopback, reply, send},
+    watchdog::watched,
 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_discovery_carries_the_pitchers_addresses_and_its_window_key() {
-    let community = deploy(4, |_| {});
-    let [pitcher_key, catcher_key] = group(&community.manifest, "members", 2).try_into().unwrap();
-    let portal = portal::Portal::from_key(pitcher_key).unwrap();
-    let pitcher = portal.pitcher(&[loopback()]).unwrap();
-    let addresses = pitcher.local_addresses().to_vec();
-    let _publication = pitcher.publish(addresses.clone()).unwrap();
+    watched(
+        "a_discovery_carries_the_pitchers_addresses_and_its_window_key",
+        |dog| async move {
+            let community = deploy(4, |_| {});
+            let [pitcher_key, catcher_key] =
+                group(&community.manifest, "members", 2).try_into().unwrap();
+            let portal = Portal::from_key(pitcher_key).unwrap();
+            let pitcher = portal.pitcher(&[loopback()]).unwrap();
+            let addresses = pitcher.local_addresses().to_vec();
+            let publication = pitcher.publish(addresses.clone()).unwrap();
 
-    let discovery = discover(&community.manifest, &catcher_key).await;
-    assert_eq!(discovery.addresses, addresses);
-    // Only the window's key makes a knock the pitcher answers.
-    let (tunnel_key, knock_key, datagram) = knock(&discovery);
-    let (_, reply) = send_and_listen(addresses[0], &datagram, Duration::from_secs(2)).await;
-    let reply = reply.expect("the pitcher answers a knock under the window's key");
-    assert!(knock_key.open_reply(tunnel_key.pin(), &reply).is_some());
+            let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
+            let discovery = discoveries.next(&dog).await;
+            assert_eq!(discovery.addresses, addresses);
+            // Only the window's key makes a knock the pitcher answers.
+            let (tunnel_key, knock_key, datagram) = knock(&discovery);
+            let socket = send(addresses[0], &datagram).await;
+            let (reply, _) = reply(&dog, &socket).await;
+            assert!(knock_key.open_reply(tunnel_key.pin(), &reply).is_some());
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_pitcher_is_discovered_again_on_its_new_axis() {
-    let community = deploy(4, |_| {});
-    let [pitcher_key, catcher_key] = group(&community.manifest, "members", 2).try_into().unwrap();
-    let pitcher_portal = portal::Portal::from_key(pitcher_key).unwrap();
-    let catcher_portal = portal::Portal::from_key(catcher_key).unwrap();
-    let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+    watched(
+        "a_restarted_pitcher_is_discovered_again_on_its_new_axis",
+        |dog| async move {
+            let community = deploy(4, |_| {});
+            let [pitcher_key, catcher_key] =
+                group(&community.manifest, "members", 2).try_into().unwrap();
+            let pitcher_portal = Portal::from_key(pitcher_key).unwrap();
+            let catcher_portal = Portal::from_key(catcher_key).unwrap();
+            let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
 
-    let first = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    first.retire();
-    let _second = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            // The first publication leaves its pitches in the Dropspots, then ends for good.
+            let first = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let mut state = first.state();
+            dog.reach(
+                "the first publication's pitches stored",
+                &mut state,
+                |state| state.writes.stored >= 12,
+            )
+            .await;
+            first.retire();
+            dog.settled("the first publication's writes", &mut state)
+                .await;
+            let _second = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
 
-    let catcher = catcher_portal.catcher();
-    tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
-    let tunnel = tokio::time::timeout(RENDEZVOUS, catcher.catch())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(exchange(&tunnel, "again").await, b"/echo again");
+            let catcher = catcher_portal.catcher();
+            tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
+            let tunnel = dog
+                .event("a tunnel to the second publication", catcher.catch())
+                .await
+                .unwrap();
+            assert_eq!(
+                dog.event("the echo", exchange(&tunnel, "again")).await,
+                b"/echo again"
+            );
+        },
+    )
+    .await;
 }
