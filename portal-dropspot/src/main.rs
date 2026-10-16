@@ -3,8 +3,8 @@
 use std::{error::Error, fs, net::SocketAddr, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
-use portal::manifest::Manifest;
-use portal_dropspot::{Dropspot, Settings, target};
+use portal::manifest::{Host, Manifest};
+use portal_dropspot::{Dropspot, Settings};
 
 /// Serve a Dropspot over HTTP/3. It prints nothing while it serves.
 #[derive(Debug, Parser)]
@@ -58,7 +58,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     .ok_or_else(|| format!("the community has no Dropspot index {index}"))?;
                 targets.push(listed);
             }
-            Settings::of(&manifest)
+            Settings::of(&manifest.settings().community)
         }
         None => Settings {
             slots_per_dropspot: arguments.slots,
@@ -77,7 +77,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Err("a Dropspot holds at least 2 slots of at least 1 byte".into());
     }
 
-    let dropspots = targets
+    // Served until `run` returns, inside the runtime.
+    let _dropspots = targets
         .into_iter()
         .map(|address| {
             Dropspot::serve(address, settings.clone())
@@ -85,8 +86,21 @@ async fn run() -> Result<(), Box<dyn Error>> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     shutdown().await;
-    drop(dropspots);
     Ok(())
+}
+
+/// The address Dropspot index `index` of `manifest` is served at: its host and the community's
+/// `well_known_port`.
+fn target(manifest: &Manifest, index: usize) -> Option<SocketAddr> {
+    let port = manifest.settings().community.well_known_port;
+    manifest
+        .settings()
+        .dropspots
+        .get(index)
+        .map(|dropspot| match dropspot.host {
+            Host::Ipv4(ip) => SocketAddr::from((ip, port)),
+            Host::Ipv6(ip) => SocketAddr::from((ip, port)),
+        })
 }
 
 async fn shutdown() {

@@ -139,13 +139,14 @@ impl Dog {
         output
     }
 
-    /// Shows `state` in the report for the rest of the test: a component whose state explains a
-    /// stall, whichever wait stalls.
-    pub fn show<S>(&self, what: &str, state: &Observed<S>)
+    /// Shows `state` in the report for the rest of the test, and returns it: a component whose
+    /// state explains a stall, whichever wait stalls.
+    pub fn show<S>(&self, what: &str, state: Observed<S>) -> Observed<S>
     where
         S: Clone + Debug + Settles + Send + Sync + 'static,
     {
-        self.waits().shown.push((what.to_owned(), describe(state)));
+        self.waits().shown.push((what.to_owned(), describe(&state)));
+        state
     }
 
     fn pend(&self, what: &str, describe: Option<Describe>) -> Pending {
@@ -207,25 +208,29 @@ fn lines(lines: impl Iterator<Item = String>) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Runs the test `body` under the watchdog: it fails the test after `WATCHDOG`, reporting every
-/// wait still pending, and is the only wall time a test has. The test first waits for its turn,
-/// which the watchdog does not count.
-pub async fn watched<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Dog) -> F) {
-    let _turn = TURNS.acquire().await.expect("the turns are never closed");
-    let dog = Dog::default();
-    let body = body(dog.clone());
-    tokio::pin!(body);
-    // The body stays alive past the deadline, so its pending waits can still be read.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the watchdog is the tests' one clock, and it only reports a stall"
-    )]
-    let finished = tokio::time::timeout(WATCHDOG, &mut body).await;
-    if finished.is_err() {
-        panic!(
-            "{test}: the watchdog fired after {} s; {}",
-            WATCHDOG.as_secs(),
-            dog.report()
-        );
-    }
+/// Runs the test `body` on a multi-thread runtime it owns, under the watchdog: it fails the test
+/// after `WATCHDOG`, reporting every wait still pending, and is the only wall time a test has.
+/// The test first waits for its turn, which the watchdog does not count. The panic is raised on
+/// the test's own thread, which names the test.
+pub fn watched<F: Future<Output = ()>>(body: impl FnOnce(Dog) -> F) {
+    let runtime = tokio::runtime::Runtime::new().expect("a test runtime builds");
+    runtime.block_on(async {
+        let _turn = TURNS.acquire().await.expect("the turns are never closed");
+        let dog = Dog::default();
+        let body = body(dog.clone());
+        tokio::pin!(body);
+        // The body stays alive past the deadline, so its pending waits can still be read.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the watchdog is the tests' one clock, and it only reports a stall"
+        )]
+        let finished = tokio::time::timeout(WATCHDOG, &mut body).await;
+        if finished.is_err() {
+            panic!(
+                "the watchdog fired after {} s; {}",
+                WATCHDOG.as_secs(),
+                dog.report()
+            );
+        }
+    });
 }

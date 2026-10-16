@@ -9,11 +9,11 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, GROUP_SECRET_BYTES, Observed, PitcherTunnel, Portal, PortalKey,
-    Publication, PublicationState,
-    bytes::{Buf, Bytes},
+    CatcherTunnel, DropspotReader, GROUP_SECRET_BYTES, Observed, Pitcher, PitcherTunnel, Portal,
+    PortalKey, Publication, PublicationState,
+    bytes::{BufMut, Bytes},
     core::{
-        knock::KnockKey,
+        knock::{KnockKey, Pin},
         observe::{Discovery, Observer},
         parameters::Parameters,
         pitch::{self, Pitch},
@@ -85,68 +85,46 @@ pub struct Deployed {
     pub dropspots: Vec<Dropspot>,
 }
 
-/// Serves `count` Dropspots on one free port and mints the community that lists them, after
-/// `adjust` changes its settings.
-pub fn deploy(count: usize, adjust: impl Fn(&mut ManifestSettings)) -> Deployed {
+/// Binds `count` things, one at each Dropspot address and all on one port that is free at every
+/// address: the port, and each thing in index order.
+fn on_one_port<T>(
+    count: usize,
+    bind: impl Fn(SocketAddr) -> std::io::Result<T>,
+    port_of: impl Fn(&T) -> u16,
+) -> (u16, Vec<T>) {
     for _ in 0..20 {
-        let mut probe = settings(count, 0);
-        adjust(&mut probe);
-        let manifest_for_settings = Manifest::new(settings_with_port(&probe, 1)).unwrap();
-        let dropspot_settings = Settings::of(&manifest_for_settings);
-        let first = Dropspot::serve(
-            SocketAddr::from((dropspot_ip(0), 0)),
-            dropspot_settings.clone(),
-        )
-        .expect("a loopback Dropspot binds");
-        let port = first.local_addr().unwrap().port();
-        let mut dropspots = vec![first];
+        let first = bind(SocketAddr::from((dropspot_ip(0), 0))).expect("a loopback address binds");
+        let port = port_of(&first);
+        let mut bound = vec![first];
         for index in 1..count {
-            match Dropspot::serve(
-                SocketAddr::from((dropspot_ip(index), port)),
-                dropspot_settings.clone(),
-            ) {
-                Ok(dropspot) => dropspots.push(dropspot),
+            match bind(SocketAddr::from((dropspot_ip(index), port))) {
+                Ok(next) => bound.push(next),
                 Err(_) => break,
             }
         }
-        if dropspots.len() == count {
-            let manifest = Manifest::new(settings_with_port(&probe, port)).unwrap();
-            return Deployed {
-                manifest,
-                dropspots,
-            };
+        if bound.len() == count {
+            return (port, bound);
         }
     }
     panic!("no port was free on every loopback Dropspot address");
 }
 
-fn settings_with_port(settings: &ManifestSettings, port: u16) -> ManifestSettings {
-    let mut settings = settings.clone();
-    settings.community.well_known_port = port;
-    settings
-}
-
-/// One group's `PortalKey` in `copies` identical copies.
-pub fn group(manifest: &Manifest, label: &str, copies: usize) -> Vec<PortalKey> {
-    let mut secret = [0; GROUP_SECRET_BYTES];
-    getrandom::fill(&mut secret).unwrap();
-    let key = PortalKey::from_secret(manifest.clone(), label.to_owned(), &mut secret).unwrap();
-    let file = key.to_file().unwrap();
-    (0..copies)
-        .map(|_| PortalKey::from_file(&file).unwrap())
-        .collect()
-}
-
-/// Identical copies of one group's key, each opened as a runtime Portal.
-pub fn portals(manifest: &Manifest, copies: usize) -> Vec<Arc<Portal>> {
-    group(manifest, "test-group", copies)
-        .into_iter()
-        .map(|key| Portal::from_key(key).unwrap())
-        .collect()
-}
-
-pub fn loopback() -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+/// Serves `count` Dropspots on one free port and mints the community that lists them, after
+/// `adjust` changes its settings.
+pub fn deploy(count: usize, adjust: impl Fn(&mut ManifestSettings)) -> Deployed {
+    let mut listed = settings(count, 0);
+    adjust(&mut listed);
+    let served = Settings::of(&listed.community);
+    let (port, dropspots) = on_one_port(
+        count,
+        |address| Dropspot::serve(address, served.clone()),
+        |dropspot| dropspot.local_addr().unwrap().port(),
+    );
+    listed.community.well_known_port = port;
+    Deployed {
+        manifest: Manifest::new(listed).unwrap(),
+        dropspots,
+    }
 }
 
 /// A community whose `count` Dropspots never answer: a UDP socket is bound at each of their
@@ -154,25 +132,40 @@ pub fn loopback() -> SocketAddr {
 /// and stay bound until the test process exits, so a request to one gets no packet back, not even
 /// an ICMP port unreachable.
 pub fn silent(count: usize, adjust: impl Fn(&mut ManifestSettings)) -> Manifest {
-    for _ in 0..20 {
-        let first = std::net::UdpSocket::bind(SocketAddr::from((dropspot_ip(0), 0)))
-            .expect("a loopback socket binds");
-        let port = first.local_addr().unwrap().port();
-        let mut sockets = vec![first];
-        for index in 1..count {
-            match std::net::UdpSocket::bind(SocketAddr::from((dropspot_ip(index), port))) {
-                Ok(socket) => sockets.push(socket),
-                Err(_) => break,
-            }
-        }
-        if sockets.len() == count {
-            let mut probe = settings(count, port);
-            adjust(&mut probe);
-            sockets.leak();
-            return Manifest::new(settings_with_port(&probe, port)).unwrap();
-        }
-    }
-    panic!("no port was free on every loopback Dropspot address");
+    let (port, sockets) = on_one_port(count, std::net::UdpSocket::bind, |socket| {
+        socket.local_addr().unwrap().port()
+    });
+    sockets.leak();
+    let mut listed = settings(count, 0);
+    adjust(&mut listed);
+    listed.community.well_known_port = port;
+    Manifest::new(listed).unwrap()
+}
+
+/// A new group's `PortalKey`.
+pub fn group(manifest: &Manifest, label: &str) -> PortalKey {
+    let mut secret = [0; GROUP_SECRET_BYTES];
+    getrandom::fill(&mut secret).unwrap();
+    PortalKey::from_secret(manifest.clone(), label.to_owned(), &mut secret).unwrap()
+}
+
+/// `N` runtime Portals of one group, each turned from a copy of one key file.
+pub fn portals<const N: usize>(manifest: &Manifest) -> [Arc<Portal>; N] {
+    let file = group(manifest, "test-group").to_file().unwrap();
+    std::array::from_fn(|_| Portal::from_key(PortalKey::from_file(&file).unwrap()).unwrap())
+}
+
+/// A pitcher of `portal` bound to loopback and publishing its address, both shown.
+pub fn publishing(dog: &Dog, portal: &Arc<Portal>) -> (Pitcher, Publication) {
+    let pitcher = portal.pitcher(&[loopback()]).unwrap();
+    let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+    dog.show("the pitcher", pitcher.state());
+    dog.show("the publication", publication.state());
+    (pitcher, publication)
+}
+
+pub fn loopback() -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
 }
 
 /// A catcher's discovery done by hand, driven by one publication's progress: each sweep reads
@@ -232,20 +225,8 @@ impl Discoveries {
 
     /// The next window observed, oldest first.
     pub async fn next(&mut self, dog: &Dog) -> Discovery {
-        self.next_where(dog, |_| true).await
-    }
-
-    /// The next window observed for which `keep` holds. The others stay for later calls.
-    pub async fn next_where(
-        &mut self,
-        dog: &Dog,
-        mut keep: impl FnMut(&Discovery) -> bool,
-    ) -> Discovery {
-        self.sweep_until(dog, "a window observed", |this| {
-            let index = this.pending.iter().position(&mut keep)?;
-            this.pending.remove(index)
-        })
-        .await
+        self.sweep_until(dog, "a window observed", |this| this.pending.pop_front())
+            .await
     }
 
     /// The first window, observed by a sweep that starts after the call, that holds a round
@@ -391,40 +372,40 @@ pub async fn send(address: SocketAddr, datagram: &[u8]) -> UdpSocket {
 }
 
 /// The next datagram `socket` receives, and where it came from: only where a reply is expected.
-pub async fn reply(dog: &Dog, socket: &UdpSocket) -> (Vec<u8>, SocketAddr) {
-    receive(dog, "a reply", socket).await
-}
-
-/// Shows that `socket` got no reply to anything it sent before: a valid knock for a fresh window
-/// goes from `socket` to the pitcher at `address`, and the first datagram back must be its reply.
-/// One socket's datagrams to one address are read, judged, and answered in order, and the replies
-/// leave one pitcher socket for one destination, so a reply to anything earlier would arrive
-/// first.
-pub async fn fence(
-    dog: &Dog,
-    socket: &UdpSocket,
-    address: SocketAddr,
-    discoveries: &mut Discoveries,
-) {
-    let window = discoveries.fresh(dog).await;
-    let (tunnel_key, knock_key, datagram) = knock(&window);
-    socket.send_to(&datagram, address).await.unwrap();
-    let (first, from) = receive(dog, "the reply to the fence's knock", socket).await;
-    assert!(
-        knock_key.open_reply(tunnel_key.pin(), &first).is_some(),
-        "the first datagram back ({} bytes from {from}) is not the reply to the fence's knock, \
-         so something sent before the fence was answered",
-        first.len()
-    );
-}
-
-async fn receive(dog: &Dog, what: &str, socket: &UdpSocket) -> (Vec<u8>, SocketAddr) {
+pub async fn reply(dog: &Dog, what: &str, socket: &UdpSocket) -> (Vec<u8>, SocketAddr) {
     let mut buffer = [0; 2048];
     let (length, from) = dog
         .event(what, socket.recv_from(&mut buffer))
         .await
         .unwrap();
     (buffer[..length].to_vec(), from)
+}
+
+/// Shows that `socket` got no reply to anything it sent before: a valid knock for a fresh window
+/// goes from `socket` to the pitcher at `address`, and the first datagram back must be its reply.
+/// One socket's datagrams to one address are read, judged, and answered in order, and the replies
+/// leave one pitcher socket for one destination, so a reply to anything earlier would arrive
+/// first. Returns the knock's tunnel key and the pitcher's pin from the reply.
+pub async fn fence(
+    dog: &Dog,
+    socket: &UdpSocket,
+    address: SocketAddr,
+    discoveries: &mut Discoveries,
+) -> (TunnelKey, Pin) {
+    let window = discoveries.fresh(dog).await;
+    let (tunnel_key, knock_key, datagram) = knock(&window);
+    socket.send_to(&datagram, address).await.unwrap();
+    let (first, from) = reply(dog, "the reply to the fence's knock", socket).await;
+    let pin = knock_key
+        .open_reply(tunnel_key.pin(), &first)
+        .unwrap_or_else(|| {
+            panic!(
+                "the first datagram back ({} bytes from {from}) is not the reply to the fence's \
+                 knock, so something sent before the fence was answered",
+                first.len()
+            )
+        });
+    (tunnel_key, pin)
 }
 
 /// A knock for `discovery` with a fresh tunnel key: the key and the datagram.
@@ -482,12 +463,8 @@ pub async fn read_body<S: h3::quic::RecvStream>(
     stream: &mut h3::client::RequestStream<S, Bytes>,
 ) -> Vec<u8> {
     let mut body = Vec::new();
-    while let Some(mut chunk) = stream.recv_data().await.unwrap() {
-        while chunk.has_remaining() {
-            let piece = chunk.chunk().to_vec();
-            chunk.advance(piece.len());
-            body.extend(piece);
-        }
+    while let Some(chunk) = stream.recv_data().await.unwrap() {
+        body.put(chunk);
     }
     body
 }
@@ -496,12 +473,8 @@ pub async fn read_body<S: h3::quic::RecvStream>(
 pub async fn echo(mut tunnel: PitcherTunnel) -> PitcherTunnel {
     while let Ok(Some((request, mut stream))) = tunnel.next_request().await {
         let mut body = Vec::new();
-        while let Some(mut chunk) = stream.recv_data().await.unwrap() {
-            while chunk.has_remaining() {
-                let piece = chunk.chunk().to_vec();
-                chunk.advance(piece.len());
-                body.extend(piece);
-            }
+        while let Some(chunk) = stream.recv_data().await.unwrap() {
+            body.put(chunk);
         }
         stream
             .send_response(http::Response::builder().status(200).body(()).unwrap())
