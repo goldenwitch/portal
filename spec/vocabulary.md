@@ -109,8 +109,6 @@ Phase-owned handoffs carry operational authority.
   boundary, with write outcomes retained as telemetry and no retransmission.
 - **Witnessed time**: the pitcher's own clock when it emits a round. It is
   compared only with other witnessed times from the same pitcher.
-- **Gap limit**: `round_gap_limit_ms`, the largest allowed difference between
-  the witnessed times of two consecutive rounds in a contiguous run.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.

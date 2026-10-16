@@ -1,95 +1,121 @@
 # Step 10: Knock
 
-The catcher makes first direct contact with a knock. A knock that reaches the
-wrong location reveals only the catcher's own network address and one opaque
-packet. The pitcher silently reads every knock and responds only to a valid
-one.
+Knocking is the first direct contact between the two portals of a rendezvous,
+and the first time either one sends anything to the other. It turns a
+discovery into a reachable pitcher, and it is how the pitcher learns, before
+it answers anything, that a catcher took in one of its windows.
 
-```mermaid
-sequenceDiagram
-    participant C as Catcher
-    participant P as Pitcher
-    Note over C: Discovery handoff
-    C->>P: knock
-    Note over P: Verify authentication, nonce, age and destination
-    P->>C: reply proving the round key
-    Note over C: Verify reply and fresh-value binding
-    Note over C,P: Tunnel handshake may begin
+The catcher knocks with each discovery from Step 9: one UDP datagram to each
+of the window's addresses, keyed by the window's `key`. The pitcher reads
+every datagram that reaches those addresses, silently, and replies only to a
+knock made with the key of one of its live windows; that knock admits its
+source to the handshake. The one idea: only the pitcher and a catcher that
+rebuilt the window hold its key, so the key, never an address, is what each
+side trusts.
+
+## Knock key
+
+```math
+\mathtt{knock\_key} = \operatorname{HMAC\text{-}SHA256}(
+  \operatorname{Scalar}(\mathtt{key}),
+  \operatorname{Text}(\mathtt{"portal.knock.key"}))
 ```
-
-## Who
-
-A catcher, as knocker, and the pitcher.
-
-## Settings
-
-| Setting | Used for |
-| --- | --- |
-| `round_gap_limit_ms` | Knock nonce lifetime |
-| `round_period_ms` | Per-publication live nonce bound |
-| `max_active_publications` | Aggregate live nonce bound |
-| `knock_round_key`, `knock_nonce`, `knock`, `knock_reply` labels | Knock and reply |
-
-## Requirements
-
-The pitcher stays silent to everyone who cannot prove the preshared trust, and
-the catcher trusts a key, never an address. From the final round's
-`knock_material`:
 
 ```math
 \begin{aligned}
-\mathtt{round\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_material},
-  \operatorname{Text}(\mathtt{"portal.knock.round_key"})) \\
-\mathtt{knock\_nonce} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_material},
-  \operatorname{Text}(\mathtt{"portal.knock.nonce"})) \\
 \mathtt{fresh} &= 32\,\mathrm{bytes\ of\ secure\ entropy} \\
 \mathtt{knock} &= \mathtt{fresh} \Vert
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{round\_key},
-    \operatorname{Text}(\mathtt{"portal.knock"}) \Vert
-    \mathtt{knock\_nonce} \Vert \mathtt{fresh} \Vert \mathtt{destination}) \\
-\mathtt{reply} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{round\_key},
-  \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert
-  \mathtt{knock\_nonce} \Vert \mathtt{fresh})
+  \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
+    \operatorname{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{fresh}) \\
+\mathtt{reply} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
+  \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert \mathtt{fresh})
 \end{aligned}
 ```
 
-`knock_material` enters as its 32-byte scalar encoding, and `destination` is
-the dialed address in the bootstrap's `address` encoding
-([encoding](../encoding.md#bootstrap)). The knock is one UDP datagram to
-`destination`, and the reply is one UDP datagram back to the knock's source.
+- `key` is a window's `key` from Step 4, which the catcher rebuilds in Step 9.
+  It is random and shared only through a quorum of the window's pitches, so
+  holding it proves the catcher took in the window, and a pitch sealed under
+  `group_key` is the only way to learn any share of it.
+- Every byte of a knock is indistinguishable from random to anyone without
+  `knock_key`: `fresh` is uniform, and the rest is an HMAC output.
+- The knock binds no address: `knock_key` belongs to one window of one
+  pitcher, so a knock verifies only at that pitcher, wherever it is sent.
 
-- Every byte of the knock is indistinguishable from random to anyone without
-  the keys: `fresh` is uniform, and the rest is an HMAC output.
-- The catcher dials only literal IP addresses taken from the handoff's
-  `bootstrap`, and performs no name lookup.
-- The first packet the catcher sends to a pitcher is the knock. The QUIC
-  handshake is never the first packet, because a standard handshake names its
-  target in a form an on-path observer can read.
-- A captured knock verifies only for a publication whose bootstrap lists its
-  destination. A pitcher behind address translation lists its public address,
-  so the binding holds there.
-- A pitcher MUST list only addresses where it receives inbound UDP; Portal
-  carries no relay.
-- The pitcher remembers each round's `knock_material` until its knock nonce is
-  older than `round_gap_limit_ms` by the pitcher's own clock, and accepts each
-  nonce at most once.
-- With one round every `round_period_ms` and retention through age
-  `round_gap_limit_ms`, at most
-  `floor(round_gap_limit_ms / round_period_ms) + 1` nonces are live per
-  publication. Across all active publications, the total is at most
-  `max_active_publications x (floor(round_gap_limit_ms / round_period_ms) + 1)`.
-- The pitcher reads every inbound knock silently. It checks the knock's HMAC
-  against each live nonce and each address its publications list, compares in
-  constant time, replies only to a knock that verifies with a nonce not yet
-  used, and records any other knock as `KnockRejected` locally.
-- The pitcher's tunnel listener answers only a source whose knock it accepted.
-- The reply proves possession of the round key and is bound to `fresh`. The
-  catcher abandons the dial unless a valid reply arrives, whatever else the
-  address sends.
-- A recorded run replayed after its nonces expire leads to a knock that a live
-  pitcher rejects, or that reaches no pitcher.
+## Knocking
 
-## Hands on
+```text
+knock(discovery) -> Contact
+    knock_key = HMAC-SHA256(Scalar(discovery.key), Text("portal.knock.key"))
+    for each address a in discovery.addresses, all launched at once:
+        fresh[a] = 32 bytes of secure entropy
+        send fresh[a] ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ fresh[a])
+            as one UDP datagram to a
+    wait at most handshake_budget_seconds for a datagram from any a that equals
+        HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ fresh[a]),
+        compared in constant time
+    return Contact { discovery, a, fresh[a] }
+```
 
-A valid reply, after which the catcher may start the QUIC handshake to that
-address in [step 11](11-handshake.md).
+- The catcher MUST send a knock only to the literal IP addresses of a
+  discovery, and MUST NOT perform a name lookup.
+- The knock MUST be the first packet the catcher sends to an address. A QUIC
+  handshake is never first, because it names its target in a form an on-path
+  observer can read.
+- The catcher MUST ignore every datagram that is not a valid reply, whatever
+  the address sends, and returns the first address whose reply is valid.
+- The catcher SHOULD knock each discovery of a publication as Step 9 hands it
+  off, until one knock is answered. The pitcher answers each window once, so a
+  knock or reply that is lost costs one window, and a later window of the same
+  publication takes its place.
+
+## Answering
+
+A window is live from the emission of its first round until
+`knock_lifetime_ms` after the witnessed time of its last round, by the
+pitcher's own clock, while its publication is active.
+
+```text
+answer(datagram, source) -> nothing
+    check |datagram| = 64
+    fresh, tag = datagram split after 32 bytes
+    for each live window of each active publication:
+        knock_key = HMAC-SHA256(Scalar(window.key), Text("portal.knock.key"))
+        if tag = HMAC-SHA256(knock_key, Text("portal.knock") ‖ fresh),
+                compared in constant time:
+            check window has answered no knock
+            mark window as having answered a knock
+            admit source to the handshake for handshake_budget_seconds
+            send HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ fresh)
+                as one UDP datagram from the knocked address to source
+            return
+    fail KnockRejected
+```
+
+- The pitcher MUST read every datagram that reaches its addresses with
+  `answer`, and MUST send nothing in response to one that fails: a failed
+  `check` or `KnockRejected` is recorded only locally.
+- The pitcher MUST forget a window's `key` once the window is no longer live.
+  A publication then has at most
+  `window_rounds + floor(knock_lifetime_ms / round_period_ms)` live windows,
+  so `answer` computes at most `max_active_publications` times that many
+  HMACs for one datagram.
+- Each window MUST answer at most one knock, so a recorded knock replayed
+  later gets nothing, and a window cannot admit two sources.
+- A pitcher MUST list only addresses where it receives inbound UDP, and a
+  pitcher behind address translation lists its public address. Portal carries
+  no relay.
+
+## Consumes
+
+- Each discovery's publication id, window number, `key`, and `addresses`,
+  from Step 9.
+- The pitcher's active publications and each live window's `key`, from
+  Step 4.
+- Secure entropy and a clock, from each portal's platform.
+
+## Produces
+
+- For the catcher, a contact: its discovery, the address that replied, and
+  the `fresh` of the knock it answered.
+- For the pitcher, each admitted source, with the window and `fresh` of the
+  knock it answered.

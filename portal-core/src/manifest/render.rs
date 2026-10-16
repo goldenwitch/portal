@@ -45,7 +45,7 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
     )?;
     writeln!(out, "window_rounds = {}", community.window_rounds)?;
     writeln!(out, "round_period_ms = {}", community.round_period_ms)?;
-    writeln!(out, "round_gap_limit_ms = {}", community.round_gap_limit_ms)?;
+    writeln!(out, "knock_lifetime_ms = {}", community.knock_lifetime_ms)?;
     writeln!(out, "dial_address_limit = {}", community.dial_address_limit)?;
     writeln!(
         out,

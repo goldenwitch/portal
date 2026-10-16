@@ -38,7 +38,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         community.opened_journal_entries,
         community.window_rounds,
         community.round_period_ms,
-        community.round_gap_limit_ms,
+        community.knock_lifetime_ms,
         community.request_deadline_ms,
         community.quorum.numerator,
         community.quorum.denominator,
@@ -70,8 +70,8 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         "round_period_ms must be positive",
     );
     require(
-        community.round_gap_limit_ms > community.round_period_ms,
-        "round_gap_limit_ms must exceed round_period_ms",
+        community.knock_lifetime_ms > 0,
+        "knock_lifetime_ms must be positive",
     );
     require(
         community.journal_entries > 0,

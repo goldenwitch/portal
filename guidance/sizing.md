@@ -49,14 +49,16 @@ sets the absolute price of flooding for a given `quorum`.
 with it, the flooder's included, so smaller slots make the community cheaper
 for everyone.
 
-## `round_period_ms` and `round_gap_limit_ms`
+## `round_period_ms` and `knock_lifetime_ms`
 
 - A pitcher writes one round every `round_period_ms`.
 - A catcher polls back to back, so a faster link reads pitches sooner,
   raising survival, and raises each Dropspot's egress.
-- `round_gap_limit_ms` bounds the witnessed time between consecutive rounds of
-  a run ([step 9](../spec/steps/09-observe-and-hand-off.md)), is the knock
-  nonce lifetime, and exceeds `round_period_ms`.
+- `knock_lifetime_ms` is how long after its last round a window still answers
+  a knock ([step 10](../spec/steps/10-knock.md)). It should cover how long
+  the window's pitches linger in slots plus the catcher's journal delay;
+  longer costs the pitcher about `knock_lifetime_ms / round_period_ms` more
+  HMACs for every datagram it reads.
 
 ## `required_contiguous_rounds`
 
