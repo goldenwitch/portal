@@ -1,34 +1,74 @@
 //! Step 4: Publish
 
-use std::{net::SocketAddr, time::Duration};
+use std::net::SocketAddr;
 
-use portal::{Failure, PublicationPhase};
+use portal::{Clock, Failure, Portal, PublicationPhase, Unreachable};
 
-use crate::support::network::{deploy, loopback, portals};
+use crate::support::{
+    network::{deploy, group, loopback, portals},
+    watchdog::watched,
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_publication_emits_one_round_every_round_period() {
-    let community = deploy(4, |settings| {
-        settings.community.dropspots_written_per_round = 3
-    });
-    let [portal] = portals(&community.manifest, 1).try_into().unwrap();
-    let pitcher = portal.pitcher(&[loopback()]).unwrap();
-    let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+    watched(
+        "a_publication_emits_one_round_every_round_period",
+        |dog| async move {
+            const START_MS: i64 = 1_700_000_000_000;
+            const ROUNDS: u64 = 10;
+            let community = deploy(4, |settings| {
+                settings.community.dropspots_written_per_round = 3
+            });
+            let [key] = group(&community.manifest, "test-group", 1)
+                .try_into()
+                .unwrap();
+            // The portal clock moves only when the test moves it, so each round's time is exact.
+            let (clock, time) = Clock::manual(START_MS);
+            let portal = Portal::from_key_with(key, clock);
+            let period = portal.parameters().round_period_ms;
+            let pitcher = portal.pitcher(&[loopback()]).unwrap();
+            let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let mut state = publication.state();
+            let at = |round: u64| START_MS + i64::try_from(round * period).unwrap();
 
-    tokio::time::sleep(Duration::from_millis(1_050)).await;
-    let state = publication.state().now();
-    let telemetry = state.writes;
-    // Rounds start at once and follow every 100 ms.
-    assert!((7..=12).contains(&telemetry.rounds), "{telemetry:?}");
-    assert_eq!(telemetry.unwritten_rounds, 0);
-    assert_eq!(telemetry.launched, 3 * telemetry.rounds);
-    assert_eq!(state.phase, PublicationPhase::Active);
+            // The first round comes at once, and each next one when the clock reaches its slot
+            // on the grid, not before.
+            for k in 0..ROUNDS {
+                let emitted = dog
+                    .reach(&format!("round {k} emitted"), &mut state, |state| {
+                        state.writes.rounds > k
+                    })
+                    .await;
+                assert_eq!(emitted.phase, PublicationPhase::Active, "{emitted:?}");
+                assert_eq!(emitted.writes.rounds, k + 1, "{emitted:?}");
+                assert_eq!(emitted.last_witnessed_ms, Some(at(k)), "{emitted:?}");
+                assert_eq!(emitted.next_due_ms, Some(at(k + 1)), "{emitted:?}");
+                assert_eq!(emitted.writes.launched, 3 * (k + 1), "{emitted:?}");
+                assert_eq!(emitted.writes.unwritten_rounds, 0, "{emitted:?}");
+                if k + 1 < ROUNDS {
+                    time.advance_ms(period);
+                }
+            }
 
-    publication.retire();
-    assert_eq!(publication.state().now().phase, PublicationPhase::Retired);
-    let retired = publication.state().now().writes.rounds;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(publication.state().now().writes.rounds, retired);
+            publication.retire();
+            assert_eq!(publication.state().now().phase, PublicationPhase::Retired);
+            // The next round falls due, and none comes.
+            time.advance_ms(period);
+            let retired = dog
+                .settled("every write of the retired publication done", &mut state)
+                .await;
+            assert_eq!(retired.phase, PublicationPhase::Retired, "{retired:?}");
+            assert_eq!(retired.writes.rounds, ROUNDS, "{retired:?}");
+            assert_eq!(retired.writes.launched, 3 * ROUNDS, "{retired:?}");
+            assert_eq!(retired.next_due_ms, None, "{retired:?}");
+            assert_eq!(
+                state.until(|state| state.writes.rounds > ROUNDS).await,
+                Err(Unreachable(retired)),
+                "a settled publication emits no more rounds"
+            );
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
