@@ -153,6 +153,15 @@ impl Publication {
         })
     }
 
+    /// When the next of its windows stops being live, if any has emitted its last round.
+    pub fn next_window_end_ms(&self) -> Option<i64> {
+        let lifetime = self.parameters.knock_lifetime_ms;
+        self.windows
+            .iter()
+            .filter_map(|window| window.ends_ms(lifetime))
+            .min()
+    }
+
     /// Forgets every window no longer live at `now_ms`, with its key.
     pub fn forget(&mut self, now_ms: i64) {
         let lifetime = self.parameters.knock_lifetime_ms;

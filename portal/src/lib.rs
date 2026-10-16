@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod catcher;
+mod connection;
 mod dropspot;
 mod gate;
 mod journal;
@@ -10,19 +11,19 @@ pub mod transport;
 mod tunnel;
 
 use std::{
+    collections::VecDeque,
     error::Error as StdError,
     fmt, fs,
     path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
+use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 pub use bytes;
 pub use catcher::{CatchTelemetry, Catcher};
+pub use connection::{Connection, ConnectionTelemetry};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
@@ -42,13 +43,18 @@ pub use tunnel::{
 
 use portal_core::parameters::Parameters;
 
+/// How many of its own most recent publication ids a Portal remembers, so its catcher never
+/// knocks them while their pitches linger.
+const REMEMBERED_PUBLICATIONS: usize = 256;
+
 /// The runtime Portal opened from a secret `portal.key` file.
 pub struct Portal {
     key: PortalKey,
     parameters: Parameters,
     clock: Clock,
-    open: AtomicBool,
+    open: watch::Sender<bool>,
     publications: Mutex<Vec<Arc<pitcher::PublicationState>>>,
+    published: Mutex<VecDeque<[u8; 32]>>,
 }
 
 impl Portal {
@@ -66,8 +72,9 @@ impl Portal {
             parameters: Parameters::of(key.manifest()),
             key,
             clock,
-            open: AtomicBool::new(true),
+            open: watch::channel(true).0,
             publications: Mutex::new(Vec::new()),
+            published: Mutex::new(VecDeque::new()),
         }))
     }
 
@@ -92,19 +99,43 @@ impl Portal {
 
     /// Whether the Portal has not been retired.
     pub fn is_open(&self) -> bool {
-        self.open.load(Ordering::SeqCst)
+        *self.open.borrow()
     }
 
-    /// Retires the Portal and every publication it holds; a handshake not yet complete fails.
+    /// Resolves once the Portal is retired.
+    pub(crate) async fn retired(&self) {
+        let mut open = self.open.subscribe();
+        let _ = open.wait_for(|open| !open).await;
+    }
+
+    /// Retires the Portal: every publication it holds, its catchers, and every handshake not
+    /// yet complete. Completed tunnels keep working.
     pub fn retire(&self) {
         let publications = {
             let mut publications = self.publications.lock().expect("publication lock");
-            self.open.store(false, Ordering::SeqCst);
+            self.open.send_replace(false);
             std::mem::take(&mut *publications)
         };
         for publication in publications {
             publication.retire();
         }
+    }
+
+    /// Records one of this Portal's publication ids.
+    pub(crate) fn record_publication(&self, id: [u8; 32]) {
+        let mut published = self.published.lock().expect("publication lock");
+        if published.len() == REMEMBERED_PUBLICATIONS {
+            published.pop_front();
+        }
+        published.push_back(id);
+    }
+
+    /// Whether `id` is one of this Portal's own publications.
+    pub(crate) fn published(&self, id: &[u8; 32]) -> bool {
+        self.published
+            .lock()
+            .expect("publication lock")
+            .contains(id)
     }
 }
 

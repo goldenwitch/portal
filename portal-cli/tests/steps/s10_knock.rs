@@ -121,3 +121,31 @@ async fn a_retired_publications_windows_answer_no_knock() {
     assert_eq!(reply, None);
     assert_eq!(pitcher.telemetry().rejected, 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reply_leaves_from_the_knocked_address() {
+    let community = deploy(4, |_| {});
+    let [pitcher_key, catcher_key] = group(&community.manifest, "members", 2).try_into().unwrap();
+    let portal = portal::Portal::from_key(pitcher_key).unwrap();
+    // Bound to every local address, published at one of them that is not the default source.
+    let pitcher = portal.pitcher(&["0.0.0.0:0".parse().unwrap()]).unwrap();
+    let port = pitcher.local_addresses()[0].port();
+    let knocked = std::net::SocketAddr::from(([127, 0, 0, 77], port));
+    let _publication = pitcher.publish(vec![knocked]).unwrap();
+    let discovery = discover(&community.manifest, &catcher_key).await;
+
+    let (tunnel_key, knock_key, datagram) = knock(&discovery);
+    let socket = tokio::net::UdpSocket::bind(loopback()).await.unwrap();
+    socket.send_to(&datagram, knocked).await.unwrap();
+    let mut reply = [0; 64];
+    let (length, from) = tokio::time::timeout(QUIET, socket.recv_from(&mut reply))
+        .await
+        .expect("a reply")
+        .unwrap();
+    assert_eq!(from, knocked);
+    assert!(
+        knock_key
+            .open_reply(tunnel_key.pin(), &reply[..length])
+            .is_some()
+    );
+}

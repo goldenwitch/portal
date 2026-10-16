@@ -20,20 +20,25 @@ pub(super) fn mint(
         return Err("COMMUNITY must be a .community file".into());
     }
 
-    let community_bytes = fs::read(community_path)?;
+    // Step 2: every failed check is InvalidPortalKey, before any network activity.
+    let invalid = |detail: String| format!("InvalidPortalKey: {detail}");
+    let community_bytes = fs::read(community_path)
+        .map_err(|error| invalid(format!("{}: {error}", community_path.display())))?;
     let hash_path = community_path.with_extension("hash");
-    let hash_bytes =
-        fs::read(&hash_path).map_err(|error| format!("{}: {error}", hash_path.display()))?;
-    let manifest =
-        Manifest::from_files(&community_bytes, &hash_bytes).map_err(|error| error.to_string())?;
+    let hash_bytes = fs::read(&hash_path)
+        .map_err(|error| invalid(format!("{}: {error}", hash_path.display())))?;
+    let manifest = Manifest::from_files(&community_bytes, &hash_bytes)
+        .map_err(|error| invalid(error.to_string()))?;
 
     let output_path = output_directory.join("portal.key");
     let mut group_secret = Zeroizing::new([0; GROUP_SECRET_BYTES]);
     getrandom::fill(&mut *group_secret)
-        .map_err(|error| format!("secure entropy unavailable: {error}"))?;
+        .map_err(|error| invalid(format!("secure entropy unavailable: {error}")))?;
     let portal_key = PortalKey::from_secret(manifest, group_label.to_owned(), &mut group_secret)
-        .map_err(|error| error.to_string())?;
-    let portal_key_file = portal_key.to_file().map_err(|error| error.to_string())?;
+        .map_err(|error| invalid(error.to_string()))?;
+    let portal_key_file = portal_key
+        .to_file()
+        .map_err(|error| invalid(error.to_string()))?;
 
     write_key_file(&output_path, &portal_key_file)?;
     drop(portal_key_file);

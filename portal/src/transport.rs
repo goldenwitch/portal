@@ -4,7 +4,7 @@
 use std::{
     fmt,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -18,7 +18,7 @@ use quinn::{
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, Error as TlsError, SignatureScheme,
     client::{
-        AlwaysResolvesClientRawPublicKeys, Resumption,
+        ResolvesClientCert, Resumption,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
     crypto::{
@@ -30,7 +30,7 @@ use rustls::{
         UnixTime,
     },
     server::{
-        AlwaysResolvesServerRawPublicKeys, NoServerSessionStorage,
+        ClientHello, NoServerSessionStorage, ResolvesServerCert,
         danger::{ClientCertVerified, ClientCertVerifier},
     },
     sign::CertifiedKey,
@@ -59,7 +59,8 @@ pub fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfi
     transport.max_idle_timeout(Some(
         IdleTimeout::try_from(idle_timeout).unwrap_or(IdleTimeout::from(VarInt::MAX)),
     ));
-    if keep_alive {
+    // A zero max_idle_timeout disables it (RFC 9000, 10.1), and with it the keep-alive.
+    if keep_alive && !idle_timeout.is_zero() {
         transport.keep_alive_interval(Some(idle_timeout / 2));
     }
     Arc::new(transport)
@@ -183,10 +184,56 @@ impl ServerCertVerifier for UnverifiedDropspot {
     }
 }
 
-/// A fresh P-256 tunnel key for one connection, and its pin.
+/// A fresh P-256 tunnel key for one connection, and its pin. TLS reaches the private key only
+/// through this value: once it is dropped, no handshake can use the key again, though rustls keeps
+/// its configuration for as long as the connection lives.
 pub struct TunnelKey {
-    certified: Arc<CertifiedKey>,
+    slot: Arc<KeySlot>,
     pin: Pin,
+}
+
+/// The one place a tunnel key's TLS configurations find it; emptied when the key is dropped.
+#[derive(Debug)]
+struct KeySlot(Mutex<Option<Arc<CertifiedKey>>>);
+
+impl KeySlot {
+    fn key(&self) -> Option<Arc<CertifiedKey>> {
+        self.0.lock().expect("key slot lock").clone()
+    }
+}
+
+impl ResolvesClientCert for KeySlot {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        _sigschemes: &[SignatureScheme],
+    ) -> Option<Arc<CertifiedKey>> {
+        self.key()
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        true
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+impl ResolvesServerCert for KeySlot {
+    fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        self.key()
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for TunnelKey {
+    fn drop(&mut self) {
+        self.slot.0.lock().expect("key slot lock").take();
+    }
 }
 
 impl TunnelKey {
@@ -208,7 +255,7 @@ impl TunnelKey {
         let pin = knock::pin(&spki);
         let certified = CertifiedKey::new(vec![CertificateDer::from(spki)], signing);
         Ok(Self {
-            certified: Arc::new(certified),
+            slot: Arc::new(KeySlot(Mutex::new(Some(Arc::new(certified))))),
             pin,
         })
     }
@@ -224,9 +271,7 @@ impl TunnelKey {
         idle_timeout: Duration,
     ) -> (quinn::ClientConfig, PinCheck) {
         let check = PinCheck::new(pin_p);
-        let tls = client_tls(Arc::new(check.clone())).with_client_cert_resolver(Arc::new(
-            AlwaysResolvesClientRawPublicKeys::new(self.certified.clone()),
-        ));
+        let tls = client_tls(Arc::new(check.clone())).with_client_cert_resolver(self.slot.clone());
         (finish_client(tls, transport(idle_timeout, true)), check)
     }
 
@@ -241,9 +286,7 @@ impl TunnelKey {
             .with_protocol_versions(&[&TLS13])
             .expect("the provider supports TLS 1.3")
             .with_client_cert_verifier(Arc::new(check.clone()))
-            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
-                self.certified.clone(),
-            )));
+            .with_cert_resolver(self.slot.clone());
         (finish_server(tls, transport(idle_timeout, true)), check)
     }
 }
@@ -477,6 +520,31 @@ mod tests {
         let (client, client_check) = catcher.dial_config(*other.pin(), IDLE);
         assert!(dial(client, address).await.is_none());
         assert!(client_check.mismatched());
+        assert!(!served.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_tunnel_key_serves_no_further_handshake() {
+        let (pitcher, catcher) = (
+            TunnelKey::generate().unwrap(),
+            TunnelKey::generate().unwrap(),
+        );
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
+        drop(catcher);
+        let (address, served) = serve(server).await;
+        let _connection = dial(client, address).await;
+        assert!(!served.await.unwrap(), "the catcher's key is gone");
+
+        let catcher = TunnelKey::generate().unwrap();
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
+        drop(pitcher);
+        let (address, served) = serve(server).await;
+        assert!(
+            dial(client, address).await.is_none(),
+            "the pitcher's key is gone"
+        );
         assert!(!served.await.unwrap());
     }
 

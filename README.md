@@ -41,18 +41,28 @@ cargo run -p portal-cli -- validate portal.key
 with intended members; do not publish it. The repository ignores `portal.key`
 so it is not accidentally committed.
 
-## Run a rendezvous
+## Open a portal
 
-A member pitches through the community's Dropspots, and another member catches
-it and opens an HTTP/3 tunnel to it:
+Members of a group open their portals and they find each other: each portal
+pitches and catches through the community's Dropspots at once, and the bytes
+written into one come out of the other.
+
+```rust
+let portal = Portal::open("portal.key")?;
+let mut pipe = portal.connect(&["192.0.2.10:7000".parse()?], vec![])?;
+pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
+```
+
+From the command line, `open` is a pipe between standard input and standard
+output:
 
 ```powershell
-cargo run -p portal-cli -- pitch portal.key --listen 192.0.2.10:7000
-cargo run -p portal-cli -- catch portal.key --message "hello"
+echo hello | cargo run -p portal-cli -- open portal.key --listen 192.0.2.10:7000
 ```
 
 The [reference communities](communities/README.md) come with scripts that
-deploy every Dropspot and run both sides; CI runs them on every change.
+deploy every Dropspot and open two members' portals and an outsider's; CI runs
+them on every change.
 
 ## Repository map
 

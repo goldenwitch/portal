@@ -4,7 +4,7 @@ use std::fs;
 
 use portal::Portal;
 
-use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, to_hex};
+use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, stderr, to_hex};
 
 const LABEL: &str = "team-雪";
 
@@ -42,7 +42,9 @@ fn minting_accepts_only_a_verified_community() {
     let community = mint_example(&scratch);
     fs::write(community.with_extension("hash"), "00".repeat(32)).unwrap();
 
-    assert!(!mint_key(&community, LABEL, &scratch.0).status.success());
+    let refused = mint_key(&community, LABEL, &scratch.0);
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("InvalidPortalKey"));
     assert!(!scratch.path("portal.key").exists());
 }
 

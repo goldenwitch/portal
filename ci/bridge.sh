@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deploys the bridge reference community's sixteen Dropspots as containers on a dual-stack
-# Docker network, each at its listed address and port 443, runs a pitcher in a container of
-# its own, and catches it from the host.
+# Docker network, each at its listed address and port 443, opens two members' portals and an
+# outsider's in containers of their own, and checks that the members' messages crossed and the
+# outsider found no one.
 #
 # PORTAL_BRIDGE_IPV6=0 deploys only the IPv4 half, for hosts without IPv6; the community
 # then has eight Dropspots withheld, fewer than its withholding floor.
@@ -47,22 +48,35 @@ done
 running=$(docker ps -q --filter label=portal-bridge --filter status=running | wc -l)
 echo "Deployed $deployed of $index Dropspots; $running running"
 ((running == deployed))
-
 mint_keys bridge
-listen=(--listen 10.77.0.100:7000)
-pitcher_address=(--ip 10.77.0.100)
-if ((ipv6)); then
-    listen+=(--listen "[fd77:77::100]:7000")
-    pitcher_address+=(--ip6 fd77:77::100)
-fi
-run --name pitcher "${pitcher_address[@]}" -v "$work/member:/key:ro" "$image" \
-    /opt/portal/portal-cli pitch /key/portal.key "${listen[@]}" --tunnels 1
 
-outsider_finds_nothing 10
-member_catches bridge
-status=$(docker wait pitcher)
-docker logs pitcher
-((status == 0))
+# A portal in its own container at 10.77.0.<host> and fd77:77::<host>, listening on both.
+open_portal() {
+    local name=$1 key=$2 host=$3 message=$4 timeout=$5
+    local address=(--ip "10.77.0.$host") listen="--listen '10.77.0.$host:7000'"
+    if ((ipv6)); then
+        address+=(--ip6 "fd77:77::$host")
+        listen+=" --listen '[fd77:77::$host]:7000'"
+    fi
+    run --name "$name" "${address[@]}" -v "$work/$key:/key:ro" "$image" sh -c \
+        "echo '$message' | /opt/portal/portal-cli open /key/portal.key $listen --timeout $timeout"
+}
+open_portal first member 100 "hello from the first member" 120
+open_portal second member 101 "hello from the second member" 120
+open_portal outsider outsider 102 "hello from an outsider" 15
+
+for name in first second outsider; do
+    status=$(docker wait "$name")
+    docker logs "$name" >"$work/$name.out" 2>"$work/$name.err"
+    if [[ $name == outsider ]]; then
+        ((status != 0))
+    else
+        ((status == 0))
+    fi
+done
+member_received first "hello from the second member"
+member_received second "hello from the first member"
+outsider_found_no_one
 
 # A Dropspot emits no logs, telemetry, or diagnostics.
 for container in $(docker ps -aq --filter label=portal-bridge --filter name=dropspot-); do
@@ -71,4 +85,4 @@ for container in $(docker ps -aq --filter label=portal-bridge --filter name=drop
         exit 1
     fi
 done
-echo "The bridge community carried a rendezvous"
+echo "The bridge community carried both members' bytes"

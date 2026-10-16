@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Deploys the loopback reference community's Dropspots as one process each on 127.0.1.x,
-# pitches from 127.0.0.1, and catches the pitcher through them.
+# Deploys the loopback reference community's Dropspots as one process each on 127.0.1.x, opens
+# two members' portals and an outsider's on 127.0.0.1, and checks that the members' messages
+# crossed and the outsider found no one.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -19,16 +20,29 @@ for host in $(hosts loopback); do
     index=$((index + 1))
 done
 echo "Deployed $index Dropspots"
-
 mint_keys loopback
-"$bin/portal-cli" pitch "$work/member/portal.key" --listen 127.0.0.1:7000 --tunnels 1 >"$work/pitch.log" 2>&1 &
-pitcher=$!
-pids+=("$pitcher")
 
-outsider_finds_nothing 5
-member_catches loopback
-wait "$pitcher"
-cat "$work/pitch.log"
+open_portal() {
+    local name=$1 key=$2 port=$3 message=$4 timeout=$5
+    echo "$message" | "$bin/portal-cli" open "$work/$key/portal.key" --listen "127.0.0.1:$port" \
+        --timeout "$timeout" >"$work/$name.out" 2>"$work/$name.err"
+}
+open_portal first member 7000 "hello from the first member" 120 &
+first=$!
+open_portal second member 7001 "hello from the second member" 120 &
+second=$!
+open_portal outsider outsider 7002 "hello from an outsider" 10 &
+outsider=$!
+
+wait "$first"
+wait "$second"
+if wait "$outsider"; then
+    echo "the outsider's portal ended as if it had found someone" >&2
+    exit 1
+fi
+member_received first "hello from the second member"
+member_received second "hello from the first member"
+outsider_found_no_one
 
 # A Dropspot emits no logs, telemetry, or diagnostics.
 for log in "$work"/dropspot-*.log; do
@@ -37,4 +51,4 @@ for log in "$work"/dropspot-*.log; do
         exit 1
     fi
 done
-echo "The loopback community carried a rendezvous"
+echo "The loopback community carried both members' bytes"

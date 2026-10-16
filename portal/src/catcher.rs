@@ -19,17 +19,21 @@ use portal_core::{
     pitch::{self, Pitch},
 };
 use quinn::{EndpointConfig, TokioRuntime};
-use tokio::{net::UdpSocket, sync::mpsc, task::JoinSet, time::Instant};
+use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
 
 use crate::{
-    Error, OsEntropy, Portal, dropspot::DropspotReader, journal::Journal, transport::TunnelKey,
-    tunnel::CatcherTunnel,
+    Error, OsEntropy, Portal,
+    dropspot::DropspotReader,
+    journal::{self, Journal},
+    platform::later,
+    transport::TunnelKey,
+    tunnel::{CatcherTunnel, H3_NO_ERROR},
 };
 
 /// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
 const FAILED_READ_PAUSE: Duration = Duration::from_millis(50);
 
-/// How many handed-off windows wait for `catch` before observing waits.
+/// The most handed-off windows waiting to be knocked; a newer one drops the oldest.
 const DISCOVERY_QUEUE: usize = 64;
 
 #[derive(Default)]
@@ -38,13 +42,15 @@ struct CatchCounters {
     failed_reads: AtomicU64,
     opened: AtomicU64,
     discoveries: AtomicU64,
+    own: AtomicU64,
+    stale: AtomicU64,
     knocks: AtomicU64,
     answered: AtomicU64,
     failed_dials: AtomicU64,
 }
 
 /// What the catcher has read, opened, and knocked, recorded only locally.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CatchTelemetry {
     /// Reads appended to the journal.
     pub reads: u64,
@@ -54,6 +60,10 @@ pub struct CatchTelemetry {
     pub opened: u64,
     /// Windows observed and handed off.
     pub discoveries: u64,
+    /// Discoveries of this Portal's own publications, which it never knocks.
+    pub own: u64,
+    /// Discoveries that waited too long to be knocked to still be live.
+    pub stale: u64,
     /// Knocks sent.
     pub knocks: u64,
     /// Knocks answered with a valid reply.
@@ -73,11 +83,19 @@ struct Contact {
     replied: Instant,
 }
 
-/// The catcher of a Portal. From creation until it is dropped, it polls, opens, and observes
-/// in the background, whatever it has found; `catch` knocks what it observes.
+/// A handed-off window and when it was handed off.
+type Discovered = (Instant, Discovery);
+
+/// The catcher of a Portal. From creation until it is dropped or the Portal retires, it polls,
+/// opens, and observes in the background, whatever it has found; `catch` knocks what it
+/// observes.
 pub struct Catcher {
+    portal: Arc<Portal>,
     counters: Arc<CatchCounters>,
-    discoveries: tokio::sync::Mutex<mpsc::Receiver<Discovery>>,
+    discoveries: tokio::sync::Mutex<journal::Reader<Discovered>>,
+    /// The longest a window can stay live after it is observed:
+    /// `(window_rounds - 1) x round_period_ms + knock_lifetime_ms`.
+    stale_after: Duration,
     budget: Duration,
     idle: Duration,
     _work: JoinSet<()>,
@@ -93,14 +111,15 @@ impl Catcher {
         let opened = Arc::new(Journal::new(
             settings.community.opened_journal_entries as usize,
         ));
-        let (discovered, discoveries) = mpsc::channel(DISCOVERY_QUEUE);
+        let discovered = Arc::new(Journal::new(DISCOVERY_QUEUE));
+        let discoveries = discovered.reader();
 
         let mut work = JoinSet::new();
         let reader = DropspotReader::new(portal.key.manifest());
         for _ in 0..parameters.dropspots_read_per_poll {
             work.spawn(read_loop(
+                portal.clone(),
                 reader.clone(),
-                parameters.dropspot_count,
                 journal.clone(),
                 counters.clone(),
             ));
@@ -117,9 +136,14 @@ impl Catcher {
             discovered,
             counters.clone(),
         ));
+        let stale_after = (parameters.window_rounds - 1)
+            .saturating_mul(parameters.round_period_ms)
+            .saturating_add(parameters.knock_lifetime_ms);
         Self {
+            portal: portal.clone(),
             counters,
             discoveries: tokio::sync::Mutex::new(discoveries),
+            stale_after: Duration::from_millis(stale_after),
             budget: Duration::from_secs(settings.lifecycle.handshake_budget_seconds),
             idle: Duration::from_secs(settings.lifecycle.idle_timeout_seconds),
             _work: work,
@@ -134,6 +158,8 @@ impl Catcher {
             failed_reads: load(&counters.failed_reads),
             opened: load(&counters.opened),
             discoveries: load(&counters.discoveries),
+            own: load(&counters.own),
+            stale: load(&counters.stale),
             knocks: load(&counters.knocks),
             answered: load(&counters.answered),
             failed_dials: load(&counters.failed_dials),
@@ -141,30 +167,37 @@ impl Catcher {
     }
 
     /// Knocks each discovery as it is handed off until one knock is answered and its handshake
-    /// yields a ready tunnel. Polling goes on in the background either way.
+    /// yields a ready tunnel. Polling goes on in the background either way. The Portal's own
+    /// publications are never knocked: a Portal is one role in a rendezvous.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
+        let retired = || Error::new(Failure::InvalidState, "the Portal is retired");
         let mut discoveries = self.discoveries.lock().await;
         let mut knocks = JoinSet::new();
         loop {
             tokio::select! {
-                discovery = discoveries.recv() => {
-                    let Some(discovery) = discovery else {
-                        return Err(Error::new(Failure::InvalidState, "the catcher stopped"));
-                    };
-                    knocks.spawn(knock(discovery, self.budget, self.counters.clone()));
+                discovered = discoveries.next() => {
+                    let (observed, discovery) = &*discovered;
+                    if self.portal.published(&discovery.publication_id) {
+                        self.counters.own.fetch_add(1, Ordering::Relaxed);
+                    } else if observed.elapsed() > self.stale_after {
+                        self.counters.stale.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        knocks.spawn(knock(discovered.clone(), self.budget, self.counters.clone()));
+                    }
                 }
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
                     self.counters.answered.fetch_add(1, Ordering::Relaxed);
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
-                    match dial(contact, self.budget, self.idle).await {
+                    match dial(&self.portal, contact, self.budget, self.idle).await {
                         Ok(tunnel) => return Ok(tunnel),
                         Err(_) => {
                             self.counters.failed_dials.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 }
+                () = self.portal.retired() => return Err(retired()),
             }
         }
     }
@@ -173,13 +206,13 @@ impl Catcher {
 /// `read_loop`: reads a Dropspot chosen uniformly at random, then another, as often as it can,
 /// appending each read with the index it chose.
 async fn read_loop(
+    portal: Arc<Portal>,
     reader: DropspotReader,
-    dropspot_count: u64,
     journal: Arc<Journal<(u16, Bytes)>>,
     counters: Arc<CatchCounters>,
 ) {
-    loop {
-        let Ok(index) = entropy::below(&mut OsEntropy, dropspot_count) else {
+    while portal.is_open() {
+        let Ok(index) = entropy::below(&mut OsEntropy, portal.parameters.dropspot_count) else {
             tokio::time::sleep(FAILED_READ_PAUSE).await;
             continue;
         };
@@ -229,7 +262,7 @@ async fn open_journal(
 async fn observe(
     portal: Arc<Portal>,
     opened: Arc<Journal<Pitch>>,
-    discovered: mpsc::Sender<Discovery>,
+    discovered: Arc<Journal<Discovered>>,
     counters: Arc<CatchCounters>,
 ) {
     let mut observer = Observer::new(portal.parameters);
@@ -240,9 +273,7 @@ async fn observe(
         let discoveries = observer.observe(&entry, snapshot.iter().map(|pitch| &**pitch));
         for discovery in discoveries {
             counters.discoveries.fetch_add(1, Ordering::Relaxed);
-            if discovered.send(discovery).await.is_err() {
-                return;
-            }
+            discovered.append((Instant::now(), discovery));
         }
     }
 }
@@ -250,13 +281,14 @@ async fn observe(
 /// `knock`: one datagram from a fresh socket to each of the discovery's addresses, all launched
 /// at once; the first valid reply makes a contact.
 async fn knock(
-    discovery: Discovery,
+    discovered: Arc<Discovered>,
     budget: Duration,
     counters: Arc<CatchCounters>,
 ) -> Option<Contact> {
+    let (_, discovery) = &*discovered;
     let knock_key = KnockKey::new(&discovery.key);
     let mut replies = JoinSet::new();
-    for address in discovery.addresses {
+    for address in discovery.addresses.iter().copied() {
         let (knock_key, counters, window) = (knock_key.clone(), counters.clone(), discovery.w);
         replies.spawn(async move {
             let tunnel_key = TunnelKey::generate().ok()?;
@@ -303,7 +335,12 @@ async fn knock(
 
 /// `dial`: QUIC from the socket that knocked to the address that replied, authenticated by the
 /// catcher's tunnel key and accepting only the pitcher's pinned key.
-async fn dial(contact: Contact, budget: Duration, idle: Duration) -> Result<CatcherTunnel, Error> {
+async fn dial(
+    portal: &Portal,
+    contact: Contact,
+    budget: Duration,
+    idle: Duration,
+) -> Result<CatcherTunnel, Error> {
     let invalid =
         |error: &dyn std::fmt::Display| Error::new(Failure::InvalidState, error.to_string());
     let socket = contact.socket.into_std().map_err(|error| invalid(&error))?;
@@ -339,11 +376,16 @@ async fn dial(contact: Contact, budget: Duration, idle: Duration) -> Result<Catc
         });
         Ok::<_, Error>((connection, sender, driver))
     };
-    let (connection, sender, driver) = tokio::time::timeout_at(contact.replied + budget, handshake)
-        .await
-        .map_err(|_| Error::new(Failure::DeadlineExceeded, "handshake"))??;
-    // The tunnel key served this one connection; rustls holds what the connection needs.
+    let outcome = tokio::time::timeout_at(later(contact.replied, budget), handshake).await;
+    // The tunnel key served this one handshake; it goes whether the handshake completed or not.
     drop(contact.tunnel_key);
+    let (connection, sender, driver) =
+        outcome.map_err(|_| Error::new(Failure::DeadlineExceeded, "handshake"))??;
+    if !portal.is_open() {
+        connection.close(H3_NO_ERROR.into(), b"");
+        driver.abort();
+        return Err(Error::new(Failure::InvalidState, "the Portal is retired"));
+    }
     Ok(CatcherTunnel {
         window: contact.window,
         connection,

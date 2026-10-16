@@ -2,8 +2,9 @@
 
 Each reference community is a source and the `.community` and `.hash` files minted
 from it ([manifest](../spec/manifest.md#files)). CI deploys every Dropspot each one
-lists and carries a rendezvous through it; a test checks that the committed files
-are what their sources mint.
+lists, opens two members' portals and an outsider's through it, and checks that
+the members' bytes crossed and the outsider found no one; a test checks that the
+committed files are what their sources mint.
 
 | Community | Dropspots | Deployment | Shape |
 | --- | --- | --- | --- |

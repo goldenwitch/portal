@@ -13,8 +13,8 @@ use clap::{Parser, Subcommand};
 use portal::manifest::Manifest;
 use portal_cli::{EXAMPLE_SOURCE, error_messages, mint};
 
+mod open;
 mod portal_key;
-mod rendezvous;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -59,29 +59,20 @@ enum Command {
         #[arg(long = "output-dir", value_name = "DIRECTORY", default_value = ".")]
         output_directory: PathBuf,
     },
-    /// Publish through the community's Dropspots and answer each tunnel with an HTTP/3 echo.
-    Pitch {
+    /// Open a portal: find the group's other open portals through the community, write
+    /// standard input into the pipe, and write what comes out of it to standard output.
+    Open {
         #[arg(value_name = "KEY")]
         key: PathBuf,
         /// An address to read knocks at; repeat for more.
         #[arg(long, value_name = "ADDRESS", required = true)]
         listen: Vec<SocketAddr>,
         /// An address to publish, where knocks reach a listening address; the listening
-        /// addresses by default.
+        /// addresses by default. A portal behind address translation publishes its public one.
         #[arg(long, value_name = "ADDRESS")]
         advertise: Vec<SocketAddr>,
-        /// Exit once this many tunnels have closed.
-        #[arg(long, value_name = "COUNT")]
-        tunnels: Option<u64>,
-    },
-    /// Find a pitcher of the group, send a message through the tunnel, and print the reply.
-    Catch {
-        #[arg(value_name = "KEY")]
-        key: PathBuf,
-        #[arg(long, value_name = "TEXT", default_value = "hello through the portal")]
-        message: String,
-        /// Give up after this many seconds.
-        #[arg(long, value_name = "SECONDS", default_value_t = 120)]
+        /// Give up when the pipe has not ended after this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600)]
         timeout: u64,
     },
 }
@@ -113,19 +104,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             group_label,
             output_directory,
         } => portal_key::mint(&community, &group_label, &output_directory),
-        Command::Pitch {
+        Command::Open {
             key,
             listen,
             advertise,
-            tunnels,
-        } => runtime()?.block_on(rendezvous::pitch(&key, &listen, advertise, tunnels)),
-        Command::Catch {
-            key,
-            message,
             timeout,
-        } => runtime()?.block_on(rendezvous::catch(
+        } => runtime()?.block_on(open::open(
             &key,
-            &message,
+            &listen,
+            advertise,
             Duration::from_secs(timeout),
         )),
     }

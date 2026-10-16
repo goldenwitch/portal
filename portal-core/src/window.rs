@@ -151,10 +151,15 @@ impl Window {
     /// Whether the window answers knocks at `now_ms`: from its first round until
     /// `knock_lifetime_ms` after the witnessed time of its last.
     pub fn is_live(&self, now_ms: i64, knock_lifetime_ms: u64) -> bool {
-        self.last_witnessed_ms.is_none_or(|last| {
-            let lifetime = i64::try_from(knock_lifetime_ms).unwrap_or(i64::MAX);
-            now_ms < last.saturating_add(lifetime)
-        })
+        self.ends_ms(knock_lifetime_ms)
+            .is_none_or(|ends| now_ms < ends)
+    }
+
+    /// When the window stops being live, once its last round has been emitted.
+    pub fn ends_ms(&self, knock_lifetime_ms: u64) -> Option<i64> {
+        let lifetime = i64::try_from(knock_lifetime_ms).unwrap_or(i64::MAX);
+        self.last_witnessed_ms
+            .map(|last| last.saturating_add(lifetime))
     }
 
     /// Step 10's `answer` for this window: `None` when `datagram` is not a knock under its key,

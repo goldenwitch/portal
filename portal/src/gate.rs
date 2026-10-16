@@ -6,7 +6,7 @@ use std::{
     collections::HashSet,
     fmt, io,
     io::IoSliceMut,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll, ready},
@@ -18,11 +18,16 @@ use quinn::{
 };
 use tokio::sync::mpsc;
 
-/// A datagram from a source no knock admitted.
+/// A datagram from a source no knock admitted, and the local address it reached.
 pub struct Datagram {
     pub bytes: Vec<u8>,
     pub source: SocketAddr,
+    pub destination: Option<IpAddr>,
 }
+
+/// How many datagrams from unadmitted sources one poll reads before it yields, so a flood
+/// cannot hold QUIC's endpoint driver.
+const READS_PER_POLL: usize = 64;
 
 /// The sources an address's knocks admitted.
 #[derive(Default)]
@@ -61,14 +66,20 @@ impl Gate {
         }
     }
 
-    /// Sends one datagram from this address, waiting for the socket to take it.
-    pub async fn send(&self, destination: SocketAddr, contents: &[u8]) -> io::Result<()> {
+    /// Sends one datagram from `source`, the local address a knock reached, waiting for the
+    /// socket to take it.
+    pub async fn send(
+        &self,
+        source: Option<IpAddr>,
+        destination: SocketAddr,
+        contents: &[u8],
+    ) -> io::Result<()> {
         let transmit = Transmit {
             destination,
             ecn: None,
             contents,
             segment_size: None,
-            src_ip: None,
+            src_ip: source,
         };
         let mut poller = self.inner.clone().create_io_poller();
         loop {
@@ -108,7 +119,7 @@ impl AsyncUdpSocket for Gate {
         bufs: &mut [IoSliceMut<'_>],
         meta: &mut [RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        loop {
+        for _ in 0..READS_PER_POLL {
             let received = ready!(
                 self.inner
                     .poll_recv(context, &mut bufs[..1], &mut meta[..1])
@@ -126,9 +137,12 @@ impl AsyncUdpSocket for Gate {
                 let _ = self.knocks.try_send(Datagram {
                     bytes: datagram.to_vec(),
                     source: meta.addr,
+                    destination: meta.dst_ip,
                 });
             }
         }
+        context.waker().wake_by_ref();
+        Poll::Pending
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {

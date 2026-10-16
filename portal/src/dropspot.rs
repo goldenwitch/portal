@@ -64,7 +64,11 @@ impl Dropspots {
             write_path: community.write_path.as_str().into(),
             read_path: community.read_path.as_str().into(),
             deadline: Duration::from_millis(community.request_deadline_ms),
-            snapshot_bytes: (community.slots_per_dropspot * community.slot_size_bytes) as usize,
+            snapshot_bytes: community
+                .slots_per_dropspot
+                .checked_mul(community.slot_size_bytes)
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .unwrap_or(usize::MAX),
             client: transport::dropspot_client(Duration::from_millis(
                 community.request_deadline_ms,
             )),

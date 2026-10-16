@@ -1,5 +1,5 @@
-# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, show that an
-# outsider learns nothing from it, and catch a member's pitcher through it.
+# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, open two
+# members' portals and an outsider's through it, and check what came out of each.
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin=${PORTAL_BIN:-$root/target/release}
@@ -18,23 +18,28 @@ mint_keys() {
     "$bin/portal-cli" mint-key "$root/communities/$1.community" --group-label ci-outsider --output-dir "$work/outsider"
 }
 
-# An outsider reads the Dropspots while the member pitches, opens nothing, and finds no one.
-outsider_finds_nothing() {
-    if "$bin/portal-cli" catch "$work/outsider/portal.key" --timeout "$1" >"$work/outsider.log" 2>&1; then
-        cat "$work/outsider.log"
-        echo "an outsider caught a pitcher" >&2
+# A member's portal wrote the other member's message out, ended, and closed.
+member_received() {
+    local name=$1 expected=$2
+    echo "--- $name"
+    cat "$work/$name.err"
+    if ! grep -qx "$expected" "$work/$name.out"; then
+        echo "$name expected \"$expected\" and got:" >&2
+        cat "$work/$name.out" >&2
         return 1
     fi
-    cat "$work/outsider.log"
-    grep -q "no rendezvous" "$work/outsider.log"
-    grep -Eq "reads: [1-9]" "$work/outsider.log"
-    grep -q "opened: 0," "$work/outsider.log"
+    grep -q "^Closed: " "$work/$name.err"
 }
 
-# A member catches the pitcher and exchanges an HTTP/3 request through the tunnel.
-member_catches() {
-    local message="hello through the $1 community"
-    "$bin/portal-cli" catch "$work/member/portal.key" --message "$message" --timeout 120 | tee "$work/member.log"
-    grep -q "^Tunnel ready for window " "$work/member.log"
-    grep -q "^Reply 200 OK: POST /echo $message$" "$work/member.log"
+# The outsider's portal read the Dropspots, observed only its own windows, knocked no one,
+# and gave up.
+outsider_found_no_one() {
+    echo "--- outsider"
+    cat "$work/outsider.err"
+    [[ ! -s $work/outsider.out ]]
+    grep -q "the pipe did not end" "$work/outsider.err"
+    grep -Eq "reads: [1-9]" "$work/outsider.err"
+    grep -Eq "discoveries: ([0-9]+), own: \1," "$work/outsider.err"
+    grep -q "knocks: 0," "$work/outsider.err"
+    grep -q "tunnels: 0," "$work/outsider.err"
 }

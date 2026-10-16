@@ -1,86 +1,130 @@
-//! A pitcher and a catcher of one group meet through a deployed community and carry HTTP/3.
+//! Open portals of one group find each other through a deployed community and carry bytes,
+//! whichever tunnels form between them.
 
 mod support;
 
-use portal::{bytes::Buf, bytes::Bytes, http};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use support::network::{RENDEZVOUS, deploy, loopback, portals};
 
+/// Writes `message`, ends this side, and returns everything the other side wrote.
+async fn exchange(mut connection: portal::Connection, message: Vec<u8>) -> Vec<u8> {
+    let (mut reader, mut writer) = tokio::io::split(&mut connection);
+    let write = async {
+        writer.write_all(&message).await.unwrap();
+        writer.shutdown().await.unwrap();
+    };
+    let read = async {
+        let mut received = Vec::new();
+        reader.read_to_end(&mut received).await.unwrap();
+        received
+    };
+    let ((), received) = tokio::join!(write, read);
+    received
+}
+
+fn pattern(seed: u8, length: usize) -> Vec<u8> {
+    (0..length)
+        .map(|index| (index as u8).wrapping_mul(31).wrapping_add(seed))
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pitcher_and_a_catcher_meet_and_carry_http3() {
+async fn two_open_portals_carry_bytes_both_ways() {
     let community = deploy(4, |_| {});
-    let [pitcher_portal, catcher_portal] = portals(&community.manifest, 2).try_into().unwrap();
+    let [first, second] = portals(&community.manifest, 2).try_into().unwrap();
+    let first = first.connect(&[loopback()], vec![]).unwrap();
+    let second = second.connect(&[loopback()], vec![]).unwrap();
 
-    let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
-    let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
-    let catcher = catcher_portal.catcher();
+    // Enough bytes to cross many HTTP/3 frames and fill the pipes both ways at once.
+    let (from_first, from_second) = (pattern(1, 300_000), pattern(2, 200_000));
+    let (at_second, at_first) = tokio::time::timeout(RENDEZVOUS, async {
+        tokio::join!(
+            exchange(second, from_second.clone()),
+            exchange(first, from_first.clone())
+        )
+    })
+    .await
+    .expect("the portals met");
+    assert!(at_first == from_second, "the first portal read other bytes");
+    assert!(
+        at_second == from_first,
+        "the second portal read other bytes"
+    );
+}
 
-    let served = tokio::spawn(async move {
-        let mut tunnel = pitcher.accept().await.expect("a tunnel");
-        let (request, mut stream) = tunnel.next_request().await.unwrap().expect("a request");
-        let mut body = Vec::new();
-        while let Some(mut chunk) = stream.recv_data().await.unwrap() {
-            while chunk.has_remaining() {
-                let piece = chunk.chunk().to_vec();
-                chunk.advance(piece.len());
-                body.extend(piece);
-            }
-        }
-        stream
-            .send_response(http::Response::builder().status(200).body(()).unwrap())
-            .await
-            .unwrap();
-        stream
-            .send_data(Bytes::from(format!(
-                "{} {}",
-                request.uri().path(),
-                String::from_utf8(body).unwrap()
-            )))
-            .await
-            .unwrap();
-        stream.finish().await.unwrap();
-        // The tunnel stays open until the catcher is done with it.
-        while let Ok(Some(_)) = tunnel.next_request().await {}
-        (tunnel.window(), pitcher.telemetry())
-    });
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lone_portal_never_knocks_itself() {
+    let community = deploy(4, |_| {});
+    let [portal] = portals(&community.manifest, 1).try_into().unwrap();
+    let connection = portal.connect(&[loopback()], vec![]).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let telemetry = connection.telemetry();
+    assert!(telemetry.catch.own > 0, "{telemetry:?}");
+    assert_eq!(telemetry.catch.knocks, 0, "{telemetry:?}");
+    assert_eq!(telemetry.pitch.datagrams, 0, "{telemetry:?}");
+    assert_eq!(telemetry.tunnels, 0);
+}
 
-    let tunnel = tokio::time::timeout(RENDEZVOUS, catcher.catch())
+#[tokio::test(flavor = "multi_thread")]
+async fn a_portal_finds_another_peer_after_its_tunnels_close() {
+    let community = deploy(4, |_| {});
+    let [staying, leaving, arriving] = portals(&community.manifest, 3).try_into().unwrap();
+    let mut staying = staying.connect(&[loopback()], vec![]).unwrap();
+
+    let mut gone = leaving.connect(&[loopback()], vec![]).unwrap();
+    gone.write_all(b"first ").await.unwrap();
+    let mut buffer = [0; 6];
+    tokio::time::timeout(RENDEZVOUS, staying.read_exact(&mut buffer))
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "no rendezvous: {:?} {:?}",
-                catcher.telemetry(),
-                publication.telemetry()
-            )
-        })
+        .expect("the first peer arrived")
         .unwrap();
-    let mut sender = tunnel.sender();
-    let request = http::Request::builder()
-        .method("POST")
-        .uri("https://portal/echo")
-        .body(())
-        .unwrap();
-    let mut stream = sender.send_request(request).await.unwrap();
-    stream
-        .send_data(Bytes::from_static(b"hello"))
-        .await
-        .unwrap();
-    stream.finish().await.unwrap();
-    let response = stream.recv_response().await.unwrap();
-    assert_eq!(response.status(), 200);
-    let mut body = Vec::new();
-    while let Some(mut chunk) = stream.recv_data().await.unwrap() {
-        while chunk.has_remaining() {
-            let piece = chunk.chunk().to_vec();
-            chunk.advance(piece.len());
-            body.extend(piece);
-        }
-    }
-    assert_eq!(body, b"/echo hello");
-    let window = tunnel.window();
-    tunnel.close();
+    assert_eq!(&buffer, b"first ");
+    // The first peer vanishes without ending its side: its tunnels close under the other.
+    gone.abort();
+    leaving.retire();
 
-    let (served_window, telemetry) = served.await.unwrap();
-    assert_eq!(served_window, window);
-    assert_eq!(telemetry.tunnels, 1);
-    assert!(publication.telemetry().stored > 0);
+    let mut next = arriving.connect(&[loopback()], vec![]).unwrap();
+    next.write_all(b"second").await.unwrap();
+    next.shutdown().await.unwrap();
+    let mut rest = Vec::new();
+    tokio::time::timeout(RENDEZVOUS, staying.read_to_end(&mut rest))
+        .await
+        .expect("the next peer arrived and finished")
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&rest), "second");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bytes_written_before_a_drop_are_still_delivered() {
+    let community = deploy(4, |_| {});
+    let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
+    let mut writing = writer.connect(&[loopback()], vec![]).unwrap();
+    let mut reading = reader.connect(&[loopback()], vec![]).unwrap();
+
+    writing.write_all(b"x").await.unwrap();
+    let mut first = [0; 1];
+    tokio::time::timeout(RENDEZVOUS, reading.read_exact(&mut first))
+        .await
+        .expect("the portals met")
+        .unwrap();
+    // Written, then dropped at once: the bytes are still in flight.
+    let rest = pattern(3, 400_000);
+    writing.write_all(&rest).await.unwrap();
+    drop(writing);
+
+    let mut received = Vec::new();
+    tokio::time::timeout(RENDEZVOUS, reading.read_to_end(&mut received))
+        .await
+        .expect("the pipe ended")
+        .unwrap();
+    assert!(
+        received == rest,
+        "{} of {} bytes",
+        received.len(),
+        rest.len()
+    );
+    reading.close().await;
 }

@@ -1,7 +1,7 @@
 //! The platform adapters a hosted Portal draws on: secure entropy from the operating system and
 //! a clock that only moves forward.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use portal_core::{
     entropy::{Entropy, EntropyUnavailable},
@@ -38,8 +38,22 @@ impl Clock {
         })
     }
 
+    /// The instant this clock reads `ms`, for timers on its readings.
+    pub(crate) fn instant_of(&self, ms: i64) -> tokio::time::Instant {
+        let ahead = ms.saturating_sub(self.now_ms()).max(0) as u64;
+        later(tokio::time::Instant::now(), Duration::from_millis(ahead))
+    }
+
     pub fn now_ms(&self) -> i64 {
         let elapsed = i64::try_from(self.origin.elapsed().as_millis()).unwrap_or(i64::MAX);
         self.origin_ms.saturating_add(elapsed)
     }
+}
+
+/// `at + by`, or a time no deadline reaches when a manifest's duration does not fit the clock.
+pub(crate) fn later(at: tokio::time::Instant, by: Duration) -> tokio::time::Instant {
+    const CENTURY: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+    at.checked_add(by)
+        .or_else(|| at.checked_add(CENTURY))
+        .unwrap_or(at)
 }

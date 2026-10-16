@@ -30,6 +30,7 @@ use crate::{
     Error, OsEntropy, Portal,
     dropspot::DropspotWriter,
     gate::{Admitted, Datagram, Gate},
+    platform::later,
     transport::TunnelKey,
     tunnel::{H3_NO_ERROR, PitcherTunnel},
 };
@@ -69,7 +70,7 @@ struct WriteCounters {
 }
 
 /// The outcomes of a publication's writes, which are telemetry only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WriteTelemetry {
     /// Rounds emitted.
     pub rounds: u64,
@@ -95,6 +96,11 @@ pub struct Publication {
 impl Publication {
     pub fn is_active(&self) -> bool {
         self.state.is_active()
+    }
+
+    /// When the publication expires.
+    pub(crate) fn expires(&self) -> Instant {
+        self.state.expires
     }
 
     pub fn telemetry(&self) -> WriteTelemetry {
@@ -152,7 +158,7 @@ struct PitchCounters {
 }
 
 /// What the pitcher's addresses have read and answered, recorded only locally.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PitchTelemetry {
     /// Datagrams read from sources no knock admitted.
     pub datagrams: u64,
@@ -307,10 +313,11 @@ impl Pitcher {
             }
             let rounds = Rounds::new(portal.parameters, addresses, &mut OsEntropy)
                 .map_err(|failure| Error::new(failure, "publish"))?;
+            portal.record_publication(*rounds.id());
             let lifetime = Duration::from_secs(lifecycle.publication_lifetime_seconds);
             let state = Arc::new(PublicationState {
                 rounds: Mutex::new(Some(rounds)),
-                expires: Instant::now() + lifetime,
+                expires: later(Instant::now(), lifetime),
                 writes: WriteCounters::default(),
             });
             publications.push(state.clone());
@@ -357,16 +364,32 @@ impl Drop for Pitcher {
 }
 
 /// Emits one round every `round_period_ms` while the publication is active, writing each
-/// pitch to the Dropspot it was sealed for, all at once and waiting on none.
+/// pitch to the Dropspot it was sealed for, all at once and waiting on none. Between rounds it
+/// forgets each window's key as the window stops being live, and the publication's at expiry.
 async fn emit_rounds(portal: Arc<Portal>, state: Arc<PublicationState>, writer: DropspotWriter) {
     let mut ticks = tokio::time::interval(Duration::from_millis(portal.parameters.round_period_ms));
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last_witnessed = i64::MIN;
     loop {
-        ticks.tick().await;
-        if Instant::now() >= state.expires {
-            unregister(&portal, &state);
-            return;
+        let window_ends = state
+            .rounds
+            .lock()
+            .expect("publication lock")
+            .as_ref()
+            .and_then(Rounds::next_window_end_ms);
+        let forget_at = window_ends.map(|ends| portal.clock.instant_of(ends));
+        tokio::select! {
+            _ = ticks.tick() => {}
+            _ = tokio::time::sleep_until(state.expires) => {
+                unregister(&portal, &state);
+                return;
+            }
+            _ = sleep_until_some(forget_at) => {
+                if let Some(rounds) = state.rounds.lock().expect("publication lock").as_mut() {
+                    rounds.forget(portal.clock.now_ms());
+                }
+                continue;
+            }
         }
         let witnessed = portal.clock.now_ms().max(last_witnessed.saturating_add(1));
         last_witnessed = witnessed;
@@ -403,6 +426,13 @@ async fn emit_rounds(portal: Arc<Portal>, state: Arc<PublicationState>, writer: 
                 writes.unwritten_rounds.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+}
+
+async fn sleep_until_some(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -445,7 +475,12 @@ async fn answer_knocks(
     next_admission: Arc<AtomicU64>,
     budget: Duration,
 ) {
-    while let Some(Datagram { bytes, source }) = knocks.recv().await {
+    while let Some(Datagram {
+        bytes,
+        source,
+        destination,
+    }) = knocks.recv().await
+    {
         counters.datagrams.fetch_add(1, Ordering::Relaxed);
         // A failed check or KnockRejected is recorded only here; nothing is sent.
         let Ok((publication, answered)) = answer(&portal, &bytes) else {
@@ -472,10 +507,11 @@ async fn answer_knocks(
         );
         address.admitted.insert(source);
         counters.answered.fetch_add(1, Ordering::Relaxed);
-        let _ = address.gate.send(source, &reply).await;
+        // From the knocked address, whichever local address the knock reached.
+        let _ = address.gate.send(destination, source, &reply).await;
         let address = address.clone();
         tokio::spawn(async move {
-            tokio::time::sleep_until(replied + budget).await;
+            tokio::time::sleep_until(later(replied, budget)).await;
             address.expire(source, id);
         });
     }
@@ -510,7 +546,7 @@ async fn accept_handshakes(
             counters.clone(),
         );
         tokio::spawn(async move {
-            let deadline = admission.replied + budget;
+            let deadline = later(admission.replied, budget);
             let outcome =
                 tokio::time::timeout_at(deadline, handshake(&portal, incoming, &admission, idle))
                     .await
@@ -558,13 +594,10 @@ async fn handshake(
             Error::new(failure, error.to_string())
         })?;
     {
-        // Serialized with retirement: a retired publication never yields a tunnel.
-        let rounds = admission
-            .publication
-            .rounds
-            .lock()
-            .expect("publication lock");
-        if rounds.is_none() || !portal.is_open() {
+        // Serialized with retirement: a retired or expired publication never yields a tunnel.
+        let publication = &admission.publication;
+        let rounds = publication.rounds.lock().expect("publication lock");
+        if rounds.is_none() || Instant::now() >= publication.expires || !portal.is_open() {
             connection.close(H3_NO_ERROR.into(), b"");
             return Err(Error::new(
                 Failure::PublicationInactive,

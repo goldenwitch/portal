@@ -12,7 +12,7 @@ path = "src/main.rs"
 clap.workspace = true
 getrandom.workspace = true
 portal = { path = "../portal" }
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 toml.workspace = true
 zeroize.workspace = true
 

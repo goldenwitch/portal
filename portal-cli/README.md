@@ -2,8 +2,8 @@
 
 `portal-cli` is the single command-line entry point for the Portal provisioning
 workflow: community manifest creation and validation, `PortalKey` minting, and
-opening and validating `portal.key` as a runtime `Portal`. Its `pitch` and
-`catch` commands run one rendezvous through a community's Dropspots.
+opening and validating `portal.key` as a runtime `Portal`. Its `open` command
+opens a portal as a pipe between standard input and standard output.
 
 ## Workflow
 
@@ -39,23 +39,21 @@ The source holds the manifest name and version, the ordered Dropspot list, the
 community settings, and the lifecycle settings, with any comments and spacing
 its authors want. A Dropspot's position in the list is its index.
 
-## Rendezvous
+## Open
 
 ```powershell
-cargo run -p portal-cli -- pitch portal.key --listen 192.0.2.10:7000 --tunnels 1
-cargo run -p portal-cli -- catch portal.key --message "hello"
+echo hello | cargo run -p portal-cli -- open portal.key --listen 192.0.2.10:7000
 ```
 
-- `pitch` reads knocks at each `--listen` address, publishes the `--advertise`
-  addresses (the listening ones by default), and answers every HTTP/3 request on
-  each tunnel with its method, path, and body. `--tunnels` exits once that many
-  tunnels have closed. A pitcher behind address translation advertises its
-  public address.
-- `catch` polls the community's Dropspots, knocks each window it observes, and
-  once a tunnel is ready sends `--message` through it and prints the reply.
-  `--timeout` gives up after that many seconds and prints what it read, opened,
-  and knocked.
+`open` reads knocks at each `--listen` address and publishes the `--advertise`
+addresses (the listening ones by default; a portal behind address translation
+advertises its public one). It pitches and catches at once, writes standard
+input into the portal, and writes what comes out of it to standard output,
+until both have ended. Whichever tunnels form between two open portals, in
+either direction, carry the bytes. Reports go to standard error; `--timeout`
+gives up after that many seconds and reports what the portal read, opened, and
+knocked.
 
-Both need the community's Dropspots to be running; see
+It needs the community's Dropspots to be running; see
 [`portal-dropspot`](../portal-dropspot/README.md) and the
 [reference communities](../communities/README.md).

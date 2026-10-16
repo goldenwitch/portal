@@ -1,7 +1,7 @@
 # Branch protection on main requires the job names "Rust workspace" and
 # "Portal end-to-end"; renaming either blocks merges until protection follows.
-# "Dropspot communities" deploys the reference communities and carries a
-# rendezvous through each.
+# "Dropspot communities" deploys the reference communities and opens portals
+# through each.
 name: CI
 
 on:
@@ -75,10 +75,9 @@ jobs:
         run: cargo test -p portal-core -p portal-cli --all-targets
 
   # Each reference community in communities/ is deployed: its Dropspots run as
-  # their own processes or containers at their listed addresses, a member's
-  # pitcher publishes through them, an outsider reads them and opens nothing,
-  # and a member's catcher finds the pitcher and carries HTTP/3 through the
-  # tunnel.
+  # their own processes or containers at their listed addresses, two members
+  # open their portals and each reads the other's message out of its own, and
+  # an outsider's portal reads the Dropspots and finds no one.
   communities:
     name: Dropspot communities
     runs-on: ubuntu-24.04
