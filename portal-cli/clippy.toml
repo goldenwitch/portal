@@ -1,0 +1,15 @@
+# Tests are state machines: each awaits the transitions it needs and never reads or waits on wall
+# time. The test watchdog (`watched` in tests/support/watchdog.rs) and `open`'s --timeout are the
+# only clocks, each under an #[expect].
+disallowed-methods = [
+    { path = "tokio::time::sleep", reason = "a sleep guesses how long a transition takes: await the state with `Dog::reach`, or the future with `Dog::event`" },
+    { path = "tokio::time::sleep_until", reason = "a sleep guesses how long a transition takes: await the state with `Dog::reach`, or the future with `Dog::event`" },
+    { path = "tokio::time::timeout", reason = "a timeout guesses when something will not happen: await the state that says so, and leave the bound to the watchdog" },
+    { path = "tokio::time::timeout_at", reason = "a timeout guesses when something will not happen: await the state that says so, and leave the bound to the watchdog" },
+    { path = "tokio::time::interval", reason = "polling on a timer can miss a transition: await the state with `Dog::reach`" },
+    { path = "tokio::time::interval_at", reason = "polling on a timer can miss a transition: await the state with `Dog::reach`" },
+    { path = "tokio::time::Instant::now", reason = "elapsed wall time is not a state: assert on transitions, or drive the portal's clock by hand with `Clock::manual`" },
+    { path = "std::time::Instant::now", reason = "elapsed wall time is not a state: assert on transitions, or drive the portal's clock by hand with `Clock::manual`" },
+    { path = "std::time::SystemTime::now", reason = "elapsed wall time is not a state: assert on transitions, or drive the portal's clock by hand with `Clock::manual`" },
+    { path = "std::thread::sleep", reason = "it blocks a runtime thread on wall time: await the state with `Dog::reach`" },
+]

@@ -30,6 +30,10 @@ pub(super) async fn open(
     );
 
     // The command's only clock: the user's deadline.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "--timeout is the user's deadline"
+    )]
     let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let carried = {

@@ -10,7 +10,9 @@ use std::{
 
 use portal_cli::EXAMPLE_SOURCE;
 
+pub mod invariants;
 pub mod network;
+pub mod watchdog;
 
 pub fn portal_cli(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
     Command::new(env!("CARGO_BIN_EXE_portal-cli"))
