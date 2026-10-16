@@ -12,11 +12,12 @@ committed files are what their sources mint.
 | [`bridge`](bridge.toml) | 8 on `10.77.0.11`-`18` and 8 on `fd77:77::11`-`18`, port 443 | One container each on a dual-stack Docker network ([`ci/bridge.sh`](../ci/bridge.sh)) | The [reference values](../spec/settings.md): 16 slots of 64 KiB, 4 of 16 Dropspots written per round |
 
 Both list private or loopback addresses, so they serve tests and local runs, not
-the Internet. To run the loopback community on any Linux host:
+the Internet. To deploy them on a Linux host:
 
 ```sh
 cargo build --release -p portal-dropspot -p portal-cli
 ci/loopback.sh
+ci/bridge.sh   # needs Docker; PORTAL_BRIDGE_IPV6=0 without IPv6
 ```
 
 To change a community, edit its source and mint it again. Comments and spacing

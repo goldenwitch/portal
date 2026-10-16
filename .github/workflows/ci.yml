@@ -1,7 +1,5 @@
 # Branch protection on main requires the job names "Rust workspace" and
 # "Portal end-to-end"; renaming either blocks merges until protection follows.
-# "Dropspot communities" deploys the reference communities and opens portals
-# through each.
 name: CI
 
 on:

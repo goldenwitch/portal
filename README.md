@@ -12,34 +12,16 @@ networking, secure entropy, and a clock through its adapters. The
 
 ## Provision a Portal
 
-Use `portal-cli` for both provisioning steps: first create and mint the
-community, then mint and validate its group's `PortalKey`. A community is an
-agreed set of parameters. Create a manifest source from the example community,
-edit it, and mint it into the community's `.community` and `.hash` files:
+A community is an agreed set of parameters. Its [manifest](spec/manifest.md) is
+one canonical byte string, and its SHA-256 community hash identifies the
+community. Discovery and tunnel contexts bind the hash, so any change, including
+only the name or version, makes a new community.
 
-```powershell
-cargo run -p portal-cli -- init manifest.toml
-cargo run -p portal-cli -- validate manifest.toml
-cargo run -p portal-cli -- mint manifest.toml
-```
-
-The [manifest](spec/manifest.md) is one canonical byte string, and its SHA-256
-community hash identifies the community. `portal-cli` verifies the hash when
-minting a `PortalKey`; discovery and tunnel contexts bind it, so any change,
-including only the name or version, makes a new community.
-
-### Mint a PortalKey
-
-After minting the community files, mint a group credential and validate it:
-
-```powershell
-cargo run -p portal-cli -- mint-key manifest.community --group-label team-a
-cargo run -p portal-cli -- validate portal.key
-```
-
-`portal.key` contains the group's secret and grants membership. Share it only
-with intended members; do not publish it. The repository ignores `portal.key`
-so it is not accidentally committed.
+Each group of a community shares a `PortalKey`. `portal.key` contains the
+group's secret and grants membership: share it only with intended members; do
+not publish it. [`portal-cli`](portal-cli/README.md#workflow) mints the
+community from an editable source, then the group's `PortalKey`, and validates
+both.
 
 ## Open a portal
 
@@ -54,13 +36,6 @@ peer that is gone for good turns into an error, never a silent end.
 let portal = Portal::open("portal.key")?;
 let mut pipe = portal.connect(&["192.0.2.10:7000".parse()?], vec![])?;
 pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
-```
-
-From the command line, `open` is a pipe between standard input and standard
-output:
-
-```powershell
-echo hello | cargo run -p portal-cli -- open portal.key --listen 192.0.2.10:7000
 ```
 
 The [reference communities](communities/README.md) come with scripts that
@@ -100,13 +75,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-CI also deploys each reference community and carries a rendezvous through it:
-
-```sh
-cargo build --release -p portal-dropspot -p portal-cli
-ci/loopback.sh
-ci/bridge.sh   # needs Docker; PORTAL_BRIDGE_IPV6=0 without IPv6
-```
+CI also deploys each [reference community](communities/README.md) and carries a
+rendezvous through it.
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
 [^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.
