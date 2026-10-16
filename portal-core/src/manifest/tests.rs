@@ -42,7 +42,7 @@ fn settings() -> ManifestSettings {
                 denominator: 3,
             },
         },
-        lifecycle: Lifecycle::from_ordered([3_600, 30, 3_600, 64]),
+        lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 64]),
     }
 }
 

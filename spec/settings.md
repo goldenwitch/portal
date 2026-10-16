@@ -44,5 +44,5 @@ version marker.
 | Negotiation close | `0x100`, `tunnel negotiation failed` | 12 |
 | `publication_lifetime_seconds` | 3600 | 4 |
 | `handshake_budget_seconds` | 30 | 11, 12 |
-| `max_connection_seconds` | 3600 | 12 |
+| `idle_timeout_seconds`, QUIC's `max_idle_timeout` for a tunnel | 30 | 11 |
 | `max_active_publications` | 64 | 4, 10 |

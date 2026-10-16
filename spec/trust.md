@@ -107,7 +107,7 @@ whoever runs it.
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
-| Agree time | [12](steps/12-agree-time.md) | Time exchange on that connection | Shared clock and the tunnel's `valid_until` |
+| Agree time | [12](steps/12-agree-time.md) | Time exchange on that connection | Shared clock for the tunnel's life |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.

@@ -23,8 +23,10 @@
 //! - Once the time exchange completes, the connection belongs to the
 //!   application, and nothing Portal checks reaches past that point: what the
 //!   peer sends is the peer's choice. The library only acts on its own end:
-//!   it closes the connection when its shared clock reaches the agreement's
-//!   `valid_until` or its `Portal` retires. The agreement is exposed so the
+//!   it keeps the connection alive with QUIC PINGs while the application
+//!   holds the tunnel, and closes it when the application lets it go or its
+//!   `Portal` retires. A tunnel the application stops holding times out
+//!   after `idle_timeout_seconds` of silence. The agreement is exposed so the
 //!   application can read and send times on the shared clock.
 //! - Closing a stream ends one exchange; closing the connection ends the
 //!   tunnel. A new tunnel needs a new knock.
@@ -33,8 +35,8 @@
 //!
 //! - A publication retires when it expires, when its owner retires or drops
 //!   it, or when its `Portal` retires. Retiring stops its rounds and fails any
-//!   tunnel of its windows that is not yet ready; a ready tunnel lives until
-//!   its own `valid_until`.
+//!   tunnel of its windows that is not yet ready; a ready tunnel lives on
+//!   until it closes or goes idle.
 //! - A `Portal` retires when it is closed or replaced by one opened from
 //!   another `portal.key`. Retiring retires its publications, abandons its
 //!   pending knocks and handshakes, and closes its tunnels. A retained `Arc`

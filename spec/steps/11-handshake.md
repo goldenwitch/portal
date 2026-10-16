@@ -46,8 +46,15 @@ accept(admission) -> Connection                  # the pitcher
   does not complete within `handshake_budget_seconds` of the knock's reply,
   by its own monotonic clock, and fail with `DeadlineExceeded`. The budget is
   a local duration, so it needs no agreed time.
-- When a handshake fails or is abandoned, each side MUST drop its tunnel key.
-  QUIC connection migration keeps a connection and its keys.
+- Each side MUST set QUIC's `max_idle_timeout` to `idle_timeout_seconds`.
+  The connection lives as long as it is not idle that long, and QUIC's own
+  keep-alive is how a side keeps it: while the application holds the tunnel,
+  each side SHOULD send a PING whenever its end has been silent for half of
+  `idle_timeout_seconds`, which also keeps any address translation on the
+  path open. A conversation in progress is never cut off by age.
+- When a handshake fails or is abandoned, or a connection closes or times
+  out, each side MUST drop its tunnel key. QUIC connection migration keeps a
+  connection and its keys; a closed connection needs a new knock.
 
 ## Consumes
 

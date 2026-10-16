@@ -49,5 +49,5 @@ denominator = 3
 [lifecycle]
 publication_lifetime_seconds = 3600
 handshake_budget_seconds = 30
-max_connection_seconds = 3600
+idle_timeout_seconds = 30
 max_active_publications = 64

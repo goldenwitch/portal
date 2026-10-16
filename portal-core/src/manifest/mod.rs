@@ -196,7 +196,7 @@ pub struct Quorum {
 pub struct Lifecycle {
     pub publication_lifetime_seconds: u64,
     pub handshake_budget_seconds: u64,
-    pub max_connection_seconds: u64,
+    pub idle_timeout_seconds: u64,
     pub max_active_publications: u64,
 }
 
@@ -205,7 +205,7 @@ impl Lifecycle {
     pub const NAMES: [&'static str; 4] = [
         "publication_lifetime_seconds",
         "handshake_budget_seconds",
-        "max_connection_seconds",
+        "idle_timeout_seconds",
         "max_active_publications",
     ];
 
@@ -214,7 +214,7 @@ impl Lifecycle {
         let values = [
             self.publication_lifetime_seconds,
             self.handshake_budget_seconds,
-            self.max_connection_seconds,
+            self.idle_timeout_seconds,
             self.max_active_publications,
         ];
         core::array::from_fn(|index| (Self::NAMES[index], values[index]))
@@ -224,13 +224,13 @@ impl Lifecycle {
         let [
             publication_lifetime_seconds,
             handshake_budget_seconds,
-            max_connection_seconds,
+            idle_timeout_seconds,
             max_active_publications,
         ] = values;
         Self {
             publication_lifetime_seconds,
             handshake_budget_seconds,
-            max_connection_seconds,
+            idle_timeout_seconds,
             max_active_publications,
         }
     }
