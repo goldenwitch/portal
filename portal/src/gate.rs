@@ -36,8 +36,8 @@ const READS_PER_POLL: usize = 64;
 pub struct Admitted(Mutex<HashSet<SocketAddr>>);
 
 impl Admitted {
-    pub fn insert(&self, source: SocketAddr) -> bool {
-        self.0.lock().expect("admission lock").insert(source)
+    pub fn insert(&self, source: SocketAddr) {
+        self.0.lock().expect("admission lock").insert(source);
     }
 
     pub fn remove(&self, source: &SocketAddr) {
@@ -51,7 +51,7 @@ impl Admitted {
 
 pub struct Gate {
     inner: Arc<dyn AsyncUdpSocket>,
-    admitted: Arc<Admitted>,
+    pub admitted: Admitted,
     knocks: mpsc::Sender<Datagram>,
     /// The pitcher's state, where a datagram dropped from a full queue gets its verdict.
     state: Arc<Cell<PitcherState>>,
@@ -60,13 +60,12 @@ pub struct Gate {
 impl Gate {
     pub fn new(
         inner: Arc<dyn AsyncUdpSocket>,
-        admitted: Arc<Admitted>,
         knocks: mpsc::Sender<Datagram>,
         state: Arc<Cell<PitcherState>>,
     ) -> Self {
         Self {
             inner,
-            admitted,
+            admitted: Admitted::default(),
             knocks,
             state,
         }
@@ -263,11 +262,10 @@ mod tests {
     #[test]
     fn quic_reaches_only_admitted_sources_and_a_full_queue_counts_its_drops() {
         let inner = Arc::new(Recording::default());
-        let admitted = Arc::new(Admitted::default());
-        admitted.insert(source(7));
         let (knocks, mut queued) = mpsc::channel(1);
         let state = Arc::new(Cell::new(PitcherState::default(), None));
-        let gate = Gate::new(inner.clone(), admitted, knocks, state.clone());
+        let gate = Gate::new(inner.clone(), knocks, state.clone());
+        gate.admitted.insert(source(7));
 
         // QUIC sends nothing to a source no knock admitted.
         for port in [8, 7] {

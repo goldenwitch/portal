@@ -1,18 +1,13 @@
 //! The caller's half of the Dropspot contract (Steps 6 and 7): one HTTP/3 request on its own
 //! QUIC connection from its own socket, carrying only the pseudo-header fields HTTP/3 requires.
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
 
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Buf, BufMut, Bytes, BytesMut};
 use http::{Method, Request, StatusCode};
 use portal_core::manifest::{Host, Manifest};
 
-use crate::transport;
+use crate::{transport, tunnel::h3_client};
 
 /// Why a Dropspot request did not complete.
 #[derive(Debug)]
@@ -96,11 +91,7 @@ impl Dropspots {
         body: Option<Bytes>,
         limit: usize,
     ) -> Result<(StatusCode, Bytes), RequestError> {
-        let local = match target {
-            SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
-            SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
-        };
-        let endpoint = quinn::Endpoint::client(local)
+        let endpoint = quinn::Endpoint::client(transport::unspecified(target))
             .map_err(|error| RequestError::Connect(error.to_string()))?;
         let result = async {
             let connection = endpoint
@@ -147,14 +138,7 @@ async fn exchange_on(
     limit: usize,
 ) -> Result<(StatusCode, Bytes), RequestError> {
     let http = |error: &dyn fmt::Display| RequestError::Http(error.to_string());
-    let (mut driver, mut sender) = h3::client::builder()
-        .send_grease(false)
-        .build::<_, _, Bytes>(h3_quinn::Connection::new(connection.clone()))
-        .await
-        .map_err(|error| http(&error))?;
-    let drive = tokio::spawn(async move {
-        let _ = std::future::poll_fn(|context| driver.poll_close(context)).await;
-    });
+    let (mut sender, drive) = h3_client(connection).await.map_err(|error| http(&error))?;
     let result = async {
         let request = Request::builder()
             .method(method)
@@ -176,16 +160,11 @@ async fn exchange_on(
         }
         let response = stream.recv_response().await.map_err(|error| http(&error))?;
         let mut received = BytesMut::new();
-        while let Some(mut chunk) = stream.recv_data().await.map_err(|error| http(&error))? {
+        while let Some(chunk) = stream.recv_data().await.map_err(|error| http(&error))? {
             if received.len() + chunk.remaining() > limit {
                 return Err(RequestError::Body);
             }
-            while chunk.has_remaining() {
-                let piece = chunk.chunk();
-                received.extend_from_slice(piece);
-                let length = piece.len();
-                chunk.advance(length);
-            }
+            received.put(chunk);
         }
         Ok((response.status(), received.freeze()))
     }

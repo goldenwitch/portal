@@ -33,11 +33,6 @@ impl<T> Journal<T> {
     }
 
     pub fn append(&self, entry: T) {
-        self.append_then(entry, || {});
-    }
-
-    /// Appends `entry`, then runs `appended` before any reader can reach the entry.
-    pub fn append_then(&self, entry: T, appended: impl FnOnce()) {
         let end = {
             let mut entries = self.entries.lock().expect("journal lock");
             if entries.entries.len() == self.capacity {
@@ -45,16 +40,9 @@ impl<T> Journal<T> {
                 entries.first += 1;
             }
             entries.entries.push_back(Arc::new(entry));
-            appended();
             entries.first + entries.entries.len() as u64
         };
         self.appended.send_replace(end);
-    }
-
-    /// The entries the journal holds now, oldest first.
-    pub fn snapshot(&self) -> Vec<Arc<T>> {
-        let entries = self.entries.lock().expect("journal lock");
-        entries.entries.iter().cloned().collect()
     }
 
     /// A reader that starts at the journal's next append.
@@ -88,9 +76,8 @@ impl<T> Reader<T> {
                     return entry.clone();
                 }
             }
-            if self.receiver.changed().await.is_err() {
-                std::future::pending::<()>().await;
-            }
+            // The journal holds the sender, so it is never dropped first.
+            let _ = self.receiver.changed().await;
         }
     }
 }
@@ -106,24 +93,12 @@ mod tests {
         journal.append(1);
         journal.append(2);
         journal.append(3);
-        assert_eq!(
-            journal.snapshot().iter().map(|e| **e).collect::<Vec<_>>(),
-            [2, 3]
-        );
         assert_eq!(*reader.next().await, 2);
         assert_eq!(*reader.next().await, 3);
 
-        let waiting = tokio::spawn(async move {
-            let journal = Arc::new(Journal::new(4));
-            let appender = journal.clone();
-            let task = tokio::spawn(async move {
-                tokio::task::yield_now().await;
-                appender.append(7);
-            });
-            let value = *journal.reader().next().await;
-            task.await.unwrap();
-            value
-        });
-        assert_eq!(waiting.await.unwrap(), 7);
+        // A reader that has caught up waits for the next append.
+        let appender = journal.clone();
+        tokio::spawn(async move { appender.append(4) });
+        assert_eq!(*reader.next().await, 4);
     }
 }

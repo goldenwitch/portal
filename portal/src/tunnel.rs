@@ -12,20 +12,30 @@ use crate::Error;
 /// `H3_NO_ERROR`, the code of a graceful close.
 pub(crate) const H3_NO_ERROR: u32 = 0x100;
 
-/// The HTTP/3 server half of a tunnel, as the pitcher holds it.
-pub type ServerConnection = h3::server::Connection<h3_quinn::Connection, Bytes>;
 /// An HTTP/3 request stream the pitcher answers.
 pub type ServerStream = h3::server::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 /// The HTTP/3 client half of a tunnel, as the catcher holds it.
 pub type SendRequest = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
-/// An HTTP/3 request stream the catcher sent.
-pub type ClientStream = h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
+
+/// An HTTP/3 client over `connection`, its driver spawned.
+pub(crate) async fn h3_client(
+    connection: &quinn::Connection,
+) -> Result<(SendRequest, JoinHandle<()>), h3::error::ConnectionError> {
+    let (mut driver, sender) = h3::client::builder()
+        .send_grease(false)
+        .build(h3_quinn::Connection::new(connection.clone()))
+        .await?;
+    let driver = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|context| driver.poll_close(context)).await;
+    });
+    Ok((sender, driver))
+}
 
 /// The pitcher's ready tunnel: an HTTP/3 server connection of one window.
 pub struct PitcherTunnel {
     pub(crate) window: u64,
     pub(crate) connection: quinn::Connection,
-    pub(crate) h3: ServerConnection,
+    pub(crate) h3: h3::server::Connection<h3_quinn::Connection, Bytes>,
 }
 
 impl PitcherTunnel {
@@ -41,10 +51,6 @@ impl PitcherTunnel {
 
     pub fn quic(&self) -> &quinn::Connection {
         &self.connection
-    }
-
-    pub fn h3(&mut self) -> &mut ServerConnection {
-        &mut self.h3
     }
 
     /// The next request over the tunnel, or `None` once the catcher is done with it.
@@ -72,7 +78,7 @@ pub struct CatcherTunnel {
     pub(crate) connection: quinn::Connection,
     pub(crate) sender: SendRequest,
     pub(crate) driver: JoinHandle<()>,
-    pub(crate) _endpoint: quinn::Endpoint,
+    pub(crate) endpoint: quinn::Endpoint,
 }
 
 impl CatcherTunnel {
@@ -102,7 +108,7 @@ impl CatcherTunnel {
     /// Closes the tunnel and waits until the pitcher has been told.
     pub async fn finish(self) {
         self.close();
-        self._endpoint.wait_idle().await;
+        self.endpoint.wait_idle().await;
     }
 }
 

@@ -3,6 +3,7 @@
 
 use std::{
     fmt,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use portal_core::knock::{self, Pin};
+use portal_core::{
+    failure::Failure,
+    knock::{self, Pin},
+};
 use quinn::{
     IdleTimeout, TransportConfig, VarInt,
     crypto::rustls::{QuicClientConfig, QuicServerConfig},
@@ -39,10 +43,10 @@ use rustls::{
 use zeroize::Zeroizing;
 
 /// ALPN `h3`.
-pub const ALPN: &[u8] = b"h3";
+const ALPN: &[u8] = b"h3";
 
 /// The Protocol block's TLS: TLS 1.3 with its two cipher suites and two key exchanges.
-pub fn crypto_provider() -> Arc<CryptoProvider> {
+fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         cipher_suites: vec![
             provider::cipher_suite::TLS13_AES_128_GCM_SHA256,
@@ -54,7 +58,7 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
 }
 
 /// QUIC transport settings: `max_idle_timeout`, and a PING after half of it in silence.
-pub fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
+fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport.max_idle_timeout(Some(
         IdleTimeout::try_from(idle_timeout).unwrap_or(IdleTimeout::from(VarInt::MAX)),
@@ -64,6 +68,14 @@ pub fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfi
         transport.keep_alive_interval(Some(idle_timeout / 2));
     }
     Arc::new(transport)
+}
+
+/// The unspecified address of `peer`'s family, on any port.
+pub(crate) fn unspecified(peer: SocketAddr) -> SocketAddr {
+    match peer {
+        SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+        SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
+    }
 }
 
 fn client_tls(
@@ -317,6 +329,15 @@ impl PinCheck {
         self.mismatched.load(Ordering::SeqCst)
     }
 
+    /// A failed handshake's category: `PeerNotAuthorized` if the peer's key lacked the pin.
+    pub(crate) fn failure(&self) -> Failure {
+        if self.mismatched() {
+            Failure::PeerNotAuthorized
+        } else {
+            Failure::InvalidState
+        }
+    }
+
     fn check(&self, spki: &CertificateDer<'_>) -> Result<(), TlsError> {
         if knock::pins_match(&knock::pin(spki.as_ref()), &self.expected) {
             Ok(())
@@ -446,8 +467,6 @@ impl ClientCertVerifier for PinCheck {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, SocketAddr};
-
     use super::*;
 
     const IDLE: Duration = Duration::from_secs(5);
@@ -461,15 +480,8 @@ mod tests {
         let endpoint = quinn::Endpoint::server(config, loopback()).unwrap();
         let address = endpoint.local_addr().unwrap();
         let task = tokio::spawn(async move {
-            let incoming = endpoint.accept().await.unwrap();
-            let completed = match incoming.await {
-                Ok(connection) => {
-                    // The client's key is checked once its last flight arrives.
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    connection.close_reason().is_none()
-                }
-                Err(_) => false,
-            };
+            // The client's key is checked in its last flight, before the server completes.
+            let completed = endpoint.accept().await.unwrap().await.is_ok();
             endpoint.close(0u32.into(), b"");
             completed
         });
@@ -480,10 +492,7 @@ mod tests {
     async fn dial(config: quinn::ClientConfig, address: SocketAddr) -> Option<quinn::Connection> {
         let endpoint = quinn::Endpoint::client(loopback()).unwrap();
         let connecting = endpoint.connect_with(config, address, "127.0.0.1").unwrap();
-        match tokio::time::timeout(Duration::from_secs(5), connecting).await {
-            Ok(Ok(connection)) => Some(connection),
-            _ => None,
-        }
+        connecting.await.ok()
     }
 
     #[tokio::test]

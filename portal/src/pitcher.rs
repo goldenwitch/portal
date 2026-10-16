@@ -5,10 +5,7 @@ use std::{
     collections::HashMap,
     fmt,
     net::SocketAddr,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -29,8 +26,8 @@ use tokio::{
 use crate::{
     Error, OsEntropy, Portal,
     dropspot::DropspotWriter,
-    gate::{Admitted, Datagram, Gate},
-    platform::{later, seconds_ms},
+    gate::{Datagram, Gate},
+    platform::{later, or_never},
     state::{Cell, Component, Guard, Observed, Settles, Sink, counts},
     transport::TunnelKey,
     tunnel::{H3_NO_ERROR, PitcherTunnel},
@@ -129,20 +126,23 @@ pub(crate) struct PublicationShared {
 
 impl PublicationShared {
     /// Ends the publication, unless it already ended: no more rounds, and its windows answer no
-    /// knocks.
-    pub(crate) fn end(&self, phase: PublicationPhase) {
-        let mut rounds = self.rounds.lock().expect("publication lock");
-        self.end_locked(&mut rounds, phase);
-    }
-
-    fn end_locked(&self, rounds: &mut Option<Rounds>, phase: PublicationPhase) {
-        rounds.take();
-        self.state.update(|state| {
-            if state.phase == PublicationPhase::Active {
-                state.phase = phase;
-                state.next_due_ms = None;
-            }
-        });
+    /// knocks. Then `portal` no longer holds it.
+    pub(crate) fn end(self: &Arc<Self>, portal: &Portal, phase: PublicationPhase) {
+        {
+            let mut rounds = self.rounds.lock().expect("publication lock");
+            rounds.take();
+            self.state.update(|state| {
+                if state.phase == PublicationPhase::Active {
+                    state.phase = phase;
+                    state.next_due_ms = None;
+                }
+            });
+        }
+        portal
+            .publications
+            .lock()
+            .expect("publication lock")
+            .retain(|publication| !Arc::ptr_eq(publication, self));
     }
 }
 
@@ -160,8 +160,7 @@ impl Publication {
 
     /// Ends the publication: no more rounds, and its windows answer no knocks. Idempotent.
     pub fn retire(&self) {
-        unregister(&self.portal, &self.shared);
-        self.shared.end(PublicationPhase::Retired);
+        self.shared.end(&self.portal, PublicationPhase::Retired);
         self.task.abort();
     }
 }
@@ -179,14 +178,6 @@ impl fmt::Debug for Publication {
             .field("state", &self.shared.state.now())
             .finish()
     }
-}
-
-fn unregister(portal: &Portal, shared: &Arc<PublicationShared>) {
-    portal
-        .publications
-        .lock()
-        .expect("publication lock")
-        .retain(|publication| !Arc::ptr_eq(publication, shared));
 }
 
 /// What the pitcher's addresses have read and answered, recorded only locally. Every datagram
@@ -273,7 +264,6 @@ struct Admission {
 /// One address where the pitcher accepts knocks.
 struct Address {
     gate: Arc<Gate>,
-    admitted: Arc<Admitted>,
     pending: Mutex<HashMap<SocketAddr, Admission>>,
 }
 
@@ -286,7 +276,7 @@ impl Address {
             .is_some_and(|admission| admission.id == id)
         {
             pending.remove(&source);
-            self.admitted.remove(&source);
+            self.gate.admitted.remove(&source);
         }
     }
 }
@@ -298,18 +288,12 @@ pub struct Pitcher {
     local: Vec<SocketAddr>,
     endpoints: Vec<quinn::Endpoint>,
     tunnels: tokio::sync::Mutex<mpsc::UnboundedReceiver<PitcherTunnel>>,
-    state: Observed<PitcherState>,
-    _guard: Guard<PitcherState>,
+    guard: Guard<PitcherState>,
     tasks: Vec<JoinHandle<()>>,
 }
 
 impl Pitcher {
-    /// Binds a UDP socket at each of `addresses`, where the pitcher reads knocks.
-    pub fn bind(portal: &Arc<Portal>, addresses: &[SocketAddr]) -> Result<Self, Error> {
-        Self::bind_with(portal, addresses, None)
-    }
-
-    /// `bind`, with every counter delta also applied to `sink`.
+    /// `Portal::pitcher`, with every counter delta also applied to `sink`.
     pub(crate) fn bind_with(
         portal: &Arc<Portal>,
         addresses: &[SocketAddr],
@@ -322,14 +306,12 @@ impl Pitcher {
         let cell = Arc::new(Cell::new(PitcherState::default(), sink));
         let guard = Guard::new(cell.clone(), |state| state.stopped = true);
         let (tunnel_sender, tunnels) = mpsc::unbounded_channel();
-        let next_admission = Arc::new(AtomicU64::new(0));
         let mut pitcher = Self {
             portal: portal.clone(),
             local: Vec::new(),
             endpoints: Vec::new(),
             tunnels: tokio::sync::Mutex::new(tunnels),
-            state: cell.observe(),
-            _guard: guard.clone(),
+            guard: guard.clone(),
             tasks: Vec::new(),
         };
         for address in addresses {
@@ -339,10 +321,8 @@ impl Pitcher {
             let socket = std::net::UdpSocket::bind(address).map_err(bind_error)?;
             let local = socket.local_addr().map_err(bind_error)?;
             let (knock_sender, knocks) = mpsc::channel(KNOCK_QUEUE);
-            let admitted = Arc::new(Admitted::default());
             let gate = Arc::new(Gate::new(
                 runtime.wrap_udp_socket(socket).map_err(bind_error)?,
-                admitted.clone(),
                 knock_sender,
                 cell.clone(),
             ));
@@ -361,7 +341,6 @@ impl Pitcher {
             .map_err(bind_error)?;
             let address = Arc::new(Address {
                 gate,
-                admitted,
                 pending: Mutex::new(HashMap::new()),
             });
             pitcher.tasks.push(tokio::spawn(answer_knocks(
@@ -369,7 +348,6 @@ impl Pitcher {
                 address.clone(),
                 knocks,
                 guard.clone(),
-                next_admission.clone(),
                 budget,
             )));
             pitcher.tasks.push(tokio::spawn(accept_handshakes(
@@ -388,7 +366,7 @@ impl Pitcher {
     }
 
     pub fn state(&self) -> Observed<PitcherState> {
-        self.state.clone()
+        self.guard.observe()
     }
 
     /// The addresses the pitcher's sockets are bound to.
@@ -439,7 +417,10 @@ impl Pitcher {
             let shared = Arc::new(PublicationShared {
                 id: *rounds.id(),
                 rounds: Mutex::new(Some(rounds)),
-                expires_ms: now.saturating_add(seconds_ms(lifecycle.publication_lifetime_seconds)),
+                expires_ms: now.saturating_add(
+                    i64::try_from(lifecycle.publication_lifetime_seconds.saturating_mul(1_000))
+                        .unwrap_or(i64::MAX),
+                ),
                 state: Cell::new(
                     PublicationState {
                         phase: PublicationPhase::Active,
@@ -499,7 +480,6 @@ async fn emit_rounds(
         .unwrap_or(i64::MAX)
         .max(1);
     let mut due = first_due;
-    let mut last_witnessed = i64::MIN;
     loop {
         let window_ends = shared
             .rounds
@@ -511,21 +491,18 @@ async fn emit_rounds(
             // Expiry first: a round that falls on it is not emitted.
             biased;
             () = clock.sleep_until_ms(shared.expires_ms) => {
-                unregister(&portal, &shared);
-                shared.end(PublicationPhase::Expired);
+                shared.end(&portal, PublicationPhase::Expired);
                 return;
             }
             () = clock.sleep_until_ms(due) => {}
-            () = sleep_until_some_ms(clock, window_ends) => {
+            () = or_never(window_ends.map(|ms| clock.sleep_until_ms(ms))) => {
                 if let Some(rounds) = shared.rounds.lock().expect("publication lock").as_mut() {
                     rounds.forget(clock.now_ms());
                 }
                 continue;
             }
         }
-        // Witnessed times strictly increase, so the clamp is only a safeguard.
-        let witnessed = clock.now_ms().max(last_witnessed.saturating_add(1));
-        last_witnessed = witnessed;
+        let witnessed = clock.now_ms();
         let late = witnessed.saturating_sub(due).max(0);
         let next_due = due.saturating_add(period.saturating_mul(1 + late / period));
         let round = {
@@ -546,9 +523,8 @@ async fn emit_rounds(
                     Some(round)
                 }
                 Err(Failure::PublicationInactive) => {
-                    shared.end_locked(&mut rounds, PublicationPhase::Exhausted);
                     drop(rounds);
-                    unregister(&portal, &shared);
+                    shared.end(&portal, PublicationPhase::Exhausted);
                     return;
                 }
                 Err(_) => {
@@ -566,14 +542,16 @@ async fn emit_rounds(
             // Made before the task, so a task dropped before it runs still records its outcome.
             let write = Write {
                 publication: shared.clone(),
-                outcome: Outcome::Failed,
+                outcome: |writes| writes.failed += 1,
             };
             tokio::spawn(async move {
-                write.record(match writer.write(y, Bytes::from(pitch)).await {
-                    Ok(StatusCode::NO_CONTENT) => Outcome::Stored,
-                    Ok(_) => Outcome::Refused,
-                    Err(_) => Outcome::Failed,
-                });
+                // The task owns the whole write, not a copy of its outcome.
+                let mut write = write;
+                write.outcome = match writer.write(y, Bytes::from(pitch)).await {
+                    Ok(StatusCode::NO_CONTENT) => |writes| writes.stored += 1,
+                    Ok(_) => |writes| writes.refused += 1,
+                    Err(_) => |writes| writes.failed += 1,
+                };
             });
         }
     }
@@ -583,37 +561,14 @@ async fn emit_rounds(
 /// exactly one: failed if its task ends before the Dropspot answered.
 struct Write {
     publication: Arc<PublicationShared>,
-    outcome: Outcome,
-}
-
-#[derive(Clone, Copy)]
-enum Outcome {
-    Stored,
-    Refused,
-    Failed,
-}
-
-impl Write {
-    fn record(mut self, outcome: Outcome) {
-        self.outcome = outcome;
-    }
+    outcome: fn(&mut WriteTelemetry),
 }
 
 impl Drop for Write {
     fn drop(&mut self) {
-        let outcome = self.outcome;
-        self.publication.state.update(|state| match outcome {
-            Outcome::Stored => state.writes.stored += 1,
-            Outcome::Refused => state.writes.refused += 1,
-            Outcome::Failed => state.writes.failed += 1,
-        });
-    }
-}
-
-async fn sleep_until_some_ms(clock: &crate::Clock, ms: Option<i64>) {
-    match ms {
-        Some(ms) => clock.sleep_until_ms(ms).await,
-        None => std::future::pending().await,
+        self.publication
+            .state
+            .update(|state| (self.outcome)(&mut state.writes));
     }
 }
 
@@ -675,9 +630,9 @@ async fn answer_knocks(
     address: Arc<Address>,
     mut knocks: mpsc::Receiver<Datagram>,
     guard: Guard<PitcherState>,
-    next_admission: Arc<AtomicU64>,
     budget: Duration,
 ) {
+    let mut next_admission = 0u64;
     while let Some(Datagram {
         bytes,
         source,
@@ -689,7 +644,8 @@ async fn answer_knocks(
             continue;
         };
         let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
-        let id = next_admission.fetch_add(1, Ordering::Relaxed);
+        let id = next_admission;
+        next_admission = next_admission.wrapping_add(1);
         let replied = Instant::now();
         address.pending.lock().expect("admission lock").insert(
             source,
@@ -702,7 +658,7 @@ async fn answer_knocks(
                 replied,
             },
         );
-        address.admitted.insert(source);
+        address.gate.admitted.insert(source);
         // From the knocked address, whichever local address the knock reached.
         let _ = address.gate.send(destination, source, &reply).await;
         let address = address.clone();
@@ -779,7 +735,7 @@ async fn accept_handshakes(
             }
             // The admission covers the connection's own closing packets.
             tokio::time::sleep(CLOSE_GRACE).await;
-            address.admitted.remove(&source);
+            address.gate.admitted.remove(&source);
         });
     }
     while handshakes.join_next().await.is_some() {}
@@ -798,14 +754,7 @@ async fn handshake(
         .accept_with(Arc::new(config))
         .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?
         .await
-        .map_err(|error| {
-            let failure = if check.mismatched() {
-                Failure::PeerNotAuthorized
-            } else {
-                Failure::InvalidState
-            };
-            Error::new(failure, error.to_string())
-        })?;
+        .map_err(|error| Error::new(check.failure(), error.to_string()))?;
     {
         // Serialized with retirement: a retired or expired publication never yields a tunnel.
         let publication = &admission.publication;

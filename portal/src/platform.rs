@@ -3,10 +3,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use portal_core::{
-    entropy::{Entropy, EntropyUnavailable},
-    failure::Failure,
-};
+use portal_core::{entropy::Entropy, failure::Failure};
 #[cfg(feature = "manual-clock")]
 use tokio::sync::watch;
 
@@ -15,8 +12,8 @@ use tokio::sync::watch;
 pub struct OsEntropy;
 
 impl Entropy for OsEntropy {
-    fn fill(&mut self, bytes: &mut [u8]) -> Result<(), EntropyUnavailable> {
-        getrandom::fill(bytes).map_err(|_| EntropyUnavailable)
+    fn fill(&mut self, bytes: &mut [u8]) -> Result<(), Failure> {
+        getrandom::fill(bytes).map_err(|_| Failure::InvalidState)
     }
 }
 
@@ -37,7 +34,7 @@ enum Source {
 }
 
 impl Clock {
-    pub fn new() -> Result<Self, Failure> {
+    pub(crate) fn new() -> Result<Self, Failure> {
         let since_epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Failure::ClockUnavailable)?;
@@ -56,7 +53,7 @@ impl Clock {
         (Self(Source::Manual(receiver)), ManualTime(sender))
     }
 
-    pub fn now_ms(&self) -> i64 {
+    pub(crate) fn now_ms(&self) -> i64 {
         match &self.0 {
             Source::System { origin_ms, origin } => {
                 let elapsed = i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -112,9 +109,12 @@ pub(crate) fn later(at: tokio::time::Instant, by: Duration) -> tokio::time::Inst
         .unwrap_or(at)
 }
 
-/// `seconds` in milliseconds, saturating.
-pub(crate) fn seconds_ms(seconds: u64) -> i64 {
-    i64::try_from(seconds.saturating_mul(1_000)).unwrap_or(i64::MAX)
+/// Awaits `future`, or never resolves when there is none.
+pub(crate) async fn or_never<T>(future: Option<impl Future<Output = T>>) -> T {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
 }
 
 #[cfg(all(test, feature = "manual-clock"))]

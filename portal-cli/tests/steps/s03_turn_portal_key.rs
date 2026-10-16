@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use portal::{Portal, PortalOpenError};
+use portal::{Failure, Portal};
 
 use crate::support::{Scratch, from_hex, minted_key, to_hex};
 
@@ -45,12 +45,7 @@ fn turning_rejects_anything_but_the_exact_key_file() {
         ("hash", to_hex(&wrong_hash).into_bytes()),
     ] {
         let path = scratch.file(&format!("{name}.key"), variant);
-        assert!(
-            matches!(
-                Portal::open(&path),
-                Err(PortalOpenError::InvalidPortalKey(_))
-            ),
-            "{name}"
-        );
+        let failure = Portal::open(&path).unwrap_err().failure();
+        assert_eq!(failure, Failure::InvalidPortalKey, "{name}");
     }
 }

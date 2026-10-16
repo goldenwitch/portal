@@ -6,7 +6,10 @@ use alloc::vec::Vec;
 use curve25519_dalek::Scalar;
 use zeroize::Zeroize;
 
-use crate::entropy::{self, Entropy, EntropyUnavailable};
+use crate::{
+    entropy::{self, Entropy},
+    failure::Failure,
+};
 
 /// A polynomial modulo ℓ whose coefficients are secret.
 pub struct Polynomial {
@@ -16,7 +19,7 @@ pub struct Polynomial {
 
 impl Polynomial {
     /// A polynomial of `degree`, each coefficient 64 bytes of secure entropy reduced modulo ℓ.
-    pub fn random(degree: u64, entropy: &mut dyn Entropy) -> Result<Self, EntropyUnavailable> {
+    pub fn random(degree: u64, entropy: &mut dyn Entropy) -> Result<Self, Failure> {
         let mut coefficients = Vec::new();
         for _ in 0..=degree {
             let mut wide = entropy::bytes::<64>(entropy)?;

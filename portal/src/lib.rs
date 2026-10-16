@@ -40,13 +40,11 @@ pub use portal_core as core;
 pub use portal_core::{
     failure::Failure,
     manifest,
-    portal_key::{GROUP_SECRET_BYTES, InvalidPortalKey, PortalKey},
+    portal_key::{GROUP_SECRET_BYTES, PortalKey},
 };
 pub use quinn;
 pub use state::{Observed, Settles, Unreachable};
-pub use tunnel::{
-    CatcherTunnel, ClientStream, PitcherTunnel, SendRequest, ServerConnection, ServerStream,
-};
+pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;
 
@@ -66,26 +64,23 @@ pub struct Portal {
 
 impl Portal {
     /// Reads and validates `path` before returning a runtime Portal.
-    pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>, PortalOpenError> {
-        let file = Zeroizing::new(fs::read(path).map_err(PortalOpenError::Read)?);
-        let key = PortalKey::from_file(&file).map_err(PortalOpenError::InvalidPortalKey)?;
-        Self::from_key(key).map_err(PortalOpenError::Clock)
+    pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
+        let invalid = |detail: String| Error::new(Failure::InvalidPortalKey, detail);
+        let file = fs::read(path).map_err(|error| invalid(format!("read portal.key: {error}")))?;
+        let key = PortalKey::from_file(&Zeroizing::new(file))
+            .map_err(|error| invalid(error.to_string()))?;
+        Self::from_key(key)
     }
 
     /// A runtime Portal for a turned `PortalKey`.
     pub fn from_key(key: PortalKey) -> Result<Arc<Self>, Error> {
         let clock = Clock::new().map_err(|failure| Error::new(failure, "the system clock"))?;
-        Ok(Self::with_clock(key, clock))
+        Ok(Self::from_key_with(key, clock))
     }
 
     /// A runtime Portal whose protocol schedules run on `clock`.
-    #[cfg(feature = "manual-clock")]
     #[doc(hidden)]
     pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
-        Self::with_clock(key, clock)
-    }
-
-    fn with_clock(key: PortalKey, clock: Clock) -> Arc<Self> {
         Arc::new(Self {
             parameters: Parameters::of(key.manifest()),
             key,
@@ -100,14 +95,15 @@ impl Portal {
         &self.key
     }
 
-    /// A pitcher reading knocks at each of `addresses`.
+    /// A pitcher reading knocks at each of `addresses`, where it binds a UDP socket.
     pub fn pitcher(self: &Arc<Self>, addresses: &[std::net::SocketAddr]) -> Result<Pitcher, Error> {
-        Pitcher::bind(self, addresses)
+        Pitcher::bind_with(self, addresses, None)
     }
 
-    /// A catcher for this Portal's group.
+    /// A catcher for this Portal's group, which starts `dropspots_read_per_poll` read loops and
+    /// one task that opens and observes what they read.
     pub fn catcher(self: &Arc<Self>) -> Catcher {
-        Catcher::new(self)
+        Catcher::with_sink(self, None)
     }
 
     /// The community's discovery parameters.
@@ -135,7 +131,7 @@ impl Portal {
             std::mem::take(&mut *publications)
         };
         for publication in publications {
-            publication.end(pitcher::PublicationPhase::Retired);
+            publication.end(self, PublicationPhase::Retired);
         }
     }
 
@@ -202,36 +198,3 @@ impl fmt::Display for Error {
 }
 
 impl StdError for Error {}
-
-impl From<Failure> for Error {
-    fn from(failure: Failure) -> Self {
-        Self::new(failure, "")
-    }
-}
-
-#[derive(Debug)]
-pub enum PortalOpenError {
-    Read(std::io::Error),
-    InvalidPortalKey(InvalidPortalKey),
-    Clock(Error),
-}
-
-impl fmt::Display for PortalOpenError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read(error) => write!(formatter, "could not read portal.key: {error}"),
-            Self::InvalidPortalKey(error) => write!(formatter, "invalid portal.key: {error}"),
-            Self::Clock(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl StdError for PortalOpenError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Read(error) => Some(error),
-            Self::InvalidPortalKey(_) => None,
-            Self::Clock(error) => Some(error),
-        }
-    }
-}

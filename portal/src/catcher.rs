@@ -1,12 +1,7 @@
 //! The catcher: Step 7's polling, Step 8's opening, Step 9's observing, Step 10's knocks, and
 //! Step 11's dial. It reads Dropspots and never writes to them.
 
-use std::{
-    future::Future,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::VecDeque, net::SocketAddr, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use portal_core::{
@@ -14,7 +9,7 @@ use portal_core::{
     failure::Failure,
     knock::{KNOCK_BYTES, KnockKey, Pin},
     observe::{Discovery, Observer},
-    pitch::{self, Pitch},
+    pitch,
 };
 use quinn::{EndpointConfig, TokioRuntime};
 use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
@@ -25,8 +20,8 @@ use crate::{
     journal::{self, Journal},
     platform::later,
     state::{Cell, Component, Guard, Observed, Settles, Sink, WeakGuard, counts},
-    transport::TunnelKey,
-    tunnel::{CatcherTunnel, H3_NO_ERROR},
+    transport::{TunnelKey, unspecified},
+    tunnel::{CatcherTunnel, H3_NO_ERROR, h3_client},
 };
 
 /// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
@@ -38,13 +33,13 @@ const DISCOVERY_QUEUE: usize = 64;
 /// What the catcher has read, opened, and knocked, recorded only locally.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CatchTelemetry {
-    /// Reads appended to the journal, published before an opener can reach them.
+    /// Reads appended to the journal, each published just before its append.
     pub reads: u64,
     /// Reads that failed or passed their deadline.
     pub failed_reads: u64,
     /// Journal entries whose every slot was tried.
     pub examined: u64,
-    /// Pitches opened, published with the entry they came from once they are appended.
+    /// Pitches opened, published with the entry they came from before any is observed.
     pub opened: u64,
     /// Windows observed, published before they are handed off.
     pub discoveries: u64,
@@ -127,12 +122,7 @@ pub struct Catcher {
 }
 
 impl Catcher {
-    /// Starts `dropspots_read_per_poll` read loops, the opener, and the observer.
-    pub fn new(portal: &Arc<Portal>) -> Self {
-        Self::with_sink(portal, None)
-    }
-
-    /// `new`, with every counter delta also applied to `sink`.
+    /// `Portal::catcher`, with every counter delta also applied to `sink`.
     pub(crate) fn with_sink(portal: &Arc<Portal>, sink: Option<Sink<CatchTelemetry>>) -> Self {
         let parameters = portal.parameters;
         let settings = portal.key.manifest().settings();
@@ -140,9 +130,6 @@ impl Catcher {
         let state = cell.observe();
         let guard = Guard::new(cell, |state| state.stopped = true);
         let journal = Arc::new(Journal::new(settings.community.journal_entries as usize));
-        let opened = Arc::new(Journal::new(
-            settings.community.opened_journal_entries as usize,
-        ));
         let discovered = Arc::new(Journal::new(DISCOVERY_QUEUE));
         let discoveries = discovered.reader();
 
@@ -161,11 +148,7 @@ impl Catcher {
         }
         work.spawn(until_retired(
             portal.clone(),
-            open_journal(portal.clone(), journal, opened.clone(), guard.clone()),
-        ));
-        work.spawn(until_retired(
-            portal.clone(),
-            observe(portal.clone(), opened, discovered, guard.clone()),
+            open_and_observe(portal.clone(), journal, discovered, guard.clone()),
         ));
         let stale_after = (parameters.window_rounds - 1)
             .saturating_mul(parameters.round_period_ms)
@@ -216,12 +199,8 @@ impl Catcher {
                     }
                 }
                 discovered = discoveries.next() => {
-                    let (observed_ms, discovery) = &*discovered;
-                    let waited = self.portal.clock.now_ms().saturating_sub(*observed_ms);
-                    // Published since it was observed.
-                    if self.portal.published(&discovery.publication_id) {
-                        guard.update(|state| state.catch.own += 1);
-                    } else if waited > self.stale_after_ms {
+                    let waited = self.portal.clock.now_ms().saturating_sub(discovered.0);
+                    if waited > self.stale_after_ms {
                         guard.update(|state| state.catch.stale += 1);
                     } else {
                         knocks.spawn(knock(discovered.clone(), self.budget, guard.clone()));
@@ -256,9 +235,10 @@ async fn read_loop(
         };
         let y = u16::try_from(index).expect("Dropspot indices fit in U16");
         match reader.read(y).await {
-            Ok(blob) => journal.append_then((y, blob), || {
+            Ok(blob) => {
                 guard.update(|state| state.catch.reads += 1);
-            }),
+                journal.append((y, blob));
+            }
             Err(_) => {
                 guard.update(|state| state.catch.failed_reads += 1);
                 tokio::time::sleep(FAILED_READ_PAUSE).await;
@@ -267,63 +247,54 @@ async fn read_loop(
     }
 }
 
-/// `open_journal`: tries every slot of every entry under the index it was read from.
-async fn open_journal(
+/// `open_journal` and `observe` in one: tries every slot of every entry under the index it was
+/// read from, appends each pitch that opens to the opened journal, counts it with the opened
+/// journal as it then stands, and hands off each window that meets the quorum.
+async fn open_and_observe(
     portal: Arc<Portal>,
     journal: Arc<Journal<(u16, Bytes)>>,
-    opened: Arc<Journal<Pitch>>,
+    discovered: Arc<Journal<Discovered>>,
     guard: Guard<CatcherState>,
 ) {
+    let community = &portal.key.manifest().settings().community;
+    let mut opened = VecDeque::new();
+    let mut observer = Observer::new(portal.parameters);
     let mut entries = journal.reader();
     loop {
         let entry = entries.next().await;
-        let portal = portal.clone();
+        let opener = portal.clone();
         let pitches = tokio::task::spawn_blocking(move || {
             let (y, blob) = &*entry;
-            let parameters = portal.parameters;
+            let parameters = opener.parameters;
             blob.chunks(parameters.slot_size_bytes)
-                .filter_map(|slot| pitch::open(portal.key.group_key(), *y, slot, &parameters).ok())
+                .filter_map(|slot| pitch::open(opener.key.group_key(), *y, slot, &parameters).ok())
                 .collect::<Vec<_>>()
         })
         .await
         .unwrap_or_default();
-        let count = pitches.len() as u64;
-        for pitch in pitches {
-            opened.append(pitch);
-        }
         guard.update(|state| {
             state.catch.examined += 1;
-            state.catch.opened += count;
+            state.catch.opened += pitches.len() as u64;
         });
-    }
-}
-
-/// `observe`: counts each opened pitch with the opened journal and hands off each window that
-/// meets the quorum.
-async fn observe(
-    portal: Arc<Portal>,
-    opened: Arc<Journal<Pitch>>,
-    discovered: Arc<Journal<Discovered>>,
-    guard: Guard<CatcherState>,
-) {
-    let mut observer = Observer::new(portal.parameters);
-    let mut entries = opened.reader();
-    loop {
-        let entry = entries.next().await;
-        let snapshot = opened.snapshot();
-        let discoveries = observer.observe(&entry, snapshot.iter().map(|pitch| &**pitch));
-        for discovery in discoveries {
-            // A Portal is one role in a rendezvous: its own windows are never knocked, and their
-            // keys are not kept.
-            let own = portal.published(&discovery.publication_id);
-            guard.update(|state| {
-                state.catch.discoveries += 1;
-                if own {
-                    state.catch.own += 1;
+        for pitch in pitches {
+            if opened.len() as u64 == community.opened_journal_entries {
+                opened.pop_front();
+            }
+            opened.push_back(pitch);
+            let entry = opened.back().expect("just appended");
+            for discovery in observer.observe(entry, &opened) {
+                // A Portal is one role in a rendezvous: its own windows are never knocked, and
+                // their keys are not kept.
+                let own = portal.published(&discovery.publication_id);
+                guard.update(|state| {
+                    state.catch.discoveries += 1;
+                    if own {
+                        state.catch.own += 1;
+                    }
+                });
+                if !own {
+                    discovered.append((portal.clock.now_ms(), discovery));
                 }
-            });
-            if !own {
-                discovered.append((portal.clock.now_ms(), discovery));
             }
         }
     }
@@ -343,11 +314,7 @@ async fn knock(
         let (knock_key, guard, window) = (knock_key.clone(), guard.clone(), discovery.w);
         replies.spawn(async move {
             let tunnel_key = TunnelKey::generate().ok()?;
-            let local = match address {
-                SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
-                SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
-            };
-            let socket = UdpSocket::bind(local).await.ok()?;
+            let socket = UdpSocket::bind(unspecified(address)).await.ok()?;
             socket
                 .send_to(&knock_key.knock(tunnel_key.pin()), address)
                 .await
@@ -409,22 +376,8 @@ async fn dial(
             .connect_with(config, address, &address.ip().to_string())
             .map_err(|error| invalid(&error))?
             .await
-            .map_err(|error| {
-                let failure = if check.mismatched() {
-                    Failure::PeerNotAuthorized
-                } else {
-                    Failure::InvalidState
-                };
-                Error::new(failure, error.to_string())
-            })?;
-        let (mut driver, sender) = h3::client::builder()
-            .send_grease(false)
-            .build::<_, _, Bytes>(h3_quinn::Connection::new(connection.clone()))
-            .await
-            .map_err(Error::tunnel)?;
-        let driver = tokio::spawn(async move {
-            let _ = std::future::poll_fn(|context| driver.poll_close(context)).await;
-        });
+            .map_err(|error| Error::new(check.failure(), error.to_string()))?;
+        let (sender, driver) = h3_client(&connection).await.map_err(Error::tunnel)?;
         Ok::<_, Error>((connection, sender, driver))
     };
     let outcome = tokio::time::timeout_at(later(contact.replied, budget), handshake).await;
@@ -442,6 +395,6 @@ async fn dial(
         connection,
         sender,
         driver,
-        _endpoint: endpoint,
+        endpoint,
     })
 }

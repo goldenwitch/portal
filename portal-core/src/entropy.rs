@@ -6,29 +6,19 @@ use crate::failure::Failure;
 
 /// A source of secure entropy.
 pub trait Entropy {
-    /// Fills `bytes` from secure entropy, or fails without filling them.
-    fn fill(&mut self, bytes: &mut [u8]) -> Result<(), EntropyUnavailable>;
-}
-
-/// The platform could not supply secure entropy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EntropyUnavailable;
-
-impl From<EntropyUnavailable> for Failure {
-    fn from(_: EntropyUnavailable) -> Self {
-        Self::InvalidState
-    }
+    /// Fills `bytes` from secure entropy, or fails with `InvalidState` without filling them.
+    fn fill(&mut self, bytes: &mut [u8]) -> Result<(), Failure>;
 }
 
 /// `N` bytes of secure entropy.
-pub fn bytes<const N: usize>(entropy: &mut dyn Entropy) -> Result<[u8; N], EntropyUnavailable> {
+pub fn bytes<const N: usize>(entropy: &mut dyn Entropy) -> Result<[u8; N], Failure> {
     let mut bytes = [0; N];
     entropy.fill(&mut bytes)?;
     Ok(bytes)
 }
 
 /// An integer drawn uniformly from `0..bound`, by rejection sampling.
-pub fn below(entropy: &mut dyn Entropy, bound: u64) -> Result<u64, EntropyUnavailable> {
+pub fn below(entropy: &mut dyn Entropy, bound: u64) -> Result<u64, Failure> {
     assert!(bound > 0, "a uniform choice needs a nonempty range");
     // The largest multiple of `bound` that fits in a u64 sets which draws are kept.
     let rejected = u64::MAX - u64::MAX % bound;
@@ -45,7 +35,7 @@ pub fn distinct_below(
     entropy: &mut dyn Entropy,
     bound: u64,
     count: u64,
-) -> Result<Vec<u64>, EntropyUnavailable> {
+) -> Result<Vec<u64>, Failure> {
     assert!(
         count <= bound,
         "cannot draw more distinct values than the range holds"
@@ -63,13 +53,13 @@ pub fn distinct_below(
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use super::{Entropy, EntropyUnavailable};
+    use super::{Entropy, Failure};
 
     /// A deterministic stream for tests: SplitMix64 from a seed.
     pub struct Seeded(pub u64);
 
     impl Entropy for Seeded {
-        fn fill(&mut self, bytes: &mut [u8]) -> Result<(), EntropyUnavailable> {
+        fn fill(&mut self, bytes: &mut [u8]) -> Result<(), Failure> {
             for chunk in bytes.chunks_mut(8) {
                 self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
                 let mut z = self.0;
@@ -86,8 +76,8 @@ pub(crate) mod testing {
     pub struct Failed;
 
     impl Entropy for Failed {
-        fn fill(&mut self, _bytes: &mut [u8]) -> Result<(), EntropyUnavailable> {
-            Err(EntropyUnavailable)
+        fn fill(&mut self, _bytes: &mut [u8]) -> Result<(), Failure> {
+            Err(Failure::InvalidState)
         }
     }
 }
