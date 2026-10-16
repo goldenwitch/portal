@@ -71,7 +71,7 @@ its copy, each member derives `group_key`, the group's preshared trust.
   whoever holds a copy of `portal.key` is a member, and members are
   indistinguishable.
 - Removing a member, or recovering from a leaked copy, MUST be done by minting
-  a new group and replacing every remaining member's `PortalKey` (Step 13).
+  a new group and replacing every remaining member's `PortalKey`.
 
 ## Consumes
 

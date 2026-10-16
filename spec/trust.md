@@ -108,7 +108,6 @@ whoever runs it.
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
 | Agree time | [12](steps/12-agree-time.md) | Time exchange on that connection | Shared clock and the tunnel's `valid_until` |
-| Close | [13](steps/13-retire-and-close.md) | Transport and credential lifecycle rules | Closed connection and retired resources |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -166,7 +165,7 @@ claims state their delivery and scheduling assumptions separately.
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
-| T6 Application gating | The application sees no request on a tunnel before its time exchange completes, after its `valid_until`, or after its `Portal` or publication retires. |
+| T6 Application gating | The application sees no request on a tunnel before its time exchange completes, after its `valid_until`, or after its `Portal` retires. |
 | T7 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
 | T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
 | T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
@@ -204,6 +203,6 @@ artifacts.
 | Publication retires during the time exchange | No ready tunnel | 12 | T3, T4 |
 | Changed timestamp, duplicate header, or wrong method, path, or order | Exchange fails; nothing released | 12 | T6 |
 | Same four timestamps at both peers | Identical agreements | 12 | T6 |
-| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first keeps the connection's own deadline | 12, 13 | T3, T4 |
-| `Portal` retirement races readiness or a request | Operations after retirement fail, even with a live old `Arc` | 13 | T2, T6, T8 |
+| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first leaves the connection to its agreement | 12 | T3, T4 |
+| `Portal` retirement races readiness | Retirement first rejects | 12 | T2, T6, T8 |
 | Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close with gated application state | all | T5, T8 |

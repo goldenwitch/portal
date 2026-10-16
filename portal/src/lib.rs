@@ -27,6 +27,21 @@
 //!   shared clock.
 //! - Closing a stream ends one exchange; closing the connection ends the
 //!   tunnel. A new tunnel needs a new knock.
+//!
+//! # Lifetimes
+//!
+//! - A publication retires when it expires, when its owner retires or drops
+//!   it, or when its `Portal` retires. Retiring stops its rounds and fails any
+//!   tunnel of its windows that is not yet ready; a ready tunnel lives until
+//!   its own `valid_until`.
+//! - A `Portal` retires when it is closed or replaced by one opened from
+//!   another `portal.key`. Retiring retires its publications, abandons its
+//!   pending knocks and handshakes, and closes its tunnels. A retained `Arc`
+//!   keeps memory alive but grants no authority.
+//! - On failure or close, the library drops the connection's tunnel key and
+//!   clears the secret buffers it owns. A request already given to the
+//!   application may still be running; cancelling it is the application's
+//!   choice.
 
 #![forbid(unsafe_code)]
 

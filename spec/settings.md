@@ -42,7 +42,7 @@ version marker.
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
 | Clock uncertainty | 250 ms | 12 |
 | Negotiation close | `0x100`, `tunnel negotiation failed` | 12 |
-| `publication_lifetime_seconds` | 3600 | 4, 13 |
+| `publication_lifetime_seconds` | 3600 | 4 |
 | `handshake_budget_seconds` | 30 | 11, 12 |
 | `max_connection_seconds` | 3600 | 12 |
 | `max_active_publications` | 64 | 4, 10 |
