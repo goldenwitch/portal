@@ -19,9 +19,7 @@ byte length followed by the bytes:
 their exact ASCII bytes with no terminator. Hashes and nonces are 32 bytes.
 The schemas fix field order.
 
-Use `Text` for a label or string explicitly wrapped in `Text(...)`. A protocol
-label passed directly as a byte-string input, such as a TLS exporter label, is
-its exact ASCII literal and is not length-prefixed.
+Use `Text` for a label or string explicitly wrapped in `Text(...)`.
 
 `Hex(bytes)` is `bytes` as lowercase hexadecimal text: two digits from
 `0`-`9` and `a`-`f` per byte, high digit first, and nothing else.
@@ -34,10 +32,7 @@ with `InvalidMessage`, except where Step 2 names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
 manifest decides every schema.
 
-An action id is a nonempty UTF-8 value of at most 255 bytes that
-also satisfies HTTP header-value constraints. Binary values in HTTP headers are
-`Hex` of exactly 32 bytes, and proofs are compared as fixed-length bytes in
-constant time.
+MACs and pins are compared as fixed-length bytes in constant time.
 
 ## Addresses
 
@@ -62,21 +57,6 @@ constant time.
 A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
 `Scalar(x)` is its 32-byte little-endian encoding, the one exception to
 big-endian integers. A parser accepts only values below ℓ.
-
-## Run block
-
-```math
-\begin{aligned}
-\mathtt{run\_block} &= \operatorname{U32}(\mathtt{record\_count}) \Vert
-  \underbrace{\texttt{record} \Vert \cdots \Vert \texttt{record}}
-    _{\texttt{record\_count}\ \text{records}} \\
-\mathtt{record} &= \operatorname{U64}(\mathtt{round}) \Vert
-  \mathtt{knock\_material}
-\end{aligned}
-```
-
-`record_count` is the community's `required_contiguous_rounds`, and the
-records are in round-number order.
 
 ## Tests
 

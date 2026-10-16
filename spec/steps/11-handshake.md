@@ -1,88 +1,76 @@
 # Step 11: Handshake
 
-The catcher and pitcher run mutual TLS over QUIC with fresh self-signed
-certificates for each tunnel. TLS protects the transport, and
-[step 12](12-authorize-and-agree-time.md) proves on that connection that both
-sides are members of the group.
+The handshake turns an answered knock into a tunnel: HTTP/3 over QUIC, with
+TLS 1.3, run as the standards define them. It is the last step: trust was
+proved in the knock, this step only holds each side to the key the knock
+vouched for, and the tunnel it produces is generic, for any protocol built on
+top of it.
 
-## Who
+The catcher dials the address that answered its knock from Step 10, as the TLS
+client, and the pitcher accepts it, as the TLS server, from the source its
+knock admitted. Each side authenticates with the tunnel key whose pin it sent
+and accepts only the key whose pin it received. The one idea: pinning a key
+the window vouched for is all the authentication the tunnel needs, so
+nothing here names anyone, reads a clock, or adds to TLS.
 
-The catcher, as TLS client, and the pitcher, as TLS server.
+## Connection
 
-## Settings
+```text
+dial(contact) -> Connection                      # the catcher
+    connect over QUIC from contact.socket to contact.address,
+        with TLS 1.3, ALPN h3, and no SNI,
+        authenticating with contact.tunnel_key
+    check the pitcher's key has pin contact.pin_p
+    return Connection { contact.discovery's window }
 
-| Setting | Used for |
-| --- | --- |
-| Certificate algorithms and a 16-byte random leaf serial | Leaf issuance |
-| TLS 1.3, cipher suites, ALPN `h3` | Tunnel transport |
-| `leaf_lifetime_seconds` | Leaf validity |
-| `max_peer_leaf_span_seconds` | Peer leaf acceptance |
-| `clock_skew_seconds` | Validity checks |
-| `handshake_budget_seconds` | Handshake deadline |
-| `max_connection_seconds` | Connection deadline |
-| `max_concurrent_handshakes`, `max_pending_verifications` | Listener admission |
+accept(admission) -> Connection                  # the pitcher
+    accept one QUIC handshake from admission.source,
+        with TLS 1.3 and ALPN h3,
+        authenticating with admission.tunnel_key and requiring a client key
+    check the catcher's key has pin admission.pin_c
+    return Connection { admission.window }
+```
 
-## Requirements
+- Both sides MUST present their tunnel keys as RFC 7250 raw public keys and
+  MUST NOT accept a certificate. A key's pin is
+  $\operatorname{SHA256}(\mathtt{SubjectPublicKeyInfo})$, as in Step 10,
+  compared in constant time; a key without the expected pin MUST fail the
+  handshake with `PeerNotAuthorized`.
+- TLS MUST use the Protocol block's cipher suites and key exchange.
+  Resumption, session tickets, and 0-RTT MUST be disabled, so every
+  connection proves live possession of both pinned keys in a full handshake.
+- The catcher MUST dial from the socket that knocked, so the pitcher sees the
+  source it admitted.
+- The pitcher MUST NOT send a QUIC packet to a source it has not admitted.
+  Each admission admits one handshake; another connection needs another
+  knock.
+- Each side MUST abandon a handshake that does not complete within
+  `handshake_budget_seconds` of the knock's reply, by its own monotonic
+  clock, and fail with `DeadlineExceeded`. The budget is a local duration, so
+  the two clocks never need to agree.
+- The pitcher MUST complete a handshake only if its `Portal` and the window's
+  publication are still active, serialized with their retirement, so a
+  retired publication never yields a tunnel.
+- Each side MUST set QUIC's `max_idle_timeout` to `idle_timeout_seconds`.
+  The connection lives as long as it is not idle that long, and QUIC's own
+  keep-alive is how a side keeps it: while the application holds the tunnel,
+  each side SHOULD send a PING whenever its end has been silent for half of
+  `idle_timeout_seconds`, which also keeps any address translation on the
+  path open. A conversation in progress is never cut off by age.
+- When a handshake fails or is abandoned, or a connection closes or times
+  out, each side MUST drop its tunnel key. QUIC connection migration keeps a
+  connection and its keys; a closed connection needs a new knock.
 
-**Connection**
+## Consumes
 
-The catcher connects to the dial address that answered its knock.
+- A contact, from Step 10: the catcher's discovery, the address that replied,
+  the socket that knocked, its tunnel key, and $\mathtt{pin}_p$.
+- Each admission, from Step 10: the source, the window, the pitcher's tunnel
+  key, and $\mathtt{pin}_c$.
+- A monotonic clock, from each portal's platform.
 
-**Tunnel credentials**
+## Produces
 
-- For each new tunnel, each portal generates a fresh P-256 keypair and a
-  self-signed, role-specific leaf for it. The private key stays local.
-- The catcher supplies its leaf through configuration scoped to one connection
-  attempt. The pitcher issues a fresh leaf for each new handshake, before the
-  handshake consumes it, and keeps each credential associated with its own
-  handshake. Two tunnels on one listener get independent keypairs.
-- An issuance failure aborts the handshake. A failed attempt retires its key; a
-  later attempt issues a new one.
-
-**Certificate profile**
-
-- Every leaf has a positive random serial of at least 128 random bits and at
-  most 20 encoded octets, critical `CA=false`, and critical key usage
-  `digitalSignature`. Its EKU is exactly `serverAuth` for the pitcher or
-  `clientAuth` for the catcher. Unsupported critical extensions fail
-  verification.
-- TLS CertificateVerify and Finished establish live key possession.
-
-Each side accepts the other's leaf only when its algorithms, usages, and
-validity pass the checks below and the peer proves possession of its leaf key
-in the live handshake.
-
-**Lifecycle checks**
-
-Let `now` be trusted local Unix seconds and `skew` be `clock_skew_seconds`. A
-leaf is issued with `notBefore = now - skew` and
-`notAfter = now + leaf_lifetime_seconds`. A peer leaf passes when
-`notBefore <= now + skew`, `now - skew < notAfter`, and its validity span is
-positive and at most `max_peer_leaf_span_seconds`. Unavailable or untrusted
-time fails closed.
-
-At successful authentication, the monotonic connection deadline is the earliest
-of `max_connection_seconds` and `notAfter + skew - now` for both leaves. A zero
-or negative remainder rejects authentication. The handshake has its own
-monotonic budget of `handshake_budget_seconds`.
-
-**TLS configuration**
-
-The pitcher requires a client certificate. Both peers use full handshakes:
-resumption storage, session tickets, and 0-RTT are disabled. QUIC connection
-migration keeps an existing connection and its credentials; reconnecting
-creates a new connection and fresh credentials.
-
-**Listener**
-
-`PortalListener` owns knock verification, per-handshake issuance, catcher
-leaf validation, and admission limits. It may serve several active
-publications. An incoming handle carries the listener's `Portal`, its
-local credential and role, and the validated peer leaf.
-`PortalServerSession::accept` consumes that evidence after QUIC establishment;
-a caller cannot substitute a raw connection that lacks it.
-
-## Hands on
-
-A TLS connection with a deadline, to
-[step 12](12-authorize-and-agree-time.md).
+- For each side, a ready tunnel: an HTTP/3 connection authenticated by both
+  pinned keys, which the application uses directly, and the window it
+  belongs to.

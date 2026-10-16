@@ -91,15 +91,13 @@ whoever runs it.
   and one opaque packet. A pitcher silently reads every knock and replies only
   to a valid one, at most once per window, and a catcher dials only literal
   addresses taken from a window.
-- Before a session becomes ready, the pitcher verifies a connection-bound
-  block containing exactly `required_contiguous_rounds` contiguous round
-  records. Each record holds its round's `knock_material`, which only a catcher
-  that opened a quorum of that round's pitches can know.
-- Each tunnel uses freshly issued, role-specific credentials, and mutual TLS
-  proves live possession of each leaf key.
-- Connection-bound proofs tie both directions to the run's round key, the
-  bootstrap, and the roles. Both peers establish authorization before
-  exposing application operations.
+- The knock and its reply carry the pins of fresh tunnel keys, vouched for by
+  the window's key. The tunnel is standard HTTP/3 over QUIC with TLS 1.3, in
+  which each side proves live possession of its pinned key, so the trust the
+  knock proved holds the connection and nothing is added to TLS.
+- The two portals' clocks are never compared: every time limit is one side's
+  local duration, and the tunnel is generic, so any time agreement belongs to
+  a protocol built on top of it.
 
 ## Verification transitions
 
@@ -108,12 +106,8 @@ whoever runs it.
 | Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
 | Turn portal key | [3](steps/03-turn-portal-key.md) | Validated secret `portal.key` | `PortalKey` ready for discovery |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
-| Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply proving the window key; source admitted to the handshake |
-| Issue tunnel credential | [11](steps/11-handshake.md) | Fresh key generation | Per-tunnel credential and locally retained private key |
-| Authenticate tunnel | [11](steps/11-handshake.md), [12](steps/12-authorize-and-agree-time.md) | Leaf validation, live possession, a verified `run_block` of `required_contiguous_rounds` rounds, and connection-bound proofs under the tunnel key | Authenticated connection tied to its bootstrap and roles |
-| Agree time | [12](steps/12-authorize-and-agree-time.md) | Authenticated time exchange on that connection | Time basis for action validation |
-| Release action | [13](steps/13-carry-actions.md) | Authorized connection and a valid action under its basis | Request exposed to the application |
-| Close | [14](steps/14-retire-and-close.md) | Transport and credential lifecycle rules | Closed connection and retired resources |
+| Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
+| Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -122,16 +116,14 @@ failure.
 
 Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
 `InvalidMessage`, `InvalidState`, `DiscoveryAuthenticationFailed`,
-`PeerNotAuthorized`, `CredentialInvalid`, `PublicationInactive`,
-`ConnectionBindingFailed`, `InvalidNegotiation`, `KnockRejected`,
+`PeerNotAuthorized`, `PublicationInactive`, `KnockRejected`,
 `CapacityExceeded`, and `DeadlineExceeded`. They describe semantics, not frozen
 Rust names. A pitcher reports a rejected knock only locally. Errors and
-telemetry redact secrets, opened bootstrap bodies, knock material, and proofs.
+telemetry redact secrets, opened bootstrap bodies, window keys, and knock MACs.
 
 ```text
-PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered -> PeerTlsAuthenticated
-            -> CatcherAuthorized -> PitcherAuthorized
-            -> ConfirmationValidated -> ApplicationReady -> Closed
+PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered
+            -> PeerTlsAuthenticated -> ApplicationReady -> Closed
 ```
 
 The pitcher uses its registered publication in place of received discovery,
@@ -170,14 +162,13 @@ claims state their delivery and scheduling assumptions separately.
 | T1 Local verification | The `PortalKey`, local environmental inputs, and Dropspot/direct-peer evidence determine verification outcomes independently of authority-service availability. |
 | T2 Trust confinement | Every accepted peer proves membership in the portal's group; received evidence satisfies that proof. |
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
-| T4 Tunnel binding | Every authenticated tunnel has valid leaf credentials, live private-key possession, and matching roles, bootstrap context, and connection-bound proofs under the tunnel key. |
+| T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
-| T6 Action authorization | Every released action has an authorized connection and passes the action checks against its negotiated basis. |
-| T7 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
-| T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
-| T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
-| T10 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
-| T11 Run authorization | Every ready session has a pitcher-verified `run_block` of `required_contiguous_rounds` contiguous rounds, each record matching the `knock_material` the pitcher kept for that round, bound to the knock, publication, bootstrap, and connection. |
+| T6 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
+| T7 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T6, T8, and T9; rejection and loss of availability remain possible. |
+| T8 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
+| T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
+| T10 Window authorization | Every ready session was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence
@@ -192,27 +183,20 @@ artifacts.
 
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
-| Authority services denied; Dropspot and peer reachable | Discovery, time exchange, and an action succeed with zero authority-service requests | all | T1 |
-| Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T7 |
-| Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T9 |
-| Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T7 |
-| Pitch malformed after opening | No candidate | 8 | T7, T8 |
+| Authority services denied; Dropspot and peer reachable | Discovery, a tunnel, and a request succeed with zero authority-service requests | all | T1 |
+| Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T6 |
+| Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T8 |
+| Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T6 |
+| Pitch malformed after opening | No candidate | 8 | T6, T7 |
 | One round opened from `quorum_dropspot_count` distinct Dropspots | Observed round; a second pitch from one Dropspot adds nothing | 9 | T3 |
 | Lingering pitches of earlier rounds | Form or extend only old runs; never break a current run | 9 | T3 |
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
-| Missing, malformed, noncontiguous, or mismatched `run_block` | No ready session | 12 | T11 |
-| `required_contiguous_rounds` contiguous records, each holding its round's `knock_material` | Pitcher verifies the block before authorization proceeds | 12 | T11 |
-| Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T10 |
-| Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T10 |
-| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |
-| Missing catcher leaf, wrong EKU, or leaf outside the skew-bounded interval | Rejected before release | 11 | T2, T4 |
-| Two sequential and two concurrent connections on one listener | Distinct leaf keys; valid role-specific leaves | 11 | T5 |
-| A peer outside the group over valid mutual TLS | Opening exchange fails | 12 | T2, T4 |
-| Publication expires between stages 1 and 3, or nonce registration conflicts | No ready tunnel | 12 | T3, T4 |
-| Proof copied to another connection or the opposite direction | Verification fails | 12 | T4 |
-| Changed timestamp, duplicate header, wrong method, path, or order, or wrong final proof | Opening fails; nothing released | 12 | T4, T6 |
-| Same connection and binding inputs at both peers | Equal exporter and proof bytes | 12 | T4 |
-| Context change in nonce, round key, or bootstrap | Prior proof fails | 12 | T4 |
-| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first keeps the connection's own deadline | 12, 14 | T3, T4 |
-| `Portal` retirement races readiness or action release | Operations after retirement fail, even with a live old `Arc` | 14 | T2, T6, T8 |
-| Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close with gated application state | all | T5, T8 |
+| Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T9 |
+| Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T9 |
+| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 11 | T3, T4 |
+| Copy of a valid knock that arrives first, from another source | Its source fails the handshake without the pinned key; the window is spent | 10, 11 | T4, T10 |
+| Missing client key, a certificate, or a key whose pin differs | Handshake fails | 11 | T2, T4 |
+| Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
+| QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
+| Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
+| Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

@@ -194,69 +194,44 @@ pub struct Quorum {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lifecycle {
-    pub leaf_lifetime_seconds: u64,
-    pub max_peer_leaf_span_seconds: u64,
     pub publication_lifetime_seconds: u64,
     pub handshake_budget_seconds: u64,
-    pub max_connection_seconds: u64,
-    pub clock_skew_seconds: u64,
-    pub max_concurrent_handshakes: u64,
+    pub idle_timeout_seconds: u64,
     pub max_active_publications: u64,
-    pub max_pending_verifications: u64,
 }
 
 impl Lifecycle {
     /// Lifecycle setting names in manifest order.
-    pub const NAMES: [&'static str; 9] = [
-        "leaf_lifetime_seconds",
-        "max_peer_leaf_span_seconds",
+    pub const NAMES: [&'static str; 4] = [
         "publication_lifetime_seconds",
         "handshake_budget_seconds",
-        "max_connection_seconds",
-        "clock_skew_seconds",
-        "max_concurrent_handshakes",
+        "idle_timeout_seconds",
         "max_active_publications",
-        "max_pending_verifications",
     ];
 
     /// Each value with its name, in manifest order.
-    pub fn named(&self) -> [(&'static str, u64); 9] {
+    pub fn named(&self) -> [(&'static str, u64); 4] {
         let values = [
-            self.leaf_lifetime_seconds,
-            self.max_peer_leaf_span_seconds,
             self.publication_lifetime_seconds,
             self.handshake_budget_seconds,
-            self.max_connection_seconds,
-            self.clock_skew_seconds,
-            self.max_concurrent_handshakes,
+            self.idle_timeout_seconds,
             self.max_active_publications,
-            self.max_pending_verifications,
         ];
         core::array::from_fn(|index| (Self::NAMES[index], values[index]))
     }
 
-    pub fn from_ordered(values: [u64; 9]) -> Self {
+    pub fn from_ordered(values: [u64; 4]) -> Self {
         let [
-            leaf_lifetime_seconds,
-            max_peer_leaf_span_seconds,
             publication_lifetime_seconds,
             handshake_budget_seconds,
-            max_connection_seconds,
-            clock_skew_seconds,
-            max_concurrent_handshakes,
+            idle_timeout_seconds,
             max_active_publications,
-            max_pending_verifications,
         ] = values;
         Self {
-            leaf_lifetime_seconds,
-            max_peer_leaf_span_seconds,
             publication_lifetime_seconds,
             handshake_budget_seconds,
-            max_connection_seconds,
-            clock_skew_seconds,
-            max_concurrent_handshakes,
+            idle_timeout_seconds,
             max_active_publications,
-            max_pending_verifications,
         }
     }
 }

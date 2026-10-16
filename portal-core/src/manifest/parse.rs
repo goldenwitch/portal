@@ -86,7 +86,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
 
     lines.expect("")?;
     lines.expect("[lifecycle]")?;
-    let mut lifecycle = [0; 9];
+    let mut lifecycle = [0; 4];
     for (value, name) in lifecycle.iter_mut().zip(Lifecycle::NAMES) {
         *value = lines.uint(name)?;
     }
