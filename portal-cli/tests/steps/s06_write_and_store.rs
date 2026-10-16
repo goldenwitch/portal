@@ -3,7 +3,6 @@
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use portal::{
@@ -16,7 +15,10 @@ use portal::{
 };
 use portal_dropspot::{Dropspot, Settings};
 
-use crate::support::network::{deploy, loopback, portals, request, settings};
+use crate::support::{
+    network::{loopback, portals, request, settings, silent},
+    watchdog::{WATCHDOG, watched},
+};
 
 const SLOT: usize = 4096;
 
@@ -159,18 +161,61 @@ async fn a_write_carries_only_the_pseudo_header_fields() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn writes_are_fire_and_forget() {
-    // Every Dropspot is unreachable: rounds go on, and each write is telemetry only.
-    let community = deploy(2, |settings| settings.community.request_deadline_ms = 300);
-    let [portal] = portals(&community.manifest, 1).try_into().unwrap();
-    drop(community.dropspots);
-    let pitcher = portal.pitcher(&[loopback()]).unwrap();
-    let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
-    let telemetry = publication.state().now().writes;
-    assert!(telemetry.rounds >= 6, "{telemetry:?}");
-    assert_eq!(telemetry.stored, 0);
-    assert!(telemetry.failed > 0);
-    // Each pitch was written once: no retries.
-    assert!(telemetry.failed + telemetry.refused <= telemetry.launched);
+async fn nothing_waits_for_a_dropspot_to_accept_a_pitch() {
+    watched(
+        "nothing_waits_for_a_dropspot_to_accept_a_pitch",
+        |dog| async move {
+            // Neither Dropspot ever answers, and a write's deadline lies past the watchdog, so
+            // no write can have an outcome while this test runs.
+            let past_the_watchdog = u64::try_from((WATCHDOG * 2).as_millis()).unwrap();
+            let manifest = silent(2, |settings| {
+                settings.community.request_deadline_ms = past_the_watchdog
+            });
+            let [portal] = portals(&manifest, 1).try_into().unwrap();
+            let pitcher = portal.pitcher(&[loopback()]).unwrap();
+            let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let writes = dog
+                .reach("six rounds emitted", &mut publication.state(), |state| {
+                    state.writes.rounds >= 6
+                })
+                .await
+                .writes;
+            // Six rounds went out, each launching both its writes, while every write was still
+            // pending: no round waited on one.
+            assert_eq!(writes.settled(), 0, "{writes:?}");
+            assert_eq!(writes.launched, 2 * writes.rounds, "{writes:?}");
+            assert_eq!(writes.unwritten_rounds, 0, "{writes:?}");
+        },
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_pitch_is_written_once_with_exactly_one_outcome() {
+    watched(
+        "each_pitch_is_written_once_with_exactly_one_outcome",
+        |dog| async move {
+            // Neither Dropspot ever answers, so every write fails at its deadline.
+            let manifest = silent(2, |settings| settings.community.request_deadline_ms = 300);
+            let [portal] = portals(&manifest, 1).try_into().unwrap();
+            let pitcher = portal.pitcher(&[loopback()]).unwrap();
+            let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let mut state = publication.state();
+            dog.reach("two rounds emitted", &mut state, |state| {
+                state.writes.rounds >= 2
+            })
+            .await;
+            publication.retire();
+            let writes = dog
+                .settled("every launched write's outcome", &mut state)
+                .await
+                .writes;
+            // Each pitch was launched once, with its round, and had exactly one outcome: an
+            // error, which is telemetry only. Nothing was stored or refused.
+            assert_eq!(writes.launched, 2 * writes.rounds, "{writes:?}");
+            assert_eq!(writes.failed, writes.launched, "{writes:?}");
+            assert_eq!((writes.stored, writes.refused), (0, 0), "{writes:?}");
+        },
+    )
+    .await;
 }
