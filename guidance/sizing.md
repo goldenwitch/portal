@@ -60,12 +60,16 @@ for everyone.
   longer costs the pitcher about `knock_lifetime_ms / round_period_ms` more
   HMACs for every datagram it reads.
 
-## `required_contiguous_rounds`
+## `window_rounds` and `round_quorum`
 
-A catcher hands off after `required_contiguous_rounds` contiguous observed
-rounds, at least `(required_contiguous_rounds - 1) x round_period_ms` after
-the first ([runs and latency](../spec/formalism.md#runs-and-latency)), and
-the pitcher verifies those rounds before a
-session is ready. A run grows only by the next round number, so each round an
-attacker keeps from quorum restarts the count; a longer run gives an attacker
-more rounds in which to do that, and a longer wait before discovery.
+- A window spans `window_rounds` rounds, and its key needs pitches from
+  `round_quorum_count` distinct rounds of it as well as
+  `quorum_dropspot_count` distinct Dropspots
+  ([step 4](../spec/steps/04-publish.md)). The two quorums tune
+  independently: width across Dropspots, length across rounds.
+- A window reaches at most `dropspots_written_per_round x window_rounds`
+  Dropspots, so a larger `quorum_dropspot_count` never completes.
+- Each pitch carries a share of every window that covers its round, so
+  `slot_size_bytes` should hold a round of `window_rounds` window shares at
+  `dial_address_limit` addresses ([step 5](../spec/steps/05-seal-pitches.md)).
+  A round that does not fit writes nothing.

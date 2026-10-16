@@ -11,8 +11,7 @@ Spec documents and step tests follow these rules.
 ## Evergreen
 
 - Say only what stays true: no status (pending, implemented), history (was,
-  now, replaced), version stamps, or plans. Open work lives in `portal.vine`,
-  and git keeps the history.
+  now, replaced), version stamps, or plans. Git keeps the history.
 - The reason for a requirement lives in the spec, beside the requirement.
 
 ## Once

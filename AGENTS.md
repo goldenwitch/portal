@@ -5,10 +5,6 @@ Prefer reading files yourself and prefer reading the whole file to guessing the 
 
 Write spec documents and step tests to the style in spec/style.md.
 
-## Bacchus and .vine files
-Use .vine files as you work to encode facts and tasks.
-https://github.com/goldenwitch/bacchus/blob/main/docs/VINE/v1.2.0.md
-
 ## Prompting
 When calling agents, use the minimal prompt you can imagine. Focus on outcomes and the abstraction level, let the agents reason for themselves and review their work for places you can improve, reduce, and consolidate.
 

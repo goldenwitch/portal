@@ -3,7 +3,7 @@
 Portal is a protocol for establishing point to point tunnels through a
 Dropspot community that learns nothing about who is talking or what they say.
 Each Dropspot is credential-free opaque storage: it sees network metadata,
-never group or bootstrap content.[^mint][^rescue]
+never group or pitch content.[^mint][^rescue]
 
 The Portal protocol and verification contracts are independent of a particular
 runtime. A platform implementation supplies execution and timers, QUIC,
