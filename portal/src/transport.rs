@@ -1,0 +1,402 @@
+//! TLS 1.3 and QUIC as the Protocol block fixes them: the Dropspot transport of Step 6 and the
+//! pinned tunnel keys of Steps 10 and 11.
+
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use portal_core::knock::{self, Pin};
+use quinn::{
+    IdleTimeout, TransportConfig, VarInt,
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
+};
+use rustls::{
+    CertificateError, DigitallySignedStruct, DistinguishedName, Error as TlsError, SignatureScheme,
+    client::{
+        AlwaysResolvesClientRawPublicKeys, Resumption,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    },
+    crypto::{
+        CryptoProvider, ring as provider, verify_tls13_signature,
+        verify_tls13_signature_with_raw_key,
+    },
+    pki_types::{
+        CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer,
+        UnixTime,
+    },
+    server::{
+        AlwaysResolvesServerRawPublicKeys, NoServerSessionStorage,
+        danger::{ClientCertVerified, ClientCertVerifier},
+    },
+    sign::CertifiedKey,
+    version::TLS13,
+};
+use zeroize::Zeroizing;
+
+/// ALPN `h3`.
+pub const ALPN: &[u8] = b"h3";
+
+/// The Protocol block's TLS: TLS 1.3 with its two cipher suites and two key exchanges.
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(CryptoProvider {
+        cipher_suites: vec![
+            provider::cipher_suite::TLS13_AES_128_GCM_SHA256,
+            provider::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+        ],
+        kx_groups: vec![provider::kx_group::X25519, provider::kx_group::SECP256R1],
+        ..provider::default_provider()
+    })
+}
+
+/// QUIC transport settings: `max_idle_timeout`, and a PING after half of it in silence.
+pub fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
+    let mut transport = TransportConfig::default();
+    transport.max_idle_timeout(Some(
+        IdleTimeout::try_from(idle_timeout).unwrap_or(IdleTimeout::from(VarInt::MAX)),
+    ));
+    if keep_alive {
+        transport.keep_alive_interval(Some(idle_timeout / 2));
+    }
+    Arc::new(transport)
+}
+
+fn client_tls(
+    verifier: Arc<dyn ServerCertVerifier>,
+) -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert> {
+    rustls::ClientConfig::builder_with_provider(crypto_provider())
+        .with_protocol_versions(&[&TLS13])
+        .expect("the provider supports TLS 1.3")
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+}
+
+fn finish_client(
+    mut tls: rustls::ClientConfig,
+    transport: Arc<TransportConfig>,
+) -> quinn::ClientConfig {
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.enable_sni = false;
+    tls.enable_early_data = false;
+    tls.resumption = Resumption::disabled();
+    let crypto =
+        QuicClientConfig::try_from(tls).expect("the provider has TLS13_AES_128_GCM_SHA256");
+    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
+    config.transport_config(transport);
+    config.token_store(Arc::new(quinn::NoneTokenStore));
+    config
+}
+
+fn finish_server(
+    mut tls: rustls::ServerConfig,
+    transport: Arc<TransportConfig>,
+) -> quinn::ServerConfig {
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.max_early_data_size = 0;
+    tls.send_tls13_tickets = 0;
+    tls.session_storage = Arc::new(NoServerSessionStorage {});
+    let crypto =
+        QuicServerConfig::try_from(tls).expect("the provider has TLS13_AES_128_GCM_SHA256");
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    config.transport_config(transport);
+    config.migration(false);
+    config
+}
+
+/// A caller's view of a Dropspot: TLS 1.3 and ALPN `h3` without SNI, and no verification of
+/// the certificate the Dropspot presents, which is listed by address and trusted for nothing.
+pub fn dropspot_client(deadline: Duration) -> quinn::ClientConfig {
+    let tls = client_tls(Arc::new(UnverifiedDropspot)).with_no_client_auth();
+    finish_client(tls, transport(deadline, false))
+}
+
+/// A Dropspot's own transport: a fresh self-signed certificate, TLS 1.3, and ALPN `h3`.
+pub fn dropspot_server() -> Result<quinn::ServerConfig, TlsError> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|error| TlsError::General(error.to_string()))?;
+    let certificate = rcgen::CertificateParams::new(Vec::<String>::new())
+        .and_then(|params| params.self_signed(&key))
+        .map_err(|error| TlsError::General(error.to_string()))?;
+    let private = Zeroizing::new(key.serialize_der());
+    let tls = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_protocol_versions(&[&TLS13])
+        .expect("the provider supports TLS 1.3")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private.to_vec())),
+        )?;
+    Ok(finish_server(
+        tls,
+        transport(Duration::from_secs(30), false),
+    ))
+}
+
+#[derive(Debug)]
+struct UnverifiedDropspot;
+
+impl ServerCertVerifier for UnverifiedDropspot {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Err(TlsError::PeerIncompatible(
+            rustls::PeerIncompatible::Tls13RequiredForQuic,
+        ))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        crypto_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+/// A fresh P-256 tunnel key for one connection, and its pin.
+pub struct TunnelKey {
+    certified: Arc<CertifiedKey>,
+    pin: Pin,
+}
+
+impl TunnelKey {
+    /// Draws a fresh key pair from secure entropy.
+    pub fn generate() -> Result<Self, TlsError> {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|error| TlsError::General(error.to_string()))?;
+        let private = Zeroizing::new(key.serialize_der());
+        let signing = crypto_provider()
+            .key_provider
+            .load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+                private.to_vec(),
+            )))?;
+        let spki = signing
+            .public_key()
+            .ok_or_else(|| TlsError::General("a P-256 key has a public key".into()))?
+            .as_ref()
+            .to_vec();
+        let pin = knock::pin(&spki);
+        let certified = CertifiedKey::new(vec![CertificateDer::from(spki)], signing);
+        Ok(Self {
+            certified: Arc::new(certified),
+            pin,
+        })
+    }
+
+    pub fn pin(&self) -> &Pin {
+        &self.pin
+    }
+
+    /// The catcher's side of Step 11: present this key and accept only the pitcher's `pin_p`.
+    pub fn dial_config(
+        &self,
+        pin_p: Pin,
+        idle_timeout: Duration,
+    ) -> (quinn::ClientConfig, PinCheck) {
+        let check = PinCheck::new(pin_p);
+        let tls = client_tls(Arc::new(check.clone())).with_client_cert_resolver(Arc::new(
+            AlwaysResolvesClientRawPublicKeys::new(self.certified.clone()),
+        ));
+        (finish_client(tls, transport(idle_timeout, true)), check)
+    }
+
+    /// The pitcher's side of Step 11: present this key and require the catcher's `pin_c`.
+    pub fn accept_config(
+        &self,
+        pin_c: Pin,
+        idle_timeout: Duration,
+    ) -> (quinn::ServerConfig, PinCheck) {
+        let check = PinCheck::new(pin_c);
+        let tls = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&TLS13])
+            .expect("the provider supports TLS 1.3")
+            .with_client_cert_verifier(Arc::new(check.clone()))
+            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
+                self.certified.clone(),
+            )));
+        (finish_server(tls, transport(idle_timeout, true)), check)
+    }
+}
+
+impl fmt::Debug for TunnelKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("TunnelKey([REDACTED])")
+    }
+}
+
+/// Accepts only an RFC 7250 raw public key with one pin, and records a mismatch.
+#[derive(Debug, Clone)]
+pub struct PinCheck {
+    expected: Pin,
+    mismatched: Arc<AtomicBool>,
+}
+
+impl PinCheck {
+    fn new(expected: Pin) -> Self {
+        Self {
+            expected,
+            mismatched: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Whether the peer presented a key without the expected pin.
+    pub fn mismatched(&self) -> bool {
+        self.mismatched.load(Ordering::SeqCst)
+    }
+
+    fn check(&self, spki: &CertificateDer<'_>) -> Result<(), TlsError> {
+        if knock::pins_match(&knock::pin(spki.as_ref()), &self.expected) {
+            Ok(())
+        } else {
+            self.mismatched.store(true, Ordering::SeqCst);
+            Err(TlsError::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
+            ))
+        }
+    }
+
+    fn signature(
+        message: &[u8],
+        spki: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        // Tunnel keys sign with ECDSA-SHA256 on P-256 and nothing else.
+        if dss.scheme != SignatureScheme::ECDSA_NISTP256_SHA256 {
+            return Err(TlsError::PeerMisbehaved(
+                rustls::PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme,
+            ));
+        }
+        verify_tls13_signature_with_raw_key(
+            message,
+            &SubjectPublicKeyInfoDer::from(spki.as_ref()),
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+}
+
+impl ServerCertVerifier for PinCheck {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        if !intermediates.is_empty() {
+            return Err(TlsError::InvalidCertificate(CertificateError::BadEncoding));
+        }
+        self.check(end_entity)?;
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Err(TlsError::PeerIncompatible(
+            rustls::PeerIncompatible::Tls13RequiredForQuic,
+        ))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Self::signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+    }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        true
+    }
+}
+
+impl ClientCertVerifier for PinCheck {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, TlsError> {
+        if !intermediates.is_empty() {
+            return Err(TlsError::InvalidCertificate(CertificateError::BadEncoding));
+        }
+        self.check(end_entity)?;
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Err(TlsError::PeerIncompatible(
+            rustls::PeerIncompatible::Tls13RequiredForQuic,
+        ))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Self::signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+    }
+
+    fn client_auth_mandatory(&self) -> bool {
+        true
+    }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        true
+    }
+}

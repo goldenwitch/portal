@@ -1,0 +1,23 @@
+[package]
+name = "portal-dropspot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "portal-dropspot"
+path = "src/main.rs"
+
+[dependencies]
+bytes = "1.12"
+clap.workspace = true
+getrandom.workspace = true
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1.5"
+portal = { path = "../portal" }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+tokio = { version = "1.53", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[lints]
+workspace = true

@@ -17,3 +17,7 @@ zeroize.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+portal-dropspot = { path = "../portal-dropspot" }
+tokio = { version = "1.53", features = ["macros", "rt-multi-thread", "time"] }

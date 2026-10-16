@@ -7,7 +7,16 @@ edition = "2024"
 path = "src/lib.rs"
 
 [dependencies]
+bytes = "1.12"
+getrandom.workspace = true
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1.5"
 portal-core = { path = "../portal-core" }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1.53", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 zeroize.workspace = true
 
 [lints]
