@@ -1,0 +1,90 @@
+# The bridge reference community: sixteen Dropspots, each in its own container on the
+# dual-stack Docker network that ci/bridge.sh creates, at the reference values of
+# spec/settings.md: 16 slots of 64 KiB, port 443, and the reference paths. Eight are
+# listed by IPv4 address and eight by IPv6 address.
+#
+# Its shape is partial coverage: each round writes 4 of the 16 Dropspots, each poll
+# reads 4, and a window of 4 rounds needs 4 Dropspots and 2 rounds.
+
+[manifest]
+name = "https://github.com/goldenwitch/portal/communities/bridge"
+version = "1.0.0"
+
+# Position in this list is the Dropspot index.
+[[dropspots]]
+host = "10.77.0.11"
+
+[[dropspots]]
+host = "10.77.0.12"
+
+[[dropspots]]
+host = "10.77.0.13"
+
+[[dropspots]]
+host = "10.77.0.14"
+
+[[dropspots]]
+host = "10.77.0.15"
+
+[[dropspots]]
+host = "10.77.0.16"
+
+[[dropspots]]
+host = "10.77.0.17"
+
+[[dropspots]]
+host = "10.77.0.18"
+
+[[dropspots]]
+host = "[fd77:77::11]"
+
+[[dropspots]]
+host = "[fd77:77::12]"
+
+[[dropspots]]
+host = "[fd77:77::13]"
+
+[[dropspots]]
+host = "[fd77:77::14]"
+
+[[dropspots]]
+host = "[fd77:77::15]"
+
+[[dropspots]]
+host = "[fd77:77::16]"
+
+[[dropspots]]
+host = "[fd77:77::17]"
+
+[[dropspots]]
+host = "[fd77:77::18]"
+
+[community]
+slots_per_dropspot = 16
+slot_size_bytes = 65536
+dropspots_written_per_round = 4
+dropspots_read_per_poll = 4
+journal_entries = 16
+opened_journal_entries = 1024
+window_rounds = 4
+round_period_ms = 1000
+knock_lifetime_ms = 10000
+dial_address_limit = 8
+request_deadline_ms = 5000
+well_known_port = 443
+write_path = "/dropspot/write"
+read_path = "/dropspot/read"
+
+[community.quorum]
+numerator = 1
+denominator = 4
+
+[community.round_quorum]
+numerator = 1
+denominator = 2
+
+[lifecycle]
+publication_lifetime_seconds = 3600
+handshake_budget_seconds = 30
+idle_timeout_seconds = 30
+max_active_publications = 64

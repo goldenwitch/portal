@@ -98,6 +98,12 @@ impl CatcherTunnel {
     pub fn close(&self) {
         self.connection.close(H3_NO_ERROR.into(), b"");
     }
+
+    /// Closes the tunnel and waits until the pitcher has been told.
+    pub async fn finish(self) {
+        self.close();
+        self._endpoint.wait_idle().await;
+    }
 }
 
 impl Drop for CatcherTunnel {

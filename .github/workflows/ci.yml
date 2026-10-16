@@ -1,5 +1,7 @@
 # Branch protection on main requires the job names "Rust workspace" and
 # "Portal end-to-end"; renaming either blocks merges until protection follows.
+# "Dropspot communities" deploys the reference communities and carries a
+# rendezvous through each.
 name: CI
 
 on:
@@ -71,3 +73,40 @@ jobs:
 
       - name: Run the specification checks and portal CLI on a CRLF checkout
         run: cargo test -p portal-core -p portal-cli --all-targets
+
+  # Each reference community in communities/ is deployed: its Dropspots run as
+  # their own processes or containers at their listed addresses, a member's
+  # pitcher publishes through them, an outsider reads them and opens nothing,
+  # and a member's catcher finds the pitcher and carries HTTP/3 through the
+  # tunnel.
+  communities:
+    name: Dropspot communities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the Dropspot and portal-cli
+        run: cargo build --release -p portal-dropspot -p portal-cli
+
+      - name: Mint each reference community from its source
+        run: |
+          for source in communities/*.toml; do
+            name=$(basename "$source" .toml)
+            target/release/portal-cli mint "$source" "$RUNNER_TEMP/$name.community"
+            cmp "$RUNNER_TEMP/$name.community" "communities/$name.community"
+            cmp "$RUNNER_TEMP/$name.hash" "communities/$name.hash"
+          done
+
+      - name: Loopback community, one Dropspot process per index
+        run: ci/loopback.sh
+
+      - name: Bridge community, one Dropspot container per index
+        run: ci/bridge.sh

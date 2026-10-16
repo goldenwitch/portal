@@ -3,8 +3,10 @@
 use std::{
     error::Error,
     fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::{Parser, Subcommand};
@@ -12,6 +14,7 @@ use portal::manifest::Manifest;
 use portal_cli::{EXAMPLE_SOURCE, error_messages, mint};
 
 mod portal_key;
+mod rendezvous;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -56,6 +59,31 @@ enum Command {
         #[arg(long = "output-dir", value_name = "DIRECTORY", default_value = ".")]
         output_directory: PathBuf,
     },
+    /// Publish through the community's Dropspots and answer each tunnel with an HTTP/3 echo.
+    Pitch {
+        #[arg(value_name = "KEY")]
+        key: PathBuf,
+        /// An address to read knocks at; repeat for more.
+        #[arg(long, value_name = "ADDRESS", required = true)]
+        listen: Vec<SocketAddr>,
+        /// An address to publish, where knocks reach a listening address; the listening
+        /// addresses by default.
+        #[arg(long, value_name = "ADDRESS")]
+        advertise: Vec<SocketAddr>,
+        /// Exit once this many tunnels have closed.
+        #[arg(long, value_name = "COUNT")]
+        tunnels: Option<u64>,
+    },
+    /// Find a pitcher of the group, send a message through the tunnel, and print the reply.
+    Catch {
+        #[arg(value_name = "KEY")]
+        key: PathBuf,
+        #[arg(long, value_name = "TEXT", default_value = "hello through the portal")]
+        message: String,
+        /// Give up after this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 120)]
+        timeout: u64,
+    },
 }
 
 fn main() -> ExitCode {
@@ -85,7 +113,28 @@ fn run() -> Result<(), Box<dyn Error>> {
             group_label,
             output_directory,
         } => portal_key::mint(&community, &group_label, &output_directory),
+        Command::Pitch {
+            key,
+            listen,
+            advertise,
+            tunnels,
+        } => runtime()?.block_on(rendezvous::pitch(&key, &listen, advertise, tunnels)),
+        Command::Catch {
+            key,
+            message,
+            timeout,
+        } => runtime()?.block_on(rendezvous::catch(
+            &key,
+            &message,
+            Duration::from_secs(timeout),
+        )),
     }
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
 }
 
 fn initialize(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {

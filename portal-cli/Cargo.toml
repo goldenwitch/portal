@@ -12,6 +12,7 @@ path = "src/main.rs"
 clap.workspace = true
 getrandom.workspace = true
 portal = { path = "../portal" }
+tokio = { version = "1.53", features = ["macros", "rt-multi-thread", "time"] }
 toml.workspace = true
 zeroize.workspace = true
 
@@ -20,4 +21,3 @@ workspace = true
 
 [dev-dependencies]
 portal-dropspot = { path = "../portal-dropspot" }
-tokio = { version = "1.53", features = ["macros", "rt-multi-thread", "time"] }

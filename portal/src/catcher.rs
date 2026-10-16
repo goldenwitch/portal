@@ -29,6 +29,9 @@ use crate::{
 /// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
 const FAILED_READ_PAUSE: Duration = Duration::from_millis(50);
 
+/// How many handed-off windows wait for `catch` before observing waits.
+const DISCOVERY_QUEUE: usize = 64;
+
 #[derive(Default)]
 struct CatchCounters {
     reads: AtomicU64,
@@ -70,17 +73,56 @@ struct Contact {
     replied: Instant,
 }
 
-/// The catcher of a Portal.
+/// The catcher of a Portal. From creation until it is dropped, it polls, opens, and observes
+/// in the background, whatever it has found; `catch` knocks what it observes.
 pub struct Catcher {
-    portal: Arc<Portal>,
     counters: Arc<CatchCounters>,
+    discoveries: tokio::sync::Mutex<mpsc::Receiver<Discovery>>,
+    budget: Duration,
+    idle: Duration,
+    _work: JoinSet<()>,
 }
 
 impl Catcher {
+    /// Starts `dropspots_read_per_poll` read loops, the opener, and the observer.
     pub fn new(portal: &Arc<Portal>) -> Self {
+        let parameters = portal.parameters;
+        let settings = portal.key.manifest().settings();
+        let counters = Arc::new(CatchCounters::default());
+        let journal = Arc::new(Journal::new(settings.community.journal_entries as usize));
+        let opened = Arc::new(Journal::new(
+            settings.community.opened_journal_entries as usize,
+        ));
+        let (discovered, discoveries) = mpsc::channel(DISCOVERY_QUEUE);
+
+        let mut work = JoinSet::new();
+        let reader = DropspotReader::new(portal.key.manifest());
+        for _ in 0..parameters.dropspots_read_per_poll {
+            work.spawn(read_loop(
+                reader.clone(),
+                parameters.dropspot_count,
+                journal.clone(),
+                counters.clone(),
+            ));
+        }
+        work.spawn(open_journal(
+            portal.clone(),
+            journal,
+            opened.clone(),
+            counters.clone(),
+        ));
+        work.spawn(observe(
+            portal.clone(),
+            opened,
+            discovered,
+            counters.clone(),
+        ));
         Self {
-            portal: portal.clone(),
-            counters: Arc::new(CatchCounters::default()),
+            counters,
+            discoveries: tokio::sync::Mutex::new(discoveries),
+            budget: Duration::from_secs(settings.lifecycle.handshake_budget_seconds),
+            idle: Duration::from_secs(settings.lifecycle.idle_timeout_seconds),
+            _work: work,
         }
     }
 
@@ -98,55 +140,25 @@ impl Catcher {
         }
     }
 
-    /// Polls, opens, observes, and knocks, all in parallel, until a knock is answered and its
-    /// handshake yields a ready tunnel. Dropping the future stops every part of it.
+    /// Knocks each discovery as it is handed off until one knock is answered and its handshake
+    /// yields a ready tunnel. Polling goes on in the background either way.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
-        let portal = &self.portal;
-        let parameters = portal.parameters;
-        let community = &portal.key.manifest().settings().community;
-        let lifecycle = portal.key.manifest().settings().lifecycle;
-        let budget = Duration::from_secs(lifecycle.handshake_budget_seconds);
-        let idle = Duration::from_secs(lifecycle.idle_timeout_seconds);
-
-        let journal = Arc::new(Journal::new(community.journal_entries as usize));
-        let opened = Arc::new(Journal::new(community.opened_journal_entries as usize));
-        let (discovered, mut discoveries) = mpsc::channel(64);
-
-        let mut work = JoinSet::new();
-        let reader = DropspotReader::new(portal.key.manifest());
-        for _ in 0..parameters.dropspots_read_per_poll {
-            work.spawn(read_loop(
-                reader.clone(),
-                parameters.dropspot_count,
-                journal.clone(),
-                self.counters.clone(),
-            ));
-        }
-        work.spawn(open_journal(
-            portal.clone(),
-            journal.clone(),
-            opened.clone(),
-            self.counters.clone(),
-        ));
-        work.spawn(observe(
-            portal.clone(),
-            opened.clone(),
-            discovered,
-            self.counters.clone(),
-        ));
-
+        let mut discoveries = self.discoveries.lock().await;
         let mut knocks = JoinSet::new();
         loop {
             tokio::select! {
-                Some(discovery) = discoveries.recv() => {
-                    knocks.spawn(knock(discovery, budget, self.counters.clone()));
+                discovery = discoveries.recv() => {
+                    let Some(discovery) = discovery else {
+                        return Err(Error::new(Failure::InvalidState, "the catcher stopped"));
+                    };
+                    knocks.spawn(knock(discovery, self.budget, self.counters.clone()));
                 }
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
                     self.counters.answered.fetch_add(1, Ordering::Relaxed);
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
-                    match dial(contact, budget, idle).await {
+                    match dial(contact, self.budget, self.idle).await {
                         Ok(tunnel) => return Ok(tunnel),
                         Err(_) => {
                             self.counters.failed_dials.fetch_add(1, Ordering::Relaxed);
@@ -235,8 +247,8 @@ async fn observe(
     }
 }
 
-/// `knock`: one datagram from a fresh socket to each of the discovery's addresses, all at
-/// once; the first valid reply makes a contact.
+/// `knock`: one datagram from a fresh socket to each of the discovery's addresses, all launched
+/// at once; the first valid reply makes a contact.
 async fn knock(
     discovery: Discovery,
     budget: Duration,
@@ -245,24 +257,19 @@ async fn knock(
     let knock_key = KnockKey::new(&discovery.key);
     let mut replies = JoinSet::new();
     for address in discovery.addresses {
-        let Ok(tunnel_key) = TunnelKey::generate() else {
-            continue;
-        };
-        let local = match address {
-            SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
-            SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
-        };
-        let Ok(socket) = UdpSocket::bind(local).await else {
-            continue;
-        };
-        let knock = knock_key.knock(tunnel_key.pin());
-        if socket.send_to(&knock, address).await.is_err() {
-            continue;
-        }
-        counters.knocks.fetch_add(1, Ordering::Relaxed);
-        let knock_key = knock_key.clone();
-        let window = discovery.w;
+        let (knock_key, counters, window) = (knock_key.clone(), counters.clone(), discovery.w);
         replies.spawn(async move {
+            let tunnel_key = TunnelKey::generate().ok()?;
+            let local = match address {
+                SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+                SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
+            };
+            let socket = UdpSocket::bind(local).await.ok()?;
+            socket
+                .send_to(&knock_key.knock(tunnel_key.pin()), address)
+                .await
+                .ok()?;
+            counters.knocks.fetch_add(1, Ordering::Relaxed);
             let mut buffer = [0; KNOCK_BYTES + 1];
             loop {
                 let (length, from) = socket.recv_from(&mut buffer).await.ok()?;
@@ -283,15 +290,15 @@ async fn knock(
             }
         });
     }
-    let first = tokio::time::timeout(budget, async {
+    let first = async {
         while let Some(reply) = replies.join_next().await {
             if let Ok(Some(contact)) = reply {
                 return Some(contact);
             }
         }
         None
-    });
-    first.await.ok().flatten()
+    };
+    tokio::time::timeout(budget, first).await.ok().flatten()
 }
 
 /// `dial`: QUIC from the socket that knocked to the address that replied, authenticated by the
