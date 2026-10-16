@@ -395,11 +395,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "c412d80e304f5dd07f5140a4fa22e7a3d60bbf3cb42e9894068fab42a90f69b6"
+            "d000a7ead656e3e541d0b6f3360c741a72e5ffa817e1ea669feb9462bfdbeb32"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"97ce3565afff870efb51974cfb2429f7d03ec7b4ddd0ba4cd5090f68b5ae7c0d")
+            decode_hex(b"b214ae30642155670711dd94c2506321de14917829bcab7b1500efb1cbbe74cc")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

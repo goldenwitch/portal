@@ -1,3 +1,33 @@
+//! The Portal runtime library.
+//!
+//! The specification ends a rendezvous with a ready tunnel (Step 12): an
+//! HTTP/3 connection over QUIC whose two ends are pinned by the knock, and a
+//! time agreement that bounds its life. Portal adds nothing to that
+//! connection; this section says how the library interprets it.
+//!
+//! # Tunnel streams
+//!
+//! - The catcher is the HTTP/3 client and the pitcher is the server. The
+//!   catcher opens request streams; the pitcher answers them. Neither side
+//!   needs another channel, because HTTP/3 already carries any number of
+//!   independent, ordered, flow-controlled bidirectional streams.
+//! - One request stream is one application exchange. Its method, path,
+//!   headers, and body belong to the application; Portal reserves only the
+//!   two time-exchange requests that precede it, and it adds no headers,
+//!   framing, identifiers, or replay protection of its own.
+//! - Every request on the connection comes from the peer whose pinned key
+//!   holds it, a member of the group that observed the window. That is the
+//!   only authorization Portal provides; deciding what a request may do,
+//!   whether to run it more than once, and in what order, is the
+//!   application's.
+//! - The library gives the application no request before the time exchange
+//!   completes, and none once the shared clock reaches the agreement's
+//!   `valid_until`, its `Portal` retires, or the connection closes. The
+//!   agreement is exposed so the application can read and send times on the
+//!   shared clock.
+//! - Closing a stream ends one exchange; closing the connection ends the
+//!   tunnel. A new tunnel needs a new knock.
+
 #![forbid(unsafe_code)]
 
 use std::{error::Error, fmt, fs, path::Path, sync::Arc};

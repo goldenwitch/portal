@@ -60,8 +60,8 @@ its copy, each member derives `group_key`, the group's preshared trust.
   unrelated key in any other community or under any other label.
 - `group_key` has no time input, so every member derives the same key
   whatever its clock reads.
-- Knocks and tunnel proofs key from the `knock_material` that discovery
-  delivers (Steps 10 and 12), not from `group_key`.
+- Knocks key from the window key that discovery delivers (Step 10), not from
+  `group_key`.
 
 ## Group
 
@@ -71,7 +71,7 @@ its copy, each member derives `group_key`, the group's preshared trust.
   whoever holds a copy of `portal.key` is a member, and members are
   indistinguishable.
 - Removing a member, or recovering from a leaked copy, MUST be done by minting
-  a new group and replacing every remaining member's `PortalKey` (Step 14).
+  a new group and replacing every remaining member's `PortalKey` (Step 13).
 
 ## Consumes
 

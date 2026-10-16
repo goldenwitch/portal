@@ -19,8 +19,7 @@ and this index says where each name lives.
 10. [Knock](steps/10-knock.md)
 11. [Handshake](steps/11-handshake.md)
 12. [Agree time](steps/12-agree-time.md)
-13. [Carry actions](steps/13-carry-actions.md)
-14. [Retire and close](steps/14-retire-and-close.md)
+13. [Retire and close](steps/13-retire-and-close.md)
 
 ## Reference
 

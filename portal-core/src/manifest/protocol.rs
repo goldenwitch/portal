@@ -10,7 +10,6 @@ publication_id_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
-action_id_max_bytes = 255
 cleartext_version_marker = false
 reserves_extension_space = false
 digest_algorithm = "SHA-256"
@@ -25,7 +24,6 @@ variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
 scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
-binary_header_encoding = "lowercase-hex-32-bytes"
 
 [protocol.labels]
 group = "portal.group"
@@ -64,7 +62,4 @@ zero_rtt_disabled = true
 time_path = "/portal.Portal/Time"
 confirm_path = "/portal.Portal/Time/Confirm"
 header_prefix = "portal-"
-
-[protocol.actions]
-header_prefix = "portal-action-"
 "#;

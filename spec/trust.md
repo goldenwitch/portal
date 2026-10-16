@@ -108,8 +108,7 @@ whoever runs it.
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
 | Agree time | [12](steps/12-agree-time.md) | Time exchange on that connection | Shared clock and the tunnel's `valid_until` |
-| Release action | [13](steps/13-carry-actions.md) | Authorized connection and a valid action under its basis | Request exposed to the application |
-| Close | [14](steps/14-retire-and-close.md) | Transport and credential lifecycle rules | Closed connection and retired resources |
+| Close | [13](steps/13-retire-and-close.md) | Transport and credential lifecycle rules | Closed connection and retired resources |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -122,7 +121,7 @@ Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
 `ConnectionBindingFailed`, `InvalidNegotiation`, `KnockRejected`,
 `CapacityExceeded`, and `DeadlineExceeded`. They describe semantics, not frozen
 Rust names. A pitcher reports a rejected knock only locally. Errors and
-telemetry redact secrets, opened bootstrap bodies, knock material, and proofs.
+telemetry redact secrets, opened bootstrap bodies, window keys, and knock MACs.
 
 ```text
 PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered
@@ -167,7 +166,7 @@ claims state their delivery and scheduling assumptions separately.
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
-| T6 Action authorization | Every released action has an authorized connection and passes the action checks against its negotiated basis. |
+| T6 Application gating | The application sees no request on a tunnel before its time exchange completes, after its `valid_until`, or after its `Portal` or publication retires. |
 | T7 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
 | T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
 | T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
@@ -187,7 +186,7 @@ artifacts.
 
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
-| Authority services denied; Dropspot and peer reachable | Discovery, time exchange, and an action succeed with zero authority-service requests | all | T1 |
+| Authority services denied; Dropspot and peer reachable | Discovery, time exchange, and a request succeed with zero authority-service requests | all | T1 |
 | Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T7 |
 | Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T9 |
 | Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T7 |
@@ -205,6 +204,6 @@ artifacts.
 | Publication retires during the time exchange | No ready tunnel | 12 | T3, T4 |
 | Changed timestamp, duplicate header, or wrong method, path, or order | Exchange fails; nothing released | 12 | T6 |
 | Same four timestamps at both peers | Identical agreements | 12 | T6 |
-| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first keeps the connection's own deadline | 12, 14 | T3, T4 |
-| `Portal` retirement races readiness or action release | Operations after retirement fail, even with a live old `Arc` | 14 | T2, T6, T8 |
+| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first keeps the connection's own deadline | 12, 13 | T3, T4 |
+| `Portal` retirement races readiness or a request | Operations after retirement fail, even with a live old `Arc` | 13 | T2, T6, T8 |
 | Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close with gated application state | all | T5, T8 |

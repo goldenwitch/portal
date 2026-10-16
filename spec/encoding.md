@@ -19,9 +19,7 @@ byte length followed by the bytes:
 their exact ASCII bytes with no terminator. Hashes and nonces are 32 bytes.
 The schemas fix field order.
 
-Use `Text` for a label or string explicitly wrapped in `Text(...)`. A protocol
-label passed directly as a byte-string input, such as a TLS exporter label, is
-its exact ASCII literal and is not length-prefixed.
+Use `Text` for a label or string explicitly wrapped in `Text(...)`.
 
 `Hex(bytes)` is `bytes` as lowercase hexadecimal text: two digits from
 `0`-`9` and `a`-`f` per byte, high digit first, and nothing else.
@@ -34,10 +32,7 @@ with `InvalidMessage`, except where Step 2 names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
 manifest decides every schema.
 
-An action id is a nonempty UTF-8 value of at most 255 bytes that
-also satisfies HTTP header-value constraints. Binary values in HTTP headers are
-`Hex` of exactly 32 bytes, and proofs are compared as fixed-length bytes in
-constant time.
+MACs and pins are compared as fixed-length bytes in constant time.
 
 ## Addresses
 

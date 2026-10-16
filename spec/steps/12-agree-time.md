@@ -2,8 +2,8 @@
 
 Agreeing time gives the tunnel a clock both ends share. The two portals'
 clocks were never compared before this step, so nothing earlier can set a
-deadline across them; from here on, the tunnel's life and every time an
-action names are read on the shared clock.
+deadline across them; from here on, the tunnel's life is read on the shared
+clock, and so is any time the application exchanges over it.
 
 On the connection from Step 11, the catcher asks the pitcher for the time and
 then confirms what it saw. The four timestamps fix one offset between the two
@@ -105,5 +105,6 @@ agree(t1, t2, t3, t4) -> Agreement
 
 ## Produces
 
-- A ready tunnel, and its agreement: the catcher and pitcher offsets, the
+- A ready tunnel: the HTTP/3 connection, which the application uses
+  directly, and its agreement: the catcher and pitcher offsets, the
   uncertainty, and the shared `established` and `valid_until` times.

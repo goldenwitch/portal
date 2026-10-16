@@ -88,7 +88,6 @@ publication_id_bytes = 32
 clock_uncertainty_ms = 250
 negotiation_close_code = 256
 negotiation_close_reason = "tunnel negotiation failed"
-action_id_max_bytes = 255
 cleartext_version_marker = false
 reserves_extension_space = false
 digest_algorithm = "SHA-256"
@@ -103,7 +102,6 @@ variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
 scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
-binary_header_encoding = "lowercase-hex-32-bytes"
 
 [protocol.labels]
 group = "portal.group"
@@ -142,9 +140,6 @@ zero_rtt_disabled = true
 time_path = "/portal.Portal/Time"
 confirm_path = "/portal.Portal/Time/Confirm"
 header_prefix = "portal-"
-
-[protocol.actions]
-header_prefix = "portal-action-"
 ```
 
 ## Constraints
@@ -199,5 +194,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-c412d80e304f5dd07f5140a4fa22e7a3d60bbf3cb42e9894068fab42a90f69b6
+d000a7ead656e3e541d0b6f3360c741a72e5ffa817e1ea669feb9462bfdbeb32
 ```
