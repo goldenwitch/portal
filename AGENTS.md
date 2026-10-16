@@ -3,7 +3,7 @@ Portal is a library that enables point to point peer tunneling without needing t
 
 Prefer reading files yourself and prefer reading the whole file to guessing the line count.
 
-Write spec documents and step tests to the style in spec/style.md.
+The specs are sealed: do not change them without a human override.
 
 ## Prompting
 When calling agents, use the minimal prompt you can imagine. Focus on outcomes and the abstraction level, let the agents reason for themselves and review their work for places you can improve, reduce, and consolidate.

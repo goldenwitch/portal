@@ -32,7 +32,6 @@ and this index says where each name lives.
 - [Trust contract](trust.md): security that holds across steps, including
   community separation, secure entropy, and the failure categories such as
   `InvalidPortalKey`.
-- [Style](style.md): how spec documents and step tests are written.
 
 ## Code
 
