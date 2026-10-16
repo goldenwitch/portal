@@ -215,8 +215,9 @@ async fn store(
             chunk.advance(length);
         }
         if body.len() > slot_size_bytes {
-            // Answer early, and tell the caller to stop sending (RFC 9114, 4.1).
-            stream.stop_sending(h3::error::Code::H3_NO_ERROR);
+            // Answer early; dropping the stream afterward stops the request side
+            // (RFC 9114, 4.1). h3-quinn 0.0.10 panics on an explicit stop_sending while a read
+            // is in flight.
             return Ok(StatusCode::PAYLOAD_TOO_LARGE);
         }
     }
