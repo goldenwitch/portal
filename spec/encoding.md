@@ -63,21 +63,6 @@ A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
 `Scalar(x)` is its 32-byte little-endian encoding, the one exception to
 big-endian integers. A parser accepts only values below ℓ.
 
-## Run block
-
-```math
-\begin{aligned}
-\mathtt{run\_block} &= \operatorname{U32}(\mathtt{record\_count}) \Vert
-  \underbrace{\texttt{record} \Vert \cdots \Vert \texttt{record}}
-    _{\texttt{record\_count}\ \text{records}} \\
-\mathtt{record} &= \operatorname{U64}(\mathtt{round}) \Vert
-  \mathtt{knock\_material}
-\end{aligned}
-```
-
-`record_count` is the community's `required_contiguous_rounds`, and the
-records are in round-number order.
-
 ## Tests
 
 Portal's encodings are checked by round-trip, tamper, and rejection tests, not
