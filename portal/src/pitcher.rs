@@ -38,8 +38,9 @@ use crate::{
 /// How many unread datagrams an address queues before it drops more.
 const KNOCK_QUEUE: usize = 1024;
 
-/// How long a source stays admitted after its handshake fails, so QUIC can tell it so.
-const CLOSE_GRACE: Duration = Duration::from_secs(1);
+/// How long a source stays admitted after its handshake fails or its tunnel closes, so QUIC's
+/// closing packets still reach it: the gate sends nothing to a source it no longer admits.
+const CLOSE_GRACE: Duration = Duration::from_secs(3);
 
 /// An active publication's rounds and windows, shared with the knocks that may name them.
 pub(crate) struct PublicationState {
@@ -85,6 +86,18 @@ pub struct WriteTelemetry {
     pub refused: u64,
     /// Writes that ended in an error or passed their deadline.
     pub failed: u64,
+}
+
+impl WriteTelemetry {
+    /// Counts `other`'s writes as well.
+    pub(crate) fn add(&mut self, other: Self) {
+        self.rounds += other.rounds;
+        self.unwritten_rounds += other.unwritten_rounds;
+        self.launched += other.launched;
+        self.stored += other.stored;
+        self.refused += other.refused;
+        self.failed += other.failed;
+    }
 }
 
 /// A publication the pitcher keeps active; dropping it retires it.
@@ -291,6 +304,14 @@ impl Pitcher {
     /// The addresses the pitcher's sockets are bound to.
     pub fn local_addresses(&self) -> &[SocketAddr] {
         &self.local
+    }
+
+    /// Resolves once every connection at the pitcher's addresses has closed and its peer has
+    /// been told.
+    pub(crate) async fn wait_idle(&self) {
+        for endpoint in &self.endpoints {
+            endpoint.wait_idle().await;
+        }
     }
 
     /// `publish`: starts a publication whose windows seal `addresses`, the literal addresses
@@ -563,15 +584,14 @@ async fn accept_handshakes(
                     let connection = tunnel.connection.clone();
                     let _ = tunnels.send(tunnel);
                     connection.closed().await;
-                    address.admitted.remove(&source);
                 }
                 Err(_) => {
                     counters.failed_handshakes.fetch_add(1, Ordering::Relaxed);
-                    // The admission covers the handshake's own closing packets.
-                    tokio::time::sleep(CLOSE_GRACE).await;
-                    address.admitted.remove(&source);
                 }
             }
+            // The admission covers the connection's own closing packets.
+            tokio::time::sleep(CLOSE_GRACE).await;
+            address.admitted.remove(&source);
         });
     }
 }

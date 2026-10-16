@@ -34,15 +34,16 @@ second=$!
 open_portal outsider outsider 7002 "hello from an outsider" 10 &
 outsider=$!
 
-wait "$first"
-wait "$second"
-if wait "$outsider"; then
-    echo "the outsider's portal ended as if it had found someone" >&2
-    exit 1
-fi
+statuses=()
+for pid in "$first" "$second" "$outsider"; do
+    status=0
+    wait "$pid" || status=$?
+    statuses+=("$status")
+done
 member_received first "hello from the second member"
 member_received second "hello from the first member"
 outsider_found_no_one
+((statuses[0] == 0 && statuses[1] == 0 && statuses[2] != 0))
 
 # A Dropspot emits no logs, telemetry, or diagnostics.
 for log in "$work"/dropspot-*.log; do

@@ -14,8 +14,8 @@
 //!   on the next tunnel if one fails; the reader drops what it already has.
 //! - `End` carries the total, so the reader sees the end only once every byte has arrived.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
-//!   byte of the peer's, so a catcher that reads a body's end closes that tunnel knowing
-//!   nothing is in flight either way.
+//!   byte of the peer's, so either side that has read a body's end and ended its own closes
+//!   that tunnel knowing nothing is in flight either way.
 //!
 //! A frame is `U32(length) ‖ U8(kind) ‖ payload`. While unpaired, or paired without a live
 //! tunnel, the connection keeps catching; it keeps publishing until the pipe is complete. A
@@ -46,7 +46,7 @@ use tokio::{
 
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, OsEntropy, PitchTelemetry, Pitcher,
-    PitcherTunnel, Portal, Publication, WriteTelemetry, platform::later,
+    PitcherTunnel, Portal, Publication, WriteTelemetry, platform::later, tunnel::H3_NO_ERROR,
 };
 
 /// The most bytes written but not yet acknowledged; past it, writes wait.
@@ -62,6 +62,8 @@ const PIPE_BYTES: usize = 64 * 1024;
 const EVENTS: usize = 16;
 /// The QUIC error code of a tunnel closed before its pipe completed.
 const SEVERED: u32 = 0x101;
+/// How long a closed tunnel's endpoint may take to tell its peer, before delivery is reported.
+const CLOSE_GRACE: Duration = Duration::from_secs(3);
 
 const HELLO: u8 = 0;
 const ACCEPT: u8 = 1;
@@ -214,6 +216,8 @@ struct Shared {
     pitcher: Pitcher,
     catcher: Mutex<Option<Arc<Catcher>>>,
     publication: Mutex<Option<Publication>>,
+    /// What retired publications wrote and a stopped catcher did.
+    past: Mutex<(WriteTelemetry, CatchTelemetry)>,
     counters: Counters,
     paired: AtomicBool,
     closing: watch::Sender<Closing>,
@@ -232,8 +236,27 @@ impl Shared {
     /// Stops publishing and polling; open tunnels go on.
     fn stop_finding(&self) {
         self.stopped.send_replace(true);
-        self.publication.lock().expect("publication lock").take();
-        self.catcher.lock().expect("catcher lock").take();
+        self.replace_publication(|| None);
+        if let Some(catcher) = self.catcher.lock().expect("catcher lock").take() {
+            self.past
+                .lock()
+                .expect("telemetry lock")
+                .1
+                .add(catcher.telemetry());
+        }
+    }
+
+    /// Retires the publication, keeping what it wrote, before `next` takes its place.
+    fn replace_publication(&self, next: impl FnOnce() -> Option<Publication>) {
+        let mut publication = self.publication.lock().expect("publication lock");
+        if let Some(retired) = publication.take() {
+            self.past
+                .lock()
+                .expect("telemetry lock")
+                .0
+                .add(retired.telemetry());
+        }
+        *publication = next();
     }
 }
 
@@ -278,6 +301,7 @@ impl Portal {
             pitcher,
             catcher: Mutex::new(Some(catcher.clone())),
             publication: Mutex::new(Some(publication)),
+            past: Mutex::default(),
             counters: Counters::default(),
             paired: AtomicBool::new(false),
             closing: watch::channel(Closing::Open).0,
@@ -316,27 +340,31 @@ impl Connection {
 
     pub fn telemetry(&self) -> ConnectionTelemetry {
         let shared = &self.shared;
-        let writes = shared
-            .publication
-            .lock()
-            .expect("publication lock")
-            .as_ref()
-            .map(Publication::telemetry);
-        let catch = shared
-            .catcher
-            .lock()
-            .expect("catcher lock")
-            .as_ref()
-            .map(|catcher| catcher.telemetry());
+        let writes = {
+            let publication = shared.publication.lock().expect("publication lock");
+            let mut writes = shared.past.lock().expect("telemetry lock").0;
+            if let Some(publication) = &*publication {
+                writes.add(publication.telemetry());
+            }
+            writes
+        };
+        let catch = {
+            let catcher = shared.catcher.lock().expect("catcher lock");
+            let mut catch = shared.past.lock().expect("telemetry lock").1;
+            if let Some(catcher) = &*catcher {
+                catch.add(catcher.telemetry());
+            }
+            catch
+        };
         let counters = &shared.counters;
         ConnectionTelemetry {
             paired: shared.paired.load(Ordering::Relaxed),
             tunnels: counters.tunnels.load(Ordering::Relaxed),
             refused: counters.refused.load(Ordering::Relaxed),
             live: counters.live.load(Ordering::Relaxed),
-            writes: writes.unwrap_or_default(),
+            writes,
             pitch: shared.pitcher.telemetry(),
-            catch: catch.unwrap_or_default(),
+            catch,
         }
     }
 
@@ -468,9 +496,7 @@ async fn publish_and_accept(
                 }
                 // The expired publication goes first so the new one is not refused for its
                 // place; renewal begins a new publication, on its own axis.
-                let mut publication = shared.publication.lock().expect("publication lock");
-                publication.take();
-                *publication = shared.pitcher.publish(advertise.clone()).ok();
+                shared.replace_publication(|| shared.pitcher.publish(advertise.clone()).ok());
             }
         }
     }
@@ -525,7 +551,13 @@ enum Outgoing {
 }
 
 /// Runs one tunnel: sets up its HTTP/3 request, then carries frames both ways until it closes.
-async fn run_tunnel(id: u64, tunnel: Tunnel, events: mpsc::Sender<Event>) -> u64 {
+/// A tunnel still being set up when the pipe stops finding is closed, its peer told.
+async fn run_tunnel(
+    id: u64,
+    tunnel: Tunnel,
+    events: mpsc::Sender<Event>,
+    mut stopped: watch::Receiver<bool>,
+) -> u64 {
     match tunnel {
         Tunnel::Caught(tunnel) => {
             let quic = tunnel.quic().clone();
@@ -535,15 +567,22 @@ async fn run_tunnel(id: u64, tunnel: Tunnel, events: mpsc::Sender<Event>) -> u64
                 .body(())
                 .expect("a request to the pitcher's address");
             let mut sender = tunnel.sender();
-            let Ok(stream) = sender.send_request(request).await else {
+            let setup = async move {
+                let (send, mut receive) = sender.send_request(request).await.ok()?.split();
+                // The pitcher's answer shows it completed the handshake and holds the tunnel too.
+                match receive.recv_response().await {
+                    Ok(response) if response.status() == StatusCode::OK => Some((send, receive)),
+                    _ => None,
+                }
+            };
+            let set_up = tokio::select! {
+                set_up = setup => set_up,
+                () = until(&mut stopped, |stopped| *stopped) => None,
+            };
+            let Some((send, receive)) = set_up else {
+                let _ = tokio::time::timeout(CLOSE_GRACE, tunnel.finish()).await;
                 return id;
             };
-            let (send, mut receive) = stream.split();
-            // The pitcher's answer shows it completed the handshake and holds the tunnel too.
-            match receive.recv_response().await {
-                Ok(response) if response.status() == StatusCode::OK => {}
-                _ => return id,
-            }
             let (out, outgoing) = mpsc::unbounded_channel();
             let up = Event::Up {
                 id,
@@ -557,26 +596,35 @@ async fn run_tunnel(id: u64, tunnel: Tunnel, events: mpsc::Sender<Event>) -> u64
                 read_frames(id, Receiving::Caught(receive), &events),
                 write_frames(Sending::Caught(send), outgoing),
             );
-            // Both bodies ended, which each side does only once nothing is left in flight.
+            // Both bodies ended, which each side does only once nothing is left in flight, so
+            // neither side needs the other to close the tunnel.
             if clean && finished {
-                tunnel.close();
+                let _ = tokio::time::timeout(CLOSE_GRACE, tunnel.finish()).await;
             }
             quic.closed().await;
             id
         }
         Tunnel::Pitched(mut tunnel) => {
             let quic = tunnel.quic().clone();
-            let Ok(Some((_, stream))) = tunnel.next_request().await else {
+            let setup = async {
+                let (_, stream) = tunnel.next_request().await.ok().flatten()?;
+                let (mut send, receive) = stream.split();
+                let accepted = Response::builder()
+                    .status(StatusCode::OK)
+                    .body(())
+                    .expect("a status alone makes a response");
+                send.send_response(accepted).await.ok()?;
+                Some((send, receive))
+            };
+            let set_up = tokio::select! {
+                set_up = setup => set_up,
+                () = until(&mut stopped, |stopped| *stopped) => None,
+            };
+            // The pitcher's endpoint tells the catcher before the pipe reports delivery.
+            let Some((send, receive)) = set_up else {
+                quic.close(H3_NO_ERROR.into(), b"");
                 return id;
             };
-            let (mut send, receive) = stream.split();
-            let accepted = Response::builder()
-                .status(StatusCode::OK)
-                .body(())
-                .expect("a status alone makes a response");
-            if send.send_response(accepted).await.is_err() {
-                return id;
-            }
             let (out, outgoing) = mpsc::unbounded_channel();
             let up = Event::Up {
                 id,
@@ -586,14 +634,18 @@ async fn run_tunnel(id: u64, tunnel: Tunnel, events: mpsc::Sender<Event>) -> u64
             if events.send(up).await.is_err() {
                 return id;
             }
-            // The catcher closes the tunnel; until then h3 is driven, and a second request on
-            // one tunnel is refused.
+            let carry = async {
+                let (clean, finished) = tokio::join!(
+                    read_frames(id, Receiving::Pitched(receive), &events),
+                    write_frames(Sending::Pitched(send), outgoing),
+                );
+                if clean && finished {
+                    quic.close(H3_NO_ERROR.into(), b"");
+                }
+            };
+            // Until it closes, h3 is driven, and a second request on one tunnel is refused.
             let serving = async { while let Ok(Some(_)) = tunnel.next_request().await {} };
-            tokio::join!(
-                read_frames(id, Receiving::Pitched(receive), &events),
-                write_frames(Sending::Pitched(send), outgoing),
-                serving,
-            );
+            tokio::join!(carry, serving);
             quic.closed().await;
             id
         }
@@ -686,6 +738,8 @@ struct Link {
     /// How far this side's stream has been sent on it.
     sent: u64,
     end_sent: bool,
+    /// This side's body on it has ended.
+    fin_sent: bool,
 }
 
 impl Link {
@@ -695,6 +749,13 @@ impl Link {
 
     fn send(&self, frame: Frame) {
         let _ = self.out.send(Outgoing::Frame(frame));
+    }
+
+    fn fin(&mut self) {
+        if !self.fin_sent {
+            self.fin_sent = true;
+            let _ = self.out.send(Outgoing::Fin);
+        }
     }
 }
 
@@ -720,6 +781,8 @@ struct Pipe {
     received: u64,
     acknowledged: u64,
     acknowledged_end: bool,
+    /// An acknowledgement may have been lost: resend it.
+    ack_due: bool,
     peer_end: Option<u64>,
     eof: bool,
     finished: bool,
@@ -760,6 +823,7 @@ impl Pipe {
             received: 0,
             acknowledged: 0,
             acknowledged_end: false,
+            ack_due: false,
             peer_end: None,
             eof: false,
             finished: false,
@@ -770,8 +834,6 @@ impl Pipe {
         let (mut local_read, mut local_write) = tokio::io::split(far);
         let (events_out, mut events) = mpsc::channel(EVENTS);
         let mut tunnels = JoinSet::new();
-        // Tunnels not yet carrying the session, which a finished pipe needs no more.
-        let mut pending = HashMap::new();
         let mut next_id = 0;
         let mut closing = self.shared.closing.subscribe();
         let mut linger_until = None;
@@ -807,12 +869,9 @@ impl Pipe {
                 .live
                 .store(self.links.len() as u64, Ordering::Relaxed);
             if self.finished {
-                // Everything arrived both ways: no more peers are wanted.
+                // Everything arrived both ways: no more peers are wanted, and tunnels still
+                // being set up close.
                 self.shared.stop_finding();
-                for (_, setup) in pending.drain() {
-                    let handle: tokio::task::AbortHandle = setup;
-                    handle.abort();
-                }
                 if tunnels.is_empty() {
                     break Stop::Delivered;
                 }
@@ -852,7 +911,10 @@ impl Pipe {
             tokio::select! {
                 biased;
                 () = until(&mut closing, |closing| *closing == Closing::Abort) => break Stop::Abandoned,
-                () = sleep_until_some(linger_until.flatten()) => break Stop::Abandoned,
+                // Everything already arrived both ways when only the tunnels are left to close.
+                () = sleep_until_some(linger_until.flatten()) => {
+                    break if self.finished { Stop::Delivered } else { Stop::Abandoned };
+                }
                 () = sleep_until_some(rejoin_by.flatten()) => break Stop::Broken,
                 () = &mut retired, if !is_retired => {
                     is_retired = true;
@@ -866,9 +928,6 @@ impl Pipe {
                     }
                 }
                 Some(event) = events.recv() => {
-                    if let Event::Up { id, .. } = &event {
-                        pending.remove(id);
-                    }
                     if let Some(bytes) = self.on_event(event) {
                         // A local side that went away just stops reading.
                         let _ = local_write.write_all(&bytes).await;
@@ -876,7 +935,6 @@ impl Pipe {
                 }
                 Some(done) = tunnels.join_next(), if !tunnels.is_empty() => {
                     if let Ok(id) = done {
-                        pending.remove(&id);
                         self.on_down(id);
                     }
                 }
@@ -884,8 +942,12 @@ impl Pipe {
                     let id = next_id;
                     next_id += 1;
                     self.shared.counters.tunnels.fetch_add(1, Ordering::Relaxed);
-                    let setup = tunnels.spawn(run_tunnel(id, tunnel, events_out.clone()));
-                    pending.insert(id, setup);
+                    tunnels.spawn(run_tunnel(
+                        id,
+                        tunnel,
+                        events_out.clone(),
+                        self.shared.stopped.subscribe(),
+                    ));
                 }
                 read = local_read.read(&mut buffer[..take]), if !self.local_ended && take > 0 => {
                     match read {
@@ -915,6 +977,11 @@ impl Pipe {
         tunnels.abort_all();
         while tunnels.join_next().await.is_some() {}
         self.shared.counters.live.store(0, Ordering::Relaxed);
+        if delivered {
+            // The peer of every closed tunnel is told before delivery is reported, so a process
+            // that exits next leaves no peer waiting for a tunnel to time out.
+            let _ = tokio::time::timeout(CLOSE_GRACE, self.shared.pitcher.wait_idle()).await;
+        }
         // What was already reported delivered stays delivered.
         self.shared.delivered.send_if_modified(|reported| {
             let first = reported.is_none();
@@ -938,6 +1005,7 @@ impl Pipe {
                     refused: false,
                     sent: 0,
                     end_sent: false,
+                    fin_sent: false,
                 };
                 link.send(Frame::Hello(self.session));
                 self.links.insert(id, link);
@@ -984,7 +1052,7 @@ impl Pipe {
                 } else {
                     link.refused = true;
                     link.send(Frame::Refuse);
-                    let _ = link.out.send(Outgoing::Fin);
+                    link.fin();
                     self.shared.counters.refused.fetch_add(1, Ordering::Relaxed);
                 }
                 Ok(None)
@@ -1005,7 +1073,7 @@ impl Pipe {
                     return Ok(None);
                 }
                 link.refused = true;
-                let _ = link.out.send(Outgoing::Fin);
+                link.fin();
                 self.shared.counters.refused.fetch_add(1, Ordering::Relaxed);
                 // Paired only by hearing this peer, never exchanging a byte: free again.
                 if !self.exchanged && !self.links.values().any(Link::established) {
@@ -1020,6 +1088,8 @@ impl Pipe {
                 }
                 let skip = (self.received - offset) as usize;
                 if skip >= bytes.len() {
+                    // Resent: the acknowledgement that covered it may have been lost.
+                    self.ack_due = true;
                     return Ok(None);
                 }
                 if self
@@ -1047,6 +1117,7 @@ impl Pipe {
                     return Err(());
                 }
                 self.peer_end = Some(total);
+                self.ack_due = true;
                 Ok(None)
             }
         }
@@ -1099,6 +1170,8 @@ impl Pipe {
             if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
                 link.sent = self.acked;
                 link.end_sent = false;
+                // The last acknowledgement may have been lost with the old tunnel.
+                self.ack_due = true;
             }
         }
         if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
@@ -1115,20 +1188,34 @@ impl Pipe {
                 link.end_sent = true;
             }
             let ended = self.peer_end == Some(self.received);
-            if self.received > self.acknowledged || (ended && !self.acknowledged_end) {
+            if self.ack_due
+                || self.received > self.acknowledged
+                || (ended && !self.acknowledged_end)
+            {
                 link.send(Frame::Ack {
                     received: self.received,
                     ended,
                 });
                 self.acknowledged = self.received;
                 self.acknowledged_end = ended;
+                self.ack_due = false;
             }
         }
-        let complete = self.local_ended && self.end_acked && self.acknowledged_end;
-        if complete && !self.finished {
+        if self.local_ended && self.end_acked && self.acknowledged_end {
             self.finished = true;
-            for link in self.links.values() {
-                let _ = link.out.send(Outgoing::Fin);
+            // Each body ends once its tunnel is settled, the final acknowledgement repeated on
+            // it, so a tunnel that came up late is not left waiting for the other side's end.
+            for link in self.links.values_mut() {
+                if link.fin_sent || !(link.established() || link.refused) {
+                    continue;
+                }
+                if link.established() {
+                    link.send(Frame::Ack {
+                        received: self.received,
+                        ended: true,
+                    });
+                }
+                link.fin();
             }
         }
     }

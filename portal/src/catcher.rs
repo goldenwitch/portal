@@ -72,6 +72,21 @@ pub struct CatchTelemetry {
     pub failed_dials: u64,
 }
 
+impl CatchTelemetry {
+    /// Counts `other`'s reads, discoveries, and knocks as well.
+    pub(crate) fn add(&mut self, other: Self) {
+        self.reads += other.reads;
+        self.failed_reads += other.failed_reads;
+        self.opened += other.opened;
+        self.discoveries += other.discoveries;
+        self.own += other.own;
+        self.stale += other.stale;
+        self.knocks += other.knocks;
+        self.answered += other.answered;
+        self.failed_dials += other.failed_dials;
+    }
+}
+
 /// A contact: the discovery's window, the address that replied, the socket that knocked, the
 /// catcher's tunnel key, and the pitcher's pin.
 struct Contact {

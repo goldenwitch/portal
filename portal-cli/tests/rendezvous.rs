@@ -83,7 +83,11 @@ async fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
             for (index, chunk) in sent.chunks(100_000).enumerate() {
                 writing.write_all(chunk).await.unwrap();
                 if index == 10 {
-                    // Every tunnel closes mid-stream, as a lost path would close it.
+                    // The pipe buffers this much before any peer is found; once a tunnel
+                    // carries it, every tunnel closes mid-stream, as a lost path would close it.
+                    while !(writing.telemetry().paired && writing.telemetry().live > 0) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
                     writing.sever_tunnels();
                 }
             }

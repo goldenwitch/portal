@@ -65,18 +65,15 @@ open_portal first member 100 "hello from the first member" 120
 open_portal second member 101 "hello from the second member" 120
 open_portal outsider outsider 102 "hello from an outsider" 15
 
+declare -A status
 for name in first second outsider; do
-    status=$(docker wait "$name")
+    status[$name]=$(docker wait "$name")
     docker logs "$name" >"$work/$name.out" 2>"$work/$name.err"
-    if [[ $name == outsider ]]; then
-        ((status != 0))
-    else
-        ((status == 0))
-    fi
 done
 member_received first "hello from the second member"
 member_received second "hello from the first member"
 outsider_found_no_one
+((status[first] == 0 && status[second] == 0 && status[outsider] != 0))
 
 # A Dropspot emits no logs, telemetry, or diagnostics.
 for container in $(docker ps -aq --filter label=portal-bridge --filter name=dropspot-); do
