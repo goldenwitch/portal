@@ -294,7 +294,7 @@ pub struct Pitcher {
 
 impl Pitcher {
     /// `Portal::pitcher`, with every counter delta also applied to `sink`.
-    pub(crate) fn bind_with(
+    pub(crate) fn bind(
         portal: &Arc<Portal>,
         addresses: &[SocketAddr],
         sink: Option<Sink<PitchTelemetry>>,
@@ -510,7 +510,6 @@ async fn emit_rounds(
             let Some(active) = rounds.as_mut() else {
                 return;
             };
-            active.forget(witnessed);
             match active.emit(portal.key.group_key(), witnessed, &mut OsEntropy) {
                 Ok(round) => {
                     // Published with the round, before any of its writes is spawned.
@@ -604,7 +603,6 @@ fn answer(
         let Some(rounds) = rounds.as_mut() else {
             continue;
         };
-        rounds.forget(now);
         match rounds.answer(datagram, now) {
             None => continue,
             // The window already answered a knock.

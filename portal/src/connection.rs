@@ -50,7 +50,7 @@ use tokio::{
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, OsEntropy, PitchTelemetry, Pitcher,
     PitcherTunnel, Portal, Publication, PublicationPhase, PublicationState, WriteTelemetry,
-    platform::later,
+    platform::{later, or_never},
     state::{Counts, Observed, Settles, Sink},
     tunnel::H3_NO_ERROR,
 };
@@ -214,13 +214,28 @@ pub enum Lost {
 pub struct ConnectionState {
     /// The handle's `close` or `abort`, published before the pipe can act on it.
     pub local: Local,
+    pub progress: Progress,
+    /// Summed over every publication, renewals included.
+    pub writes: WriteTelemetry,
+    pub pitch: PitchTelemetry,
+    pub catch: CatchTelemetry,
+    /// The outcome, decided before its effect.
+    pub stopping: Option<End>,
+    /// Set once every task is joined, every launched write has its outcome, and every peer
+    /// was told.
+    pub ended: Option<End>,
+}
+
+/// The pipe's own fields of a connection's state.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
     /// Tunnels handed to the pipe, in either role.
     pub tunnels: u64,
     /// Links on which both sides accepted; the first fixes the pair for life.
     pub established: u64,
     /// Links on which either side refused the other.
     pub refused: u64,
-    /// Established links that went down.
+    /// Established links that went down before the pipe finished.
     pub lost: u64,
     /// Bytes the pipe read from the application.
     pub written: u64,
@@ -234,15 +249,6 @@ pub struct ConnectionState {
     pub end_acked: bool,
     /// The peer's end, and every byte before it, arrived.
     pub peer_ended: bool,
-    /// Summed over every publication, renewals included.
-    pub writes: WriteTelemetry,
-    pub pitch: PitchTelemetry,
-    pub catch: CatchTelemetry,
-    /// The outcome, decided before its effect.
-    pub stopping: Option<End>,
-    /// Set once every task is joined, every launched write has its outcome, and every peer
-    /// was told.
-    pub ended: Option<End>,
 }
 
 impl Settles for ConnectionState {
@@ -288,7 +294,7 @@ impl Portal {
         advertise: Vec<SocketAddr>,
     ) -> Result<Connection, Error> {
         let state = watch::Sender::new(ConnectionState::default());
-        let pitcher = Pitcher::bind_with(
+        let pitcher = Pitcher::bind(
             self,
             listen,
             Some(sink(&state, |connection| &mut connection.pitch)),
@@ -312,8 +318,7 @@ impl Portal {
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
         let writes = sink(&state, |connection| &mut connection.writes);
         let publication = pitcher.publish_with(advertise.clone(), Some(writes.clone()))?;
-        let catcher =
-            Catcher::with_sink(self, Some(sink(&state, |connection| &mut connection.catch)));
+        let catcher = Catcher::new(self, Some(sink(&state, |connection| &mut connection.catch)));
         let pitcher = Arc::new(pitcher);
         let lifecycle = self.key.manifest().settings().lifecycle;
         let pipe = Pipe::new(session, lifecycle, state.clone());
@@ -797,21 +802,6 @@ impl Link {
     }
 }
 
-/// The pipe's own fields of the connection's state.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Progress {
-    tunnels: u64,
-    established: u64,
-    refused: u64,
-    lost: u64,
-    written: u64,
-    acked: u64,
-    received: u64,
-    local_ended: bool,
-    end_acked: bool,
-    peer_ended: bool,
-}
-
 /// Publishes `ended` when the pipe's task ends, however it ends: the outcome it decided, or
 /// `Abandoned` if it was dropped first.
 struct Ending(watch::Sender<ConnectionState>);
@@ -850,12 +840,9 @@ struct Pipe {
     connections: HashMap<u64, quinn::Connection>,
     /// This side's stream from `acked` to `written`, kept until acknowledged.
     outbound: BytesMut,
-    acked: u64,
-    written: u64,
-    local_ended: bool,
-    end_acked: bool,
-    /// How much of the peer's stream has arrived, and how much of that was acknowledged.
-    received: u64,
+    /// Published as it changes; `tunnels` also numbers the tunnels.
+    progress: Progress,
+    /// How much of the peer's stream was acknowledged.
     acknowledged: u64,
     acknowledged_end: bool,
     /// An acknowledgement may have been lost: resend it.
@@ -863,12 +850,6 @@ struct Pipe {
     peer_end: Option<u64>,
     eof: bool,
     finished: bool,
-    /// Tunnels handed to the pipe, which also numbers them.
-    tunnels: u64,
-    established: u64,
-    refused: u64,
-    lost: u64,
-    published: Option<Progress>,
 }
 
 impl Pipe {
@@ -887,22 +868,13 @@ impl Pipe {
             current: None,
             connections: HashMap::new(),
             outbound: BytesMut::new(),
-            acked: 0,
-            written: 0,
-            local_ended: false,
-            end_acked: false,
-            received: 0,
+            progress: Progress::default(),
             acknowledged: 0,
             acknowledged_end: false,
             ack_due: false,
             peer_end: None,
             eof: false,
             finished: false,
-            tunnels: 0,
-            established: 0,
-            refused: 0,
-            lost: 0,
-            published: None,
         }
     }
 
@@ -921,7 +893,7 @@ impl Pipe {
         let (events_out, mut events) = mpsc::channel(EVENTS);
         let mut tunnels = JoinSet::new();
         let mut linger_until = None;
-        let mut last_progress = (0, 0, false);
+        let mut last_moved = (0, 0, false);
         let mut rejoin_by = None;
         let mut buffer = vec![0; FRAME_BYTES];
         // At most one chunk of the peer's bytes waits for the application; meanwhile tunnels
@@ -947,7 +919,8 @@ impl Pipe {
                 }
             }
             self.pump();
-            if self.peer_end == Some(self.received) && !self.eof && pending.is_none() {
+            let progress = self.progress;
+            if self.peer_end == Some(progress.received) && !self.eof && pending.is_none() {
                 self.eof = true;
                 let _ = local_write.shutdown().await;
             }
@@ -962,20 +935,24 @@ impl Pipe {
                     break End::Delivered;
                 }
             }
-            if local >= Local::Closed && self.local_ended && self.written == 0 && !self.exchanged {
+            if local >= Local::Closed
+                && progress.local_ended
+                && progress.written == 0
+                && !self.exchanged
+            {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
             }
             // A closed pipe lingers while it makes progress: its patience runs from the last
             // byte acknowledged or received, never from the close.
-            let progress = (self.acked, self.received, self.end_acked);
-            if local == Local::Closed && (linger_until.is_none() || progress != last_progress) {
+            let moved = (progress.acked, progress.received, progress.end_acked);
+            if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
                 linger_until = Some(
                     self.patience
                         .map(|patience| later(Instant::now(), patience)),
                 );
             }
-            last_progress = progress;
+            last_moved = moved;
             // A pair that loses every tunnel has its patience to find its peer again.
             if self.exchanged && !self.finished && !has_link {
                 if rejoin_by.is_none() {
@@ -995,10 +972,10 @@ impl Pipe {
             tokio::select! {
                 biased;
                 () = until(&mut state, |state| state.local > local) => {}
-                () = sleep_until_some(linger_until.flatten()) => {
-                    break if self.end_acked { End::Delivered } else { End::Abandoned };
+                () = or_never(linger_until.flatten().map(tokio::time::sleep_until)) => {
+                    break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
-                () = sleep_until_some(rejoin_by.flatten()) => {
+                () = or_never(rejoin_by.flatten().map(tokio::time::sleep_until)) => {
                     break self.unreachable(local, Lost::Peer);
                 }
                 () = &mut retired, if !is_retired => is_retired = true,
@@ -1036,8 +1013,8 @@ impl Pipe {
                     }
                 }
                 Some(tunnel) = found.recv() => {
-                    let id = self.tunnels;
-                    self.tunnels += 1;
+                    let id = self.progress.tunnels;
+                    self.progress.tunnels += 1;
                     self.connections.insert(id, tunnel.quic().clone());
                     let (out, outgoing) = mpsc::unbounded_channel();
                     let link = Link { out: Some(out), ..Link::default() };
@@ -1052,12 +1029,14 @@ impl Pipe {
                         self.budget,
                     ));
                 }
-                read = local_read.read(&mut buffer[..take]), if !self.local_ended && take > 0 => {
+                read = local_read.read(&mut buffer[..take]),
+                    if !progress.local_ended && take > 0 =>
+                {
                     match read {
-                        Ok(0) | Err(_) => self.local_ended = true,
+                        Ok(0) | Err(_) => self.progress.local_ended = true,
                         Ok(length) => {
                             self.outbound.put_slice(&buffer[..length]);
-                            self.written += length as u64;
+                            self.progress.written += length as u64;
                         }
                     }
                 }
@@ -1115,37 +1094,14 @@ impl Pipe {
 
     /// Publishes the pipe's own fields if they changed.
     fn publish(&mut self) {
-        let progress = Progress {
-            tunnels: self.tunnels,
-            established: self.established,
-            refused: self.refused,
-            lost: self.lost,
-            written: self.written,
-            acked: self.acked,
-            received: self.received,
-            local_ended: self.local_ended,
-            end_acked: self.end_acked,
-            peer_ended: self.peer_end == Some(self.received),
-        };
-        if self.published == Some(progress) {
-            return;
-        }
-        self.published = Some(progress);
+        self.progress.peer_ended = self.peer_end == Some(self.progress.received);
+        let progress = self.progress;
         self.state.send_if_modified(|state| {
-            if state.ended.is_some() {
-                return false;
+            let changed = state.ended.is_none() && state.progress != progress;
+            if changed {
+                state.progress = progress;
             }
-            state.tunnels = progress.tunnels;
-            state.established = progress.established;
-            state.refused = progress.refused;
-            state.lost = progress.lost;
-            state.written = progress.written;
-            state.acked = progress.acked;
-            state.received = progress.received;
-            state.local_ended = progress.local_ended;
-            state.end_acked = progress.end_acked;
-            state.peer_ended = progress.peer_ended;
-            true
+            changed
         });
     }
 
@@ -1156,7 +1112,7 @@ impl Pipe {
     /// How a pipe that can no longer reach its peer ends: a closed one whose every byte and end
     /// were acknowledged owed nothing more, as when its linger runs out; any other breaks.
     fn unreachable(&self, local: Local, lost: Lost) -> End {
-        if local >= Local::Closed && self.end_acked {
+        if local >= Local::Closed && self.progress.end_acked {
             End::Delivered
         } else {
             End::Broken(lost)
@@ -1214,14 +1170,14 @@ impl Pipe {
                     self.peer = Some(session);
                     link.ours = true;
                     link.send(Frame::Ack {
-                        received: self.received,
-                        ended: self.peer_end == Some(self.received),
+                        received: self.progress.received,
+                        ended: self.peer_end == Some(self.progress.received),
                     });
                 } else {
                     link.refused = true;
                     link.send(Frame::Refuse);
                     link.fin();
-                    self.refused += 1;
+                    self.progress.refused += 1;
                 }
                 Ok(None)
             }
@@ -1231,7 +1187,7 @@ impl Pipe {
                 }
                 link.refused = true;
                 link.fin();
-                self.refused += 1;
+                self.progress.refused += 1;
                 // Paired only by hearing this peer, never exchanging a byte, and accepted on no
                 // tunnel where its answer may still establish: free again. So every tunnel this
                 // side accepted is with the session it pairs with now.
@@ -1241,10 +1197,10 @@ impl Pipe {
                 Ok(None)
             }
             Frame::Data(offset, bytes) => {
-                if !link.established() || offset > self.received {
+                if !link.established() || offset > self.progress.received {
                     return Err(());
                 }
-                let skip = (self.received - offset) as usize;
+                let skip = (self.progress.received - offset) as usize;
                 if skip >= bytes.len() {
                     // Resent: the acknowledgement that covered it may have been lost.
                     self.ack_due = true;
@@ -1257,7 +1213,7 @@ impl Pipe {
                     return Err(());
                 }
                 let fresh = bytes.slice(skip..);
-                self.received += fresh.len() as u64;
+                self.progress.received += fresh.len() as u64;
                 Ok(Some(fresh))
             }
             Frame::Ack { received, ended } => {
@@ -1275,7 +1231,7 @@ impl Pipe {
             }
             Frame::End(total) => {
                 if !link.established()
-                    || total < self.received
+                    || total < self.progress.received
                     || self.peer_end.is_some_and(|end| end != total)
                 {
                     return Err(());
@@ -1288,24 +1244,25 @@ impl Pipe {
     }
 
     fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), ()> {
-        if received > self.written {
+        if received > self.progress.written {
             return Err(());
         }
-        if received > self.acked {
-            self.outbound.advance((received - self.acked) as usize);
-            self.acked = received;
+        if received > self.progress.acked {
+            self.outbound
+                .advance((received - self.progress.acked) as usize);
+            self.progress.acked = received;
         }
-        if ended && self.local_ended && received == self.written {
-            self.end_acked = true;
+        if ended && self.progress.local_ended && received == self.progress.written {
+            self.progress.end_acked = true;
         }
         Ok(())
     }
 
     fn establish(&mut self, id: u64) {
         self.exchanged = true;
-        self.established += 1;
+        self.progress.established += 1;
         if let Some(link) = self.links.get_mut(&id) {
-            link.sent = self.acked;
+            link.sent = self.progress.acked;
         }
         if self.current.is_none() {
             self.current = Some(id);
@@ -1313,12 +1270,10 @@ impl Pipe {
     }
 
     fn on_down(&mut self, id: u64) {
-        if self
-            .links
-            .remove(&id)
-            .is_some_and(|link| link.established())
-        {
-            self.lost += 1;
+        // A link that ends in the orderly close, once everything arrived, was not lost.
+        let link = self.links.remove(&id);
+        if link.is_some_and(|link| link.established()) && !self.finished {
+            self.progress.lost += 1;
         }
         if self.current == Some(id) {
             self.current = None;
@@ -1339,47 +1294,47 @@ impl Pipe {
                 .find(|(_, link)| link.established())
                 .map(|(id, _)| *id);
             if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
-                link.sent = self.acked;
+                link.sent = self.progress.acked;
                 link.end_sent = false;
                 // The last acknowledgement may have been lost with the old tunnel.
                 self.ack_due = true;
             }
         }
         if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
-            link.sent = link.sent.max(self.acked);
-            while link.sent < self.written {
-                let start = (link.sent - self.acked) as usize;
+            link.sent = link.sent.max(self.progress.acked);
+            while link.sent < self.progress.written {
+                let start = (link.sent - self.progress.acked) as usize;
                 let end = (start + FRAME_BYTES).min(self.outbound.len());
                 let bytes = Bytes::copy_from_slice(&self.outbound[start..end]);
                 link.send(Frame::Data(link.sent, bytes));
                 link.sent += (end - start) as u64;
             }
-            if self.local_ended && !link.end_sent {
-                link.send(Frame::End(self.written));
+            if self.progress.local_ended && !link.end_sent {
+                link.send(Frame::End(self.progress.written));
                 link.end_sent = true;
             }
-            let ended = self.peer_end == Some(self.received);
+            let ended = self.peer_end == Some(self.progress.received);
             if self.ack_due
-                || self.received > self.acknowledged
+                || self.progress.received > self.acknowledged
                 || (ended && !self.acknowledged_end)
             {
                 link.send(Frame::Ack {
-                    received: self.received,
+                    received: self.progress.received,
                     ended,
                 });
-                self.acknowledged = self.received;
+                self.acknowledged = self.progress.received;
                 self.acknowledged_end = ended;
                 self.ack_due = false;
             }
         }
-        if self.local_ended && self.end_acked && self.acknowledged_end {
+        if self.progress.local_ended && self.progress.end_acked && self.acknowledged_end {
             self.finished = true;
             // Each established tunnel's body ends, the final acknowledgement repeated on it, so a
             // tunnel that came up late is not left waiting for the other side's end. A refused
             // tunnel's body ended with the refusal.
             for link in self.links.values_mut().filter(|link| link.established()) {
                 link.send(Frame::Ack {
-                    received: self.received,
+                    received: self.progress.received,
                     ended: true,
                 });
                 link.fin();
@@ -1392,13 +1347,6 @@ impl Pipe {
 async fn until<T>(value: &mut watch::Receiver<T>, condition: impl FnMut(&T) -> bool) {
     if value.wait_for(condition).await.is_err() {
         std::future::pending::<()>().await;
-    }
-}
-
-async fn sleep_until_some(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
-        None => std::future::pending().await,
     }
 }
 

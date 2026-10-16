@@ -73,8 +73,11 @@ fn two_open_portals_carry_bytes_both_ways() {
             at_second == from_first,
             "the second portal read other bytes"
         );
-        assert_eq!(first.ended, Some(End::Delivered), "{first:?}");
-        assert_eq!(second.ended, Some(End::Delivered), "{second:?}");
+        for state in [first, second] {
+            assert_eq!(state.ended, Some(End::Delivered), "{state:?}");
+            // Every link ended in the orderly close once everything arrived: none was lost.
+            assert_eq!(state.progress.lost, 0, "{state:?}");
+        }
     });
 }
 
@@ -101,7 +104,7 @@ fn a_lone_portal_never_knocks_itself() {
         assert_eq!(ended.catch.own, ended.catch.discoveries, "{ended:?}");
         assert_eq!(ended.catch.knocks, 0, "{ended:?}");
         assert_eq!(ended.pitch.datagrams, 0, "{ended:?}");
-        assert_eq!(ended.tunnels, 0, "{ended:?}");
+        assert_eq!(ended.progress.tunnels, 0, "{ended:?}");
     });
 }
 
@@ -166,8 +169,8 @@ fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
         assert_eq!(written.ended, Some(End::Delivered), "{written:?}");
         assert_eq!(read.ended, Some(End::Delivered), "{read:?}");
         // A link was established again after every established one was severed.
-        assert!(written.established > severed, "{written:?}");
-        assert!(read.tunnels >= 2, "{read:?}");
+        assert!(written.progress.established > severed, "{written:?}");
+        assert!(read.progress.tunnels >= 2, "{read:?}");
     });
 }
 
@@ -234,11 +237,11 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
             .reach(
                 "the early pipe read every byte and the end",
                 &mut closing,
-                |state| state.local_ended,
+                |state| state.progress.local_ended,
             )
             .await;
-        assert_eq!(closed.written, EARLY.len() as u64, "{closed:?}");
-        assert_eq!(closed.tunnels, 0, "{closed:?}");
+        assert_eq!(closed.progress.written, EARLY.len() as u64, "{closed:?}");
+        assert_eq!(closed.progress.tunnels, 0, "{closed:?}");
 
         let mut late = late.connect(&[loopback()], vec![]).unwrap();
         let mut lately = dog.show("the late pipe", late.state());
@@ -368,7 +371,7 @@ async fn delivered_one_way(
         .unwrap();
     assert_eq!(&buffer, b"hello");
     dog.reach("the writer's end acknowledged", &mut written, |state| {
-        state.end_acked
+        state.progress.end_acked
     })
     .await;
     (writing, reading)
@@ -411,9 +414,9 @@ fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
         // No link can be established once the peer's pipe has ended. This side closes only after
         // it counted every established link lost, so its patience to find the peer again started
         // before its linger and runs out first.
-        let established = written.now().established;
+        let established = written.now().progress.established;
         dog.reach("every established link lost", &mut written, |state| {
-            state.lost >= established
+            state.progress.lost >= established
         })
         .await;
         writing.close();

@@ -1,8 +1,6 @@
 //! Step 11's ready tunnel: the HTTP/3 connection authenticated by both pinned keys, which the
 //! application uses directly.
 
-use std::net::SocketAddr;
-
 use bytes::Bytes;
 use http::Request;
 use tokio::task::JoinHandle;
@@ -44,11 +42,6 @@ impl PitcherTunnel {
         self.window
     }
 
-    /// The catcher's address, the source the knock admitted.
-    pub fn remote_address(&self) -> SocketAddr {
-        self.connection.remote_address()
-    }
-
     pub fn quic(&self) -> &quinn::Connection {
         &self.connection
     }
@@ -85,11 +78,6 @@ impl CatcherTunnel {
     /// The window this tunnel's knock was keyed by.
     pub fn window(&self) -> u64 {
         self.window
-    }
-
-    /// The pitcher's address that answered the knock.
-    pub fn remote_address(&self) -> SocketAddr {
-        self.connection.remote_address()
     }
 
     pub fn quic(&self) -> &quinn::Connection {

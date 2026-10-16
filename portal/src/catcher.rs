@@ -123,7 +123,7 @@ pub struct Catcher {
 
 impl Catcher {
     /// `Portal::catcher`, with every counter delta also applied to `sink`.
-    pub(crate) fn with_sink(portal: &Arc<Portal>, sink: Option<Sink<CatchTelemetry>>) -> Self {
+    pub(crate) fn new(portal: &Arc<Portal>, sink: Option<Sink<CatchTelemetry>>) -> Self {
         let parameters = portal.parameters;
         let settings = portal.key.manifest().settings();
         let cell = Arc::new(Cell::new(CatcherState::default(), sink));

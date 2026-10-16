@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 
 pub use bytes;
 pub use catcher::{CatchTelemetry, Catcher, CatcherState};
-pub use connection::{Connection, ConnectionState, End, Local, Lost};
+pub use connection::{Connection, ConnectionState, End, Local, Lost, Progress};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
@@ -97,13 +97,13 @@ impl Portal {
 
     /// A pitcher reading knocks at each of `addresses`, where it binds a UDP socket.
     pub fn pitcher(self: &Arc<Self>, addresses: &[std::net::SocketAddr]) -> Result<Pitcher, Error> {
-        Pitcher::bind_with(self, addresses, None)
+        Pitcher::bind(self, addresses, None)
     }
 
     /// A catcher for this Portal's group, which starts `dropspots_read_per_poll` read loops and
     /// one task that opens and observes what they read.
     pub fn catcher(self: &Arc<Self>) -> Catcher {
-        Catcher::with_sink(self, None)
+        Catcher::new(self, None)
     }
 
     /// The community's discovery parameters.

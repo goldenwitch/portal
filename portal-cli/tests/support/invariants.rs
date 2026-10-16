@@ -106,12 +106,16 @@ impl Invariants for CatcherState {
 /// connection whole, in order, so its sums keep every relation the components keep.
 impl Invariants for ConnectionState {
     fn broken(&self) -> Vec<&'static str> {
+        let progress = &self.progress;
         let mut checks = vec![
-            (self.established <= self.tunnels, "established <= tunnels"),
-            (self.lost <= self.established, "lost <= established"),
-            (self.acked <= self.written, "acked <= written"),
             (
-                !self.end_acked || (self.local_ended && self.acked == self.written),
+                progress.established <= progress.tunnels,
+                "established <= tunnels",
+            ),
+            (progress.lost <= progress.established, "lost <= established"),
+            (progress.acked <= progress.written, "acked <= written"),
+            (
+                !progress.end_acked || (progress.local_ended && progress.acked == progress.written),
                 "end_acked ⇒ local_ended && acked == written",
             ),
             (
