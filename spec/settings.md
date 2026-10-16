@@ -46,7 +46,7 @@ version marker.
 | `leaf_lifetime_seconds` | 3600 | 11 |
 | `max_peer_leaf_span_seconds` | 86400 | 11 |
 | `publication_lifetime_seconds` | 3600 | 4, 14 |
-| `handshake_budget_seconds` | 30 | 10, 11, 12 |
+| `handshake_budget_seconds` | 30 | 11, 12 |
 | `max_connection_seconds` | 3600 | 11, 12 |
 | `clock_skew_seconds` | 30 | 11 |
 | `max_concurrent_handshakes` | 64 | 11 |

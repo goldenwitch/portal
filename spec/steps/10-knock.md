@@ -50,10 +50,10 @@ knock(discovery) -> Contact
         fresh[a] = 32 bytes of secure entropy
         send fresh[a] ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ fresh[a])
             as one UDP datagram to a
-    wait at most handshake_budget_seconds for a datagram from any a that equals
-        HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ fresh[a]),
-        compared in constant time
-    return Contact { discovery, a, fresh[a] }
+    on the first datagram from any a that equals
+            HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ fresh[a]),
+            compared in constant time:
+        return Contact { discovery, a, fresh[a] }
 ```
 
 - The catcher MUST send a knock only to the literal IP addresses of a
@@ -64,9 +64,9 @@ knock(discovery) -> Contact
 - The catcher MUST ignore every datagram that is not a valid reply, whatever
   the address sends, and returns the first address whose reply is valid.
 - The catcher SHOULD knock each discovery of a publication as Step 9 hands it
-  off, until one knock is answered. The pitcher answers each window once, so a
-  knock or reply that is lost costs one window, and a later window of the same
-  publication takes its place.
+  off, until one knock is answered, and accept a valid reply to any of them.
+  The pitcher answers each window once, so a knock or reply that is lost costs
+  one window, and a later window of the same publication takes its place.
 
 ## Answering
 
@@ -84,7 +84,7 @@ answer(datagram, source) -> nothing
                 compared in constant time:
             check window has answered no knock
             mark window as having answered a knock
-            admit source to the handshake for handshake_budget_seconds
+            admit source to the handshake
             send HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ fresh)
                 as one UDP datagram from the knocked address to source
             return
