@@ -45,6 +45,9 @@ use crate::{
 const PIPE_BYTES: usize = 64 * 1024;
 /// The most bytes one frame carries.
 const FRAME_BYTES: usize = 16 * 1024;
+/// The most frames waiting for the local side to read them; past it, tunnels stop reading and
+/// QUIC's flow control holds the peer back.
+const INBOUND_FRAMES: usize = 16;
 /// The frame that ends a side of the pipe.
 const END: [u8; 4] = [0; 4];
 
@@ -232,7 +235,7 @@ impl Portal {
         let (local, far) = tokio::io::duplex(PIPE_BYTES);
         let (far_read, far_write) = tokio::io::split(far);
         let (sinks, sink_queue) = mpsc::unbounded_channel();
-        let (inbound, inbound_queue) = mpsc::unbounded_channel();
+        let (inbound, inbound_queue) = mpsc::channel(INBOUND_FRAMES);
 
         // The background outlives the Connection while it lingers.
         tokio::spawn(send(far_read, sink_queue, shared.closing.subscribe()));
@@ -350,7 +353,7 @@ async fn gather(
     shared: Arc<Shared>,
     advertise: Vec<SocketAddr>,
     sinks: mpsc::UnboundedSender<Sink>,
-    inbound: mpsc::UnboundedSender<Inbound>,
+    inbound: mpsc::Sender<Inbound>,
 ) {
     let linger = Duration::from_secs(
         portal
@@ -444,7 +447,7 @@ async fn sleep_until_some(deadline: Option<tokio::time::Instant>) {
 async fn read_frames<S: h3::quic::RecvStream>(
     id: u64,
     mut receive: ReceiveHalf<S>,
-    inbound: &mpsc::UnboundedSender<Inbound>,
+    inbound: &mpsc::Sender<Inbound>,
     read_end: Option<&watch::Sender<bool>>,
 ) -> bool {
     let mut frames = Frames::default();
@@ -455,10 +458,10 @@ async fn read_frames<S: h3::quic::RecvStream>(
                     for frame in complete {
                         match frame {
                             Frame::Data(bytes) => {
-                                let _ = inbound.send(Inbound::Data(bytes));
+                                let _ = inbound.send(Inbound::Data(bytes)).await;
                             }
                             Frame::End => {
-                                let _ = inbound.send(Inbound::Ended(id));
+                                let _ = inbound.send(Inbound::Ended(id)).await;
                                 if let Some(read_end) = read_end {
                                     read_end.send_replace(true);
                                 }
@@ -473,7 +476,7 @@ async fn read_frames<S: h3::quic::RecvStream>(
         }
     };
     if !frames.ended {
-        let _ = inbound.send(Inbound::Failed(id));
+        let _ = inbound.send(Inbound::Failed(id)).await;
     }
     // Ended or failed, this side's end need not wait for the peer's any longer.
     if let Some(read_end) = read_end {
@@ -537,7 +540,7 @@ async fn carry(
     id: u64,
     tunnel: Tunnel,
     sinks: &mpsc::UnboundedSender<Sink>,
-    inbound: &mpsc::UnboundedSender<Inbound>,
+    inbound: &mpsc::Sender<Inbound>,
 ) {
     match tunnel {
         Tunnel::Caught(tunnel) => {
@@ -548,10 +551,10 @@ async fn carry(
                 .expect("a request to the pitcher's address");
             // Opened before the request leaves, so nothing the pitcher sends after it can
             // overtake it.
-            let _ = inbound.send(Inbound::Opened(id));
+            let _ = inbound.send(Inbound::Opened(id)).await;
             let mut sender = tunnel.sender();
             let Ok(stream) = sender.send_request(request).await else {
-                let _ = inbound.send(Inbound::Failed(id));
+                let _ = inbound.send(Inbound::Failed(id)).await;
                 return;
             };
             let (send, mut receive) = stream.split();
@@ -560,7 +563,7 @@ async fn carry(
             match receive.recv_response().await {
                 Ok(response) if response.status() == StatusCode::OK => {}
                 _ => {
-                    let _ = inbound.send(Inbound::Failed(id));
+                    let _ = inbound.send(Inbound::Failed(id)).await;
                     return;
                 }
             }
@@ -579,13 +582,13 @@ async fn carry(
             let (mut send, receive) = stream.split();
             // Opened before the answer leaves, so nothing the catcher sends after it can
             // overtake it.
-            let _ = inbound.send(Inbound::Opened(id));
+            let _ = inbound.send(Inbound::Opened(id)).await;
             let accepted = Response::builder()
                 .status(StatusCode::OK)
                 .body(())
                 .expect("a status alone makes a response");
             if send.send_response(accepted).await.is_err() {
-                let _ = inbound.send(Inbound::Failed(id));
+                let _ = inbound.send(Inbound::Failed(id)).await;
                 return;
             }
             let (read_end, catcher_ended) = watch::channel(false);
@@ -656,7 +659,7 @@ async fn send(
 /// tunnel that could still carry its bytes is open.
 async fn receive(
     mut local: tokio::io::WriteHalf<DuplexStream>,
-    mut inbound: mpsc::UnboundedReceiver<Inbound>,
+    mut inbound: mpsc::Receiver<Inbound>,
 ) {
     let mut open = HashSet::new();
     let mut ended = false;

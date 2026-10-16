@@ -122,6 +122,9 @@ async fn a_retired_publications_windows_answer_no_knock() {
     assert_eq!(pitcher.telemetry().rejected, 1);
 }
 
+// Windows routes all of 127.0.0.0/8 to itself but sends only from 127.0.0.1 there, so this
+// loopback stand-in for a host with several addresses runs where loopback has them all.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_reply_leaves_from_the_knocked_address() {
     let community = deploy(4, |_| {});

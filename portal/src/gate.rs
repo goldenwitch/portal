@@ -67,8 +67,26 @@ impl Gate {
     }
 
     /// Sends one datagram from `source`, the local address a knock reached, waiting for the
-    /// socket to take it.
+    /// socket to take it. Only a socket bound to every address needs the source named; if the
+    /// platform will not send from it, the datagram leaves from the default source instead.
     pub async fn send(
+        &self,
+        source: Option<IpAddr>,
+        destination: SocketAddr,
+        contents: &[u8],
+    ) -> io::Result<()> {
+        let wildcard = self
+            .inner
+            .local_addr()
+            .is_ok_and(|local| local.ip().is_unspecified());
+        let source = source.filter(|_| wildcard);
+        match self.send_from(source, destination, contents).await {
+            Err(_) if source.is_some() => self.send_from(None, destination, contents).await,
+            result => result,
+        }
+    }
+
+    async fn send_from(
         &self,
         source: Option<IpAddr>,
         destination: SocketAddr,
