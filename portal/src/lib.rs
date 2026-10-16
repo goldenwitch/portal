@@ -23,15 +23,15 @@ use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 pub use bytes;
-pub use catcher::{CatchTelemetry, Catcher, CatcherState};
-pub use connection::{Connection, ConnectionState, End, Local, Lost, Progress};
+pub use catcher::{CatchTelemetry, Catcher, CatcherState, CatcherStatus};
+pub use connection::{Connection, ConnectionState, ConnectionStatus, End, Local, Lost, Progress};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
 pub use http;
 pub use pitcher::{
-    PitchTelemetry, Pitcher, PitcherState, Publication, PublicationPhase, PublicationState,
-    WriteTelemetry,
+    PitchTelemetry, Pitcher, PitcherState, PitcherStatus, Publication, PublicationState,
+    PublicationStatus, WriteTelemetry,
 };
 #[cfg(feature = "manual-clock")]
 pub use platform::ManualTime;
@@ -43,7 +43,7 @@ pub use portal_core::{
     portal_key::{GROUP_SECRET_BYTES, PortalKey},
 };
 pub use quinn;
-pub use state::{Observed, Settles, Unreachable};
+pub use state::{Contract, Event, Observed, Status, Unreachable};
 pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;
@@ -131,7 +131,7 @@ impl Portal {
             std::mem::take(&mut *publications)
         };
         for publication in publications {
-            publication.end(self, PublicationPhase::Retired);
+            publication.end(self, PublicationStatus::Retired);
         }
     }
 

@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use portal::{
-    Failure, PitchTelemetry, PublicationPhase, quinn, quinn::rustls::pki_types::CertificateDer,
-    transport::TunnelKey,
+    CatcherStatus, Failure, PitchTelemetry, PitcherStatus, PublicationStatus, quinn,
+    quinn::rustls::pki_types::CertificateDer, transport::TunnelKey,
 };
 use tokio::{
     net::UdpSocket,
@@ -250,6 +250,8 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             .await
             .catch
             .knocks;
+        dog.wait_for("the first catch dialed", &mut first, CatcherStatus::Dialing)
+            .await;
         dog.reach(
             "every knock of the first catcher judged",
             &mut pitcher.state(),
@@ -258,7 +260,13 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         .await;
 
         pitcher_portal.retire();
-        assert_eq!(publication.state().now().phase, PublicationPhase::Retired);
+        assert_eq!(publication.state().now().status, PublicationStatus::Retired);
+        dog.wait_for(
+            "the pitcher retired with its Portal",
+            &mut pitcher.state(),
+            PitcherStatus::Retired,
+        )
+        .await;
         assert_eq!(
             pitcher
                 .publish(pitcher.local_addresses().to_vec())

@@ -6,7 +6,7 @@ mod support;
 
 use std::{io::ErrorKind, sync::Arc};
 
-use portal::{Connection, ConnectionState, End, Local, Lost, Portal};
+use portal::{Connection, ConnectionState, ConnectionStatus, End, Local, Lost, Portal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
@@ -61,6 +61,7 @@ fn two_open_portals_carry_bytes_both_ways() {
         let [first, second] = portals(&community.manifest);
         let first = first.connect(&[loopback()], vec![]).unwrap();
         let second = second.connect(&[loopback()], vec![]).unwrap();
+        let observed = [first.state(), second.state()];
 
         // Enough bytes to cross many HTTP/3 frames and fill the pipes both ways at once.
         let (from_first, from_second) = (pattern(1, 300_000), pattern(2, 200_000));
@@ -74,9 +75,15 @@ fn two_open_portals_carry_bytes_both_ways() {
             "the second portal read other bytes"
         );
         for state in [first, second] {
-            assert_eq!(state.ended, Some(End::Delivered), "{state:?}");
+            assert_eq!(state.ended(), Some(End::Delivered), "{state:?}");
             // Every link ended in the orderly close once everything arrived: none was lost.
             assert_eq!(state.progress.lost, 0, "{state:?}");
+        }
+        for mut state in observed {
+            dog.wait_for("a pipe linked", &mut state, ConnectionStatus::Linked)
+                .await;
+            dog.wait_for("a pipe finished", &mut state, ConnectionStatus::Finished)
+                .await;
         }
     });
 }
@@ -100,7 +107,7 @@ fn a_lone_portal_never_knocks_itself() {
         connection.close();
         let ended = dog.settled("the lone pipe ended", &mut state).await;
         // Nothing written, and no one to deliver it to.
-        assert_eq!(ended.ended, Some(End::Delivered), "{ended:?}");
+        assert_eq!(ended.ended(), Some(End::Delivered), "{ended:?}");
         assert_eq!(ended.catch.own, ended.catch.discoveries, "{ended:?}");
         assert_eq!(ended.catch.knocks, 0, "{ended:?}");
         assert_eq!(ended.pitch.datagrams, 0, "{ended:?}");
@@ -166,8 +173,8 @@ fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
             received.len(),
             sent.len()
         );
-        assert_eq!(written.ended, Some(End::Delivered), "{written:?}");
-        assert_eq!(read.ended, Some(End::Delivered), "{read:?}");
+        assert_eq!(written.ended(), Some(End::Delivered), "{written:?}");
+        assert_eq!(read.ended(), Some(End::Delivered), "{read:?}");
         // A link was established again after every established one was severed.
         assert!(written.progress.established > severed, "{written:?}");
         assert!(read.progress.tunnels >= 2, "{read:?}");
@@ -204,13 +211,13 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let broken = dog.settled("the staying pipe ended", &mut stays).await;
-        assert_eq!(broken.ended, Some(End::Broken(Lost::Peer)), "{broken:?}");
+        assert_eq!(broken.ended(), Some(End::Broken(Lost::Peer)), "{broken:?}");
         let write = dog
             .event("a write to the broken pipe", staying.write_all(b"more"))
             .await;
         assert_eq!(write.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let abandoned = dog.settled("the vanished pipe ended", &mut went).await;
-        assert_eq!(abandoned.ended, Some(End::Abandoned), "{abandoned:?}");
+        assert_eq!(abandoned.ended(), Some(End::Abandoned), "{abandoned:?}");
     });
 }
 
@@ -258,9 +265,9 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
         assert_eq!(received, EARLY);
         late.close();
         let early = dog.settled("the early pipe ended", &mut closing).await;
-        assert_eq!(early.ended, Some(End::Delivered), "{early:?}");
+        assert_eq!(early.ended(), Some(End::Delivered), "{early:?}");
         let late = dog.settled("the late pipe ended", &mut lately).await;
-        assert_eq!(late.ended, Some(End::Delivered), "{late:?}");
+        assert_eq!(late.ended(), Some(End::Delivered), "{late:?}");
     });
 }
 
@@ -313,7 +320,11 @@ fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         // Broken by the retirement itself, not by patience running out.
         let broken = dog.settled("the pipe ended", &mut state).await;
-        assert_eq!(broken.ended, Some(End::Broken(Lost::Retired)), "{broken:?}");
+        assert_eq!(
+            broken.ended(),
+            Some(End::Broken(Lost::Retired)),
+            "{broken:?}"
+        );
     });
 }
 
@@ -331,7 +342,7 @@ fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
         .await;
         connection.abort();
         let settled = dog.settled("the aborted pipe ended", &mut state).await;
-        assert_eq!(settled.ended, Some(End::Abandoned), "{settled:?}");
+        assert_eq!(settled.ended(), Some(End::Abandoned), "{settled:?}");
         assert_eq!(
             settled.writes.settled(),
             settled.writes.launched,
@@ -388,7 +399,7 @@ fn a_closed_pipe_whose_end_arrived_is_delivered_when_its_portal_retires() {
         writer.retire();
         reading.abort();
         let settled = dog.settled("the closed pipe ended", &mut written).await;
-        assert_eq!(settled.ended, Some(End::Delivered), "{settled:?}");
+        assert_eq!(settled.ended(), Some(End::Delivered), "{settled:?}");
     });
 }
 
@@ -421,7 +432,7 @@ fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
         .await;
         writing.close();
         let settled = dog.settled("the closed pipe ended", &mut written).await;
-        assert_eq!(settled.ended, Some(End::Delivered), "{settled:?}");
+        assert_eq!(settled.ended(), Some(End::Delivered), "{settled:?}");
     });
 }
 
@@ -468,9 +479,9 @@ fn bytes_written_before_a_drop_are_still_delivered() {
         );
         reading.close();
         let read = dog.settled("the reading pipe ended", &mut read).await;
-        assert_eq!(read.ended, Some(End::Delivered), "{read:?}");
+        assert_eq!(read.ended(), Some(End::Delivered), "{read:?}");
         let written = dog.settled("the dropped pipe ended", &mut written).await;
-        assert_eq!(written.ended, Some(End::Delivered), "{written:?}");
+        assert_eq!(written.ended(), Some(End::Delivered), "{written:?}");
         assert_eq!(written.local, Local::Closed, "{written:?}");
     });
 }

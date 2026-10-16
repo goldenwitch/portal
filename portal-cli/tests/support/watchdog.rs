@@ -5,13 +5,12 @@
 
 use std::{
     collections::BTreeMap,
-    fmt::Debug,
     num::NonZeroUsize,
     sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-use portal::{Observed, Settles, Unreachable};
+use portal::{Contract, Observed, Unreachable};
 use tokio::sync::Semaphore;
 
 use super::invariants::{Invariants, assert_invariants};
@@ -84,7 +83,7 @@ impl Dog {
         reached: impl FnMut(&S) -> bool,
     ) -> S
     where
-        S: Clone + Debug + Settles + Invariants + Send + Sync + 'static,
+        S: Contract + Invariants,
     {
         let pending = self.pend(what, Some(describe(state)));
         let reached = state.until(reached).await;
@@ -100,11 +99,31 @@ impl Dog {
         }
     }
 
+    /// The state once `state`'s status has changed to `status`, at any time since it began,
+    /// checked against every invariant. Panics if it settles, or loses its last publisher, first.
+    pub async fn wait_for<S>(&self, what: &str, state: &mut Observed<S>, status: S::Status) -> S
+    where
+        S: Contract + Invariants,
+    {
+        let pending = self.pend(what, Some(describe(state)));
+        let changed = state.wait_for(status).await;
+        pending.finish();
+        match changed {
+            Ok(changed) => {
+                assert_invariants(what, &changed);
+                changed
+            }
+            Err(Unreachable(last)) => {
+                panic!("{what}: unreachable, the state settled without it: {last:?}")
+            }
+        }
+    }
+
     /// The final state of `state`, checked against every invariant. Panics if its last publisher
     /// went away without settling it.
     pub async fn settled<S>(&self, what: &str, state: &mut Observed<S>) -> S
     where
-        S: Clone + Debug + Settles + Invariants + Send + Sync + 'static,
+        S: Contract + Invariants,
     {
         let pending = self.pend(what, Some(describe(state)));
         let settled = state.settled().await;
@@ -143,7 +162,7 @@ impl Dog {
     /// state explains a stall, whichever wait stalls.
     pub fn show<S>(&self, what: &str, state: Observed<S>) -> Observed<S>
     where
-        S: Clone + Debug + Settles + Send + Sync + 'static,
+        S: Contract,
     {
         self.waits().shown.push((what.to_owned(), describe(&state)));
         state
@@ -198,10 +217,10 @@ impl Dog {
 /// Shows `state` as it is when called.
 fn describe<S>(state: &Observed<S>) -> Describe
 where
-    S: Clone + Debug + Settles + Send + Sync + 'static,
+    S: Contract,
 {
     let state = state.clone();
-    Box::new(move || format!("{:?}", state.now()))
+    Box::new(move || format!("{state:?}"))
 }
 
 fn lines(lines: impl Iterator<Item = String>) -> String {

@@ -28,7 +28,7 @@ use crate::{
     dropspot::DropspotWriter,
     gate::{Datagram, Gate},
     platform::{later, or_never},
-    state::{Cell, Component, Guard, Observed, Settles, Sink, counts},
+    state::{Cell, Component, Contract, Guard, Observed, Sink, Status, counts},
     transport::TunnelKey,
     tunnel::{H3_NO_ERROR, PitcherTunnel},
 };
@@ -42,7 +42,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(3);
 
 /// Where a publication is in its life. It leaves `Active` once, by the first end that comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PublicationPhase {
+pub enum PublicationStatus {
     /// Emitting rounds; its live windows answer knocks.
     Active,
     /// Retired by its holder, or with its Portal.
@@ -53,13 +53,25 @@ pub enum PublicationPhase {
     Exhausted,
 }
 
+impl Status for PublicationStatus {
+    fn is_valid(self, to: Self) -> bool {
+        matches!(
+            (self, to),
+            (
+                Self::Active,
+                Self::Retired | Self::Expired | Self::Exhausted
+            )
+        )
+    }
+}
+
 /// A publication's state. It settles once the publication has ended and every write it
 /// launched has an outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicationState {
     /// Decided under the rounds lock, before its effect: once not `Active`, no round is emitted
     /// and no window answers.
-    pub phase: PublicationPhase,
+    pub status: PublicationStatus,
     pub writes: WriteTelemetry,
     /// The witnessed time of the last round, published with it.
     pub last_witnessed_ms: Option<i64>,
@@ -67,9 +79,19 @@ pub struct PublicationState {
     pub next_due_ms: Option<i64>,
 }
 
-impl Settles for PublicationState {
+impl Contract for PublicationState {
+    type Status = PublicationStatus;
+
+    fn status(&self) -> PublicationStatus {
+        self.status
+    }
+
+    fn set_status(&mut self, status: PublicationStatus) {
+        self.status = status;
+    }
+
     fn is_settled(&self) -> bool {
-        self.phase != PublicationPhase::Active && self.writes.settled() == self.writes.launched
+        self.status != PublicationStatus::Active && self.writes.settled() == self.writes.launched
     }
 }
 
@@ -126,9 +148,9 @@ pub(crate) struct PublicationShared {
 
 impl PublicationShared {
     /// Ends the publication, unless it already ended: `portal` no longer holds it, so its place
-    /// is free by the time its phase shows the end; then no more rounds, and its windows answer
+    /// is free by the time its status shows the end; then no more rounds, and its windows answer
     /// no knocks.
-    pub(crate) fn end(self: &Arc<Self>, portal: &Portal, phase: PublicationPhase) {
+    pub(crate) fn end(self: &Arc<Self>, portal: &Portal, end: PublicationStatus) {
         portal
             .publications
             .lock()
@@ -136,12 +158,8 @@ impl PublicationShared {
             .retain(|publication| !Arc::ptr_eq(publication, self));
         let mut rounds = self.rounds.lock().expect("publication lock");
         rounds.take();
-        self.state.update(|state| {
-            if state.phase == PublicationPhase::Active {
-                state.phase = phase;
-                state.next_due_ms = None;
-            }
-        });
+        // The first end wins: any later one is an invalid transition.
+        let _ = self.state.transition(end, |state| state.next_due_ms = None);
     }
 }
 
@@ -159,7 +177,7 @@ impl Publication {
 
     /// Ends the publication: no more rounds, and its windows answer no knocks. Idempotent.
     pub fn retire(&self) {
-        self.shared.end(&self.portal, PublicationPhase::Retired);
+        self.shared.end(&self.portal, PublicationStatus::Retired);
         self.task.abort();
     }
 }
@@ -228,16 +246,53 @@ impl PitchTelemetry {
     }
 }
 
+/// Where a pitcher is in its life.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PitcherStatus {
+    /// Reading knocks at its addresses, answering valid ones, and accepting the handshakes they
+    /// admit.
+    #[default]
+    Answering,
+    /// The Portal retired: every knock is unkeyed, and every handshake not yet complete fails.
+    /// Tunnels already returned keep working.
+    Retired,
+    /// Dropped: its tasks are aborted and its endpoints closed.
+    Stopping,
+    /// Every task it ran has ended.
+    Stopped,
+}
+
+impl Status for PitcherStatus {
+    fn is_valid(self, to: Self) -> bool {
+        matches!(
+            (self, to),
+            (Self::Answering, Self::Retired)
+                | (Self::Answering | Self::Retired, Self::Stopping)
+                | (Self::Stopping, Self::Stopped)
+        )
+    }
+}
+
 /// A pitcher's state. It settles once the pitcher is dropped and every task it ran has ended.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PitcherState {
+    pub status: PitcherStatus,
     pub pitch: PitchTelemetry,
-    pub stopped: bool,
 }
 
-impl Settles for PitcherState {
+impl Contract for PitcherState {
+    type Status = PitcherStatus;
+
+    fn status(&self) -> PitcherStatus {
+        self.status
+    }
+
+    fn set_status(&mut self, status: PitcherStatus) {
+        self.status = status;
+    }
+
     fn is_settled(&self) -> bool {
-        self.stopped
+        self.status == PitcherStatus::Stopped
     }
 }
 
@@ -303,7 +358,7 @@ impl Pitcher {
         let idle = Duration::from_secs(lifecycle.idle_timeout_seconds);
         let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
         let cell = Arc::new(Cell::new(PitcherState::default(), sink));
-        let guard = Guard::new(cell.clone(), |state| state.stopped = true);
+        let guard = Guard::new(cell.clone(), PitcherStatus::Stopped);
         let (tunnel_sender, tunnels) = mpsc::unbounded_channel();
         let mut pitcher = Self {
             portal: portal.clone(),
@@ -361,6 +416,12 @@ impl Pitcher {
             pitcher.local.push(local);
             pitcher.endpoints.push(endpoint);
         }
+        let (portal, retired) = (portal.clone(), guard);
+        pitcher.tasks.push(tokio::spawn(async move {
+            portal.retired().await;
+            // For a pitcher dropped first, this is an invalid transition.
+            let _ = retired.transition(PitcherStatus::Retired, |_| {});
+        }));
         Ok(pitcher)
     }
 
@@ -422,7 +483,7 @@ impl Pitcher {
                 ),
                 state: Cell::new(
                     PublicationState {
-                        phase: PublicationPhase::Active,
+                        status: PublicationStatus::Active,
                         writes: WriteTelemetry::default(),
                         last_witnessed_ms: None,
                         next_due_ms: Some(now),
@@ -454,6 +515,8 @@ impl Pitcher {
 
 impl Drop for Pitcher {
     fn drop(&mut self) {
+        let stopping = self.guard.transition(PitcherStatus::Stopping, |_| {});
+        debug_assert!(stopping.is_ok(), "{stopping:?}");
         for task in &self.tasks {
             task.abort();
         }
@@ -490,7 +553,7 @@ async fn emit_rounds(
             // Expiry first: a round that falls on it is not emitted.
             biased;
             () = clock.sleep_until_ms(shared.expires_ms) => {
-                shared.end(&portal, PublicationPhase::Expired);
+                shared.end(&portal, PublicationStatus::Expired);
                 return;
             }
             () = clock.sleep_until_ms(due) => {}
@@ -522,14 +585,15 @@ async fn emit_rounds(
                 }
                 Err(Failure::PublicationInactive) => {
                     drop(rounds);
-                    shared.end(&portal, PublicationPhase::Exhausted);
+                    shared.end(&portal, PublicationStatus::Exhausted);
                     return;
                 }
-                Err(_) => {
+                Err(failure) => {
                     shared.state.update(|state| {
                         state.writes.unwritten_rounds += 1;
                         state.next_due_ms = Some(next_due);
                     });
+                    shared.state.fail(failure);
                     None
                 }
             }
@@ -728,6 +792,7 @@ async fn accept_handshakes(
                             state.pitch.unauthorized_handshakes += 1;
                         }
                     });
+                    guard.fail(error.failure());
                 }
             }
             // The admission covers the connection's own closing packets.

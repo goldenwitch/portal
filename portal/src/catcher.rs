@@ -19,7 +19,7 @@ use crate::{
     dropspot::DropspotReader,
     journal::{self, Journal},
     platform::later,
-    state::{Cell, Component, Guard, Observed, Settles, Sink, WeakGuard, counts},
+    state::{Cell, Component, Contract, Guard, Observed, Sink, Status, WeakGuard, counts},
     transport::{TunnelKey, unspecified},
     tunnel::{CatcherTunnel, H3_NO_ERROR, h3_client},
 };
@@ -68,17 +68,58 @@ counts!(CatchTelemetry {
     failed_dials
 });
 
+/// What a catcher is doing. It polls, opens, and observes in the background throughout; one
+/// `catch` at a time knocks what it observes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum CatcherStatus {
+    /// No `catch` is running.
+    #[default]
+    Polling,
+    /// A `catch` is knocking each discovery as it is handed off.
+    Knocking,
+    /// A knock was answered: the `catch` is dialing the address that replied.
+    Dialing,
+    /// The catcher was dropped or its Portal retired, and every task it ran has ended.
+    Stopped,
+}
+
+impl Status for CatcherStatus {
+    fn is_valid(self, to: Self) -> bool {
+        matches!(
+            (self, to),
+            (Self::Polling, Self::Knocking)
+                | (Self::Knocking, Self::Dialing)
+                | (Self::Dialing, Self::Knocking)
+                | (Self::Knocking | Self::Dialing, Self::Polling)
+                | (
+                    Self::Polling | Self::Knocking | Self::Dialing,
+                    Self::Stopped
+                )
+        )
+    }
+}
+
 /// A catcher's state. It settles once the catcher is dropped or its Portal retires, and every
 /// task it ran has ended.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CatcherState {
+    pub status: CatcherStatus,
     pub catch: CatchTelemetry,
-    pub stopped: bool,
 }
 
-impl Settles for CatcherState {
+impl Contract for CatcherState {
+    type Status = CatcherStatus;
+
+    fn status(&self) -> CatcherStatus {
+        self.status
+    }
+
+    fn set_status(&mut self, status: CatcherStatus) {
+        self.status = status;
+    }
+
     fn is_settled(&self) -> bool {
-        self.stopped
+        self.status == CatcherStatus::Stopped
     }
 }
 
@@ -128,7 +169,7 @@ impl Catcher {
         let settings = portal.key.manifest().settings();
         let cell = Arc::new(Cell::new(CatcherState::default(), sink));
         let state = cell.observe();
-        let guard = Guard::new(cell, |state| state.stopped = true);
+        let guard = Guard::new(cell, CatcherStatus::Stopped);
         let journal = Arc::new(Journal::new(settings.community.journal_entries as usize));
         let discovered = Arc::new(Journal::new(DISCOVERY_QUEUE));
         let discoveries = discovered.reader();
@@ -182,6 +223,8 @@ impl Catcher {
             return Err(retired());
         };
         let mut discoveries = self.discoveries.lock().await;
+        let catch = Catch::begin(guard);
+        let guard = &catch.0;
         let mut knocks = JoinSet::new();
         loop {
             tokio::select! {
@@ -190,12 +233,19 @@ impl Catcher {
                 () = self.portal.retired() => return Err(retired()),
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
-                    guard.update(|state| state.catch.answered += 1);
+                    transition(guard, CatcherStatus::Dialing, |state| {
+                        state.catch.answered += 1;
+                    });
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
                     match dial(&self.portal, contact, self.budget, self.idle).await {
                         Ok(tunnel) => return Ok(tunnel),
-                        Err(_) => guard.update(|state| state.catch.failed_dials += 1),
+                        Err(error) => {
+                            transition(guard, CatcherStatus::Knocking, |state| {
+                                state.catch.failed_dials += 1;
+                            });
+                            guard.fail(error.failure());
+                        }
                     }
                 }
                 discovered = discoveries.next() => {
@@ -209,6 +259,32 @@ impl Catcher {
             }
         }
     }
+}
+
+/// A running `catch`: the catcher is `Knocking` or `Dialing` until it returns or is dropped.
+struct Catch(Guard<CatcherState>);
+
+impl Catch {
+    fn begin(guard: Guard<CatcherState>) -> Self {
+        transition(&guard, CatcherStatus::Knocking, |_| {});
+        Self(guard)
+    }
+}
+
+impl Drop for Catch {
+    fn drop(&mut self) {
+        transition(&self.0, CatcherStatus::Polling, |_| {});
+    }
+}
+
+/// One `catch` runs at a time, so each of its transitions is valid.
+fn transition(
+    state: &Cell<CatcherState>,
+    to: CatcherStatus,
+    change: impl FnOnce(&mut CatcherState),
+) {
+    let changed = state.transition(to, change);
+    debug_assert!(matches!(changed, Ok(true)), "{changed:?}");
 }
 
 /// Runs `work` until the Portal retires.

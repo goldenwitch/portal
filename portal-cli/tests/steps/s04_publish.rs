@@ -2,7 +2,9 @@
 
 use std::net::SocketAddr;
 
-use portal::{Clock, DropspotReader, Failure, Portal, PublicationPhase, RequestError, Unreachable};
+use portal::{
+    Clock, DropspotReader, Failure, Portal, PublicationStatus, RequestError, Unreachable,
+};
 
 use crate::support::{
     network::{deploy, group, loopback, portals, publishing, silent},
@@ -33,7 +35,7 @@ fn a_publication_emits_one_round_every_round_period() {
                     state.writes.rounds > k
                 })
                 .await;
-            assert_eq!(emitted.phase, PublicationPhase::Active, "{emitted:?}");
+            assert_eq!(emitted.status, PublicationStatus::Active, "{emitted:?}");
             assert_eq!(emitted.writes.rounds, k + 1, "{emitted:?}");
             assert_eq!(emitted.last_witnessed_ms, Some(at(k)), "{emitted:?}");
             assert_eq!(emitted.next_due_ms, Some(at(k + 1)), "{emitted:?}");
@@ -45,13 +47,13 @@ fn a_publication_emits_one_round_every_round_period() {
         }
 
         publication.retire();
-        assert_eq!(publication.state().now().phase, PublicationPhase::Retired);
+        assert_eq!(publication.state().now().status, PublicationStatus::Retired);
         // The next round falls due, and none comes.
         time.advance_ms(period);
         let retired = dog
             .settled("every write of the retired publication done", &mut state)
             .await;
-        assert_eq!(retired.phase, PublicationPhase::Retired, "{retired:?}");
+        assert_eq!(retired.status, PublicationStatus::Retired, "{retired:?}");
         assert_eq!(retired.writes.rounds, ROUNDS, "{retired:?}");
         assert_eq!(retired.writes.launched, 3 * ROUNDS, "{retired:?}");
         assert_eq!(retired.next_due_ms, None, "{retired:?}");

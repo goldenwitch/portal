@@ -67,7 +67,7 @@ pub(super) async fn open(
             state.settled().await
         }
     };
-    match (carried, report.ended) {
+    match (carried, report.ended()) {
         (Some(Ok(_)), Some(End::Delivered)) => {
             eprintln!("Closed: {report:?}");
             Ok(())

@@ -4,8 +4,8 @@
 use std::fmt::Debug;
 
 use portal::{
-    CatchTelemetry, CatcherState, ConnectionState, PitchTelemetry, PitcherState, PublicationPhase,
-    PublicationState, WriteTelemetry,
+    CatchTelemetry, CatcherState, ConnectionState, PitchTelemetry, PitcherState, PublicationState,
+    PublicationStatus, WriteTelemetry,
 };
 
 /// A state whose snapshots each satisfy a fixed set of relations.
@@ -83,8 +83,8 @@ impl Invariants for PublicationState {
     fn broken(&self) -> Vec<&'static str> {
         let mut checks = writes(&self.writes);
         checks.push((
-            self.phase == PublicationPhase::Active || self.next_due_ms.is_none(),
-            "phase != Active ⇒ next_due_ms == None",
+            self.status == PublicationStatus::Active || self.next_due_ms.is_none(),
+            "status != Active ⇒ next_due_ms == None",
         ));
         failing(&checks)
     }
@@ -117,10 +117,6 @@ impl Invariants for ConnectionState {
             (
                 !progress.end_acked || (progress.local_ended && progress.acked == progress.written),
                 "end_acked ⇒ local_ended && acked == written",
-            ),
-            (
-                self.ended.is_none() || self.stopping == self.ended,
-                "ended.is_some() ⇒ stopping == ended",
             ),
         ];
         checks.extend(writes(&self.writes));

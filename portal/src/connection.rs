@@ -21,11 +21,11 @@
 //! tunnel, the connection keeps catching; it keeps publishing until the pipe is complete. A
 //! pair that loses every tunnel for `idle_timeout_seconds` is broken: reads and writes fail.
 //!
-//! The connection's state is one cell: the pipe's own progress, the counters of its pitcher,
-//! catcher, and every publication, and its outcome. `close` and `abort` only move the local
-//! state up; the pipe decides the outcome once, from its own evidence, and `ended` follows
-//! only once every task is joined, every launched write has its outcome, and every peer was
-//! told.
+//! The connection's state is one cell: its status, the handle's verbs, the pipe's own progress,
+//! and the counters of its pitcher, catcher, and every publication. `close` and `abort` only
+//! move `local` up; the pipe moves the status by its own table, from its own evidence, and
+//! decides the outcome once. `Ended` follows only once every task is joined, every launched
+//! write has its outcome, and every peer was told.
 
 use std::{
     collections::HashMap,
@@ -42,16 +42,16 @@ use http::{Method, Request, Response, StatusCode};
 use portal_core::{entropy, failure::Failure, manifest::Lifecycle};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot},
     task::{JoinHandle, JoinSet},
     time::Instant,
 };
 
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, OsEntropy, PitchTelemetry, Pitcher,
-    PitcherTunnel, Portal, Publication, PublicationPhase, PublicationState, WriteTelemetry,
+    PitcherTunnel, Portal, Publication, PublicationState, PublicationStatus, WriteTelemetry,
     platform::{later, or_never},
-    state::{Counts, Observed, Settles, Sink},
+    state::{Cell, Component, Contract, Counts, Observed, Sink, Status},
     tunnel::H3_NO_ERROR,
 };
 
@@ -209,10 +209,50 @@ pub enum Lost {
     Retired,
 }
 
-/// A connection's state: its own verbs, the pipe's progress, the counters of everything that
-/// finds its peer, and its outcome. It settles once `ended` is set.
+/// Where a pipe is, from its own evidence.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    /// No link was ever established: finding its peer.
+    #[default]
+    Unpaired,
+    /// Paired for life, with an established link.
+    Linked,
+    /// Paired, and every link lost: finding the peer again, for `idle_timeout_seconds`.
+    Rejoining,
+    /// Every byte and the end arrived both ways: no more finding.
+    Finished,
+    /// The outcome, decided once and before its effect.
+    Stopping(End),
+    /// Every task is joined, every launched write has its outcome, and every peer was told.
+    Ended(End),
+}
+
+impl ConnectionStatus {
+    /// Whether the pipe still publishes and catches.
+    fn is_finding(self) -> bool {
+        matches!(self, Self::Unpaired | Self::Linked | Self::Rejoining)
+    }
+}
+
+impl Status for ConnectionStatus {
+    fn is_valid(self, to: Self) -> bool {
+        match (self, to) {
+            (Self::Unpaired | Self::Rejoining, Self::Linked)
+            | (Self::Linked, Self::Rejoining)
+            | (Self::Linked | Self::Rejoining, Self::Finished) => true,
+            (Self::Stopping(decided), Self::Ended(end)) => decided == end,
+            (Self::Stopping(_) | Self::Ended(_), _) => false,
+            (_, Self::Stopping(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A connection's state: its status, its own verbs, the pipe's progress, and the counters of
+/// everything that finds its peer. It settles once `Ended`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ConnectionState {
+    pub status: ConnectionStatus,
     /// The handle's `close` or `abort`, published before the pipe can act on it.
     pub local: Local,
     pub progress: Progress,
@@ -220,11 +260,16 @@ pub struct ConnectionState {
     pub writes: WriteTelemetry,
     pub pitch: PitchTelemetry,
     pub catch: CatchTelemetry,
-    /// The outcome, decided before its effect.
-    pub stopping: Option<End>,
-    /// Set once every task is joined, every launched write has its outcome, and every peer
-    /// was told.
-    pub ended: Option<End>,
+}
+
+impl ConnectionState {
+    /// How the pipe ended, once it has.
+    pub fn ended(&self) -> Option<End> {
+        match self.status {
+            ConnectionStatus::Ended(end) => Some(end),
+            _ => None,
+        }
+    }
 }
 
 /// The pipe's own fields of a connection's state.
@@ -252,27 +297,37 @@ pub struct Progress {
     pub peer_ended: bool,
 }
 
-impl Settles for ConnectionState {
+impl Contract for ConnectionState {
+    type Status = ConnectionStatus;
+
+    fn status(&self) -> ConnectionStatus {
+        self.status
+    }
+
+    fn set_status(&mut self, status: ConnectionStatus) {
+        self.status = status;
+    }
+
     fn is_settled(&self) -> bool {
-        self.ended.is_some()
+        matches!(self.status, ConnectionStatus::Ended(_))
+    }
+}
+
+impl Component for ConnectionState {
+    type Counts = ();
+
+    fn counts(&self) -> &() {
+        &()
     }
 }
 
 /// Applies a component's counter deltas to one field of a connection's state, until it ends.
 fn sink<C: Counts>(
-    state: &watch::Sender<ConnectionState>,
+    state: &Arc<Cell<ConnectionState>>,
     field: fn(&mut ConnectionState) -> &mut C,
 ) -> Sink<C> {
     let state = state.clone();
-    Arc::new(move |delta: &C| {
-        state.send_if_modified(|connection| {
-            if connection.ended.is_some() {
-                return false;
-            }
-            field(connection).add(delta);
-            true
-        });
-    })
+    Arc::new(move |delta: &C| state.update(|connection| field(connection).add(delta)))
 }
 
 /// An open portal: a byte pipe to one other open portal of the group. `close`, `abort`, and
@@ -280,7 +335,7 @@ fn sink<C: Counts>(
 pub struct Connection {
     /// The application's half of the pipe, until it closes or aborts.
     local: Option<DuplexStream>,
-    state: watch::Sender<ConnectionState>,
+    state: Arc<Cell<ConnectionState>>,
     addresses: Vec<SocketAddr>,
     severs: mpsc::UnboundedSender<oneshot::Sender<u64>>,
 }
@@ -294,7 +349,7 @@ impl Portal {
         listen: &[SocketAddr],
         advertise: Vec<SocketAddr>,
     ) -> Result<Connection, Error> {
-        let state = watch::Sender::new(ConnectionState::default());
+        let state = Arc::new(Cell::new(ConnectionState::default(), None));
         let pitcher = Pitcher::bind(
             self,
             listen,
@@ -334,15 +389,10 @@ impl Portal {
                 publication,
                 advertise,
                 writes,
-                pipe.stopped.subscribe(),
+                state.observe(),
                 tunnels.clone(),
             )),
-            tokio::spawn(catch_while_unlinked(
-                catcher,
-                pipe.stopped.subscribe(),
-                pipe.linked.subscribe(),
-                tunnels,
-            )),
+            tokio::spawn(catch_while_unlinked(catcher, state.observe(), tunnels)),
         );
         tokio::spawn(pipe.run(self.clone(), pitcher, far, found, orders, finders));
         Ok(Connection {
@@ -356,7 +406,7 @@ impl Portal {
 
 impl Connection {
     pub fn state(&self) -> Observed<ConnectionState> {
-        Observed::new(self.state.subscribe())
+        self.state.observe()
     }
 
     /// The addresses the connection reads knocks at.
@@ -393,17 +443,15 @@ impl Connection {
 
     /// Moves `local` up to `target`, unless the pipe has ended.
     fn raise(&self, target: Local) {
-        self.state.send_if_modified(|state| {
-            let raise = state.ended.is_none() && state.local < target;
-            if raise {
-                state.local = target;
-            }
-            raise
-        });
+        self.state
+            .update(|state| state.local = state.local.max(target));
     }
 
     fn is_broken(&self) -> bool {
-        matches!(self.state.borrow().stopping, Some(End::Broken(_)))
+        matches!(
+            self.state.now().status,
+            ConnectionStatus::Stopping(End::Broken(_)) | ConnectionStatus::Ended(End::Broken(_))
+        )
     }
 }
 
@@ -504,7 +552,7 @@ async fn publish_and_accept(
     publication: Publication,
     advertise: Vec<SocketAddr>,
     writes: Sink<WriteTelemetry>,
-    mut stopped: watch::Receiver<bool>,
+    mut state: Observed<ConnectionState>,
     tunnels: mpsc::Sender<Tunnel>,
 ) -> Vec<Observed<PublicationState>> {
     let period = i64::try_from(portal.parameters.round_period_ms).unwrap_or(i64::MAX);
@@ -512,7 +560,7 @@ async fn publish_and_accept(
     let mut publications = vec![publication.state()];
     let mut publication = Some(publication);
     loop {
-        // A renewal reads only the publication's phase. It waits a round period after the last
+        // A renewal reads only the publication's status. It waits a round period after the last
         // publish, too, so a publication that ends at once cannot make it spin; that is also
         // how long a failed renewal waits to try again.
         let renew_at = published_ms.saturating_add(period);
@@ -520,18 +568,18 @@ async fn publish_and_accept(
             if let Some(publication) = &publication {
                 let _ = publication
                     .state()
-                    .until(|state| state.phase != PublicationPhase::Active)
+                    .until(|state| state.status != PublicationStatus::Active)
                     .await;
             }
             portal.clock.sleep_until_ms(renew_at).await;
         };
         tokio::select! {
             biased;
-            () = until(&mut stopped, |stopped| *stopped) => break,
+            () = stops_finding(&mut state) => break,
             pitched = pitcher.accept() => {
                 // The publication stands until the pipe stops finding.
                 let Some(tunnel) = pitched else {
-                    until(&mut stopped, |stopped| *stopped).await;
+                    stops_finding(&mut state).await;
                     break;
                 };
                 if tunnels.send(Tunnel::Pitched(Box::new(tunnel))).await.is_err() {
@@ -557,22 +605,34 @@ async fn publish_and_accept(
     publications
 }
 
-/// Catches while the pipe has no established tunnel with its peer, and hands each tunnel to
-/// the pipe.
+/// Resolves once the pipe stops finding its peer.
+async fn stops_finding(state: &mut Observed<ConnectionState>) {
+    let _ = state.until(|state| !state.status.is_finding()).await;
+}
+
+/// Catches while the pipe is `Unpaired` or `Rejoining`, and hands each tunnel to the pipe; it
+/// parks while `Linked`, and returns once the pipe stops finding.
 async fn catch_while_unlinked(
     catcher: Catcher,
-    mut stopped: watch::Receiver<bool>,
-    mut linked: watch::Receiver<bool>,
+    mut state: Observed<ConnectionState>,
     tunnels: mpsc::Sender<Tunnel>,
 ) {
+    let unlinked = |state: &ConnectionState| {
+        matches!(
+            state.status,
+            ConnectionStatus::Unpaired | ConnectionStatus::Rejoining
+        )
+    };
     loop {
-        tokio::select! {
-            () = until(&mut stopped, |stopped| *stopped) => return,
-            () = until(&mut linked, |linked| !*linked) => {}
+        match state
+            .until(|state| unlinked(state) || !state.status.is_finding())
+            .await
+        {
+            Ok(now) if unlinked(&now) => {}
+            _ => return,
         }
         tokio::select! {
-            () = until(&mut stopped, |stopped| *stopped) => return,
-            () = until(&mut linked, |linked| *linked) => {}
+            _ = state.until(|state| !unlinked(state)) => {}
             caught = catcher.catch() => match caught {
                 Ok(tunnel) => {
                     if tunnels.send(Tunnel::Caught(tunnel)).await.is_err() {
@@ -601,17 +661,17 @@ async fn run_tunnel(
     tunnel: Tunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: mpsc::Sender<Event>,
-    mut stopped: watch::Receiver<bool>,
+    mut state: Observed<ConnectionState>,
     budget: Duration,
 ) -> u64 {
     match tunnel {
         Tunnel::Caught(tunnel) => {
-            carry_caught(id, &tunnel, outgoing, &events, &mut stopped).await;
+            carry_caught(id, &tunnel, outgoing, &events, &mut state).await;
             let _ = tokio::time::timeout(CLOSE_GRACE, tunnel.finish()).await;
         }
         Tunnel::Pitched(tunnel) => {
             let quic = tunnel.quic().clone();
-            carry_pitched(id, *tunnel, outgoing, &events, &mut stopped, budget).await;
+            carry_pitched(id, *tunnel, outgoing, &events, &mut state, budget).await;
             quic.closed().await;
         }
     }
@@ -625,7 +685,7 @@ async fn carry_caught(
     tunnel: &CatcherTunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: &mpsc::Sender<Event>,
-    stopped: &mut watch::Receiver<bool>,
+    state: &mut Observed<ConnectionState>,
 ) {
     let quic = tunnel.quic();
     let request = Request::builder()
@@ -644,7 +704,7 @@ async fn carry_caught(
     };
     let set_up = tokio::select! {
         set_up = setup => set_up,
-        () = until(stopped, |stopped| *stopped) => None,
+        () = stops_finding(state) => None,
     };
     let Some((send, receive)) = set_up else {
         return;
@@ -667,7 +727,7 @@ async fn carry_pitched(
     mut tunnel: PitcherTunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: &mpsc::Sender<Event>,
-    stopped: &mut watch::Receiver<bool>,
+    state: &mut Observed<ConnectionState>,
     budget: Duration,
 ) {
     let quic = tunnel.quic().clone();
@@ -683,7 +743,7 @@ async fn carry_pitched(
     };
     let set_up = tokio::select! {
         set_up = tokio::time::timeout(budget, setup) => set_up.ok().flatten(),
-        () = until(stopped, |stopped| *stopped) => None,
+        () = stops_finding(state) => None,
     };
     let Some((send, receive)) = set_up else {
         quic.close(H3_NO_ERROR.into(), b"");
@@ -803,30 +863,31 @@ impl Link {
     }
 }
 
-/// Publishes `ended` when the pipe's task ends, however it ends: the outcome it decided, or
-/// `Abandoned` if it was dropped first.
-struct Ending(watch::Sender<ConnectionState>);
+/// Moves the connection to `Ended` when the pipe's task ends, however it ends: with the outcome
+/// it decided, or `Abandoned` if it was dropped first.
+struct Ending(Arc<Cell<ConnectionState>>);
 
 impl Drop for Ending {
     fn drop(&mut self) {
-        self.0.send_if_modified(|state| {
-            if state.ended.is_some() {
-                return false;
-            }
-            state.ended = Some(*state.stopping.get_or_insert(End::Abandoned));
-            true
-        });
+        let end = match self.0.now().status {
+            ConnectionStatus::Stopping(end) => end,
+            _ => End::Abandoned,
+        };
+        transition(&self.0, ConnectionStatus::Stopping(end));
+        transition(&self.0, ConnectionStatus::Ended(end));
     }
+}
+
+/// One task makes every transition of the pipe, so each is valid.
+fn transition(state: &Cell<ConnectionState>, status: ConnectionStatus) {
+    let changed = state.transition(status, |_| {});
+    debug_assert!(changed.is_ok(), "{changed:?}");
 }
 
 /// The session's state, owned by one task.
 struct Pipe {
     session: [u8; 32],
-    state: watch::Sender<ConnectionState>,
-    /// Set once the pipe has stopped finding: no more publishing or catching.
-    stopped: watch::Sender<bool>,
-    /// Whether the pipe has an established link with its peer: it catches while it has none.
-    linked: watch::Sender<bool>,
+    state: Arc<Cell<ConnectionState>>,
     /// How long a pair may go without a tunnel, and a closed connection lingers without
     /// progress.
     patience: Option<Duration>,
@@ -854,13 +915,11 @@ struct Pipe {
 }
 
 impl Pipe {
-    fn new(session: [u8; 32], lifecycle: Lifecycle, state: watch::Sender<ConnectionState>) -> Self {
+    fn new(session: [u8; 32], lifecycle: Lifecycle, state: Arc<Cell<ConnectionState>>) -> Self {
         let idle = lifecycle.idle_timeout_seconds;
         Self {
             session,
             state,
-            stopped: watch::Sender::new(false),
-            linked: watch::Sender::new(false),
             patience: (idle > 0).then(|| Duration::from_secs(idle)),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
             peer: None,
@@ -889,7 +948,7 @@ impl Pipe {
         (publisher, catching): (JoinHandle<Vec<Observed<PublicationState>>>, JoinHandle<()>),
     ) {
         let ending = Ending(self.state.clone());
-        let mut state = self.state.subscribe();
+        let mut state = self.state.observe();
         let (mut local_read, mut local_write) = tokio::io::split(far);
         let (events_out, mut events) = mpsc::channel(EVENTS);
         let mut tunnels = JoinSet::new();
@@ -909,7 +968,7 @@ impl Pipe {
         let end = loop {
             // Published before pump sends anything and before any delivery.
             self.publish();
-            let local = state.borrow_and_update().local;
+            let local = state.now().local;
             if local == Local::Aborted {
                 break End::Abandoned;
             }
@@ -926,12 +985,10 @@ impl Pipe {
                 let _ = local_write.shutdown().await;
             }
             let has_link = self.has_link();
-            self.linked
-                .send_if_modified(|linked| std::mem::replace(linked, has_link) != has_link);
             if self.finished {
                 // Everything arrived both ways: no more peers are wanted, and tunnels still
                 // being set up close.
-                self.stopped.send_replace(true);
+                self.publish();
                 if tunnels.is_empty() && pending.is_none() {
                     break End::Delivered;
                 }
@@ -972,7 +1029,7 @@ impl Pipe {
             let take = room.min(FRAME_BYTES);
             tokio::select! {
                 biased;
-                () = until(&mut state, |state| state.local > local) => {}
+                _ = state.until(|state| state.local > local) => {}
                 () = or_never(linger_until.flatten().map(tokio::time::sleep_until)) => {
                     break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
@@ -1026,7 +1083,7 @@ impl Pipe {
                         tunnel,
                         outgoing,
                         events_out.clone(),
-                        self.stopped.subscribe(),
+                        self.state.observe(),
                         self.budget,
                     ));
                 }
@@ -1044,38 +1101,31 @@ impl Pipe {
             }
         };
 
-        // 1. The outcome, before the halves drop, so a broken pipe never reads as an end.
+        // 1. The outcome, before the halves drop, so a broken pipe never reads as an end; with
+        // it, finding stops.
         self.publish();
-        self.state.send_if_modified(|state| {
-            let decide = state.ended.is_none() && state.stopping.is_none();
-            if decide {
-                state.stopping = Some(end);
-            }
-            decide
-        });
-        // 2. No more finding.
-        self.stopped.send_replace(true);
-        // 3. Every tunnel still open closes, linked or not; a pipe that finished has none left.
+        transition(&self.state, ConnectionStatus::Stopping(end));
+        // 2. Every tunnel still open closes, linked or not; a pipe that finished has none left.
         for connection in self.connections.values() {
             connection.close(SEVERED.into(), b"ended");
         }
         self.links.clear();
-        // 4. The application reads what is buffered, then the end (an error when broken), and
+        // 3. The application reads what is buffered, then the end (an error when broken), and
         // its writes fail.
         drop((local_read, local_write, pending));
-        // 5. Tasks waiting to hand the pipe a tunnel or an event return.
+        // 4. Tasks waiting to hand the pipe a tunnel or an event return.
         drop((found, events, events_out, severs, waiting));
-        // 6. The finders stop with finding, so no publication is made after this.
+        // 5. The finders stop with finding, so no publication is made after this.
         let _ = catching.await;
         let publications = publisher.await.unwrap_or_default();
-        // 7. Every write any publication launched has its outcome, aborted or not: each obeys
+        // 6. Every write any publication launched has its outcome, aborted or not: each obeys
         // its request deadline, so the writes in the final state add up.
         let written = async {
             for mut publication in publications {
                 publication.settled().await;
             }
         };
-        // 8 and 9. Every tunnel, then the pitcher, tells its peer within the grace, unless the
+        // 7 and 8. Every tunnel, then the pitcher, tells its peer within the grace, unless the
         // pipe is aborted.
         let told = async {
             let telling = async {
@@ -1084,26 +1134,34 @@ impl Pipe {
             };
             tokio::select! {
                 () = telling => {}
-                () = until(&mut state, |state| state.local == Local::Aborted) => {}
+                _ = state.until(|state| state.local == Local::Aborted) => {}
             }
         };
         tokio::join!(written, told);
         drop((tunnels, pitcher));
-        // 10. Ended.
+        // 9. Ended.
         drop(ending);
     }
 
-    /// Publishes the pipe's own fields if they changed.
+    /// Publishes the pipe's progress, then its status, each only if it changed. A pipe that
+    /// exchanged was linked, however briefly, so it leaves `Unpaired` only for `Linked`.
     fn publish(&mut self) {
         self.progress.peer_ended = self.peer_end == Some(self.progress.received);
         let progress = self.progress;
-        self.state.send_if_modified(|state| {
-            let changed = state.ended.is_none() && state.progress != progress;
-            if changed {
-                state.progress = progress;
-            }
-            changed
-        });
+        self.state.update(|state| state.progress = progress);
+        let status = if self.finished {
+            ConnectionStatus::Finished
+        } else if !self.exchanged {
+            ConnectionStatus::Unpaired
+        } else if self.has_link() {
+            ConnectionStatus::Linked
+        } else {
+            ConnectionStatus::Rejoining
+        };
+        if self.exchanged && self.state.now().status == ConnectionStatus::Unpaired {
+            transition(&self.state, ConnectionStatus::Linked);
+        }
+        transition(&self.state, status);
     }
 
     fn has_link(&self) -> bool {
@@ -1350,13 +1408,6 @@ impl Pipe {
     }
 }
 
-/// Resolves once `value` satisfies `condition`, or never if its sender is gone.
-async fn until<T>(value: &mut watch::Receiver<T>, condition: impl FnMut(&T) -> bool) {
-    if value.wait_for(condition).await.is_err() {
-        std::future::pending::<()>().await;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1408,7 +1459,7 @@ mod tests {
 
     #[test]
     fn a_late_acceptance_never_establishes_a_second_session() {
-        let state = watch::Sender::new(ConnectionState::default());
+        let state = Arc::new(Cell::new(ConnectionState::default(), None));
         let mut pipe = Pipe::new([0; 32], Lifecycle::from_ordered([0; 4]), state);
         pipe.links.extend((0..3).map(|id| (id, Link::default())));
         let (x, y) = ([1; 32], [2; 32]);
@@ -1441,7 +1492,7 @@ mod tests {
 
     #[test]
     fn a_pairing_whose_answer_can_no_longer_come_is_freed() {
-        let state = watch::Sender::new(ConnectionState::default());
+        let state = Arc::new(Cell::new(ConnectionState::default(), None));
         let mut pipe = Pipe::new([0; 32], Lifecycle::from_ordered([0; 4]), state);
         pipe.links.extend((0..3).map(|id| (id, Link::default())));
         let (x, y) = ([1; 32], [2; 32]);
