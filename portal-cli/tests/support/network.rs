@@ -4,7 +4,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -191,6 +191,25 @@ pub struct Discoveries {
     known: HashSet<([u8; 32], u64, u16)>,
     /// Windows observed and not yet handed out, oldest first.
     pending: VecDeque<Discovery>,
+    /// What the sweeps have seen, for the watchdog's report.
+    sweeps: Arc<Mutex<Sweeps>>,
+}
+
+/// What the sweeps of a `Discoveries` have seen so far.
+#[derive(Debug, Default)]
+struct Sweeps {
+    /// Sweeps begun.
+    sweeps: u64,
+    reads: u64,
+    failed_reads: u64,
+    /// Why the last failed read failed.
+    last_failure: Option<String>,
+    /// Pitches opened, once each.
+    opened: u64,
+    /// Windows observed.
+    observed: u64,
+    /// Windows observed and not yet handed out, as of the last look.
+    pending: usize,
 }
 
 impl Discoveries {
@@ -207,6 +226,7 @@ impl Discoveries {
             opened: Vec::new(),
             known: HashSet::new(),
             pending: VecDeque::new(),
+            sweeps: Arc::default(),
         }
     }
 
@@ -265,38 +285,67 @@ impl Discoveries {
     }
 
     /// The first `found`: checked before any sweep and after each one. A sweep that finds
-    /// nothing waits for the publication to store a pitch after it began.
+    /// nothing waits for the publication to store a pitch after it began. The watchdog's report
+    /// shows what the sweeps have seen.
     async fn sweep_until<T>(
         &mut self,
         dog: &Dog,
         what: &str,
         mut found: impl FnMut(&mut Self) -> Option<T>,
     ) -> T {
-        loop {
-            if let Some(found) = found(self) {
-                return found;
+        let sweeps = self.sweeps.clone();
+        let describe = move || format!("{:?}", lock(&sweeps));
+        dog.event_showing(&format!("{what}, by sweeps"), describe, async {
+            loop {
+                if let Some(found) = self.find(&mut found) {
+                    return found;
+                }
+                let seen = self.publication.now().writes.stored;
+                self.sweep(dog, what).await;
+                if let Some(found) = self.find(&mut found) {
+                    return found;
+                }
+                dog.reach(
+                    &format!("{what}: a pitch stored after the last sweep began"),
+                    &mut self.publication,
+                    |state| state.writes.stored > seen,
+                )
+                .await;
             }
-            let seen = self.publication.now().writes.stored;
-            self.sweep().await;
-            if let Some(found) = found(self) {
-                return found;
-            }
-            dog.reach(
-                &format!("{what}: a pitch stored after the last sweep began"),
-                &mut self.publication,
-                |state| state.writes.stored > seen,
-            )
-            .await;
-        }
+        })
+        .await
+    }
+
+    /// `found`, recording the windows it leaves pending.
+    fn find<T>(&mut self, found: &mut impl FnMut(&mut Self) -> Option<T>) -> Option<T> {
+        let found = found(self);
+        lock(&self.sweeps).pending = self.pending.len();
+        found
     }
 
     /// Reads every Dropspot once, appending each new pitch that opens to the journal and each
-    /// window it completes to `pending`.
-    async fn sweep(&mut self) {
+    /// window it completes to `pending`. A read that fails is recorded and skipped.
+    async fn sweep(&mut self, dog: &Dog, what: &str) {
         let parameters = self.parameters;
+        lock(&self.sweeps).sweeps += 1;
         for y in 0..parameters.dropspot_count as u16 {
-            let Ok(blob) = self.reader.read(y).await else {
-                continue;
+            let read = dog
+                .event(
+                    &format!("{what}: a sweep's read of Dropspot {y}"),
+                    self.reader.read(y),
+                )
+                .await;
+            let blob = match read {
+                Ok(blob) => {
+                    lock(&self.sweeps).reads += 1;
+                    blob
+                }
+                Err(error) => {
+                    let mut sweeps = lock(&self.sweeps);
+                    sweeps.failed_reads += 1;
+                    sweeps.last_failure = Some(format!("Dropspot {y}: {error}"));
+                    continue;
+                }
             };
             for slot in blob.chunks(parameters.slot_size_bytes) {
                 let Ok(pitch) = pitch::open(&self.group_key, y, slot, &parameters) else {
@@ -311,8 +360,11 @@ impl Discoveries {
                 }
                 self.opened.push(pitch);
                 let entry = self.opened.last().expect("just appended");
-                self.pending
-                    .extend(self.observer.observe(entry, &self.opened));
+                let observed = self.observer.observe(entry, &self.opened);
+                let mut sweeps = lock(&self.sweeps);
+                sweeps.opened += 1;
+                sweeps.observed += observed.len() as u64;
+                self.pending.extend(observed);
             }
         }
     }
@@ -325,6 +377,10 @@ impl Discoveries {
                 && pitch.data.shares.iter().any(|share| share.w == window.w)
         })
     }
+}
+
+fn lock(sweeps: &Mutex<Sweeps>) -> MutexGuard<'_, Sweeps> {
+    sweeps.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Sends `datagram` to `address` from a fresh loopback socket, and returns the socket.

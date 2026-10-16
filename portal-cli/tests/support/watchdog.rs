@@ -1,38 +1,68 @@
 //! The tests' only wall time. A test is a state machine: it awaits the transitions it needs, and
 //! those establish success. The watchdog never decides an outcome; when a test stalls it fails
-//! it, naming each wait still pending and the state that wait is on as it is at that moment.
+//! it, naming each wait still pending, the last one that finished, and the state of every
+//! component the test showed it, each as it is at that moment.
 
 use std::{
     collections::BTreeMap,
     fmt::Debug,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    num::NonZeroUsize,
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use portal::{Observed, Settles, Unreachable};
+use tokio::sync::Semaphore;
 
 use super::invariants::{Invariants, assert_invariants};
 
 /// How long a test may run before the watchdog fails it.
 pub const WATCHDOG: Duration = Duration::from_secs(60);
 
-/// Shows a pending wait's state as it is when called.
+/// The cores one test's portals keep busy: Step 7 has every catcher read as often as it can, so
+/// on loopback two portals' catchers and the Dropspots they read saturate about three and a half.
+const CORES_PER_TEST: usize = 4;
+
+/// Turns to run a watched test, as many as the machine has cores for, so no test's Dropspot
+/// requests starve behind another's catchers.
+static TURNS: LazyLock<Semaphore> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    Semaphore::new((cores / CORES_PER_TEST).max(1))
+});
+
+/// Shows a state as it is when called.
 type Describe = Box<dyn Fn() -> String + Send + Sync>;
 
-/// A test's waits, labelled, so the watchdog can say which one stalled.
+/// A test's waits, labelled, and the components it shows, so the watchdog can say which wait
+/// stalled and why.
 #[derive(Clone, Default)]
 pub struct Dog(Arc<Mutex<Waits>>);
 
 #[derive(Default)]
 struct Waits {
     next: u64,
-    pending: BTreeMap<u64, (String, Describe)>,
+    /// Each pending wait's label, and the state it waits on, if any.
+    pending: BTreeMap<u64, (String, Option<Describe>)>,
+    /// The label of the last wait that finished.
+    finished: Option<String>,
+    /// The components the test showed, labelled.
+    shown: Vec<(String, Describe)>,
 }
 
 /// One wait in `Dog`'s list until it drops, however its future ends.
 struct Pending {
     dog: Dog,
     id: u64,
+}
+
+impl Pending {
+    /// The wait finished: it leaves the list as the last one that did.
+    fn finish(self) {
+        let mut waits = self.dog.waits();
+        if let Some((what, _)) = waits.pending.remove(&self.id) {
+            waits.finished = Some(what);
+        }
+    }
 }
 
 impl Drop for Pending {
@@ -56,8 +86,10 @@ impl Dog {
     where
         S: Clone + Debug + Settles + Invariants + Send + Sync + 'static,
     {
-        let _pending = self.watch(what, state);
-        match state.until(reached).await {
+        let pending = self.pend(what, Some(describe(state)));
+        let reached = state.until(reached).await;
+        pending.finish();
+        match reached {
             Ok(reached) => {
                 assert_invariants(what, &reached);
                 reached
@@ -74,8 +106,9 @@ impl Dog {
     where
         S: Clone + Debug + Settles + Invariants + Send + Sync + 'static,
     {
-        let _pending = self.watch(what, state);
+        let pending = self.pend(what, Some(describe(state)));
         let settled = state.settled().await;
+        pending.finish();
         assert!(
             settled.is_settled(),
             "{what}: every publisher is gone, but the state never settled: {settled:?}"
@@ -85,21 +118,37 @@ impl Dog {
     }
 
     /// The output of `future`, an event outside any component's state: a read, a reply, a
-    /// task's end.
+    /// task's end. The components shown explain it if it stalls.
     pub async fn event<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
-        let _pending = self.pend(what, Box::new(|| "an event; no state to show".to_owned()));
-        future.await
+        let pending = self.pend(what, None);
+        let output = future.await;
+        pending.finish();
+        output
     }
 
-    fn watch<S>(&self, what: &str, state: &Observed<S>) -> Pending
+    /// `event`, for a wait that keeps its own account of what it has seen: `describe` shows it.
+    pub async fn event_showing<T>(
+        &self,
+        what: &str,
+        describe: impl Fn() -> String + Send + Sync + 'static,
+        future: impl Future<Output = T>,
+    ) -> T {
+        let pending = self.pend(what, Some(Box::new(describe)));
+        let output = future.await;
+        pending.finish();
+        output
+    }
+
+    /// Shows `state` in the report for the rest of the test: a component whose state explains a
+    /// stall, whichever wait stalls.
+    pub fn show<S>(&self, what: &str, state: &Observed<S>)
     where
         S: Clone + Debug + Settles + Send + Sync + 'static,
     {
-        let state = state.clone();
-        self.pend(what, Box::new(move || format!("{:?}", state.now())))
+        self.waits().shown.push((what.to_owned(), describe(state)));
     }
 
-    fn pend(&self, what: &str, describe: Describe) -> Pending {
+    fn pend(&self, what: &str, describe: Option<Describe>) -> Pending {
         let mut waits = self.waits();
         let id = waits.next;
         waits.next += 1;
@@ -114,24 +163,55 @@ impl Dog {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Each pending wait, oldest first, with its state now.
+    /// Each pending wait, oldest first, with the state it waits on now; the last wait that
+    /// finished; and each component shown, with its state now.
     fn report(&self) -> String {
         let waits = self.waits();
-        if waits.pending.is_empty() {
-            return "no wait through the watchdog was pending".to_owned();
+        let mut report = if waits.pending.is_empty() {
+            "no wait through the watchdog was pending".to_owned()
+        } else {
+            let pending = waits
+                .pending
+                .values()
+                .map(|(what, describe)| match describe {
+                    Some(describe) => format!("- {what}: {}", describe()),
+                    None => format!("- {what}"),
+                });
+            format!("waiting on:\n{}", lines(pending))
+        };
+        report.push_str(&format!(
+            "\nthe last wait that finished: {}",
+            waits.finished.as_deref().unwrap_or("none")
+        ));
+        if !waits.shown.is_empty() {
+            let shown = waits
+                .shown
+                .iter()
+                .map(|(what, describe)| format!("- {what}: {}", describe()));
+            report.push_str(&format!("\nshown:\n{}", lines(shown)));
         }
-        waits
-            .pending
-            .values()
-            .map(|(what, describe)| format!("- {what}: {}", describe()))
-            .collect::<Vec<_>>()
-            .join("\n")
+        report
     }
 }
 
+/// Shows `state` as it is when called.
+fn describe<S>(state: &Observed<S>) -> Describe
+where
+    S: Clone + Debug + Settles + Send + Sync + 'static,
+{
+    let state = state.clone();
+    Box::new(move || format!("{:?}", state.now()))
+}
+
+fn lines(lines: impl Iterator<Item = String>) -> String {
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// Runs the test `body` under the watchdog: it fails the test after `WATCHDOG`, reporting every
-/// wait still pending, and is the only wall time a test has.
+/// wait still pending, and is the only wall time a test has. The test first waits for its turn,
+/// which the watchdog does not count.
 pub async fn watched<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Dog) -> F) {
+    let _turn = TURNS.acquire().await.expect("the turns are never closed");
     let dog = Dog::default();
     let body = body(dog.clone());
     tokio::pin!(body);
@@ -143,7 +223,7 @@ pub async fn watched<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Dog) 
     let finished = tokio::time::timeout(WATCHDOG, &mut body).await;
     if finished.is_err() {
         panic!(
-            "{test}: the watchdog fired after {} s; waiting on:\n{}",
+            "{test}: the watchdog fired after {} s; {}",
             WATCHDOG.as_secs(),
             dog.report()
         );
