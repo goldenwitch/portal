@@ -108,6 +108,7 @@ impl Invariants for ConnectionState {
     fn broken(&self) -> Vec<&'static str> {
         let mut checks = vec![
             (self.established <= self.tunnels, "established <= tunnels"),
+            (self.lost <= self.established, "lost <= established"),
             (self.acked <= self.written, "acked <= written"),
             (
                 !self.end_acked || (self.local_ended && self.acked == self.written),

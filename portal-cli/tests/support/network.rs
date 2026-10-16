@@ -29,7 +29,7 @@ use portal_dropspot::{Dropspot, Settings};
 use tokio::net::UdpSocket;
 use zeroize::Zeroizing;
 
-use super::watchdog::Dog;
+use super::watchdog::{Dog, WATCHDOG};
 
 /// A small, fast community: 4 Dropspots of 8 slots of 4096 bytes, 100 ms rounds, and windows
 /// of 3 rounds that need 2 Dropspots and 2 rounds.
@@ -55,7 +55,8 @@ pub fn settings(dropspots: usize, port: u16) -> ManifestSettings {
             opened_journal_entries: 256,
             window_rounds: 3,
             round_period_ms: 100,
-            knock_lifetime_ms: 5_000,
+            // A window found during a test answers a knock for as long as the test may run.
+            knock_lifetime_ms: WATCHDOG.as_millis() as u64,
             dial_address_limit: 4,
             request_deadline_ms: 2_000,
             well_known_port: port,

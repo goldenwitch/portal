@@ -68,8 +68,10 @@ const PIPE_BYTES: usize = 64 * 1024;
 const EVENTS: usize = 16;
 /// The QUIC error code of a tunnel closed before its pipe completed.
 const SEVERED: u32 = 0x101;
-/// How long a closed tunnel's endpoint may take to tell its peer, before the pipe ends.
-const CLOSE_GRACE: Duration = Duration::from_secs(3);
+/// How long teardown lets a closed tunnel's endpoint keep telling its peer. The close leaves at
+/// once; this covers resending it to packets that still arrive, and bounds the wait for a
+/// connection closed mid-handshake, which drains for three of its unmeasured, second-long PTOs.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 const HELLO: u8 = 0;
 const ACCEPT: u8 = 1;
@@ -232,6 +234,8 @@ pub struct ConnectionState {
     pub established: u64,
     /// Links on which either side refused the other.
     pub refused: u64,
+    /// Established links that went down.
+    pub lost: u64,
     /// Bytes the pipe read from the application.
     pub written: u64,
     /// Bytes of those the peer acknowledged.
@@ -904,6 +908,7 @@ struct Progress {
     tunnels: u64,
     established: u64,
     refused: u64,
+    lost: u64,
     written: u64,
     acked: u64,
     received: u64,
@@ -964,6 +969,7 @@ struct Pipe {
     tunnels: u64,
     established: u64,
     refused: u64,
+    lost: u64,
     published: Option<Progress>,
 }
 
@@ -997,6 +1003,7 @@ impl Pipe {
             tunnels: 0,
             established: 0,
             refused: 0,
+            lost: 0,
             published: None,
         }
     }
@@ -1219,6 +1226,7 @@ impl Pipe {
             tunnels: self.tunnels,
             established: self.established,
             refused: self.refused,
+            lost: self.lost,
             written: self.written,
             acked: self.acked,
             received: self.received,
@@ -1237,6 +1245,7 @@ impl Pipe {
             state.tunnels = progress.tunnels;
             state.established = progress.established;
             state.refused = progress.refused;
+            state.lost = progress.lost;
             state.written = progress.written;
             state.acked = progress.acked;
             state.received = progress.received;
@@ -1433,7 +1442,13 @@ impl Pipe {
     }
 
     fn on_down(&mut self, id: u64) {
-        self.links.remove(&id);
+        if self
+            .links
+            .remove(&id)
+            .is_some_and(|link| link.established())
+        {
+            self.lost += 1;
+        }
         if self.current == Some(id) {
             self.current = None;
         }
