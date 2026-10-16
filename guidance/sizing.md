@@ -14,14 +14,12 @@ round and a catcher reads 16 MiB per poll.
 
 ## `dropspots_written_per_round` and `dropspots_read_per_poll`
 
-A round is observed only from Dropspots the pitcher wrote and the catcher
-read, and that overlap averages
-`dropspots_written_per_round x dropspots_read_per_poll / dropspot_count`
-([round success](../spec/formalism.md#round-success)). Larger values raise
-round success and each party's cost; smaller ones show each Dropspot a
-smaller, random share of each portal's rounds and polls. When both equal
-`dropspot_count`, every round's overlap is the whole list
-([full coverage](../spec/formalism.md#full-coverage)).
+A window is observed only from pitches the catcher reads, at Dropspots the
+pitcher wrote ([window success](../spec/formalism.md#window-success)). Larger
+values raise window success and each party's cost; smaller ones show each
+Dropspot a smaller, random share of each portal's rounds and polls. When
+`dropspots_written_per_round` equals `dropspot_count`, every round writes the
+whole list ([full coverage](../spec/formalism.md#full-coverage)).
 
 ## Survival under load
 
@@ -38,9 +36,9 @@ while the load itself comes from the commons.
 
 More slots raise survival. They raise the cost of a spread flood and the
 catcher's read cost in the same proportion, so with full coverage their ratio
-stays at about `ln(1 / quorum)`
+barely depends on them
 ([full coverage](../spec/formalism.md#full-coverage)). `slots_per_dropspot`
-sets the absolute price of flooding for a given `quorum`.
+sets the absolute price of flooding for given quorums.
 
 ## `slot_size_bytes`
 

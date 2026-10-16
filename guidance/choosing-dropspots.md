@@ -13,7 +13,7 @@ and these are the fewest indices each takes:
 | Goal | Indices needed |
 | --- | --- |
 | Present a recorded window to a catcher | `quorum_dropspot_count` |
-| Withhold every round | `dropspot_count - quorum_dropspot_count + 1` |
+| Withhold every window | `dropspot_count - quorum_dropspot_count + 1` |
 
 Choose Dropspots so that no single party holds either count. A party is anyone
 who can act on several indices at once: one operator, one hosting provider,
