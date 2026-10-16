@@ -52,7 +52,6 @@ fn rounds(publication: &mut Publication, entropy: &mut Seeded, count: u64) -> Ve
     (0..count)
         .map(|index| {
             let now = 1_000 + 100 * index as i64;
-            publication.forget(now);
             publication.emit(&GROUP_KEY, now, entropy).unwrap()
         })
         .collect()
@@ -109,11 +108,8 @@ fn a_quorum_of_dropspots_and_rounds_rebuilds_the_window() {
     for discovery in &discoveries {
         assert_eq!(discovery.publication_id, *publication.id());
         assert_eq!(discovery.addresses, addresses());
-        let window = publication
-            .windows()
-            .find(|window| window.number() == discovery.w)
-            .unwrap();
-        assert_eq!(discovery.key.scalar(), window.key().scalar());
+        let window = publication.window(discovery.w).unwrap();
+        assert_eq!(discovery.key.scalar(), window.key.scalar());
     }
     // Each window is handed off once.
     let mut unique = observed.clone();
@@ -125,10 +121,6 @@ fn a_quorum_of_dropspots_and_rounds_rebuilds_the_window() {
 fn grid(coordinates: &[(u16, u64)]) -> (Publication, Vec<Pitch>) {
     let (mut publication, mut entropy) = publication(3);
     let rounds = rounds(&mut publication, &mut entropy, 3);
-    let window = publication
-        .windows()
-        .find(|window| window.number() == 2)
-        .unwrap();
     let pitches = coordinates
         .iter()
         .map(|(y, r)| {
@@ -138,26 +130,13 @@ fn grid(coordinates: &[(u16, u64)]) -> (Publication, Vec<Pitch>) {
                 witnessed_ms: rounds[*r as usize].witnessed_ms,
                 shares: pitch::covering_windows(*r, 3)
                     .unwrap()
-                    .map(|w| {
-                        let share = |window: &crate::window::Window| WindowShare {
-                            w,
-                            width: window.width_share(*y),
-                            length: window.length_share(*r),
-                            sealed_addresses: window.sealed_addresses().to_vec(),
-                        };
-                        let covering = publication
-                            .windows()
-                            .find(|window| window.number() == w)
-                            .unwrap();
-                        share(covering)
-                    })
+                    .map(|w| publication.window(w).unwrap().share(*y, *r))
                     .collect(),
             };
             let slot = pitch::seal(&GROUP_KEY, *y, [*y as u8; 32], &data, &parameters()).unwrap();
             pitch::open(&GROUP_KEY, *y, &slot, &parameters()).unwrap()
         })
         .collect();
-    assert_eq!(window.number(), 2);
     (publication, pitches)
 }
 
@@ -230,18 +209,11 @@ fn a_pitch_opens_only_at_its_index_and_only_for_its_group() {
 fn a_pitch_malformed_after_opening_adds_nothing() {
     let (mut publication, mut entropy) = publication(6);
     publication.emit(&GROUP_KEY, 1, &mut entropy).unwrap();
-    let window = publication.windows().next().unwrap();
-    let share = |w| WindowShare {
-        w,
-        width: window.width_share(0),
-        length: window.length_share(0),
-        sealed_addresses: window.sealed_addresses().to_vec(),
-    };
     let well_formed = RoundData {
         publication_id: *publication.id(),
         r: 0,
         witnessed_ms: 1,
-        shares: vec![share(2)],
+        shares: vec![publication.window(2).unwrap().share(0, 0)],
     };
     let seal_raw = |round_data: &[u8]| {
         let data = RoundData {
@@ -424,5 +396,5 @@ fn a_live_window_answers_one_knock_and_a_retired_one_none() {
     }
     let witnessed = rounds[2].witnessed_ms;
     publication.forget(witnessed + 1_000);
-    assert!(publication.windows().all(|window| window.number() != 2));
+    assert!(publication.window(2).is_none());
 }
