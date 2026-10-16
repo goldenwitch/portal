@@ -8,25 +8,26 @@ It trades three protections against each other:
   recorded window to a catcher ([capture](../spec/formalism.md#capture)). Raised
   by a higher `quorum`.
 - **Withholding floor** `dropspot_count - quorum_dropspot_count + 1`: the
-  indices needed to withhold every round
+  indices needed to withhold every window
   ([withholding](../spec/formalism.md#withholding)). Raised by a lower
   `quorum`.
-- **Flood ratio** about `ln(1 / quorum)`: what spreading a flood costs
-  relative to one catcher reading it, with full coverage
+- **Flood ratio**: what spreading a flood costs relative to one catcher
+  reading it, about `dropspot_count / dropspots_read_per_poll` times the log
+  of how far the flood must cut survival, with full coverage
   ([full coverage](../spec/formalism.md#full-coverage)). Raised by a lower
-  `quorum`.
+  `quorum`, a lower `round_quorum`, or a longer `window_rounds`.
 
 The two floors always sum to `dropspot_count + 1`.
 
 ## Worked values for 16 Dropspots
 
-| `quorum` | `quorum_dropspot_count` | Capture floor | Withholding floor | Flood ratio |
-| --- | --- | --- | --- | --- |
-| 1/8 | 2 | 2 | 15 | 2.08 |
-| 1/4 | 4 | 4 | 13 | 1.39 |
-| 3/8 | 6 | 6 | 11 | 0.98 |
-| 1/2 | 8 | 8 | 9 | 0.69 |
-| 3/4 | 12 | 12 | 5 | 0.29 |
+| `quorum` | `quorum_dropspot_count` | Capture floor | Withholding floor |
+| --- | --- | --- | --- |
+| 1/8 | 2 | 2 | 15 |
+| 1/4 | 4 | 4 | 13 |
+| 3/8 | 6 | 6 | 11 |
+| 1/2 | 8 | 8 | 9 |
+| 3/4 | 12 | 12 | 5 |
 
 ## How to choose
 

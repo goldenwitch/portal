@@ -78,10 +78,14 @@ flood ([denial window](formalism.md#denial-window)).
 Open hosting lets an operator control every index it runs. It sees the
 network address and timing of every writer and reader there, and it can drop,
 replay, or withhold slot contents, or show different readers different
-contents. A Sybil operator runs many indices under separate hosts. The
+contents. The network path to a Dropspot sees the same metadata its operator
+does. A Sybil operator runs many indices under separate hosts. The
 [capture](formalism.md#capture) and [withholding](formalism.md#withholding)
 forms price how many indices an operator needs, and every index counts once
-whoever runs it.
+whoever runs it. Open writing lets anyone replay without holding an index, by
+writing back the slots it read; the capture form prices that too. A replayed
+window is no longer live, so replay costs a catcher a spent knock and never
+yields a tunnel.
 
 ## Direct contact and tunnels
 
