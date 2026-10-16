@@ -2,7 +2,7 @@
 
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::{encoding, failure::Failure};
@@ -30,11 +30,6 @@ fn mac(key: &[u8], label: &str, parts: &[&[u8]]) -> HmacSha256 {
         mac.update(part);
     }
     mac
-}
-
-/// `SHA256(bytes)`.
-pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
 }
 
 /// Encrypts `buffer` in place under `key` with a zero nonce and empty aad, returning the tag.

@@ -1,10 +1,11 @@
 //! The byte formats of `spec/encoding.md`: fixed-width integers, `Prefixed`, `Text`,
-//! `Addresses`, and `Scalar`.
+//! `Addresses`, `Scalar`, and `Hex`.
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 use curve25519_dalek::Scalar;
+use zeroize::Zeroizing;
 
 use crate::failure::Failure;
 
@@ -34,6 +35,34 @@ pub fn prefixed(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Failure> {
     out.extend_from_slice(&length_prefix(bytes)?);
     out.extend_from_slice(bytes);
     Ok(())
+}
+
+/// `Hex(bytes)`, written into exactly the capacity it needs so it never reallocates.
+pub fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    hex
+}
+
+/// The bytes a `Hex` encoding holds, in a buffer cleared when dropped, even on error.
+pub fn parse_hex(hex: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let digit = |digit: u8| match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    };
+    let (pairs, []) = hex.as_chunks::<2>() else {
+        return None;
+    };
+    let mut bytes = Zeroizing::new(Vec::with_capacity(pairs.len()));
+    for [high, low] in pairs {
+        bytes.push(digit(*high)? << 4 | digit(*low)?);
+    }
+    Some(bytes)
 }
 
 /// `Scalar(x)`: the 32-byte little-endian encoding.

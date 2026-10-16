@@ -10,7 +10,7 @@ use std::{
 };
 
 use clap::{Parser, Subcommand};
-use portal::manifest::Manifest;
+use portal::{core::parameters::Parameters, manifest::Manifest};
 use portal_cli::{EXAMPLE_SOURCE, error_messages, mint};
 
 mod open;
@@ -192,15 +192,16 @@ fn mint_community(
 }
 
 fn report_manifest(label: &str, manifest: &Manifest) {
+    let parameters = Parameters::of(manifest);
     println!(
         "{label} {} v{}: {} Dropspots, quorum {} of {} Dropspots and {} of {} rounds, community hash {}",
         manifest.settings().name,
         manifest.settings().version,
-        manifest.dropspot_count(),
-        manifest.quorum_dropspot_count(),
-        manifest.dropspot_count(),
-        manifest.round_quorum_count(),
-        manifest.settings().community.window_rounds,
+        parameters.dropspot_count,
+        parameters.quorum_dropspot_count,
+        parameters.dropspot_count,
+        parameters.round_quorum_count,
+        parameters.window_rounds,
         manifest.hash_file()
     );
 }

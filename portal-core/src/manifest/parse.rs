@@ -39,7 +39,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             return Err(lines.error("at most 65536 Dropspots"));
         }
         lines.advance();
-        dropspots.push(dropspot(&mut lines)?);
+        let host = lines.value("host", "an IPv4 address or bracketed IPv6 address", |raw| {
+            syntax::quoted(raw).and_then(syntax::host)
+        })?;
+        dropspots.push(Dropspot { host });
     }
     if dropspots.is_empty() {
         return Err(lines.error("[[dropspots]]"));
@@ -116,13 +119,6 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
         },
         lifecycle: Lifecycle::from_ordered(lifecycle),
     })
-}
-
-fn dropspot(lines: &mut Lines<'_>) -> Result<Dropspot, ManifestError> {
-    let host = lines.value("host", "an IPv4 address or bracketed IPv6 address", |raw| {
-        syntax::quoted(raw).and_then(syntax::host)
-    })?;
-    Ok(Dropspot { host })
 }
 
 struct Lines<'a> {

@@ -2,8 +2,10 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
+use crate::parameters::Parameters;
 
-fn settings() -> ManifestSettings {
+/// The example source's settings, whose community is `spec/manifest.md`'s test vector.
+pub(crate) fn settings() -> ManifestSettings {
     let dropspot = |host: Host| Dropspot { host };
     ManifestSettings {
         name: String::from("https://example.com/portal/example-community"),
@@ -44,6 +46,10 @@ fn settings() -> ManifestSettings {
         },
         lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 64]),
     }
+}
+
+fn parameters(settings: ManifestSettings) -> Parameters {
+    Parameters::of(&Manifest::new(settings).unwrap())
 }
 
 fn manifest_text() -> String {
@@ -402,14 +408,14 @@ fn quorum_count_is_the_exact_ceiling() {
         numerator: 1,
         denominator: 3,
     };
-    assert_eq!(Manifest::new(third).unwrap().quorum_dropspot_count(), 2);
+    assert_eq!(parameters(third).quorum_dropspot_count, 2);
 
     let mut whole = settings();
     whole.community.quorum = Quorum {
         numerator: constraints::MAX_UINT,
         denominator: constraints::MAX_UINT,
     };
-    assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
+    assert_eq!(parameters(whole).quorum_dropspot_count, 4);
 }
 
 #[test]
@@ -422,7 +428,7 @@ fn a_window_can_need_more_dropspots_than_a_round_touches_and_fewer_rounds_than_i
     narrow.community.dropspots_written_per_round = 1;
     narrow.community.dropspots_read_per_poll = 1;
     narrow.community.window_rounds = 7;
-    let manifest = Manifest::new(narrow).unwrap();
-    assert_eq!(manifest.quorum_dropspot_count(), 3);
-    assert_eq!(manifest.round_quorum_count(), 5);
+    let parameters = parameters(narrow);
+    assert_eq!(parameters.quorum_dropspot_count, 3);
+    assert_eq!(parameters.round_quorum_count, 5);
 }

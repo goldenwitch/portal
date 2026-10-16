@@ -6,7 +6,7 @@ mod protocol;
 mod render;
 mod syntax;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::{string::String, vec::Vec};
 use core::{
@@ -16,10 +16,12 @@ use core::{
 
 use sha2::{Digest, Sha256};
 
+use crate::encoding;
+
 pub use protocol::PROTOCOL_BLOCK;
 
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
-pub const MAX_DROPSPOTS: usize = 65_536;
+pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 
 /// A valid manifest in its canonical form, with the community hash of that form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +60,8 @@ impl Manifest {
     }
 
     /// Reads a `.community` file: the canonical form in lowercase hexadecimal.
-    pub fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
-        Self::parse(&from_hex(file).ok_or(ManifestError::Encoding)?)
+    pub(crate) fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse(&encoding::parse_hex(file).ok_or(ManifestError::Encoding)?)
     }
 
     /// Reads a minted community: its `.community` file and the `.hash` file that matches it.
@@ -73,12 +75,12 @@ impl Manifest {
 
     /// The `.community` file: the canonical form in lowercase hexadecimal.
     pub fn community_file(&self) -> String {
-        to_hex(&self.bytes)
+        encoding::hex(&self.bytes)
     }
 
     /// The `.hash` file: the community hash in lowercase hexadecimal.
     pub fn hash_file(&self) -> String {
-        to_hex(&self.community_hash)
+        encoding::hex(&self.community_hash)
     }
 
     pub fn settings(&self) -> &ManifestSettings {
@@ -91,22 +93,6 @@ impl Manifest {
 
     pub const fn community_hash(&self) -> &[u8; 32] {
         &self.community_hash
-    }
-
-    /// The number of Dropspots.
-    pub fn dropspot_count(&self) -> usize {
-        self.settings.dropspots.len()
-    }
-
-    /// `ceil(quorum x dropspot_count)`: the distinct Dropspots a window needs.
-    pub fn quorum_dropspot_count(&self) -> u64 {
-        quorum_count(self.settings.community.quorum, self.dropspot_count() as u64)
-    }
-
-    /// `ceil(round_quorum x window_rounds)`: the distinct rounds a window needs.
-    pub fn round_quorum_count(&self) -> u64 {
-        let community = &self.settings.community;
-        quorum_count(community.round_quorum, community.window_rounds)
     }
 }
 
@@ -265,13 +251,6 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `ceil(numerator x total / denominator)` for `0 < numerator <= denominator`.
-fn quorum_count(quorum: Quorum, total: u64) -> u64 {
-    let scaled = u128::from(quorum.numerator) * u128::from(total);
-    u64::try_from(scaled.div_ceil(u128::from(quorum.denominator)))
-        .expect("a quorum count is at most its total")
-}
-
 /// `SHA256(U32(|L|) || L || U64(|M|) || M)` with `L` the hash domain and `M` the canonical form.
 fn community_hash(canonical: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
@@ -280,31 +259,6 @@ fn community_hash(canonical: &[u8]) -> [u8; 32] {
     hasher.update((canonical.len() as u64).to_be_bytes());
     hasher.update(canonical);
     hasher.finalize().into()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    hex
-}
-
-fn from_hex(hex: &[u8]) -> Option<Vec<u8>> {
-    let digit = |digit: u8| match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
-    };
-    let (pairs, []) = hex.as_chunks::<2>() else {
-        return None;
-    };
-    pairs
-        .iter()
-        .map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
-        .collect()
 }
 
 fn first_differing_line(expected: &[u8], actual: &[u8]) -> usize {

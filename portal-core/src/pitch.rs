@@ -38,7 +38,7 @@ pub struct RoundData {
 }
 
 /// An opened pitch: its contents and the index it was read from.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pitch {
     pub y: u16,
     pub data: RoundData,
@@ -75,7 +75,7 @@ impl RoundData {
         let windows =
             covering_windows(r, parameters.window_rounds).ok_or(Failure::InvalidMessage)?;
         let sealed_bytes = encoding::MIN_ADDRESSES_BYTES + crypto::TAG_BYTES
-            ..=parameters.max_sealed_addresses_bytes();
+            ..=encoding::max_addresses_bytes(parameters.dial_address_limit) + crypto::TAG_BYTES;
         let mut shares = Vec::new();
         for w in windows {
             let width = encoding::parse_scalar(reader.array()?)?;
@@ -173,15 +173,5 @@ impl fmt::Debug for RoundData {
             .field("r", &self.r)
             .field("shares", &self.shares)
             .finish_non_exhaustive()
-    }
-}
-
-impl fmt::Debug for Pitch {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Pitch")
-            .field("y", &self.y)
-            .field("data", &self.data)
-            .finish()
     }
 }

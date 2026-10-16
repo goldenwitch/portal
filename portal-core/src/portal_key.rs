@@ -6,17 +6,16 @@ use alloc::{
 };
 use core::{fmt, str};
 
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::manifest::Manifest;
+use crate::{
+    crypto,
+    encoding::{self, Reader, label},
+    manifest::Manifest,
+};
 
 /// The fixed group-secret length in the community Protocol block.
 pub const GROUP_SECRET_BYTES: usize = 32;
-
-const GROUP_KEY_LABEL: &[u8] = b"portal.group";
-type HmacSha256 = Hmac<Sha256>;
 
 /// A validated community and its secret group credentials.
 ///
@@ -26,8 +25,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub struct PortalKey {
     manifest: Manifest,
     group_label: String,
-    group_secret: [u8; GROUP_SECRET_BYTES],
-    group_key: [u8; 32],
+    group_secret: Zeroizing<[u8; GROUP_SECRET_BYTES]>,
+    group_key: Zeroizing<[u8; 32]>,
 }
 
 impl PortalKey {
@@ -38,89 +37,60 @@ impl PortalKey {
         group_label: String,
         group_secret: &mut [u8; GROUP_SECRET_BYTES],
     ) -> Result<Self, InvalidPortalKey> {
-        if group_label.is_empty() || u32::try_from(group_label.len()).is_err() {
-            group_secret.zeroize();
-            return Err(InvalidPortalKey::InvalidGroupLabel);
-        }
-
-        let group_key = match derive_group_key(&manifest, &group_label, group_secret) {
-            Ok(group_key) => group_key,
-            Err(error) => {
-                group_secret.zeroize();
-                return Err(error);
-            }
-        };
-
-        let stored_secret = Zeroizing::new(*group_secret);
+        let secret = Zeroizing::new(*group_secret);
         group_secret.zeroize();
+        let text = group_label.as_bytes();
+        let prefix = encoding::length_prefix(text)
+            .ok()
+            .filter(|_| !text.is_empty())
+            .ok_or(InvalidPortalKey::InvalidGroupLabel)?;
+        // HMAC-SHA256(group_secret, Text("portal.group") ‖ community_hash ‖ Text(group_label)).
+        let hash = manifest.community_hash();
+        let group_key = crypto::hmac(&*secret, label::GROUP, &[hash, &prefix, text]);
         Ok(Self {
             manifest,
             group_label,
-            group_secret: *stored_secret,
-            group_key: *group_key,
+            group_secret: secret,
+            group_key,
         })
     }
 
     /// Parses a lowercase-hex `portal.key` file and validates every field.
     pub fn from_file(file: &[u8]) -> Result<Self, InvalidPortalKey> {
-        let bytes = decode_hex(file)?;
-        let mut offset = 0;
+        let bytes = encoding::parse_hex(file).ok_or(InvalidPortalKey::Encoding)?;
+        let malformed = |_| InvalidPortalKey::Malformed;
+        let mut reader = Reader::new(&bytes);
 
-        let manifest_length = usize::try_from(read_u32(&bytes, &mut offset)?)
-            .map_err(|_| InvalidPortalKey::Malformed)?;
-        let manifest_bytes = take(&bytes, &mut offset, manifest_length)?;
-        let manifest =
-            Manifest::parse(manifest_bytes).map_err(|_| InvalidPortalKey::InvalidCommunity)?;
-
-        let stored_hash = take(&bytes, &mut offset, 32)?;
-        if stored_hash != manifest.community_hash() {
+        let manifest = Manifest::parse(reader.prefixed().map_err(malformed)?)
+            .map_err(|_| InvalidPortalKey::InvalidCommunity)?;
+        if reader.take(32).map_err(malformed)? != manifest.community_hash() {
             return Err(InvalidPortalKey::CommunityHashMismatch);
         }
 
-        let label_length = usize::try_from(read_u32(&bytes, &mut offset)?)
-            .map_err(|_| InvalidPortalKey::Malformed)?;
-        if label_length == 0 {
+        let label_bytes = reader.prefixed().map_err(malformed)?;
+        if label_bytes.is_empty() {
             return Err(InvalidPortalKey::InvalidGroupLabel);
         }
-        let label_bytes = take(&bytes, &mut offset, label_length)?;
         let group_label = str::from_utf8(label_bytes)
             .map_err(|_| InvalidPortalKey::InvalidGroupLabel)?
             .to_string();
 
-        let secret_bytes = take(&bytes, &mut offset, GROUP_SECRET_BYTES)?;
-        if offset != bytes.len() {
-            return Err(InvalidPortalKey::Malformed);
-        }
-
         let mut group_secret = Zeroizing::new([0; GROUP_SECRET_BYTES]);
-        group_secret.copy_from_slice(secret_bytes);
+        group_secret.copy_from_slice(reader.take(GROUP_SECRET_BYTES).map_err(malformed)?);
+        reader.finish().map_err(malformed)?;
         Self::from_secret(manifest, group_label, &mut group_secret)
     }
 
     /// Serializes this credential as lowercase hexadecimal, clearing the
     /// returned secret-bearing buffer when it is dropped.
     pub fn to_file(&self) -> Result<Zeroizing<Vec<u8>>, InvalidPortalKey> {
-        let manifest_length =
-            u32::try_from(self.manifest.as_bytes().len()).map_err(|_| InvalidPortalKey::Length)?;
-        let label_length =
-            u32::try_from(self.group_label.len()).map_err(|_| InvalidPortalKey::Length)?;
-
+        let length = |_| InvalidPortalKey::Length;
         let mut bytes = Zeroizing::new(Vec::new());
-        bytes.extend_from_slice(&manifest_length.to_be_bytes());
-        bytes.extend_from_slice(self.manifest.as_bytes());
+        encoding::prefixed(&mut bytes, self.manifest.as_bytes()).map_err(length)?;
         bytes.extend_from_slice(self.manifest.community_hash());
-        bytes.extend_from_slice(&label_length.to_be_bytes());
-        bytes.extend_from_slice(self.group_label.as_bytes());
-        bytes.extend_from_slice(&self.group_secret);
-
-        let capacity = bytes.len().checked_mul(2).ok_or(InvalidPortalKey::Length)?;
-        let mut file = Zeroizing::new(Vec::with_capacity(capacity));
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for byte in bytes.iter().copied() {
-            file.push(HEX[usize::from(byte >> 4)]);
-            file.push(HEX[usize::from(byte & 0x0f)]);
-        }
-        Ok(file)
+        encoding::prefixed(&mut bytes, self.group_label.as_bytes()).map_err(length)?;
+        bytes.extend_from_slice(&*self.group_secret);
+        Ok(Zeroizing::new(encoding::hex(&bytes).into_bytes()))
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -134,13 +104,6 @@ impl PortalKey {
     /// Returns the group key to a caller already holding this secret credential.
     pub fn group_key(&self) -> &[u8; 32] {
         &self.group_key
-    }
-}
-
-impl Drop for PortalKey {
-    fn drop(&mut self) {
-        self.group_secret.zeroize();
-        self.group_key.zeroize();
     }
 }
 
@@ -164,7 +127,6 @@ pub enum InvalidPortalKey {
     InvalidGroupLabel,
     Malformed,
     Length,
-    KeyDerivation,
 }
 
 impl fmt::Display for InvalidPortalKey {
@@ -176,177 +138,18 @@ impl fmt::Display for InvalidPortalKey {
             Self::InvalidGroupLabel => "portal.key group_label must be nonempty UTF-8",
             Self::Malformed => "portal.key has an invalid or incomplete encoding",
             Self::Length => "portal.key value exceeds its encoded length limit",
-            Self::KeyDerivation => "could not derive the group key",
         })
     }
-}
-
-fn derive_group_key(
-    manifest: &Manifest,
-    group_label: &str,
-    group_secret: &[u8; GROUP_SECRET_BYTES],
-) -> Result<Zeroizing<[u8; 32]>, InvalidPortalKey> {
-    let label_length =
-        u32::try_from(group_label.len()).map_err(|_| InvalidPortalKey::InvalidGroupLabel)?;
-    let domain_length =
-        u32::try_from(GROUP_KEY_LABEL.len()).map_err(|_| InvalidPortalKey::KeyDerivation)?;
-    let mut hmac =
-        HmacSha256::new_from_slice(group_secret).map_err(|_| InvalidPortalKey::KeyDerivation)?;
-    hmac.update(&domain_length.to_be_bytes());
-    hmac.update(GROUP_KEY_LABEL);
-    hmac.update(manifest.community_hash());
-    hmac.update(&label_length.to_be_bytes());
-    hmac.update(group_label.as_bytes());
-
-    let mut digest = hmac.finalize().into_bytes();
-    let mut group_key = Zeroizing::new([0; 32]);
-    group_key.copy_from_slice(&digest);
-    digest.zeroize();
-    Ok(group_key)
-}
-
-fn decode_hex(file: &[u8]) -> Result<Zeroizing<Vec<u8>>, InvalidPortalKey> {
-    let (pairs, []) = file.as_chunks::<2>() else {
-        return Err(InvalidPortalKey::Encoding);
-    };
-    let mut bytes = Zeroizing::new(Vec::with_capacity(pairs.len()));
-    for [high, low] in pairs {
-        let high = hex_digit(*high).ok_or(InvalidPortalKey::Encoding)?;
-        let low = hex_digit(*low).ok_or(InvalidPortalKey::Encoding)?;
-        bytes.push((high << 4) | low);
-    }
-    Ok(bytes)
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
-
-fn read_u32(bytes: &[u8], offset: &mut usize) -> Result<u32, InvalidPortalKey> {
-    let encoded: [u8; 4] = take(bytes, offset, 4)?
-        .try_into()
-        .map_err(|_| InvalidPortalKey::Malformed)?;
-    Ok(u32::from_be_bytes(encoded))
-}
-
-fn take<'a>(
-    bytes: &'a [u8],
-    offset: &mut usize,
-    length: usize,
-) -> Result<&'a [u8], InvalidPortalKey> {
-    let end = offset
-        .checked_add(length)
-        .ok_or(InvalidPortalKey::Malformed)?;
-    let field = bytes.get(*offset..end).ok_or(InvalidPortalKey::Malformed)?;
-    *offset = end;
-    Ok(field)
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{string::String, vec};
-    use core::net::{Ipv4Addr, Ipv6Addr};
-
-    use crate::manifest::{
-        Community, Dropspot, Host, Lifecycle, ManifestSettings, PROTOCOL_BLOCK, Quorum, Version,
-    };
+    use crate::manifest::{PROTOCOL_BLOCK, tests};
 
     use super::*;
 
     fn manifest() -> Manifest {
-        Manifest::new(ManifestSettings {
-            name: String::from("https://example.com/portal/test"),
-            version: Version {
-                major: 1,
-                minor: 0,
-                patch: 0,
-            },
-            dropspots: vec![Dropspot {
-                host: Host::Ipv4(Ipv4Addr::new(192, 0, 2, 1)),
-            }],
-            community: Community {
-                slots_per_dropspot: 2,
-                slot_size_bytes: 4096,
-                dropspots_written_per_round: 1,
-                dropspots_read_per_poll: 1,
-                journal_entries: 1,
-                opened_journal_entries: 1,
-                window_rounds: 1,
-                round_period_ms: 1,
-                knock_lifetime_ms: 2,
-                dial_address_limit: 1,
-                request_deadline_ms: 1,
-                well_known_port: 443,
-                write_path: String::from("/dropspot/write"),
-                read_path: String::from("/dropspot/read"),
-                quorum: Quorum {
-                    numerator: 1,
-                    denominator: 1,
-                },
-                round_quorum: Quorum {
-                    numerator: 1,
-                    denominator: 1,
-                },
-            },
-            lifecycle: Lifecycle::from_ordered([1; 4]),
-        })
-        .unwrap()
-    }
-
-    fn example_manifest() -> Manifest {
-        let ipv6 = |address: &str| Host::Ipv6(address.parse::<Ipv6Addr>().unwrap());
-        Manifest::new(ManifestSettings {
-            name: String::from("https://example.com/portal/example-community"),
-            version: Version {
-                major: 1,
-                minor: 0,
-                patch: 0,
-            },
-            dropspots: vec![
-                Dropspot {
-                    host: Host::Ipv4(Ipv4Addr::new(198, 51, 100, 4)),
-                },
-                Dropspot {
-                    host: Host::Ipv4(Ipv4Addr::new(192, 0, 2, 7)),
-                },
-                Dropspot {
-                    host: ipv6("2001:db8::1"),
-                },
-                Dropspot {
-                    host: ipv6("2001:db8::2"),
-                },
-            ],
-            community: Community {
-                slots_per_dropspot: 16,
-                slot_size_bytes: 65_536,
-                dropspots_written_per_round: 3,
-                dropspots_read_per_poll: 3,
-                journal_entries: 64,
-                opened_journal_entries: 1_024,
-                window_rounds: 3,
-                round_period_ms: 1_000,
-                knock_lifetime_ms: 5_000,
-                dial_address_limit: 8,
-                request_deadline_ms: 5_000,
-                well_known_port: 443,
-                write_path: String::from("/dropspot/write"),
-                read_path: String::from("/dropspot/read"),
-                quorum: Quorum {
-                    numerator: 1,
-                    denominator: 4,
-                },
-                round_quorum: Quorum {
-                    numerator: 2,
-                    denominator: 3,
-                },
-            },
-            lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 64]),
-        })
-        .unwrap()
+        Manifest::new(tests::settings()).unwrap()
     }
 
     fn portal_key(manifest: Manifest, label: &str, secret: u8) -> PortalKey {
@@ -392,17 +195,16 @@ mod tests {
 
     #[test]
     fn group_key_matches_known_answer() {
-        let manifest = example_manifest();
+        let manifest = manifest();
         assert_eq!(
             manifest.hash_file(),
             "755cb3d754068bb6986d7e1066505c67acc6b107b937939465b5abe870ac507f"
         );
         let key = portal_key(manifest, "group-a", 0x33);
-        let expected =
-            decode_hex(b"9d24b45f12b33045f125468fe9d0fa870d807fd99e6afade697b6f8dccc454e2")
-                .unwrap();
-
-        assert_eq!(key.group_key().as_slice(), expected.as_slice());
+        assert_eq!(
+            encoding::hex(key.group_key()),
+            "9d24b45f12b33045f125468fe9d0fa870d807fd99e6afade697b6f8dccc454e2"
+        );
     }
 
     #[test]
@@ -428,45 +230,31 @@ mod tests {
     fn portal_key_rejects_noncanonical_hex_tampering_and_trailing_bytes() {
         let key = portal_key(manifest(), "group-a", 0x71);
         let file = key.to_file().unwrap();
+        // Where the community hash and the group label start, in hex digits.
+        let hash_at = 2 * (4 + key.manifest().as_bytes().len());
+        let label_at = hash_at + 2 * (32 + 4);
+        let tampered = |at: usize, digits: &[u8]| {
+            let mut variant = file.to_vec();
+            variant[at..at + digits.len()].copy_from_slice(digits);
+            variant
+        };
+        let flipped = encoding::hex(&[key.manifest().community_hash()[0] ^ 1]);
 
-        let mut invalid_hex = Zeroizing::new(file.to_vec());
-        invalid_hex[0] = b'G';
-        assert!(matches!(
-            PortalKey::from_file(&invalid_hex),
-            Err(InvalidPortalKey::Encoding)
-        ));
-
-        let odd_length = Zeroizing::new(file[..file.len() - 1].to_vec());
-        assert!(matches!(
-            PortalKey::from_file(&odd_length),
-            Err(InvalidPortalKey::Encoding)
-        ));
-
-        let mut trailing = Zeroizing::new(file.to_vec());
-        trailing.extend_from_slice(b"00");
-        assert!(matches!(
-            PortalKey::from_file(&trailing),
-            Err(InvalidPortalKey::Malformed)
-        ));
-
-        let mut bytes = decode_hex(&file).unwrap();
-        let manifest_length = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
-        bytes[4 + manifest_length] ^= 1;
-        let tampered_hash = encode_hex_for_test(&bytes);
-        assert!(matches!(
-            PortalKey::from_file(&tampered_hash),
-            Err(InvalidPortalKey::CommunityHashMismatch)
-        ));
-
-        let mut invalid_label = decode_hex(&file).unwrap();
-        let manifest_length = u32::from_be_bytes(invalid_label[..4].try_into().unwrap()) as usize;
-        let label_offset = 4 + manifest_length + 32 + 4;
-        invalid_label[label_offset] = 0xff;
-        let invalid_label_file = encode_hex_for_test(&invalid_label);
-        assert!(matches!(
-            PortalKey::from_file(&invalid_label_file),
-            Err(InvalidPortalKey::InvalidGroupLabel)
-        ));
+        for (variant, expected) in [
+            (tampered(0, b"G"), InvalidPortalKey::Encoding),
+            (file[..file.len() - 1].to_vec(), InvalidPortalKey::Encoding),
+            ([&file[..], b"00"].concat(), InvalidPortalKey::Malformed),
+            (
+                tampered(hash_at, flipped.as_bytes()),
+                InvalidPortalKey::CommunityHashMismatch,
+            ),
+            (
+                tampered(label_at, b"ff"),
+                InvalidPortalKey::InvalidGroupLabel,
+            ),
+        ] {
+            assert_eq!(PortalKey::from_file(&variant).err(), Some(expected));
+        }
     }
 
     #[test]
@@ -475,15 +263,5 @@ mod tests {
         let rendered = alloc::format!("{key:?}");
         assert!(rendered.contains("[REDACTED]"));
         assert!(!rendered.contains(&"5a".repeat(GROUP_SECRET_BYTES)));
-    }
-
-    fn encode_hex_for_test(bytes: &[u8]) -> Vec<u8> {
-        let mut output = Vec::with_capacity(bytes.len() * 2);
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for byte in bytes {
-            output.push(HEX[usize::from(byte >> 4)]);
-            output.push(HEX[usize::from(byte & 0x0f)]);
-        }
-        output
     }
 }

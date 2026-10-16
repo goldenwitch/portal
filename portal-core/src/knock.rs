@@ -1,6 +1,7 @@
 //! Step 10's knock and reply: two datagrams keyed by a window's key that carry the pins of
 //! fresh tunnel keys.
 
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -18,7 +19,7 @@ pub const KNOCK_BYTES: usize = 64;
 
 /// The pin of the tunnel key whose DER `SubjectPublicKeyInfo` is `spki`.
 pub fn pin(spki: &[u8]) -> Pin {
-    crypto::sha256(spki)
+    Sha256::digest(spki).into()
 }
 
 /// Whether two pins are equal, compared in constant time.

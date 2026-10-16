@@ -8,12 +8,7 @@ use core::{fmt, net::SocketAddr};
 
 use curve25519_dalek::Scalar;
 
-use crate::{
-    parameters::Parameters,
-    pitch::{Pitch, WindowShare},
-    shamir,
-    window::WindowKey,
-};
+use crate::{parameters::Parameters, pitch::Pitch, shamir, window::WindowKey};
 
 /// An observed window: where its pitcher accepts knocks, and the key that proves the catcher
 /// took it in.
@@ -72,7 +67,7 @@ impl Observer {
                 if pitch.data.publication_id != publication_id {
                     continue;
                 }
-                if let Some(carried) = carried(pitch, share.w) {
+                if let Some(carried) = pitch.data.shares.iter().find(|other| other.w == share.w) {
                     widths
                         .entry(u64::from(pitch.y) + 1)
                         .or_insert(carried.width);
@@ -101,11 +96,6 @@ impl Observer {
         }
         discoveries
     }
-}
-
-/// The share `pitch` carries for window `w`, if its round is one `w` covers.
-fn carried(pitch: &Pitch, w: u64) -> Option<&WindowShare> {
-    pitch.data.shares.iter().find(|share| share.w == w)
 }
 
 fn interpolate(points: BTreeMap<u64, Scalar>, count: usize) -> Scalar {

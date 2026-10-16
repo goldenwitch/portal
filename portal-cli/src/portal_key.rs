@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use portal::{GROUP_SECRET_BYTES, Portal, PortalKey, manifest::Manifest};
+use portal::{Failure, GROUP_SECRET_BYTES, Portal, PortalKey, manifest::Manifest};
 use zeroize::Zeroizing;
 
 pub(super) fn mint(
@@ -14,7 +14,7 @@ pub(super) fn mint(
     output_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     // Step 2: every failed check is InvalidPortalKey, before any network activity.
-    let invalid = |detail: String| format!("InvalidPortalKey: {detail}");
+    let invalid = |detail: String| portal::Error::new(Failure::InvalidPortalKey, detail);
     if !community_path
         .extension()
         .is_some_and(|extension| extension == "community")
@@ -56,7 +56,7 @@ pub(super) fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
         portal_key.group_label(),
         manifest.settings().name,
         manifest.settings().version,
-        manifest.dropspot_count(),
+        portal.parameters().dropspot_count,
         manifest.hash_file()
     );
     Ok(())
