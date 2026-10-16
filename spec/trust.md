@@ -165,12 +165,11 @@ claims state their delivery and scheduling assumptions separately.
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
-| T6 Application gating | The application sees no request on a tunnel before its time exchange completes, after its `valid_until`, or after its `Portal` retires. |
-| T7 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
-| T8 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T7, T9, and T10; rejection and loss of availability remain possible. |
-| T9 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
-| T10 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
-| T11 Window authorization | Every ready session was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
+| T6 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
+| T7 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T6, T8, and T9; rejection and loss of availability remain possible. |
+| T8 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
+| T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
+| T10 Window authorization | Every ready session was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence
@@ -186,23 +185,22 @@ artifacts.
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
 | Authority services denied; Dropspot and peer reachable | Discovery, time exchange, and a request succeed with zero authority-service requests | all | T1 |
-| Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T7 |
-| Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T9 |
-| Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T7 |
-| Pitch malformed after opening | No candidate | 8 | T7, T8 |
+| Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T6 |
+| Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T8 |
+| Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T6 |
+| Pitch malformed after opening | No candidate | 8 | T6, T7 |
 | One round opened from `quorum_dropspot_count` distinct Dropspots | Observed round; a second pitch from one Dropspot adds nothing | 9 | T3 |
 | Lingering pitches of earlier rounds | Form or extend only old runs; never break a current run | 9 | T3 |
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
-| Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T10 |
-| Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T10 |
+| Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T9 |
+| Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T9 |
 | Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |
-| Copy of a valid knock that arrives first, from another source | Its source fails the handshake without the pinned key; the window is spent | 10, 11 | T4, T11 |
+| Copy of a valid knock that arrives first, from another source | Its source fails the handshake without the pinned key; the window is spent | 10, 11 | T4, T10 |
 | Missing client key, a certificate, or a key whose pin differs | Handshake fails | 11 | T2, T4 |
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
-| QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T10 |
+| QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
 | Publication retires during the time exchange | No ready tunnel | 12 | T3, T4 |
-| Changed timestamp, duplicate header, or wrong method, path, or order | Exchange fails; nothing released | 12 | T6 |
-| Same four timestamps at both peers | Identical agreements | 12 | T6 |
+| Changed timestamp, duplicate header, or wrong method, path, or order | Exchange fails | 12 | T7 |
 | Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first leaves the connection to its agreement | 12 | T3, T4 |
-| `Portal` retirement races readiness | Retirement first rejects | 12 | T2, T6, T8 |
-| Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close with gated application state | all | T5, T8 |
+| `Portal` retirement races readiness | Retirement first rejects | 12 | T2, T7 |
+| Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

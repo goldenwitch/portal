@@ -20,11 +20,12 @@
 //!   only authorization Portal provides; deciding what a request may do,
 //!   whether to run it more than once, and in what order, is the
 //!   application's.
-//! - The library gives the application no request before the time exchange
-//!   completes, and none once the shared clock reaches the agreement's
-//!   `valid_until`, its `Portal` retires, or the connection closes. The
-//!   agreement is exposed so the application can read and send times on the
-//!   shared clock.
+//! - Once the time exchange completes, the connection belongs to the
+//!   application, and nothing Portal checks reaches past that point: what the
+//!   peer sends is the peer's choice. The library only acts on its own end:
+//!   it closes the connection when its shared clock reaches the agreement's
+//!   `valid_until` or its `Portal` retires. The agreement is exposed so the
+//!   application can read and send times on the shared clock.
 //! - Closing a stream ends one exchange; closing the connection ends the
 //!   tunnel. A new tunnel needs a new knock.
 //!
