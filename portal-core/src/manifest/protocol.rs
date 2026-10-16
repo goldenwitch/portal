@@ -13,7 +13,6 @@ negotiation_close_reason = "tunnel negotiation failed"
 action_id_max_bytes = 255
 cleartext_version_marker = false
 reserves_extension_space = false
-tunnel_authorization = "HMAC-SHA256 keyed by the tunnel key and bound to a TLS exporter"
 digest_algorithm = "SHA-256"
 group_secret_bytes = 32
 address_ipv6_scope_id = 0
@@ -35,10 +34,6 @@ window_addresses = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
-tunnel_key = "portal.tunnel.key"
-tunnel_context = "portal.tunnel.context"
-tunnel_proof = "portal.tunnel.proof"
-tls_exporter = "EXPORTER-Portal-Authorization"
 
 [protocol.sealing]
 key_derivation = "HMAC-SHA256"
@@ -50,18 +45,18 @@ nonce = "zero"
 sharing = "Shamir over the Ed25519 scalar field"
 share_bytes = 32
 
-[protocol.certificates]
-version = "X.509 v3"
-leaf_key = "P-256"
-leaf_signature = "ECDSA-SHA256"
-tunnel_leaf_serial_random_bytes = 16
+[protocol.tunnel_keys]
+key = "P-256"
+signature = "ECDSA-SHA256"
+presentation = "RFC 7250 raw public key"
+pin = "SHA-256 of SubjectPublicKeyInfo"
 
 [protocol.tls]
 version = "1.3"
 key_exchange = ["X25519", "secp256r1"]
 cipher_suites = ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256"]
 alpn = "h3"
-mutual_certificate_authentication = true
+mutual_authentication = true
 resumption_disabled = true
 zero_rtt_disabled = true
 

@@ -15,8 +15,8 @@ The catcher, as sender, and the pitcher, as receiver.
 
 ## Requirements
 
-- Every request after confirmation carries the stage-5 catcher proof from
-  [step 12](12-authorize-and-agree-time.md) and these headers:
+- Every request after the time exchange of [step 12](12-agree-time.md)
+  carries these headers:
 
   ```text
   portal-action-id
@@ -26,14 +26,14 @@ The catcher, as sender, and the pitcher, as receiver.
   ```
 
 - `ActionValidity::new` rejects an empty action id, an action id longer than
-  255 bytes, an action id that violates HTTP header-value constraints, a
-  non-32-byte publication nonce, and an expiry earlier than `not-before`.
-- An action is valid only when its publication nonce matches the one bound into
-  the agreement, its expiry does not exceed the agreement's, and the pitcher's
-  clock window is contained by the action's window.
-- Before releasing each action, and before the catcher creates a proof or sends
-  a request, each side rechecks its credentials and the connection deadline,
-  and closes on expiry, deadline, or clock failure.
+  255 bytes, an action id that violates HTTP header-value constraints, and an
+  expiry earlier than `not-before`.
+- An action is valid only when its expiry does not exceed the agreement's
+  `valid_until`, and the pitcher's shared-time window is contained by the
+  action's window.
+- Before releasing each action, and before the catcher sends a request, each
+  side rechecks its shared time against `valid_until`, and closes once it is
+  reached or on clock failure.
 - The tunnel owns connection binding; the application owns execution
   multiplicity. The tunnel releases each verified request once and keeps no
   seen-id or sequence history. `portal-action-sequence` is an opaque

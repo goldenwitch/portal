@@ -292,7 +292,7 @@ mod tests {
                     denominator: 1,
                 },
             },
-            lifecycle: Lifecycle::from_ordered([1; 9]),
+            lifecycle: Lifecycle::from_ordered([1; 4]),
         })
         .unwrap()
     }
@@ -344,7 +344,7 @@ mod tests {
                     denominator: 3,
                 },
             },
-            lifecycle: Lifecycle::from_ordered([3_600, 86_400, 3_600, 30, 3_600, 30, 64, 64, 256]),
+            lifecycle: Lifecycle::from_ordered([3_600, 30, 3_600, 64]),
         })
         .unwrap()
     }
@@ -395,11 +395,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "663cfe79fe61c91314969c2d12f2f9aab9e6532946dd3dc7027fdbc5d235318f"
+            "c412d80e304f5dd07f5140a4fa22e7a3d60bbf3cb42e9894068fab42a90f69b6"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"90b143ef017a3e4f6905af59608e264c0d07c5b5308e64a681ef535ee1f3d5ab")
+            decode_hex(b"97ce3565afff870efb51974cfb2429f7d03ec7b4ddd0ba4cd5090f68b5ae7c0d")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

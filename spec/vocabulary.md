@@ -125,17 +125,14 @@ Phase-owned handoffs carry operational authority.
   verified community hash, `group_label`, and `group_secret`. Only group
   members receive the secret. [Step 2](steps/02-mint-portal.md) provisions
   the label and secret.
-- **Ephemeral tunnel credential**: a fresh per-tunnel keypair and a
-  self-signed certificate for its public key. The private key remains
-  portal-local.
+- **Tunnel key**: a fresh key pair for one connection, whose pin the knock or
+  reply carries and which TLS presents as a raw public key. The private key
+  remains portal-local.
 - **Active publication**: a locally owned bootstrap, registered before
   dispatch and retained for its lifetime.
-- **TLS exporter**: connection-specific keying material derived by the TLS
-  implementation from a completed handshake and an application label/context.
 - **Bootstrap** (`bootstrap`): the dial addresses and publication nonce needed
   to begin a direct tunnel.
-- **Connection binding**: verifiable association of Portal authorization and
-  discovery context with a particular authenticated transport connection.
+- **Pin**: the SHA-256 of a tunnel key's `SubjectPublicKeyInfo`.
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
 

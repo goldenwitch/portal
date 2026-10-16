@@ -6,7 +6,7 @@ own values of the settings it uses, set by its operator.
 
 `manifest.name` and `manifest.version` are part of the community's identity.
 They are identifiers: every Portal schema and value comes from the manifest's
-settings. HTTP/3, TLS 1.3, and X.509 v3 identify external
+settings. HTTP/3, TLS 1.3, and RFC 7250 raw public keys identify external
 standards; Cargo versions identify build artifacts. No message carries a
 version marker.
 
@@ -30,25 +30,20 @@ version marker.
 | `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
-| Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9, 12 |
+| Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.tunnel.*`, `EXPORTER-Portal-Authorization` | 2, 4, 5, 8, 9, 10, 12 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*` | 2, 4, 5, 8, 9, 10 |
 | Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8, 9 |
 | Index encoding | `U16` | 5, 8 |
 | `knock_material` sharing | Shamir over the Ed25519 scalar field; 32-byte scalars | 4, 5, 8, 9 |
-| Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10, 12 |
-| Certificates | X.509 v3, P-256, ECDSA-SHA256, 16-byte serial | 11 |
+| Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10 |
+| Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys, pinned by SHA-256 of SubjectPublicKeyInfo | 10, 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
 | Clock uncertainty | 250 ms | 12 |
 | Negotiation close | `0x100`, `tunnel negotiation failed` | 12 |
 | Action id limit | 255 bytes | 13 |
-| `leaf_lifetime_seconds` | 3600 | 11 |
-| `max_peer_leaf_span_seconds` | 86400 | 11 |
 | `publication_lifetime_seconds` | 3600 | 4, 14 |
 | `handshake_budget_seconds` | 30 | 11, 12 |
-| `max_connection_seconds` | 3600 | 11 |
-| `clock_skew_seconds` | 30 | 11 |
-| `max_concurrent_handshakes` | 64 | 11 |
+| `max_connection_seconds` | 3600 | 12 |
 | `max_active_publications` | 64 | 4, 10 |
-| `max_pending_verifications` | 256 | 11 |
