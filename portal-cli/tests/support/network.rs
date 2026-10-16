@@ -370,57 +370,6 @@ async fn receive(dog: &Dog, what: &str, socket: &UdpSocket) -> (Vec<u8>, SocketA
     (buffer[..length].to_vec(), from)
 }
 
-/// How long a test waits for a rendezvous before it fails. Superseded by the watchdog; removed
-/// once no test uses it.
-pub const RENDEZVOUS: Duration = Duration::from_secs(60);
-
-/// Reads every Dropspot of `manifest` in turn, opening what it can under `key`, until a window
-/// is observed: a catcher's discovery, done by hand. Superseded by `Discoveries`; removed once no
-/// test uses it.
-pub async fn discover(manifest: &Manifest, key: &PortalKey) -> Discovery {
-    let parameters = Parameters::of(manifest);
-    let reader = DropspotReader::new(manifest);
-    let mut observer = Observer::new(parameters);
-    let mut opened = Vec::new();
-    let deadline = tokio::time::Instant::now() + RENDEZVOUS;
-    loop {
-        assert!(tokio::time::Instant::now() < deadline, "no window observed");
-        for y in 0..parameters.dropspot_count as u16 {
-            let Ok(blob) = reader.read(y).await else {
-                continue;
-            };
-            for slot in blob.chunks(parameters.slot_size_bytes) {
-                if let Ok(pitch) = pitch::open(key.group_key(), y, slot, &parameters) {
-                    opened.push(pitch);
-                    let entry = opened.last().unwrap();
-                    if let Some(discovery) = observer.observe(entry, &opened).into_iter().next() {
-                        return discovery;
-                    }
-                }
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// Sends `datagram` from a fresh socket to `address` and returns the socket with the first
-/// datagram that comes back within `wait`. Superseded by `send`, `reply` and `fence`; removed
-/// once no test uses it.
-pub async fn send_and_listen(
-    address: SocketAddr,
-    datagram: &[u8],
-    wait: Duration,
-) -> (UdpSocket, Option<Vec<u8>>) {
-    let socket = UdpSocket::bind(loopback()).await.unwrap();
-    socket.send_to(datagram, address).await.unwrap();
-    let mut buffer = [0; 2048];
-    let reply = tokio::time::timeout(wait, socket.recv_from(&mut buffer))
-        .await
-        .ok()
-        .map(|received| buffer[..received.unwrap().0].to_vec());
-    (socket, reply)
-}
-
 /// A knock for `discovery` with a fresh tunnel key: the key and the datagram.
 pub fn knock(discovery: &Discovery) -> (TunnelKey, KnockKey, [u8; 64]) {
     let tunnel_key = TunnelKey::generate().unwrap();
