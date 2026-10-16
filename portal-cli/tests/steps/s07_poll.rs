@@ -1,10 +1,11 @@
 //! Step 7: Poll
 
-use std::time::{Duration, Instant};
-
 use portal::{DropspotReader, RequestError, manifest::Manifest};
 
-use crate::support::network::{RENDEZVOUS, deploy, echo, exchange, loopback, portals, settings};
+use crate::support::{
+    network::{deploy, echo, exchange, loopback, portals, silent},
+    watchdog::watched,
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_returns_every_slot_in_order() {
@@ -28,30 +29,47 @@ async fn a_read_of_any_other_length_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_is_abandoned_after_the_request_deadline() {
-    // Nothing serves this community's only Dropspot.
-    let mut silent = settings(1, 9);
-    silent.community.request_deadline_ms = 300;
-    let reader = DropspotReader::new(&Manifest::new(silent).unwrap());
-    let started = Instant::now();
-    assert!(reader.read(0).await.is_err());
-    assert!(started.elapsed() < Duration::from_secs(2));
+    watched(
+        "a_read_is_abandoned_after_the_request_deadline",
+        |dog| async move {
+            // The only Dropspot is a socket that never answers, so only the deadline ends a read.
+            let manifest = silent(1, |settings| settings.community.request_deadline_ms = 300);
+            let reader = DropspotReader::new(&manifest);
+            let read = dog
+                .event("a read of a Dropspot that never answers", reader.read(0))
+                .await;
+            assert!(matches!(read, Err(RequestError::Deadline)), "{read:?}");
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn polling_does_not_depend_on_finding_anyone() {
-    let community = deploy(4, |_| {});
-    let [pitcher_portal, catcher_portal] = portals(&community.manifest, 2).try_into().unwrap();
-    let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
-    let _publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
-    let catcher = catcher_portal.catcher();
-    tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
+    watched(
+        "polling_does_not_depend_on_finding_anyone",
+        |dog| async move {
+            let community = deploy(4, |_| {});
+            let [pitcher_portal, catcher_portal] =
+                portals(&community.manifest, 2).try_into().unwrap();
+            let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+            let _publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let catcher = catcher_portal.catcher();
+            let mut state = catcher.state();
+            tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
 
-    let tunnel = tokio::time::timeout(RENDEZVOUS, catcher.catch())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(exchange(&tunnel, "found").await, b"/echo found");
-    let found = catcher.state().now().catch.reads;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(catcher.state().now().catch.reads > found);
+            let tunnel = dog.event("a tunnel caught", catcher.catch()).await.unwrap();
+            let echoed = dog
+                .event("the echo through the tunnel", exchange(&tunnel, "found"))
+                .await;
+            assert_eq!(echoed, b"/echo found");
+            // Having found its peer, the catcher still reads.
+            let found = state.now().catch.reads;
+            dog.reach("a read after the catch", &mut state, |state| {
+                state.catch.reads > found
+            })
+            .await;
+        },
+    )
+    .await;
 }
