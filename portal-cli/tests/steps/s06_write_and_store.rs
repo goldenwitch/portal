@@ -167,7 +167,7 @@ async fn writes_are_fire_and_forget() {
     let pitcher = portal.pitcher(&[loopback()]).unwrap();
     let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
     tokio::time::sleep(Duration::from_millis(1_000)).await;
-    let telemetry = publication.telemetry();
+    let telemetry = publication.state().now().writes;
     assert!(telemetry.rounds >= 6, "{telemetry:?}");
     assert_eq!(telemetry.stored, 0);
     assert!(telemetry.failed > 0);

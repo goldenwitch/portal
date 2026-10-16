@@ -6,6 +6,10 @@ edition = "2024"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# A portal clock that moves only when a test advances it. Only portal-cli's tests enable it.
+manual-clock = []
+
 [dependencies]
 bytes.workspace = true
 getrandom.workspace = true

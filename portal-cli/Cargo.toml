@@ -20,4 +20,5 @@ zeroize.workspace = true
 workspace = true
 
 [dev-dependencies]
+portal = { path = "../portal", features = ["manual-clock"] }
 portal-dropspot = { path = "../portal-dropspot" }

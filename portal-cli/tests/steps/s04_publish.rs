@@ -2,7 +2,7 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use portal::Failure;
+use portal::{Failure, PublicationPhase};
 
 use crate::support::network::{deploy, loopback, portals};
 
@@ -16,18 +16,19 @@ async fn a_publication_emits_one_round_every_round_period() {
     let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
 
     tokio::time::sleep(Duration::from_millis(1_050)).await;
-    let telemetry = publication.telemetry();
+    let state = publication.state().now();
+    let telemetry = state.writes;
     // Rounds start at once and follow every 100 ms.
     assert!((7..=12).contains(&telemetry.rounds), "{telemetry:?}");
     assert_eq!(telemetry.unwritten_rounds, 0);
     assert_eq!(telemetry.launched, 3 * telemetry.rounds);
-    assert!(publication.is_active());
+    assert_eq!(state.phase, PublicationPhase::Active);
 
     publication.retire();
-    assert!(!publication.is_active());
-    let retired = publication.telemetry().rounds;
+    assert_eq!(publication.state().now().phase, PublicationPhase::Retired);
+    let retired = publication.state().now().writes.rounds;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(publication.telemetry().rounds, retired);
+    assert_eq!(publication.state().now().writes.rounds, retired);
 }
 
 #[tokio::test(flavor = "multi_thread")]

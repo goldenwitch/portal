@@ -22,15 +22,16 @@ use portal_core::{
 use quinn::{EndpointConfig, Runtime, TokioRuntime};
 use tokio::{
     sync::mpsc,
-    task::JoinHandle,
-    time::{Instant, MissedTickBehavior},
+    task::{JoinHandle, JoinSet},
+    time::Instant,
 };
 
 use crate::{
     Error, OsEntropy, Portal,
     dropspot::DropspotWriter,
     gate::{Admitted, Datagram, Gate},
-    platform::later,
+    platform::{later, seconds_ms},
+    state::{Cell, Component, Guard, Observed, Settles, Sink, counts},
     transport::TunnelKey,
     tunnel::{H3_NO_ERROR, PitcherTunnel},
 };
@@ -42,33 +43,45 @@ const KNOCK_QUEUE: usize = 1024;
 /// closing packets still reach it: the gate sends nothing to a source it no longer admits.
 const CLOSE_GRACE: Duration = Duration::from_secs(3);
 
-/// An active publication's rounds and windows, shared with the knocks that may name them.
-pub(crate) struct PublicationState {
-    pub(crate) id: [u8; 32],
-    /// `None` once retired: the windows and their keys are forgotten.
-    rounds: Mutex<Option<Rounds>>,
-    expires: Instant,
-    writes: WriteCounters,
+/// Where a publication is in its life. It leaves `Active` once, by the first end that comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationPhase {
+    /// Emitting rounds; its live windows answer knocks.
+    Active,
+    /// Retired by its holder, or with its Portal.
+    Retired,
+    /// `publication_lifetime_seconds` passed on the portal clock.
+    Expired,
+    /// It emitted the last round a publication may.
+    Exhausted,
 }
 
-impl PublicationState {
-    pub(crate) fn retire(&self) {
-        self.rounds.lock().expect("publication lock").take();
-    }
+/// A publication's state. It settles once the publication has ended and every write it
+/// launched has an outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicationState {
+    /// Decided under the rounds lock, before its effect: once not `Active`, no round is emitted
+    /// and no window answers.
+    pub phase: PublicationPhase,
+    pub writes: WriteTelemetry,
+    /// The witnessed time of the last round, published with it.
+    pub last_witnessed_ms: Option<i64>,
+    /// When the next round is due on the portal clock; `None` once not `Active`.
+    pub next_due_ms: Option<i64>,
+}
 
-    fn is_active(&self) -> bool {
-        Instant::now() < self.expires && self.rounds.lock().expect("publication lock").is_some()
+impl Settles for PublicationState {
+    fn is_settled(&self) -> bool {
+        self.phase != PublicationPhase::Active && self.writes.settled() == self.writes.launched
     }
 }
 
-#[derive(Default)]
-struct WriteCounters {
-    rounds: AtomicU64,
-    unwritten_rounds: AtomicU64,
-    launched: AtomicU64,
-    stored: AtomicU64,
-    refused: AtomicU64,
-    failed: AtomicU64,
+impl Component for PublicationState {
+    type Counts = WriteTelemetry;
+
+    fn counts(&self) -> &WriteTelemetry {
+        &self.writes
+    }
 }
 
 /// The outcomes of a publication's writes, which are telemetry only.
@@ -78,9 +91,9 @@ pub struct WriteTelemetry {
     pub rounds: u64,
     /// Rounds that failed and wrote nothing.
     pub unwritten_rounds: u64,
-    /// Writes launched.
+    /// Writes launched, published with their round before any of them is spawned.
     pub launched: u64,
-    /// Writes a Dropspot stored with `204 No Content`.
+    /// Writes a Dropspot stored with `204 No Content`, published once the status arrived.
     pub stored: u64,
     /// Writes a Dropspot answered with another status.
     pub refused: u64,
@@ -88,51 +101,67 @@ pub struct WriteTelemetry {
     pub failed: u64,
 }
 
+counts!(WriteTelemetry {
+    rounds,
+    unwritten_rounds,
+    launched,
+    stored,
+    refused,
+    failed
+});
+
 impl WriteTelemetry {
-    /// Counts `other`'s writes as well.
-    pub(crate) fn add(&mut self, other: Self) {
-        self.rounds += other.rounds;
-        self.unwritten_rounds += other.unwritten_rounds;
-        self.launched += other.launched;
-        self.stored += other.stored;
-        self.refused += other.refused;
-        self.failed += other.failed;
+    /// Writes with an outcome: exactly one each for every launched write, in time.
+    pub fn settled(&self) -> u64 {
+        self.stored + self.refused + self.failed
+    }
+}
+
+/// A publication's rounds and windows, shared with the knocks that may name them.
+pub(crate) struct PublicationShared {
+    pub(crate) id: [u8; 32],
+    /// `None` once ended: the windows and their keys are forgotten.
+    rounds: Mutex<Option<Rounds>>,
+    /// When it expires on the portal clock.
+    expires_ms: i64,
+    state: Cell<PublicationState>,
+}
+
+impl PublicationShared {
+    /// Ends the publication, unless it already ended: no more rounds, and its windows answer no
+    /// knocks.
+    pub(crate) fn end(&self, phase: PublicationPhase) {
+        let mut rounds = self.rounds.lock().expect("publication lock");
+        self.end_locked(&mut rounds, phase);
+    }
+
+    fn end_locked(&self, rounds: &mut Option<Rounds>, phase: PublicationPhase) {
+        rounds.take();
+        self.state.update(|state| {
+            if state.phase == PublicationPhase::Active {
+                state.phase = phase;
+                state.next_due_ms = None;
+            }
+        });
     }
 }
 
 /// A publication the pitcher keeps active; dropping it retires it.
 pub struct Publication {
     portal: Arc<Portal>,
-    state: Arc<PublicationState>,
+    shared: Arc<PublicationShared>,
     task: JoinHandle<()>,
 }
 
 impl Publication {
-    pub fn is_active(&self) -> bool {
-        self.state.is_active()
+    pub fn state(&self) -> Observed<PublicationState> {
+        self.shared.state.observe()
     }
 
-    /// When the publication expires.
-    pub(crate) fn expires(&self) -> Instant {
-        self.state.expires
-    }
-
-    pub fn telemetry(&self) -> WriteTelemetry {
-        let writes = &self.state.writes;
-        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        WriteTelemetry {
-            rounds: load(&writes.rounds),
-            unwritten_rounds: load(&writes.unwritten_rounds),
-            launched: load(&writes.launched),
-            stored: load(&writes.stored),
-            refused: load(&writes.refused),
-            failed: load(&writes.failed),
-        }
-    }
-
-    /// Ends the publication: no more rounds, and its windows answer no knocks.
+    /// Ends the publication: no more rounds, and its windows answer no knocks. Idempotent.
     pub fn retire(&self) {
-        unregister(&self.portal, &self.state);
+        unregister(&self.portal, &self.shared);
+        self.shared.end(PublicationPhase::Retired);
         self.task.abort();
     }
 }
@@ -147,50 +176,94 @@ impl fmt::Debug for Publication {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Publication")
-            .field("active", &self.is_active())
-            .field("telemetry", &self.telemetry())
+            .field("state", &self.shared.state.now())
             .finish()
     }
 }
 
-fn unregister(portal: &Portal, state: &Arc<PublicationState>) {
+fn unregister(portal: &Portal, shared: &Arc<PublicationShared>) {
     portal
         .publications
         .lock()
         .expect("publication lock")
-        .retain(|publication| !Arc::ptr_eq(publication, state));
-    state.retire();
+        .retain(|publication| !Arc::ptr_eq(publication, shared));
 }
 
-#[derive(Default)]
-struct PitchCounters {
-    datagrams: AtomicU64,
-    rejected: AtomicU64,
-    answered: AtomicU64,
-    failed_handshakes: AtomicU64,
-    tunnels: AtomicU64,
-}
-
-/// What the pitcher's addresses have read and answered, recorded only locally.
+/// What the pitcher's addresses have read and answered, recorded only locally. Every datagram
+/// read from a source no knock admitted gets exactly one verdict, published with it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PitchTelemetry {
     /// Datagrams read from sources no knock admitted.
     pub datagrams: u64,
-    /// Datagrams that were not a knock for a live window that had answered none.
-    pub rejected: u64,
-    /// Knocks answered.
+    /// Datagrams dropped unjudged because the knock queue was full.
+    pub dropped: u64,
+    /// Datagrams that failed the size check.
+    pub malformed: u64,
+    /// Datagrams no live window's key made.
+    pub unkeyed: u64,
+    /// Knocks for a window that had already answered one.
+    pub spent: u64,
+    /// Valid knocks for which no tunnel key could be drawn; their windows are spent.
+    pub no_tunnel_key: u64,
+    /// Knocks answered, published under the window's lock before the admission and the reply.
     pub answered: u64,
+    /// QUIC handshakes from an admitted source with no admission left; nothing is sent.
+    pub ignored_handshakes: u64,
     /// Admitted handshakes that failed or passed their deadline.
     pub failed_handshakes: u64,
-    /// Ready tunnels.
+    /// The failed handshakes whose peer did not hold the pinned key.
+    pub unauthorized_handshakes: u64,
+    /// Ready tunnels, published before `accept` can return them.
     pub tunnels: u64,
+}
+
+counts!(PitchTelemetry {
+    datagrams,
+    dropped,
+    malformed,
+    unkeyed,
+    spent,
+    no_tunnel_key,
+    answered,
+    ignored_handshakes,
+    failed_handshakes,
+    unauthorized_handshakes,
+    tunnels
+});
+
+impl PitchTelemetry {
+    /// Datagrams judged and not answered.
+    pub fn rejected(&self) -> u64 {
+        self.malformed + self.unkeyed + self.spent + self.no_tunnel_key
+    }
+}
+
+/// A pitcher's state. It settles once the pitcher is dropped and every task it ran has ended.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PitcherState {
+    pub pitch: PitchTelemetry,
+    pub stopped: bool,
+}
+
+impl Settles for PitcherState {
+    fn is_settled(&self) -> bool {
+        self.stopped
+    }
+}
+
+impl Component for PitcherState {
+    type Counts = PitchTelemetry;
+
+    fn counts(&self) -> &PitchTelemetry {
+        &self.pitch
+    }
 }
 
 /// One admission: the source a knock came from, the window it was keyed by, the pitcher's
 /// tunnel key, and the catcher's pin.
 struct Admission {
     id: u64,
-    publication: Arc<PublicationState>,
+    publication: Arc<PublicationShared>,
     window: u64,
     tunnel_key: TunnelKey,
     pin_c: Pin,
@@ -225,18 +298,29 @@ pub struct Pitcher {
     local: Vec<SocketAddr>,
     endpoints: Vec<quinn::Endpoint>,
     tunnels: tokio::sync::Mutex<mpsc::UnboundedReceiver<PitcherTunnel>>,
-    counters: Arc<PitchCounters>,
+    state: Observed<PitcherState>,
+    _guard: Guard<PitcherState>,
     tasks: Vec<JoinHandle<()>>,
 }
 
 impl Pitcher {
     /// Binds a UDP socket at each of `addresses`, where the pitcher reads knocks.
     pub fn bind(portal: &Arc<Portal>, addresses: &[SocketAddr]) -> Result<Self, Error> {
+        Self::bind_with(portal, addresses, None)
+    }
+
+    /// `bind`, with every counter delta also applied to `sink`.
+    pub(crate) fn bind_with(
+        portal: &Arc<Portal>,
+        addresses: &[SocketAddr],
+        sink: Option<Sink<PitchTelemetry>>,
+    ) -> Result<Self, Error> {
         let lifecycle = portal.key.manifest().settings().lifecycle;
         let budget = Duration::from_secs(lifecycle.handshake_budget_seconds);
         let idle = Duration::from_secs(lifecycle.idle_timeout_seconds);
         let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
-        let counters = Arc::new(PitchCounters::default());
+        let cell = Arc::new(Cell::new(PitcherState::default(), sink));
+        let guard = Guard::new(cell.clone(), |state| state.stopped = true);
         let (tunnel_sender, tunnels) = mpsc::unbounded_channel();
         let next_admission = Arc::new(AtomicU64::new(0));
         let mut pitcher = Self {
@@ -244,7 +328,8 @@ impl Pitcher {
             local: Vec::new(),
             endpoints: Vec::new(),
             tunnels: tokio::sync::Mutex::new(tunnels),
-            counters: counters.clone(),
+            state: cell.observe(),
+            _guard: guard.clone(),
             tasks: Vec::new(),
         };
         for address in addresses {
@@ -259,6 +344,7 @@ impl Pitcher {
                 runtime.wrap_udp_socket(socket).map_err(bind_error)?,
                 admitted.clone(),
                 knock_sender,
+                cell.clone(),
             ));
             // QUIC needs a server configuration to see a handshake at all; each admitted
             // handshake replaces it with one for its own keys, so this one never completes.
@@ -282,7 +368,7 @@ impl Pitcher {
                 portal.clone(),
                 address.clone(),
                 knocks,
-                counters.clone(),
+                guard.clone(),
                 next_admission.clone(),
                 budget,
             )));
@@ -291,7 +377,7 @@ impl Pitcher {
                 endpoint.clone(),
                 address,
                 tunnel_sender.clone(),
-                counters.clone(),
+                guard.clone(),
                 budget,
                 idle,
             )));
@@ -299,6 +385,10 @@ impl Pitcher {
             pitcher.endpoints.push(endpoint);
         }
         Ok(pitcher)
+    }
+
+    pub fn state(&self) -> Observed<PitcherState> {
+        self.state.clone()
     }
 
     /// The addresses the pitcher's sockets are bound to.
@@ -317,9 +407,18 @@ impl Pitcher {
     /// `publish`: starts a publication whose windows seal `addresses`, the literal addresses
     /// where this pitcher receives inbound UDP, in order of preference.
     pub fn publish(&self, addresses: Vec<SocketAddr>) -> Result<Publication, Error> {
+        self.publish_with(addresses, None)
+    }
+
+    /// `publish`, with every counter delta also applied to `sink`.
+    pub(crate) fn publish_with(
+        &self,
+        addresses: Vec<SocketAddr>,
+        sink: Option<Sink<WriteTelemetry>>,
+    ) -> Result<Publication, Error> {
         let portal = &self.portal;
         let lifecycle = portal.key.manifest().settings().lifecycle;
-        let state = {
+        let (shared, first_due) = {
             let mut publications = portal.publications.lock().expect("publication lock");
             if !portal.is_open() {
                 return Err(Error::new(
@@ -336,24 +435,33 @@ impl Pitcher {
             let rounds = Rounds::new(portal.parameters, addresses, &mut OsEntropy)
                 .map_err(|failure| Error::new(failure, "publish"))?;
             portal.record_publication(*rounds.id());
-            let lifetime = Duration::from_secs(lifecycle.publication_lifetime_seconds);
-            let state = Arc::new(PublicationState {
+            let now = portal.clock.now_ms();
+            let shared = Arc::new(PublicationShared {
                 id: *rounds.id(),
                 rounds: Mutex::new(Some(rounds)),
-                expires: later(Instant::now(), lifetime),
-                writes: WriteCounters::default(),
+                expires_ms: now.saturating_add(seconds_ms(lifecycle.publication_lifetime_seconds)),
+                state: Cell::new(
+                    PublicationState {
+                        phase: PublicationPhase::Active,
+                        writes: WriteTelemetry::default(),
+                        last_witnessed_ms: None,
+                        next_due_ms: Some(now),
+                    },
+                    sink,
+                ),
             });
-            publications.push(state.clone());
-            state
+            publications.push(shared.clone());
+            (shared, now)
         };
         let task = tokio::spawn(emit_rounds(
             portal.clone(),
-            state.clone(),
+            shared.clone(),
             DropspotWriter::new(portal.key.manifest()),
+            first_due,
         ));
         Ok(Publication {
             portal: portal.clone(),
-            state,
+            shared,
             task,
         })
     }
@@ -361,17 +469,6 @@ impl Pitcher {
     /// The next ready tunnel, or `None` once the pitcher has stopped.
     pub async fn accept(&self) -> Option<PitcherTunnel> {
         self.tunnels.lock().await.recv().await
-    }
-
-    pub fn telemetry(&self) -> PitchTelemetry {
-        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        PitchTelemetry {
-            datagrams: load(&self.counters.datagrams),
-            rejected: load(&self.counters.rejected),
-            answered: load(&self.counters.answered),
-            failed_handshakes: load(&self.counters.failed_handshakes),
-            tunnels: load(&self.counters.tunnels),
-        }
     }
 }
 
@@ -386,85 +483,157 @@ impl Drop for Pitcher {
     }
 }
 
-/// Emits one round every `round_period_ms` while the publication is active, writing each
-/// pitch to the Dropspot it was sealed for, all at once and waiting on none. Between rounds it
-/// forgets each window's key as the window stops being live, and the publication's at expiry.
-async fn emit_rounds(portal: Arc<Portal>, state: Arc<PublicationState>, writer: DropspotWriter) {
-    let mut ticks = tokio::time::interval(Duration::from_millis(portal.parameters.round_period_ms));
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+/// Emits one round each time one falls due on the portal clock while the publication is active,
+/// writing each pitch to the Dropspot it was sealed for, all at once and waiting on none.
+/// Rounds stay on the grid `first_due + k x round_period_ms`: a round is never early, and a
+/// slot missed entirely is skipped rather than doubled up. Between rounds it forgets each
+/// window's key as the window stops being live, and the publication's at expiry.
+async fn emit_rounds(
+    portal: Arc<Portal>,
+    shared: Arc<PublicationShared>,
+    writer: DropspotWriter,
+    first_due: i64,
+) {
+    let clock = &portal.clock;
+    let period = i64::try_from(portal.parameters.round_period_ms)
+        .unwrap_or(i64::MAX)
+        .max(1);
+    let mut due = first_due;
     let mut last_witnessed = i64::MIN;
     loop {
-        let window_ends = state
+        let window_ends = shared
             .rounds
             .lock()
             .expect("publication lock")
             .as_ref()
             .and_then(Rounds::next_window_end_ms);
-        let forget_at = window_ends.map(|ends| portal.clock.instant_of(ends));
         tokio::select! {
-            // Expiry first: a tick that falls on it emits nothing.
+            // Expiry first: a round that falls on it is not emitted.
             biased;
-            _ = tokio::time::sleep_until(state.expires) => {
-                unregister(&portal, &state);
+            () = clock.sleep_until_ms(shared.expires_ms) => {
+                unregister(&portal, &shared);
+                shared.end(PublicationPhase::Expired);
                 return;
             }
-            _ = ticks.tick() => {}
-            _ = sleep_until_some(forget_at) => {
-                if let Some(rounds) = state.rounds.lock().expect("publication lock").as_mut() {
-                    rounds.forget(portal.clock.now_ms());
+            () = clock.sleep_until_ms(due) => {}
+            () = sleep_until_some_ms(clock, window_ends) => {
+                if let Some(rounds) = shared.rounds.lock().expect("publication lock").as_mut() {
+                    rounds.forget(clock.now_ms());
                 }
                 continue;
             }
         }
-        let witnessed = portal.clock.now_ms().max(last_witnessed.saturating_add(1));
+        // Witnessed times strictly increase, so the clamp is only a safeguard.
+        let witnessed = clock.now_ms().max(last_witnessed.saturating_add(1));
         last_witnessed = witnessed;
+        let late = witnessed.saturating_sub(due).max(0);
+        let next_due = due.saturating_add(period.saturating_mul(1 + late / period));
         let round = {
-            let mut rounds = state.rounds.lock().expect("publication lock");
-            let Some(rounds) = rounds.as_mut() else {
+            let mut rounds = shared.rounds.lock().expect("publication lock");
+            let Some(active) = rounds.as_mut() else {
                 return;
             };
-            rounds.forget(witnessed);
-            rounds.emit(portal.key.group_key(), witnessed, &mut OsEntropy)
-        };
-        let writes = &state.writes;
-        match round {
-            Ok(round) => {
-                writes.rounds.fetch_add(1, Ordering::Relaxed);
-                for (y, pitch) in round.pitches {
-                    writes.launched.fetch_add(1, Ordering::Relaxed);
-                    let (writer, state) = (writer.clone(), state.clone());
-                    tokio::spawn(async move {
-                        let counter = match writer.write(y, Bytes::from(pitch)).await {
-                            Ok(StatusCode::NO_CONTENT) => &state.writes.stored,
-                            Ok(_) => &state.writes.refused,
-                            Err(_) => &state.writes.failed,
-                        };
-                        counter.fetch_add(1, Ordering::Relaxed);
+            active.forget(witnessed);
+            match active.emit(portal.key.group_key(), witnessed, &mut OsEntropy) {
+                Ok(round) => {
+                    // Published with the round, before any of its writes is spawned.
+                    shared.state.update(|state| {
+                        state.writes.rounds += 1;
+                        state.writes.launched += round.pitches.len() as u64;
+                        state.last_witnessed_ms = Some(witnessed);
+                        state.next_due_ms = Some(next_due);
                     });
+                    Some(round)
+                }
+                Err(Failure::PublicationInactive) => {
+                    shared.end_locked(&mut rounds, PublicationPhase::Exhausted);
+                    drop(rounds);
+                    unregister(&portal, &shared);
+                    return;
+                }
+                Err(_) => {
+                    shared.state.update(|state| {
+                        state.writes.unwritten_rounds += 1;
+                        state.next_due_ms = Some(next_due);
+                    });
+                    None
                 }
             }
-            Err(Failure::PublicationInactive) => {
-                unregister(&portal, &state);
-                return;
-            }
-            Err(_) => {
-                writes.unwritten_rounds.fetch_add(1, Ordering::Relaxed);
-            }
+        };
+        due = next_due;
+        for (y, pitch) in round.into_iter().flat_map(|round| round.pitches) {
+            let writer = writer.clone();
+            // Made before the task, so a task dropped before it runs still records its outcome.
+            let write = Write {
+                publication: shared.clone(),
+                outcome: Outcome::Failed,
+            };
+            tokio::spawn(async move {
+                write.record(match writer.write(y, Bytes::from(pitch)).await {
+                    Ok(StatusCode::NO_CONTENT) => Outcome::Stored,
+                    Ok(_) => Outcome::Refused,
+                    Err(_) => Outcome::Failed,
+                });
+            });
         }
     }
 }
 
-async fn sleep_until_some(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
+/// One launched write. Its outcome is published when it drops, so every launched write has
+/// exactly one: failed if its task ends before the Dropspot answered.
+struct Write {
+    publication: Arc<PublicationShared>,
+    outcome: Outcome,
+}
+
+#[derive(Clone, Copy)]
+enum Outcome {
+    Stored,
+    Refused,
+    Failed,
+}
+
+impl Write {
+    fn record(mut self, outcome: Outcome) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for Write {
+    fn drop(&mut self) {
+        let outcome = self.outcome;
+        self.publication.state.update(|state| match outcome {
+            Outcome::Stored => state.writes.stored += 1,
+            Outcome::Refused => state.writes.refused += 1,
+            Outcome::Failed => state.writes.failed += 1,
+        });
+    }
+}
+
+async fn sleep_until_some_ms(clock: &crate::Clock, ms: Option<i64>) {
+    match ms {
+        Some(ms) => clock.sleep_until_ms(ms).await,
         None => std::future::pending().await,
     }
 }
 
-/// `answer` over every live window of every active publication.
-fn answer(portal: &Portal, datagram: &[u8]) -> Result<(Arc<PublicationState>, Answer), Failure> {
+/// `answer` over every live window of every active publication, publishing the datagram's
+/// verdict. For a valid knock it draws the tunnel key and publishes `answered` under the lock of
+/// the window's publication, so once that publication ends no answer is counted for it.
+fn answer(
+    portal: &Portal,
+    state: &Cell<PitcherState>,
+    datagram: &[u8],
+) -> Option<(Arc<PublicationShared>, Answer, TunnelKey)> {
+    let verdict = |count: fn(&mut PitchTelemetry)| {
+        state.update(|state| {
+            state.pitch.datagrams += 1;
+            count(&mut state.pitch);
+        });
+    };
     if datagram.len() != KNOCK_BYTES {
-        return Err(Failure::InvalidMessage);
+        verdict(|pitch| pitch.malformed += 1);
+        return None;
     }
     let now = portal.clock.now_ms();
     let publications = portal
@@ -473,22 +642,31 @@ fn answer(portal: &Portal, datagram: &[u8]) -> Result<(Arc<PublicationState>, An
         .expect("publication lock")
         .clone();
     for publication in publications {
-        if Instant::now() >= publication.expires {
+        if now >= publication.expires_ms {
             continue;
         }
-        let answered = {
-            let mut rounds = publication.rounds.lock().expect("publication lock");
-            let Some(rounds) = rounds.as_mut() else {
-                continue;
-            };
-            rounds.forget(now);
-            rounds.answer(datagram, now)
+        let mut rounds = publication.rounds.lock().expect("publication lock");
+        let Some(rounds) = rounds.as_mut() else {
+            continue;
         };
-        if let Some(answered) = answered {
-            return answered.map(|answer| (publication, answer));
+        rounds.forget(now);
+        match rounds.answer(datagram, now) {
+            None => continue,
+            // The window already answered a knock.
+            Some(Err(_)) => verdict(|pitch| pitch.spent += 1),
+            Some(Ok(answered)) => match TunnelKey::generate() {
+                Ok(tunnel_key) => {
+                    verdict(|pitch| pitch.answered += 1);
+                    return Some((publication.clone(), answered, tunnel_key));
+                }
+                Err(_) => verdict(|pitch| pitch.no_tunnel_key += 1),
+            },
         }
+        return None;
     }
-    Err(Failure::KnockRejected)
+    // KnockRejected: no live window's key made it.
+    verdict(|pitch| pitch.unkeyed += 1);
+    None
 }
 
 /// Reads every datagram from a source no knock admitted, and replies only to a valid knock.
@@ -496,7 +674,7 @@ async fn answer_knocks(
     portal: Arc<Portal>,
     address: Arc<Address>,
     mut knocks: mpsc::Receiver<Datagram>,
-    counters: Arc<PitchCounters>,
+    guard: Guard<PitcherState>,
     next_admission: Arc<AtomicU64>,
     budget: Duration,
 ) {
@@ -506,14 +684,8 @@ async fn answer_knocks(
         destination,
     }) = knocks.recv().await
     {
-        counters.datagrams.fetch_add(1, Ordering::Relaxed);
-        // A failed check or KnockRejected is recorded only here; nothing is sent.
-        let Ok((publication, answered)) = answer(&portal, &bytes) else {
-            counters.rejected.fetch_add(1, Ordering::Relaxed);
-            continue;
-        };
-        let Ok(tunnel_key) = TunnelKey::generate() else {
-            counters.rejected.fetch_add(1, Ordering::Relaxed);
+        // A datagram that is not answered is recorded only in the verdict; nothing is sent.
+        let Some((publication, answered, tunnel_key)) = answer(&portal, &guard, &bytes) else {
             continue;
         };
         let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
@@ -531,7 +703,6 @@ async fn answer_knocks(
             },
         );
         address.admitted.insert(source);
-        counters.answered.fetch_add(1, Ordering::Relaxed);
         // From the knocked address, whichever local address the knock reached.
         let _ = address.gate.send(destination, source, &reply).await;
         let address = address.clone();
@@ -548,11 +719,20 @@ async fn accept_handshakes(
     endpoint: quinn::Endpoint,
     address: Arc<Address>,
     tunnels: mpsc::UnboundedSender<PitcherTunnel>,
-    counters: Arc<PitchCounters>,
+    guard: Guard<PitcherState>,
     budget: Duration,
     idle: Duration,
 ) {
-    while let Some(incoming) = endpoint.accept().await {
+    // Dropped with this task, which aborts every handshake still running.
+    let mut handshakes = JoinSet::new();
+    loop {
+        let incoming = tokio::select! {
+            incoming = endpoint.accept() => match incoming {
+                Some(incoming) => incoming,
+                None => break,
+            },
+            Some(_) = handshakes.join_next(), if !handshakes.is_empty() => continue,
+        };
         let source = incoming.remote_address();
         let admission = address
             .pending
@@ -560,17 +740,18 @@ async fn accept_handshakes(
             .expect("admission lock")
             .remove(&source);
         let Some(admission) = admission else {
-            // A second handshake on one admission, or none at all: nothing is sent.
+            // A second handshake on one admission: nothing is sent.
+            guard.update(|state| state.pitch.ignored_handshakes += 1);
             incoming.ignore();
             continue;
         };
-        let (portal, address, tunnels, counters) = (
+        let (portal, address, tunnels, guard) = (
             portal.clone(),
             address.clone(),
             tunnels.clone(),
-            counters.clone(),
+            guard.clone(),
         );
-        tokio::spawn(async move {
+        handshakes.spawn(async move {
             let deadline = later(admission.replied, budget);
             let outcome =
                 tokio::time::timeout_at(deadline, handshake(&portal, incoming, &admission, idle))
@@ -580,13 +761,20 @@ async fn accept_handshakes(
             drop(admission);
             match outcome {
                 Ok(tunnel) => {
-                    counters.tunnels.fetch_add(1, Ordering::Relaxed);
+                    guard.update(|state| state.pitch.tunnels += 1);
+                    drop(guard);
                     let connection = tunnel.connection.clone();
                     let _ = tunnels.send(tunnel);
                     connection.closed().await;
                 }
-                Err(_) => {
-                    counters.failed_handshakes.fetch_add(1, Ordering::Relaxed);
+                Err(error) => {
+                    let unauthorized = error.failure() == Failure::PeerNotAuthorized;
+                    guard.update(|state| {
+                        state.pitch.failed_handshakes += 1;
+                        if unauthorized {
+                            state.pitch.unauthorized_handshakes += 1;
+                        }
+                    });
                 }
             }
             // The admission covers the connection's own closing packets.
@@ -594,6 +782,7 @@ async fn accept_handshakes(
             address.admitted.remove(&source);
         });
     }
+    while handshakes.join_next().await.is_some() {}
 }
 
 /// `accept(admission)`: the full TLS 1.3 handshake under the admission's keys, completed only
@@ -621,7 +810,8 @@ async fn handshake(
         // Serialized with retirement: a retired or expired publication never yields a tunnel.
         let publication = &admission.publication;
         let rounds = publication.rounds.lock().expect("publication lock");
-        if rounds.is_none() || Instant::now() >= publication.expires || !portal.is_open() {
+        if rounds.is_none() || portal.clock.now_ms() >= publication.expires_ms || !portal.is_open()
+        {
             connection.close(H3_NO_ERROR.into(), b"");
             return Err(Error::new(
                 Failure::PublicationInactive,

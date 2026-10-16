@@ -107,7 +107,11 @@ impl Dropspots {
                 .connect_with(self.client.clone(), target, &target.ip().to_string())
                 .map_err(|error| RequestError::Connect(error.to_string()))?
                 .await
-                .map_err(|error| RequestError::Connect(error.to_string()))?;
+                .map_err(|error| match error {
+                    // QUIC's idle timeout is the request deadline too, and may fire first.
+                    quinn::ConnectionError::TimedOut => RequestError::Deadline,
+                    error => RequestError::Connect(error.to_string()),
+                })?;
             let result = exchange_on(
                 &connection,
                 target,

@@ -51,7 +51,7 @@ async fn polling_does_not_depend_on_finding_anyone() {
         .unwrap()
         .unwrap();
     assert_eq!(exchange(&tunnel, "found").await, b"/echo found");
-    let found = catcher.telemetry().reads;
+    let found = catcher.state().now().catch.reads;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(catcher.telemetry().reads > found);
+    assert!(catcher.state().now().catch.reads > found);
 }

@@ -49,10 +49,12 @@ echo hello | cargo run -p portal-cli -- open portal.key --listen 192.0.2.10:7000
 addresses (the listening ones by default; a portal behind address translation
 advertises its public one). It pitches and catches at once, writes standard
 input into the portal, and writes what comes out of it to standard output,
-until both have ended. It pairs with one other open portal of the group, and
-whichever tunnels form between the two, in either direction, carry the bytes.
-Reports go to standard error; `--timeout` gives up after that many seconds and
-reports what the portal read, opened, and knocked.
+until both have ended and the pipe has closed. It pairs with one other open
+portal of the group, and whichever tunnels form between the two, in either
+direction, carry the bytes. Reports go to standard error, ending with the
+pipe's final state: how it ended and what the portal read, opened, knocked, and
+carried. `--timeout` aborts the pipe after that many seconds and reports the
+same.
 
 It needs the community's Dropspots to be running; see
 [`portal-dropspot`](../portal-dropspot/README.md) and the

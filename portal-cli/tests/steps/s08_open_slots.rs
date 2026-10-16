@@ -51,9 +51,9 @@ async fn another_groups_catcher_opens_nothing() {
         .catcher();
 
     tokio::time::sleep(Duration::from_millis(1_000)).await;
-    let telemetry = outsider.telemetry();
+    let telemetry = outsider.state().now().catch;
     assert!(telemetry.reads > 0, "{telemetry:?}");
     assert_eq!(telemetry.opened, 0);
     assert_eq!(telemetry.discoveries, 0);
-    assert_eq!(pitcher.telemetry().datagrams, 0);
+    assert_eq!(pitcher.state().now().pitch.datagrams, 0);
 }

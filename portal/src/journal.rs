@@ -33,6 +33,11 @@ impl<T> Journal<T> {
     }
 
     pub fn append(&self, entry: T) {
+        self.append_then(entry, || {});
+    }
+
+    /// Appends `entry`, then runs `appended` before any reader can reach the entry.
+    pub fn append_then(&self, entry: T, appended: impl FnOnce()) {
         let end = {
             let mut entries = self.entries.lock().expect("journal lock");
             if entries.entries.len() == self.capacity {
@@ -40,6 +45,7 @@ impl<T> Journal<T> {
                 entries.first += 1;
             }
             entries.entries.push_back(Arc::new(entry));
+            appended();
             entries.first + entries.entries.len() as u64
         };
         self.appended.send_replace(end);

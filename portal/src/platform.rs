@@ -7,6 +7,8 @@ use portal_core::{
     entropy::{Entropy, EntropyUnavailable},
     failure::Failure,
 };
+#[cfg(feature = "manual-clock")]
+use tokio::sync::watch;
 
 /// Secure entropy from the operating system.
 #[derive(Debug, Default, Clone, Copy)]
@@ -18,12 +20,20 @@ impl Entropy for OsEntropy {
     }
 }
 
-/// Milliseconds on the portal's own clock: the system clock when the portal opened, advanced
-/// by the monotonic clock since, so it never moves backward.
-#[derive(Debug, Clone, Copy)]
-pub struct Clock {
-    origin_ms: i64,
-    origin: Instant,
+/// Milliseconds on the portal's own clock, which every protocol schedule runs on: round ticks,
+/// publication expiry, window liveness, and catcher staleness. The system clock when the portal
+/// opened, advanced by the monotonic clock since, so it never moves backward.
+#[derive(Debug, Clone)]
+pub struct Clock(Source);
+
+#[derive(Debug, Clone)]
+enum Source {
+    System {
+        origin_ms: i64,
+        origin: Instant,
+    },
+    #[cfg(feature = "manual-clock")]
+    Manual(watch::Receiver<i64>),
 }
 
 impl Clock {
@@ -31,22 +41,66 @@ impl Clock {
         let since_epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Failure::ClockUnavailable)?;
-        Ok(Self {
+        Ok(Self(Source::System {
             origin_ms: i64::try_from(since_epoch.as_millis())
                 .map_err(|_| Failure::ClockUnavailable)?,
             origin: Instant::now(),
-        })
+        }))
     }
 
-    /// The instant this clock reads `ms`, for timers on its readings.
-    pub(crate) fn instant_of(&self, ms: i64) -> tokio::time::Instant {
-        let ahead = ms.saturating_sub(self.now_ms()).max(0) as u64;
-        later(tokio::time::Instant::now(), Duration::from_millis(ahead))
+    /// A clock that moves only when its `ManualTime` advances it.
+    #[cfg(feature = "manual-clock")]
+    #[doc(hidden)]
+    pub fn manual(start_ms: i64) -> (Self, ManualTime) {
+        let (sender, receiver) = watch::channel(start_ms);
+        (Self(Source::Manual(receiver)), ManualTime(sender))
     }
 
     pub fn now_ms(&self) -> i64 {
-        let elapsed = i64::try_from(self.origin.elapsed().as_millis()).unwrap_or(i64::MAX);
-        self.origin_ms.saturating_add(elapsed)
+        match &self.0 {
+            Source::System { origin_ms, origin } => {
+                let elapsed = i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX);
+                origin_ms.saturating_add(elapsed)
+            }
+            #[cfg(feature = "manual-clock")]
+            Source::Manual(now) => *now.borrow(),
+        }
+    }
+
+    /// Returns only once `now_ms() >= ms`.
+    pub(crate) async fn sleep_until_ms(&self, ms: i64) {
+        match &self.0 {
+            // The clock is read again after every wake, so rounding never ends a sleep early.
+            Source::System { .. } => loop {
+                let ahead = ms.saturating_sub(self.now_ms());
+                if ahead <= 0 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(ahead.unsigned_abs())).await;
+            },
+            #[cfg(feature = "manual-clock")]
+            Source::Manual(now) => {
+                let mut now = now.clone();
+                if now.wait_for(|now| *now >= ms).await.is_err() {
+                    // Time no longer moves.
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+    }
+}
+
+/// The hand that moves a manual clock.
+#[cfg(feature = "manual-clock")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ManualTime(watch::Sender<i64>);
+
+#[cfg(feature = "manual-clock")]
+impl ManualTime {
+    pub fn advance_ms(&self, by: u64) {
+        let by = i64::try_from(by).unwrap_or(i64::MAX);
+        self.0.send_modify(|now| *now = now.saturating_add(by));
     }
 }
 
@@ -56,4 +110,28 @@ pub(crate) fn later(at: tokio::time::Instant, by: Duration) -> tokio::time::Inst
     at.checked_add(by)
         .or_else(|| at.checked_add(CENTURY))
         .unwrap_or(at)
+}
+
+/// `seconds` in milliseconds, saturating.
+pub(crate) fn seconds_ms(seconds: u64) -> i64 {
+    i64::try_from(seconds.saturating_mul(1_000)).unwrap_or(i64::MAX)
+}
+
+#[cfg(all(test, feature = "manual-clock"))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_manual_clock_sleeps_until_it_is_advanced_to_the_mark() {
+        let (clock, time) = Clock::manual(1_000);
+        let sleeper = clock.clone();
+        let woke = tokio::spawn(async move { sleeper.sleep_until_ms(1_100).await });
+        time.advance_ms(99);
+        assert_eq!(clock.now_ms(), 1_099);
+        tokio::task::yield_now().await;
+        assert!(!woke.is_finished(), "woke 1 ms early");
+        time.advance_ms(1);
+        woke.await.unwrap();
+        clock.sleep_until_ms(1_100).await;
+    }
 }

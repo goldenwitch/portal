@@ -28,9 +28,9 @@ async fn the_pitcher_answers_nothing_but_a_valid_knock() {
         let (_, reply) = send_and_listen(address, &datagram, QUIET).await;
         assert_eq!(reply, None, "{} bytes", datagram.len());
     }
-    let telemetry = pitcher.telemetry();
+    let telemetry = pitcher.state().now().pitch;
     assert_eq!(telemetry.datagrams, 5);
-    assert_eq!(telemetry.rejected, 5);
+    assert_eq!(telemetry.rejected(), 5);
     assert_eq!(telemetry.answered, 0);
 }
 
@@ -101,7 +101,7 @@ async fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing()
     // The window is spent: the catcher's own knock gets nothing.
     let (_, late) = send_and_listen(address, &datagram, QUIET).await;
     assert_eq!(late, None);
-    let telemetry = pitcher.telemetry();
+    let telemetry = pitcher.state().now().pitch;
     assert_eq!((telemetry.tunnels, telemetry.failed_handshakes), (0, 1));
 }
 
@@ -119,7 +119,7 @@ async fn a_retired_publications_windows_answer_no_knock() {
     let (_, _, datagram) = knock(&discovery);
     let (_, reply) = send_and_listen(address, &datagram, QUIET).await;
     assert_eq!(reply, None);
-    assert_eq!(pitcher.telemetry().rejected, 1);
+    assert_eq!(pitcher.state().now().pitch.rejected(), 1);
 }
 
 // Windows routes all of 127.0.0.0/8 to itself but sends only from 127.0.0.1 there, so this

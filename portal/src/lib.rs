@@ -7,6 +7,7 @@ mod gate;
 mod journal;
 mod pitcher;
 mod platform;
+mod state;
 pub mod transport;
 mod tunnel;
 
@@ -22,13 +23,18 @@ use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 pub use bytes;
-pub use catcher::{CatchTelemetry, Catcher};
-pub use connection::{Connection, ConnectionTelemetry};
+pub use catcher::{CatchTelemetry, Catcher, CatcherState};
+pub use connection::{Connection, ConnectionState, End, Local, Lost};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
 pub use http;
-pub use pitcher::{PitchTelemetry, Pitcher, Publication, WriteTelemetry};
+pub use pitcher::{
+    PitchTelemetry, Pitcher, PitcherState, Publication, PublicationPhase, PublicationState,
+    WriteTelemetry,
+};
+#[cfg(feature = "manual-clock")]
+pub use platform::ManualTime;
 pub use platform::{Clock, OsEntropy};
 pub use portal_core as core;
 pub use portal_core::{
@@ -37,6 +43,7 @@ pub use portal_core::{
     portal_key::{GROUP_SECRET_BYTES, InvalidPortalKey, PortalKey},
 };
 pub use quinn;
+pub use state::{Observed, Settles, Unreachable};
 pub use tunnel::{
     CatcherTunnel, ClientStream, PitcherTunnel, SendRequest, ServerConnection, ServerStream,
 };
@@ -53,7 +60,7 @@ pub struct Portal {
     parameters: Parameters,
     clock: Clock,
     open: watch::Sender<bool>,
-    publications: Mutex<Vec<Arc<pitcher::PublicationState>>>,
+    publications: Mutex<Vec<Arc<pitcher::PublicationShared>>>,
     published: Mutex<VecDeque<[u8; 32]>>,
 }
 
@@ -68,14 +75,25 @@ impl Portal {
     /// A runtime Portal for a turned `PortalKey`.
     pub fn from_key(key: PortalKey) -> Result<Arc<Self>, Error> {
         let clock = Clock::new().map_err(|failure| Error::new(failure, "the system clock"))?;
-        Ok(Arc::new(Self {
+        Ok(Self::with_clock(key, clock))
+    }
+
+    /// A runtime Portal whose protocol schedules run on `clock`.
+    #[cfg(feature = "manual-clock")]
+    #[doc(hidden)]
+    pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
+        Self::with_clock(key, clock)
+    }
+
+    fn with_clock(key: PortalKey, clock: Clock) -> Arc<Self> {
+        Arc::new(Self {
             parameters: Parameters::of(key.manifest()),
             key,
             clock,
             open: watch::channel(true).0,
             publications: Mutex::new(Vec::new()),
             published: Mutex::new(VecDeque::new()),
-        }))
+        })
     }
 
     pub fn key(&self) -> &PortalKey {
@@ -117,7 +135,7 @@ impl Portal {
             std::mem::take(&mut *publications)
         };
         for publication in publications {
-            publication.retire();
+            publication.end(pitcher::PublicationPhase::Retired);
         }
     }
 

@@ -2,11 +2,11 @@
 
 use std::{error::Error, net::SocketAddr, path::Path, time::Duration};
 
-use portal::Portal;
+use portal::{End, Portal};
 use tokio::io::AsyncWriteExt;
 
 /// Opens the portal, writes standard input into it, and writes what comes out of it to
-/// standard output, until both have ended. Reports go to standard error.
+/// standard output, until both have ended and the pipe has. Reports go to standard error.
 pub(super) async fn open(
     key: &Path,
     listen: &[SocketAddr],
@@ -15,6 +15,7 @@ pub(super) async fn open(
 ) -> Result<(), Box<dyn Error>> {
     let portal = Portal::open(key)?;
     let mut connection = portal.connect(listen, advertise)?;
+    let mut state = connection.state();
     eprintln!(
         "Open at {}; reading {} and writing {} of {} Dropspots",
         connection
@@ -28,29 +29,51 @@ pub(super) async fn open(
         portal.parameters().dropspot_count,
     );
 
-    let (mut from_portal, mut into_portal) = tokio::io::split(&mut connection);
-    let input = async {
-        tokio::io::copy(&mut tokio::io::stdin(), &mut into_portal).await?;
-        into_portal.shutdown().await
+    // The command's only clock: the user's deadline.
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
+    let carried = {
+        let (mut from_portal, mut into_portal) = tokio::io::split(&mut connection);
+        let input = async {
+            tokio::io::copy(&mut tokio::io::stdin(), &mut into_portal).await?;
+            into_portal.shutdown().await
+        };
+        let output = async {
+            let mut stdout = tokio::io::stdout();
+            tokio::io::copy(&mut from_portal, &mut stdout).await?;
+            stdout.flush().await
+        };
+        tokio::select! {
+            carried = async { tokio::try_join!(input, output) } => Some(carried),
+            () = &mut deadline => None,
+        }
     };
-    let output = async {
-        let mut stdout = tokio::io::stdout();
-        tokio::io::copy(&mut from_portal, &mut stdout).await?;
-        stdout.flush().await
-    };
-    let carried = tokio::time::timeout(timeout, async { tokio::try_join!(input, output) }).await;
-    let telemetry = connection.telemetry();
+    let mut timed_out = carried.is_none();
     match carried {
-        Ok(Ok(_)) => {
-            connection.close().await?;
-            eprintln!("Closed: {telemetry:?}");
+        Some(Ok(_)) => connection.close(),
+        _ => connection.abort(),
+    }
+    // Aborting cuts the pipe's grace short, so the second wait lasts at most until the writes
+    // still in flight pass their request deadline.
+    let report = tokio::select! {
+        report = state.settled() => report,
+        () = &mut deadline => {
+            timed_out = true;
+            connection.abort();
+            state.settled().await
+        }
+    };
+    match (carried, report.ended) {
+        (Some(Ok(_)), Some(End::Delivered)) => {
+            eprintln!("Closed: {report:?}");
             Ok(())
         }
-        Ok(Err(error)) => Err(error.into()),
-        Err(_) => Err(format!(
-            "the pipe did not end within {} s: {telemetry:?}",
+        _ if timed_out => Err(format!(
+            "the pipe did not end within {} s: {report:?}",
             timeout.as_secs()
         )
         .into()),
+        (Some(Err(error)), _) => Err(format!("{error}: {report:?}").into()),
+        (_, end) => Err(format!("the pipe ended {end:?}: {report:?}").into()),
     }
 }

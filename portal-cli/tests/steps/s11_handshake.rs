@@ -2,7 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use portal::{Failure, quinn, quinn::rustls::pki_types::CertificateDer, transport::TunnelKey};
+use portal::{
+    Failure, PublicationPhase, quinn, quinn::rustls::pki_types::CertificateDer,
+    transport::TunnelKey,
+};
 use tokio::net::UdpSocket;
 
 use crate::support::network::{
@@ -87,8 +90,9 @@ async fn quic_from_a_source_no_knock_admitted_gets_no_packet() {
     let attempt = endpoint.connect_with(config, relay, "127.0.0.1").unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(2), attempt).await;
     assert_eq!(relayed.await.unwrap(), 0, "the pitcher sent a packet");
-    assert!(pitcher.telemetry().datagrams > 0);
-    assert_eq!(pitcher.telemetry().answered, 0);
+    let telemetry = pitcher.state().now().pitch;
+    assert!(telemetry.datagrams > 0);
+    assert_eq!(telemetry.answered, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -135,7 +139,7 @@ async fn one_admission_admits_one_handshake_under_the_pinned_keys() {
         "a second handshake on one admission"
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(pitcher.telemetry().tunnels, 0);
+    assert_eq!(pitcher.state().now().pitch.tunnels, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -162,7 +166,7 @@ async fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
     completed.await.unwrap();
 
     pitcher_portal.retire();
-    assert!(!publication.is_active());
+    assert_ne!(publication.state().now().phase, PublicationPhase::Active);
     assert_eq!(
         pitcher
             .publish(pitcher.local_addresses().to_vec())
@@ -179,7 +183,7 @@ async fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             .await
             .is_err()
     );
-    let telemetry = late.telemetry();
+    let telemetry = late.state().now().catch;
     assert!(telemetry.discoveries > 0, "{telemetry:?}");
     assert_eq!(telemetry.answered, 0);
 }

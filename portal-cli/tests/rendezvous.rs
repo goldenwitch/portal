@@ -5,6 +5,7 @@ mod support;
 
 use std::time::Duration;
 
+use portal::End;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::network::{RENDEZVOUS, deploy, loopback, portals};
@@ -61,11 +62,11 @@ async fn a_lone_portal_never_knocks_itself() {
     let [portal] = portals(&community.manifest, 1).try_into().unwrap();
     let connection = portal.connect(&[loopback()], vec![]).unwrap();
     tokio::time::sleep(Duration::from_millis(1_500)).await;
-    let telemetry = connection.telemetry();
-    assert!(telemetry.catch.own > 0, "{telemetry:?}");
-    assert_eq!(telemetry.catch.knocks, 0, "{telemetry:?}");
-    assert_eq!(telemetry.pitch.datagrams, 0, "{telemetry:?}");
-    assert_eq!(telemetry.tunnels, 0);
+    let state = connection.state().now();
+    assert!(state.catch.own > 0, "{state:?}");
+    assert_eq!(state.catch.knocks, 0, "{state:?}");
+    assert_eq!(state.pitch.datagrams, 0, "{state:?}");
+    assert_eq!(state.tunnels, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -74,6 +75,7 @@ async fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
     let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
     let writing = writer.connect(&[loopback()], vec![]).unwrap();
     let mut reading = reader.connect(&[loopback()], vec![]).unwrap();
+    let mut written = writing.state();
 
     let sent = pattern(5, 3_000_000);
     let write = {
@@ -85,14 +87,11 @@ async fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
                 if index == 10 {
                     // The pipe buffers this much before any peer is found; once a tunnel
                     // carries it, every tunnel closes mid-stream, as a lost path would close it.
-                    while !(writing.telemetry().paired && writing.telemetry().live > 0) {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                    writing.sever_tunnels();
+                    assert!(writing.sever_tunnels().await >= 1);
                 }
             }
             writing.shutdown().await.unwrap();
-            writing.close().await.unwrap();
+            writing.close();
         })
     };
     let mut received = Vec::new();
@@ -107,11 +106,9 @@ async fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
         sent.len()
     );
     write.await.unwrap();
-    assert!(
-        reading.telemetry().tunnels >= 2,
-        "{:?}",
-        reading.telemetry()
-    );
+    assert_eq!(written.settled().await.ended, Some(End::Delivered));
+    let state = reading.state().now();
+    assert!(state.tunnels >= 2, "{state:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -147,22 +144,25 @@ async fn a_pipe_closed_before_any_peer_still_delivers() {
     let community = deploy(4, |_| {});
     let [early, late] = portals(&community.manifest, 2).try_into().unwrap();
     let mut early = early.connect(&[loopback()], vec![]).unwrap();
+    let mut closing = early.state();
     early
         .write_all(b"written before anyone came")
         .await
         .unwrap();
-    let closing = tokio::spawn(early.close());
+    early.close();
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let mut late = late.connect(&[loopback()], vec![]).unwrap();
+    let mut lately = late.state();
     late.shutdown().await.unwrap();
     let mut received = Vec::new();
     let read = tokio::time::timeout(RENDEZVOUS, late.read_to_end(&mut received)).await;
-    assert!(read.is_ok(), "no end: {:?}", late.telemetry());
+    assert!(read.is_ok(), "no end: {:?}", late.state().now());
     read.unwrap().unwrap();
     assert_eq!(received, b"written before anyone came");
-    closing.await.unwrap().expect("every byte was delivered");
-    late.close().await.unwrap();
+    assert_eq!(closing.settled().await.ended, Some(End::Delivered));
+    late.close();
+    assert_eq!(lately.settled().await.ended, Some(End::Delivered));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -221,11 +221,95 @@ async fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
+    let community = deploy(4, |_| {});
+    let [portal] = portals(&community.manifest, 1).try_into().unwrap();
+    let mut connection = portal.connect(&[loopback()], vec![]).unwrap();
+    let mut state = connection.state();
+    // Aborted while the first round's writes are in flight.
+    state
+        .until(|state| state.writes.launched > 0)
+        .await
+        .unwrap();
+    connection.abort();
+    let settled = state.settled().await;
+    assert_eq!(settled.ended, Some(End::Abandoned));
+    assert_eq!(
+        settled.writes.settled(),
+        settled.writes.launched,
+        "{settled:?}"
+    );
+}
+
+/// Pairs two connections, writes and ends one side's stream, and waits until the other side
+/// read it and acknowledged its end.
+async fn delivered_one_way(
+    writer: &std::sync::Arc<portal::Portal>,
+    reader: &std::sync::Arc<portal::Portal>,
+    close: bool,
+) -> (portal::Connection, portal::Connection) {
+    let mut writing = writer.connect(&[loopback()], vec![]).unwrap();
+    let mut reading = reader.connect(&[loopback()], vec![]).unwrap();
+    writing.write_all(b"hello").await.unwrap();
+    if close {
+        writing.close();
+    } else {
+        writing.shutdown().await.unwrap();
+    }
+    let mut buffer = [0; 5];
+    tokio::time::timeout(RENDEZVOUS, reading.read_exact(&mut buffer))
+        .await
+        .expect("the portals met")
+        .unwrap();
+    assert_eq!(&buffer, b"hello");
+    writing
+        .state()
+        .until(|state| state.end_acked)
+        .await
+        .unwrap();
+    (writing, reading)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_pipe_whose_end_arrived_is_delivered_when_its_portal_retires() {
+    let community = deploy(4, |_| {});
+    let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
+    let (writing, mut reading) = delivered_one_way(&writer, &reader, true).await;
+    let mut written = writing.state();
+    // The peer vanishes without ending its side, after this side's Portal retired.
+    writer.retire();
+    reading.abort();
+    let settled = tokio::time::timeout(RENDEZVOUS, written.settled())
+        .await
+        .expect("the pipe ended");
+    assert_eq!(settled.ended, Some(End::Delivered), "{settled:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
+    let community = deploy(4, |_| {});
+    let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
+    let (mut writing, mut reading) = delivered_one_way(&writer, &reader, false).await;
+    let mut written = writing.state();
+    // The peer vanishes without ending its side; only then does this side close, so its
+    // patience to find the peer again runs out before its linger does.
+    reading.abort();
+    reader.retire();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    writing.close();
+    let settled = tokio::time::timeout(RENDEZVOUS, written.settled())
+        .await
+        .expect("the pipe ended");
+    assert_eq!(settled.ended, Some(End::Delivered), "{settled:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bytes_written_before_a_drop_are_still_delivered() {
     let community = deploy(4, |_| {});
     let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
     let mut writing = writer.connect(&[loopback()], vec![]).unwrap();
     let mut reading = reader.connect(&[loopback()], vec![]).unwrap();
+    let mut written = writing.state();
 
     writing.write_all(b"x").await.unwrap();
     let mut first = [0; 1];
@@ -249,5 +333,8 @@ async fn bytes_written_before_a_drop_are_still_delivered() {
         received.len(),
         rest.len()
     );
-    reading.close().await.unwrap();
+    let mut read = reading.state();
+    reading.close();
+    assert_eq!(read.settled().await.ended, Some(End::Delivered));
+    assert_eq!(written.settled().await.ended, Some(End::Delivered));
 }
