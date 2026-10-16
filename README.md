@@ -39,8 +39,7 @@ pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 ```
 
 The [reference communities](communities/README.md) come with scripts that
-deploy every Dropspot and open two members' portals and an outsider's; CI runs
-them on every change.
+deploy every Dropspot and open two members' portals and an outsider's.
 
 ## Repository map
 

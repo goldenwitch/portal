@@ -41,14 +41,12 @@ pub struct Publication {
     windows: VecDeque<Window>,
 }
 
-/// A window the pitcher keeps: its shares, key, and addresses.
+/// A window the pitcher keeps: its shares, knock key, and sealed addresses.
 pub(crate) struct Window {
     w: u64,
     first: u64,
     width: Polynomial,
     length: Polynomial,
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) key: WindowKey,
     knock_key: KnockKey,
     sealed_addresses: Vec<u8>,
     /// Live from its first round until this, `knock_lifetime_ms` after the witnessed time of its
@@ -198,7 +196,6 @@ impl Window {
             width,
             length,
             knock_key: KnockKey::new(&key),
-            key,
             sealed_addresses,
             ends_ms: None,
             answered: false,

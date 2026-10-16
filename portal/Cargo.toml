@@ -3,9 +3,6 @@ name = "portal"
 version = "0.1.0"
 edition = "2024"
 
-[lib]
-path = "src/lib.rs"
-
 [features]
 # A portal clock that moves only when a test advances it. Only portal-cli's tests enable it.
 manual-clock = []

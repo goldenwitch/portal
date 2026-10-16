@@ -125,24 +125,23 @@ pub(crate) struct PublicationShared {
 }
 
 impl PublicationShared {
-    /// Ends the publication, unless it already ended: no more rounds, and its windows answer no
-    /// knocks. Then `portal` no longer holds it.
+    /// Ends the publication, unless it already ended: `portal` no longer holds it, so its place
+    /// is free by the time its phase shows the end; then no more rounds, and its windows answer
+    /// no knocks.
     pub(crate) fn end(self: &Arc<Self>, portal: &Portal, phase: PublicationPhase) {
-        {
-            let mut rounds = self.rounds.lock().expect("publication lock");
-            rounds.take();
-            self.state.update(|state| {
-                if state.phase == PublicationPhase::Active {
-                    state.phase = phase;
-                    state.next_due_ms = None;
-                }
-            });
-        }
         portal
             .publications
             .lock()
             .expect("publication lock")
             .retain(|publication| !Arc::ptr_eq(publication, self));
+        let mut rounds = self.rounds.lock().expect("publication lock");
+        rounds.take();
+        self.state.update(|state| {
+            if state.phase == PublicationPhase::Active {
+                state.phase = phase;
+                state.next_due_ms = None;
+            }
+        });
     }
 }
 

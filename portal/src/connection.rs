@@ -174,8 +174,9 @@ impl Decoder {
     }
 }
 
-/// How far the application has closed its side of the pipe. It only moves up: every verb
-/// raises it to its own level, so any interleaving of them gives the highest.
+/// How far the application has closed its side of the pipe. It only moves up: `close` and
+/// `abort` raise it to their own level, so any interleaving of them gives the highest; `shutdown`
+/// ends the stream and leaves it as it is.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Local {
     #[default]
@@ -1188,12 +1189,7 @@ impl Pipe {
                 link.refused = true;
                 link.fin();
                 self.progress.refused += 1;
-                // Paired only by hearing this peer, never exchanging a byte, and accepted on no
-                // tunnel where its answer may still establish: free again. So every tunnel this
-                // side accepted is with the session it pairs with now.
-                if !self.exchanged && !self.links.values().any(|link| link.ours && !link.refused) {
-                    self.peer = None;
-                }
+                self.release();
                 Ok(None)
             }
             Frame::Data(offset, bytes) => {
@@ -1277,6 +1273,17 @@ impl Pipe {
         }
         if self.current == Some(id) {
             self.current = None;
+        }
+        self.release();
+    }
+
+    /// Frees a pipe paired only by hearing its peer, never exchanging a byte, once no tunnel is
+    /// left where this side's acceptance may still be answered: refused or gone, no late answer
+    /// can establish a second session, so every tunnel this side accepted is with the session
+    /// it pairs with now.
+    fn release(&mut self) {
+        if !self.exchanged && !self.links.values().any(|link| link.ours && !link.refused) {
+            self.peer = None;
         }
     }
 
@@ -1430,5 +1437,33 @@ mod tests {
             .collect();
         assert_eq!(established, [Some(x)]);
         assert_eq!(pipe.peer, Some(x));
+    }
+
+    #[test]
+    fn a_pairing_whose_answer_can_no_longer_come_is_freed() {
+        let state = watch::Sender::new(ConnectionState::default());
+        let mut pipe = Pipe::new([0; 32], Lifecycle::from_ordered([0; 4]), state);
+        pipe.links.extend((0..3).map(|id| (id, Link::default())));
+        let (x, y) = ([1; 32], [2; 32]);
+        // X is heard on tunnels 0 and 1 and refuses this side on 0; tunnel 1 goes down before
+        // X answers there, so nothing can still establish with X, and Y pairs.
+        for event in [
+            Event::Frame(0, Frame::Hello(x)),
+            Event::Frame(1, Frame::Hello(x)),
+            Event::Frame(0, Frame::Refuse),
+            Event::Down(1),
+            Event::Frame(2, Frame::Hello(y)),
+            Event::Frame(
+                2,
+                Frame::Ack {
+                    received: 0,
+                    ended: false,
+                },
+            ),
+        ] {
+            assert_eq!(pipe.on_event(event), None);
+        }
+        assert_eq!(pipe.peer, Some(y));
+        assert!(pipe.links[&2].established());
     }
 }
