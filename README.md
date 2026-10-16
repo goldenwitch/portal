@@ -44,8 +44,11 @@ so it is not accidentally committed.
 ## Open a portal
 
 Members of a group open their portals and they find each other: each portal
-pitches and catches through the community's Dropspots at once, and the bytes
-written into one come out of the other.
+pitches and catches through the community's Dropspots at once, pairs with one
+other open portal of the group, and the bytes written into one come out of the
+other, in order and complete, whichever tunnels carry them. If a tunnel fails,
+the pair finds each other again and resends what was not yet acknowledged; a
+peer that is gone for good turns into an error, never a silent end.
 
 ```rust
 let portal = Portal::open("portal.key")?;

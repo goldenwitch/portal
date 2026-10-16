@@ -69,32 +69,151 @@ async fn a_lone_portal_never_knocks_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_portal_finds_another_peer_after_its_tunnels_close() {
+async fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
     let community = deploy(4, |_| {});
-    let [staying, leaving, arriving] = portals(&community.manifest, 3).try_into().unwrap();
-    let mut staying = staying.connect(&[loopback()], vec![]).unwrap();
+    let [writer, reader] = portals(&community.manifest, 2).try_into().unwrap();
+    let writing = writer.connect(&[loopback()], vec![]).unwrap();
+    let mut reading = reader.connect(&[loopback()], vec![]).unwrap();
 
+    let sent = pattern(5, 3_000_000);
+    let write = {
+        let sent = sent.clone();
+        tokio::spawn(async move {
+            let mut writing = writing;
+            for (index, chunk) in sent.chunks(100_000).enumerate() {
+                writing.write_all(chunk).await.unwrap();
+                if index == 10 {
+                    // Every tunnel closes mid-stream, as a lost path would close it.
+                    writing.sever_tunnels();
+                }
+            }
+            writing.shutdown().await.unwrap();
+            writing.close().await.unwrap();
+        })
+    };
+    let mut received = Vec::new();
+    tokio::time::timeout(RENDEZVOUS, reading.read_to_end(&mut received))
+        .await
+        .expect("the pipe ended")
+        .unwrap();
+    assert!(
+        received == sent,
+        "{} of {} bytes, in order",
+        received.len(),
+        sent.len()
+    );
+    write.await.unwrap();
+    assert!(
+        reading.telemetry().tunnels >= 2,
+        "{:?}",
+        reading.telemetry()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_vanishes_breaks_the_pipe() {
+    let community = deploy(4, |_| {});
+    let [staying, leaving] = portals(&community.manifest, 2).try_into().unwrap();
+    let mut staying = staying.connect(&[loopback()], vec![]).unwrap();
     let mut gone = leaving.connect(&[loopback()], vec![]).unwrap();
-    gone.write_all(b"first ").await.unwrap();
-    let mut buffer = [0; 6];
+    gone.write_all(b"first").await.unwrap();
+    let mut buffer = [0; 5];
     tokio::time::timeout(RENDEZVOUS, staying.read_exact(&mut buffer))
         .await
-        .expect("the first peer arrived")
+        .expect("the portals met")
         .unwrap();
-    assert_eq!(&buffer, b"first ");
-    // The first peer vanishes without ending its side: its tunnels close under the other.
+
+    // The peer vanishes without ending its side; a pair is for life, so the pipe breaks once
+    // idle_timeout_seconds pass without it.
     gone.abort();
     leaving.retire();
-
-    let mut next = arriving.connect(&[loopback()], vec![]).unwrap();
-    next.write_all(b"second").await.unwrap();
-    next.shutdown().await.unwrap();
     let mut rest = Vec::new();
-    tokio::time::timeout(RENDEZVOUS, staying.read_to_end(&mut rest))
+    let read = tokio::time::timeout(RENDEZVOUS, staying.read_to_end(&mut rest))
         .await
-        .expect("the next peer arrived and finished")
+        .expect("the pipe broke");
+    assert_eq!(
+        read.unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionAborted
+    );
+    assert!(staying.write_all(b"more").await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pipe_closed_before_any_peer_still_delivers() {
+    let community = deploy(4, |_| {});
+    let [early, late] = portals(&community.manifest, 2).try_into().unwrap();
+    let mut early = early.connect(&[loopback()], vec![]).unwrap();
+    early
+        .write_all(b"written before anyone came")
+        .await
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&rest), "second");
+    let closing = tokio::spawn(early.close());
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut late = late.connect(&[loopback()], vec![]).unwrap();
+    late.shutdown().await.unwrap();
+    let mut received = Vec::new();
+    let read = tokio::time::timeout(RENDEZVOUS, late.read_to_end(&mut received)).await;
+    assert!(read.is_ok(), "no end: {:?}", late.telemetry());
+    read.unwrap().unwrap();
+    assert_eq!(received, b"written before anyone came");
+    closing.await.unwrap().expect("every byte was delivered");
+    late.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_members_pair_two_and_never_mix_bytes() {
+    let community = deploy(4, |_| {});
+    let connections: Vec<_> = portals(&community.manifest, 3)
+        .into_iter()
+        .map(|portal| portal.connect(&[loopback()], vec![]).unwrap())
+        .collect();
+    let mut exchanges = tokio::task::JoinSet::new();
+    for (index, connection) in connections.into_iter().enumerate() {
+        exchanges.spawn(async move {
+            let message = pattern(index as u8 * 50, 100_000);
+            (index, exchange(connection, message).await)
+        });
+    }
+    // Two pair and finish; the third has no one left to pair with.
+    let mut finished = Vec::new();
+    while finished.len() < 2 {
+        let (index, received) = tokio::time::timeout(RENDEZVOUS, exchanges.join_next())
+            .await
+            .expect("a pair finished")
+            .unwrap()
+            .unwrap();
+        finished.push((index, received));
+    }
+    let [(first, at_first), (second, at_second)] = <[_; 2]>::try_from(finished).unwrap();
+    assert!(
+        at_first == pattern(second as u8 * 50, 100_000),
+        "{first} read {second}'s bytes"
+    );
+    assert!(
+        at_second == pattern(first as u8 * 50, 100_000),
+        "{second} read {first}'s bytes"
+    );
+    exchanges.abort_all();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
+    let community = deploy(2, |_| {});
+    let [portal] = portals(&community.manifest, 1).try_into().unwrap();
+    let mut connection = portal.connect(&[loopback()], vec![]).unwrap();
+    portal.retire();
+    let mut received = Vec::new();
+    let read = tokio::time::timeout(
+        Duration::from_secs(5),
+        connection.read_to_end(&mut received),
+    )
+    .await
+    .expect("the pipe broke at once");
+    assert_eq!(
+        read.unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionAborted
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -126,5 +245,5 @@ async fn bytes_written_before_a_drop_are_still_delivered() {
         received.len(),
         rest.len()
     );
-    reading.close().await;
+    reading.close().await.unwrap();
 }

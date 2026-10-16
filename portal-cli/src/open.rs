@@ -42,7 +42,7 @@ pub(super) async fn open(
     let telemetry = connection.telemetry();
     match carried {
         Ok(Ok(_)) => {
-            connection.close().await;
+            connection.close().await?;
             eprintln!("Closed: {telemetry:?}");
             Ok(())
         }

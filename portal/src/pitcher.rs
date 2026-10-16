@@ -379,11 +379,13 @@ async fn emit_rounds(portal: Arc<Portal>, state: Arc<PublicationState>, writer: 
             .and_then(Rounds::next_window_end_ms);
         let forget_at = window_ends.map(|ends| portal.clock.instant_of(ends));
         tokio::select! {
-            _ = ticks.tick() => {}
+            // Expiry first: a tick that falls on it emits nothing.
+            biased;
             _ = tokio::time::sleep_until(state.expires) => {
                 unregister(&portal, &state);
                 return;
             }
+            _ = ticks.tick() => {}
             _ = sleep_until_some(forget_at) => {
                 if let Some(rounds) = state.rounds.lock().expect("publication lock").as_mut() {
                     rounds.forget(portal.clock.now_ms());

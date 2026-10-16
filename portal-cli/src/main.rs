@@ -109,12 +109,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             listen,
             advertise,
             timeout,
-        } => runtime()?.block_on(open::open(
-            &key,
-            &listen,
-            advertise,
-            Duration::from_secs(timeout),
-        )),
+        } => {
+            let runtime = runtime()?;
+            let opened = runtime.block_on(open::open(
+                &key,
+                &listen,
+                advertise,
+                Duration::from_secs(timeout),
+            ));
+            // A read of standard input cannot be cancelled; the process ends without it.
+            runtime.shutdown_background();
+            opened
+        }
     }
 }
 
