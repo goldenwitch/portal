@@ -1,11 +1,11 @@
 # Choosing the quorum
 
-`quorum` is the fraction of Dropspots a round's pitch must open from, and it
+`quorum` is the fraction of Dropspots a window's pitches must open from, and it
 sets `quorum_dropspot_count` ([constraints](../spec/manifest.md#constraints)).
 It trades three protections against each other:
 
 - **Capture floor** `quorum_dropspot_count`: the indices needed to present a
-  recorded run to a catcher ([capture](../spec/formalism.md#capture)). Raised
+  recorded window to a catcher ([capture](../spec/formalism.md#capture)). Raised
   by a higher `quorum`.
 - **Withholding floor** `dropspot_count - quorum_dropspot_count + 1`: the
   indices needed to withhold every round

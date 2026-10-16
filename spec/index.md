@@ -32,7 +32,6 @@ and this index says where each name lives.
 - [Trust contract](trust.md): security that holds across steps, including
   community separation, secure entropy, and the failure categories such as
   `InvalidPortalKey`.
-- [Style](style.md): how spec documents and step tests are written.
 
 ## Code
 
@@ -41,5 +40,3 @@ and this index says where each name lives.
 - [The example source](../portal-cli/examples/manifest.toml) mints the
   community of the test vector.
 - [The step tests](../portal-cli/tests/steps/main.rs).
-- [`portal.vine`](../portal.vine) holds open work and the decisions behind the
-  specification.

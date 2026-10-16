@@ -35,12 +35,13 @@ key. Dropspot availability remains a delivery assumption.
   another, never both in the same rendezvous.
 - A pitch is sealed under a key derived from the group key and its
   Dropspot index, so only a member of the group can open it. Its encrypted
-  payload carries the `bootstrap`, round, witnessed time, and index-specific
-  `knock_material` share as defined in [step 5](steps/05-seal-pitches.md).
-- Each pitch carries one index-specific share of its round's `knock_material`.
-  A round's `knock_material` is reconstructable only from a quorum of distinct
-  index shares; shares
-  from different rounds never combine toward one round's quorum.
+  payload carries the publication id, round, witnessed time, and a share of
+  each window that covers its round, as defined in
+  [step 5](steps/05-seal-pitches.md).
+- A window's key is rebuildable only from its width shares at
+  `quorum_dropspot_count` distinct Dropspot indices and its length shares at
+  `round_quorum_count` distinct rounds of that window; shares of different
+  windows never combine.
 - Every pitch is bound to the Dropspot index it is written to and opens only
   when read from that index.
 - Every byte of a pitch is indistinguishable from random to anyone without the
@@ -105,7 +106,7 @@ whoever runs it.
 | --- | --- | --- | --- |
 | Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
 | Turn portal key | [3](steps/03-turn-portal-key.md) | Validated secret `portal.key` | `PortalKey` ready for discovery |
-| Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
+| Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and quorum checks | A window's key and addresses from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
 
@@ -119,10 +120,10 @@ Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
 `PeerNotAuthorized`, `PublicationInactive`, `KnockRejected`,
 `CapacityExceeded`, and `DeadlineExceeded`. They describe semantics, not frozen
 Rust names. A pitcher reports a rejected knock only locally. Errors and
-telemetry redact secrets, opened bootstrap bodies, window keys, and knock MACs.
+telemetry redact secrets, opened pitches, window keys, and knock MACs.
 
 ```text
-PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered
+PortalKeyTurned -> DiscoveryAuthenticated -> KnockAnswered
             -> PeerTlsAuthenticated -> ApplicationReady -> Closed
 ```
 
@@ -164,7 +165,7 @@ claims state their delivery and scheduling assumptions separately.
 | T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
-| T6 Material placement | The group secret and private keys remain local; pitches carry the specified bootstrap and sealing. |
+| T6 Material placement | The group secret and private keys remain local; pitches carry only the specified contents and sealing. |
 | T7 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T6, T8, and T9; rejection and loss of availability remain possible. |
 | T8 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
 | T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
@@ -184,12 +185,12 @@ artifacts.
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
 | Authority services denied; Dropspot and peer reachable | Discovery, a tunnel, and a request succeed with zero authority-service requests | all | T1 |
-| Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T6 |
+| Tampered publication id, round, witnessed time, share, or sealed addresses; a pitch from another group | No opened pitch, or no observed window | 8, 9 | T3, T6 |
 | Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T8 |
-| Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T6 |
-| Pitch malformed after opening | No candidate | 8 | T6, T7 |
-| One round opened from `quorum_dropspot_count` distinct Dropspots | Observed round; a second pitch from one Dropspot adds nothing | 9 | T3 |
-| Lingering pitches of earlier rounds | Form or extend only old runs; never break a current run | 9 | T3 |
+| Sealed pitches compared with random slots | Indistinguishable | 5 | T6 |
+| Pitch malformed after opening | Adds nothing | 8 | T6, T7 |
+| A window's shares from `quorum_dropspot_count` distinct Dropspots and `round_quorum_count` distinct rounds | Observed window; a second pitch from one Dropspot or one round adds nothing | 9 | T3 |
+| Lingering pitches of earlier rounds | Count only toward the windows that cover their rounds | 9 | T3 |
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
 | Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T9 |
 | Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T9 |
@@ -199,4 +200,4 @@ artifacts.
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
 | Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
-| Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |
+| Untrusted clock, portal replacement, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

@@ -47,60 +47,43 @@ shown here.
 - **Pitch**: one sealed message from a pitcher, exactly one slot in size and
   bound to one Dropspot index. Every byte is indistinguishable from random to
   anyone without the keys.
-- **Publication**: one sequence of rounds from a pitcher, with one bootstrap and
-  one publication nonce. Each publication is an independent axis; a pitcher may run
+- **Publication**: one sequence of rounds from a pitcher, named by a random
+  publication id. Each publication is an independent axis; a pitcher may run
   several in parallel, and a restart begins a new one.
 - **Round**: one numbered emission within a publication: one pitch to each of
   `dropspots_written_per_round` Dropspots chosen uniformly at random, each
   bound to the Dropspot it is written to, sharing one round number and one
-  witnessed time. Each pitch carries its index-specific share
-  of that round's `knock_material`; a quorum of distinct shares reconstructs
-  `knock_material`. The
-  round number is the round's coordinate on its publication's axis, starting
-  at 0.
-- **Poll**: one read of `dropspots_read_per_poll` Dropspots, chosen uniformly
-  at random, by a catcher.
-- **Quorum**: `quorum_dropspot_count` distinct Dropspot indices
+  witnessed time. Each pitch carries a share of every window that covers its
+  round. The round number is the round's coordinate on its publication's
+  axis, starting at 0.
+- **Window**: `window_rounds` contiguous rounds of one publication, numbered
+  by its last round. Its key is shared over the grid of its rounds and
+  Dropspots, and seals the addresses where the pitcher accepts knocks.
+- **Poll**: the catcher's `dropspots_read_per_poll` read loops, each reading
+  a Dropspot chosen uniformly at random.
+- **Quorum**: `quorum_dropspot_count` distinct Dropspot indices and
+  `round_quorum_count` distinct rounds of one window
   ([constraints](manifest.md#constraints)).
-- **Observed round**: a round whose `knock_material` the catcher has
-  reconstructed from
-  correctly opened pitches at a quorum of distinct Dropspot indexes.
-- **Contiguous run**: a sequence of observed rounds of one publication that
-  satisfies the contiguity rule. A catcher keeps a set of runs per publication.
+- **Observed window**: a window whose key the catcher has rebuilt from
+  correctly opened pitches that meet the quorum.
 - **Knock**: the first packet a catcher sends directly to a pitcher, keyed by
   an observed window's key. The dial is the knock and the pitcher's reply.
 
 ## Handoffs
 
-- **Local publication handoff**: `announce` registers and returns a
-  `PublicationHandle` and starts emission: one round every `round_period_ms`
-  while the publication is active. It completes at the dispatch boundary of
-  the first round. Runtime-owned execution carries the writes through
-  completion; per-write outcomes are publication telemetry. Handle retirement
-  or final-owner drop retires the publication and stops emission.
-- **Discovery handoff**: the most recent pitch in a run of
-  `required_contiguous_rounds` contiguous observed rounds, made available for
-  a knock. `discover` produces an
-  `AuthenticatedDiscovery` for the final round, retaining its canonical
-  `bootstrap` and reconstructed `knock_material`, plus the run's `run_block`.
-  `connect` consumes that handle and sends the `run_block` for pitcher
-  verification.
+- **Publication handoff**: an active publication, emitting one round every
+  `round_period_ms` (Step 4).
+- **Discovery**: an observed window's publication id, window number, key, and
+  addresses (Step 9).
 - **Direct contact**: the catcher knocks each address of an observed window
   and begins the tunnel handshake only after a valid reply. The pitcher
   answers only a valid knock, at most once per window.
-- **Active tunnel handoff**: `connect` or `accept` produces the active catcher
-  or pitcher tunnel used by request operations. `close` completes the tunnel
-  lifecycle.
+- **Ready tunnel**: the HTTP/3 connection authenticated by both pinned keys
+  (Step 11).
 
-The local handoff belongs to the pitcher of a rendezvous and the discovery handoff to
-its catcher; a portal never holds both for the same rendezvous. Each operation
-owns one handoff boundary and passes its result to the next operation.
-
-## State
-
-`PortalSessionState` is a compatibility summary with the variants `Ready`,
-`Announced`, `Discovered`, `Connected(Catcher | Pitcher)`, and `Closed`.
-Phase-owned handoffs carry operational authority.
+The publication belongs to the pitcher of a rendezvous and the discovery to
+its catcher; a portal never holds both for the same rendezvous. Each step
+owns one handoff and passes its result to the next.
 
 ## Terms
 
@@ -128,10 +111,8 @@ Phase-owned handoffs carry operational authority.
 - **Tunnel key**: a fresh key pair for one connection, whose pin the knock or
   reply carries and which TLS presents as a raw public key. The private key
   remains portal-local.
-- **Active publication**: a locally owned bootstrap, registered before
-  dispatch and retained for its lifetime.
-- **Bootstrap** (`bootstrap`): the dial addresses and publication nonce needed
-  to begin a direct tunnel.
+- **Active publication**: a publication the pitcher keeps, with its windows'
+  keys and addresses, while it emits rounds and answers knocks.
 - **Pin**: the SHA-256 of a tunnel key's `SubjectPublicKeyInfo`.
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
