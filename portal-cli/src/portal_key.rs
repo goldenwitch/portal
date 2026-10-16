@@ -13,15 +13,15 @@ pub(super) fn mint(
     group_label: &str,
     output_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    // Step 2: every failed check is InvalidPortalKey, before any network activity.
+    let invalid = |detail: String| format!("InvalidPortalKey: {detail}");
     if !community_path
         .extension()
         .is_some_and(|extension| extension == "community")
     {
-        return Err("COMMUNITY must be a .community file".into());
+        return Err(invalid("COMMUNITY must be a .community file".to_owned()).into());
     }
 
-    // Step 2: every failed check is InvalidPortalKey, before any network activity.
-    let invalid = |detail: String| format!("InvalidPortalKey: {detail}");
     let community_bytes = fs::read(community_path)
         .map_err(|error| invalid(format!("{}: {error}", community_path.display())))?;
     let hash_path = community_path.with_extension("hash");

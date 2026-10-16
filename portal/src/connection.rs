@@ -775,6 +775,7 @@ impl Pipe {
         let mut next_id = 0;
         let mut closing = self.shared.closing.subscribe();
         let mut linger_until = None;
+        let mut last_progress = (0, 0, false);
         let mut rejoin_by = None;
         let mut buffer = vec![0; FRAME_BYTES];
         let retired = self.portal.clone();
@@ -818,16 +819,20 @@ impl Pipe {
             }
             let has_link = self.links.values().any(Link::established);
             let lingering = *closing.borrow() == Closing::Linger;
-            if lingering && linger_until.is_none() {
-                if !self.exchanged && self.written == 0 {
-                    // Nothing to deliver, and no one to deliver it to.
-                    break Stop::Delivered;
-                }
+            if lingering && !self.exchanged && self.written == 0 {
+                // Nothing to deliver, and no one to deliver it to.
+                break Stop::Delivered;
+            }
+            // A dropped pipe lingers while it makes progress: its patience runs from the last
+            // byte acknowledged or received, never from the drop.
+            let progress = (self.acked, self.received, self.end_acked);
+            if lingering && (linger_until.is_none() || progress != last_progress) {
                 linger_until = Some(
                     self.patience
                         .map(|patience| later(Instant::now(), patience)),
                 );
             }
+            last_progress = progress;
             // A pair that loses every tunnel has its patience to find its peer again.
             if self.exchanged && !self.finished && !has_link {
                 if is_retired {

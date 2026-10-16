@@ -43,6 +43,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 /// An active publication's rounds and windows, shared with the knocks that may name them.
 pub(crate) struct PublicationState {
+    pub(crate) id: [u8; 32],
     /// `None` once retired: the windows and their keys are forgotten.
     rounds: Mutex<Option<Rounds>>,
     expires: Instant,
@@ -316,6 +317,7 @@ impl Pitcher {
             portal.record_publication(*rounds.id());
             let lifetime = Duration::from_secs(lifecycle.publication_lifetime_seconds);
             let state = Arc::new(PublicationState {
+                id: *rounds.id(),
                 rounds: Mutex::new(Some(rounds)),
                 expires: later(Instant::now(), lifetime),
                 writes: WriteCounters::default(),

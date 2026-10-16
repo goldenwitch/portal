@@ -177,6 +177,7 @@ impl Catcher {
             tokio::select! {
                 discovered = discoveries.next() => {
                     let (observed, discovery) = &*discovered;
+                    // Published since it was observed.
                     if self.portal.published(&discovery.publication_id) {
                         self.counters.own.fetch_add(1, Ordering::Relaxed);
                     } else if observed.elapsed() > self.stale_after {
@@ -273,6 +274,12 @@ async fn observe(
         let discoveries = observer.observe(&entry, snapshot.iter().map(|pitch| &**pitch));
         for discovery in discoveries {
             counters.discoveries.fetch_add(1, Ordering::Relaxed);
+            // A Portal is one role in a rendezvous: its own windows are never knocked, and their
+            // keys are not kept.
+            if portal.published(&discovery.publication_id) {
+                counters.own.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             discovered.append((Instant::now(), discovery));
         }
     }

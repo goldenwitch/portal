@@ -43,8 +43,8 @@ pub use tunnel::{
 
 use portal_core::parameters::Parameters;
 
-/// How many of its own most recent publication ids a Portal remembers, so its catcher never
-/// knocks them while their pitches linger.
+/// How many of its own most recent publication ids a Portal remembers after they retire, so its
+/// catcher never knocks them while their pitches linger.
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
 /// The runtime Portal opened from a secret `portal.key` file.
@@ -130,12 +130,16 @@ impl Portal {
         published.push_back(id);
     }
 
-    /// Whether `id` is one of this Portal's own publications.
+    /// Whether `id` is one of this Portal's own publications: any active one, or one of the most
+    /// recent retired ones whose pitches may linger.
     pub(crate) fn published(&self, id: &[u8; 32]) -> bool {
-        self.published
-            .lock()
-            .expect("publication lock")
-            .contains(id)
+        let active = self.publications.lock().expect("publication lock");
+        active.iter().any(|publication| &publication.id == id)
+            || self
+                .published
+                .lock()
+                .expect("publication lock")
+                .contains(id)
     }
 }
 
