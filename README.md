@@ -41,6 +41,19 @@ cargo run -p portal-cli -- validate portal.key
 with intended members; do not publish it. The repository ignores `portal.key`
 so it is not accidentally committed.
 
+## Run a rendezvous
+
+A member pitches through the community's Dropspots, and another member catches
+it and opens an HTTP/3 tunnel to it:
+
+```powershell
+cargo run -p portal-cli -- pitch portal.key --listen 192.0.2.10:7000
+cargo run -p portal-cli -- catch portal.key --message "hello"
+```
+
+The [reference communities](communities/README.md) come with scripts that
+deploy every Dropspot and run both sides; CI runs them on every change.
+
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal
@@ -52,20 +65,34 @@ so it is not accidentally committed.
 - [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
 	`no_std` functions with no I/O, starting with the community manifest parser
 	and community hash.
-- [`portal`](portal/Cargo.toml) is the core Rust library.
+- [`portal`](portal/Cargo.toml) is the core Rust library: the pitcher and
+	catcher runtimes, the Dropspot caller, the knock, and the HTTP/3 tunnel, on
+	tokio, quinn, and rustls.
+- [`portal-dropspot`](portal-dropspot/README.md) serves a Dropspot.
 - [`portal-cli`](portal-cli/README.md) owns the CLI workflows for community
-	minting, `PortalKey` provisioning, and validation.
+	minting, `PortalKey` provisioning, validation, and running a rendezvous.
+- [`communities`](communities/README.md) holds the reference communities, and
+	[`ci`](ci/) the scripts that deploy them.
 
 ## Development
 
 The Rust workspace acceptance gate runs formatting, compiler checks, Clippy,
-and the full test suite:
+and the full test suite, which carries rendezvous through Dropspots on
+`127.0.0.2` and up:
 
 ```powershell
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
+```
+
+CI also deploys each reference community and carries a rendezvous through it:
+
+```sh
+cargo build --release -p portal-dropspot -p portal-cli
+ci/loopback.sh
+ci/bridge.sh   # needs Docker; PORTAL_BRIDGE_IPV6=0 without IPv6
 ```
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.

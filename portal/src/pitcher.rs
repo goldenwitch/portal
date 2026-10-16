@@ -37,6 +37,9 @@ use crate::{
 /// How many unread datagrams an address queues before it drops more.
 const KNOCK_QUEUE: usize = 1024;
 
+/// How long a source stays admitted after its handshake fails, so QUIC can tell it so.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
+
 /// An active publication's rounds and windows, shared with the knocks that may name them.
 pub(crate) struct PublicationState {
     /// `None` once retired: the windows and their keys are forgotten.
@@ -524,6 +527,8 @@ async fn accept_handshakes(
                 }
                 Err(_) => {
                     counters.failed_handshakes.fetch_add(1, Ordering::Relaxed);
+                    // The admission covers the handshake's own closing packets.
+                    tokio::time::sleep(CLOSE_GRACE).await;
                     address.admitted.remove(&source);
                 }
             }

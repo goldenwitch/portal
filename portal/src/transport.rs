@@ -400,3 +400,125 @@ impl ClientCertVerifier for PinCheck {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use super::*;
+
+    const IDLE: Duration = Duration::from_secs(5);
+
+    fn loopback() -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+    }
+
+    /// Serves one handshake under `config`, returning whether it completed.
+    async fn serve(config: quinn::ServerConfig) -> (SocketAddr, tokio::task::JoinHandle<bool>) {
+        let endpoint = quinn::Endpoint::server(config, loopback()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let incoming = endpoint.accept().await.unwrap();
+            let completed = match incoming.await {
+                Ok(connection) => {
+                    // The client's key is checked once its last flight arrives.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    connection.close_reason().is_none()
+                }
+                Err(_) => false,
+            };
+            endpoint.close(0u32.into(), b"");
+            completed
+        });
+        (address, task)
+    }
+
+    /// Dials `address`, keeping a completed connection open until the server has decided.
+    async fn dial(config: quinn::ClientConfig, address: SocketAddr) -> Option<quinn::Connection> {
+        let endpoint = quinn::Endpoint::client(loopback()).unwrap();
+        let connecting = endpoint.connect_with(config, address, "127.0.0.1").unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), connecting).await {
+            Ok(Ok(connection)) => Some(connection),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_two_pinned_keys_complete_a_handshake() {
+        let (pitcher, catcher) = (
+            TunnelKey::generate().unwrap(),
+            TunnelKey::generate().unwrap(),
+        );
+        let (server, server_check) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (address, served) = serve(server).await;
+        let (client, client_check) = catcher.dial_config(*pitcher.pin(), IDLE);
+        let _connection = dial(client, address).await.expect("a connection");
+        assert!(served.await.unwrap());
+        assert!(!server_check.mismatched() && !client_check.mismatched());
+    }
+
+    #[tokio::test]
+    async fn a_key_whose_pin_differs_fails_on_either_side() {
+        let (pitcher, catcher) = (
+            TunnelKey::generate().unwrap(),
+            TunnelKey::generate().unwrap(),
+        );
+        let other = TunnelKey::generate().unwrap();
+
+        let (server, server_check) = pitcher.accept_config(*other.pin(), IDLE);
+        let (address, served) = serve(server).await;
+        let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
+        let _connection = dial(client, address).await;
+        assert!(!served.await.unwrap());
+        assert!(server_check.mismatched());
+
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (address, served) = serve(server).await;
+        let (client, client_check) = catcher.dial_config(*other.pin(), IDLE);
+        assert!(dial(client, address).await.is_none());
+        assert!(client_check.mismatched());
+        assert!(!served.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_missing_client_key_fails() {
+        let (pitcher, catcher) = (
+            TunnelKey::generate().unwrap(),
+            TunnelKey::generate().unwrap(),
+        );
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (address, served) = serve(server).await;
+        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin()))).with_no_client_auth();
+        let _connection = dial(finish_client(tls, transport(IDLE, false)), address).await;
+        assert!(!served.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_certificate_is_never_accepted_for_a_raw_public_key() {
+        let pitcher = TunnelKey::generate().unwrap();
+        // A certificate for a key whose pin the pitcher expects.
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let certificate = rcgen::CertificateParams::new(Vec::<String>::new())
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let pin_c = knock::pin(&rcgen::PublicKeyData::subject_public_key_info(&key));
+        let (server, _) = pitcher.accept_config(pin_c, IDLE);
+        let (address, served) = serve(server).await;
+        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin())))
+            .with_client_auth_cert(
+                vec![certificate.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+            )
+            .unwrap();
+        let _connection = dial(finish_client(tls, transport(IDLE, false)), address).await;
+        assert!(!served.await.unwrap());
+
+        // And a catcher never accepts a pitcher's certificate.
+        let catcher = TunnelKey::generate().unwrap();
+        let (address, served) = serve(dropspot_server().unwrap()).await;
+        let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
+        assert!(dial(client, address).await.is_none());
+        assert!(!served.await.unwrap());
+    }
+}

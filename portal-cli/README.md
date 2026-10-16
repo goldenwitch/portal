@@ -2,8 +2,8 @@
 
 `portal-cli` is the single command-line entry point for the Portal provisioning
 workflow: community manifest creation and validation, `PortalKey` minting, and
-opening and validating `portal.key` as a runtime `Portal`. Runtime networking
-and rendezvous operations are not implemented yet.
+opening and validating `portal.key` as a runtime `Portal`. Its `pitch` and
+`catch` commands run one rendezvous through a community's Dropspots.
 
 ## Workflow
 
@@ -38,3 +38,24 @@ cargo run -p portal-cli -- validate portal.key
 The source holds the manifest name and version, the ordered Dropspot list, the
 community settings, and the lifecycle settings, with any comments and spacing
 its authors want. A Dropspot's position in the list is its index.
+
+## Rendezvous
+
+```powershell
+cargo run -p portal-cli -- pitch portal.key --listen 192.0.2.10:7000 --tunnels 1
+cargo run -p portal-cli -- catch portal.key --message "hello"
+```
+
+- `pitch` reads knocks at each `--listen` address, publishes the `--advertise`
+  addresses (the listening ones by default), and answers every HTTP/3 request on
+  each tunnel with its method, path, and body. `--tunnels` exits once that many
+  tunnels have closed. A pitcher behind address translation advertises its
+  public address.
+- `catch` polls the community's Dropspots, knocks each window it observes, and
+  once a tunnel is ready sends `--message` through it and prints the reply.
+  `--timeout` gives up after that many seconds and prints what it read, opened,
+  and knocked.
+
+Both need the community's Dropspots to be running; see
+[`portal-dropspot`](../portal-dropspot/README.md) and the
+[reference communities](../communities/README.md).

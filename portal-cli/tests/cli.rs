@@ -113,3 +113,23 @@ fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
     assert!(!rejected.status.success());
     assert!(stderr(&rejected).contains("lowercase hexadecimal"));
 }
+
+#[test]
+fn each_reference_community_is_minted_from_its_source() {
+    let communities = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../communities");
+    let mut minted = 0;
+    for entry in fs::read_dir(&communities).unwrap() {
+        let source = entry.unwrap().path();
+        if source.extension() != Some(OsStr::new("toml")) {
+            continue;
+        }
+        let parsed = toml::from_str(&fs::read_to_string(&source).unwrap()).unwrap();
+        let manifest = portal_cli::mint(&parsed).unwrap();
+        let community = fs::read_to_string(source.with_extension("community")).unwrap();
+        let hash = fs::read_to_string(source.with_extension("hash")).unwrap();
+        assert_eq!(community, manifest.community_file(), "{}", source.display());
+        assert_eq!(hash, manifest.hash_file(), "{}", source.display());
+        minted += 1;
+    }
+    assert!(minted >= 2);
+}
