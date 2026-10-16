@@ -229,10 +229,11 @@ pub async fn request(
         .body(())
         .unwrap();
     let mut stream = sender.send_request(request).await.unwrap();
+    // The Dropspot may answer early and stop the request side.
     if let Some(body) = body {
-        stream.send_data(Bytes::from(body)).await.unwrap();
+        let _ = stream.send_data(Bytes::from(body)).await;
     }
-    stream.finish().await.unwrap();
+    let _ = stream.finish().await;
     let response = stream.recv_response().await.unwrap();
     let body = read_body(&mut stream).await;
     drive.abort();

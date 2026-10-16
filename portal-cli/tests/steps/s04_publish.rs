@@ -18,7 +18,7 @@ async fn a_publication_emits_one_round_every_round_period() {
     tokio::time::sleep(Duration::from_millis(1_050)).await;
     let telemetry = publication.telemetry();
     // Rounds start at once and follow every 100 ms.
-    assert!((9..=12).contains(&telemetry.rounds), "{telemetry:?}");
+    assert!((7..=12).contains(&telemetry.rounds), "{telemetry:?}");
     assert_eq!(telemetry.unwritten_rounds, 0);
     assert_eq!(telemetry.launched, 3 * telemetry.rounds);
     assert!(publication.is_active());

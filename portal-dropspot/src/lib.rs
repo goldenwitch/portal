@@ -215,6 +215,8 @@ async fn store(
             chunk.advance(length);
         }
         if body.len() > slot_size_bytes {
+            // Answer early, and tell the caller to stop sending (RFC 9114, 4.1).
+            stream.stop_sending(h3::error::Code::H3_NO_ERROR);
             return Ok(StatusCode::PAYLOAD_TOO_LARGE);
         }
     }

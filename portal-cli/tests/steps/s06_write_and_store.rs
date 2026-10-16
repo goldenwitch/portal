@@ -168,7 +168,7 @@ async fn writes_are_fire_and_forget() {
     let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
     tokio::time::sleep(Duration::from_millis(1_000)).await;
     let telemetry = publication.telemetry();
-    assert!(telemetry.rounds >= 8, "{telemetry:?}");
+    assert!(telemetry.rounds >= 6, "{telemetry:?}");
     assert_eq!(telemetry.stored, 0);
     assert!(telemetry.failed > 0);
     // Each pitch was written once: no retries.

@@ -157,10 +157,15 @@ async fn exchange_on(
             .send_request(request)
             .await
             .map_err(|error| http(&error))?;
-        if let Some(body) = body {
-            stream.send_data(body).await.map_err(|error| http(&error))?;
+        // A Dropspot may answer before it has read the whole body and stop the request side,
+        // so the response is read even when sending the body fails.
+        let sent = match body {
+            Some(body) => stream.send_data(body).await,
+            None => Ok(()),
+        };
+        if sent.is_ok() {
+            let _ = stream.finish().await;
         }
-        stream.finish().await.map_err(|error| http(&error))?;
         let response = stream.recv_response().await.map_err(|error| http(&error))?;
         let mut received = BytesMut::new();
         while let Some(mut chunk) = stream.recv_data().await.map_err(|error| http(&error))? {

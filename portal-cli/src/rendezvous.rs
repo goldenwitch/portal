@@ -23,6 +23,14 @@ pub(super) async fn pitch(
     } else {
         advertise
     };
+    if advertise
+        .iter()
+        .any(|address| address.ip().is_unspecified())
+    {
+        return Err(
+            "a pitcher bound to an unspecified address must --advertise where it is reached".into(),
+        );
+    }
     let publication = pitcher.publish(advertise.clone())?;
     let parameters = portal.parameters();
     println!(
