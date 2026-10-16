@@ -85,9 +85,6 @@ address_count_encoding = "u8"
 address_family_encoding = "u8"
 address_port_encoding = "u16-big-endian"
 publication_id_bytes = 32
-clock_uncertainty_ms = 250
-negotiation_close_code = 256
-negotiation_close_reason = "tunnel negotiation failed"
 cleartext_version_marker = false
 reserves_extension_space = false
 digest_algorithm = "SHA-256"
@@ -135,11 +132,6 @@ alpn = "h3"
 mutual_authentication = true
 resumption_disabled = true
 zero_rtt_disabled = true
-
-[protocol.opening]
-time_path = "/portal.Portal/Time"
-confirm_path = "/portal.Portal/Time/Confirm"
-header_prefix = "portal-"
 ```
 
 ## Constraints
@@ -194,5 +186,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-da4b15b7d06ce429a18c8d3412c8c06e0421d7c6f7d543e12f9cd2ef84fdd08c
+755cb3d754068bb6986d7e1066505c67acc6b107b937939465b5abe870ac507f
 ```

@@ -1,9 +1,10 @@
 //! The Portal runtime library.
 //!
-//! The specification ends a rendezvous with a ready tunnel (Step 12): an
-//! HTTP/3 connection over QUIC whose two ends are pinned by the knock, and a
-//! time agreement that bounds its life. Portal adds nothing to that
-//! connection; this section says how the library interprets it.
+//! The specification ends a rendezvous with a ready tunnel (Step 11): an
+//! HTTP/3 connection over QUIC whose two ends are pinned by the knock. The
+//! tunnel is generic: Portal adds nothing to that connection, and anything
+//! more, such as agreeing time, belongs to a protocol built on top of it.
+//! This section says how the library interprets the connection.
 //!
 //! # Tunnel streams
 //!
@@ -12,22 +13,21 @@
 //!   needs another channel, because HTTP/3 already carries any number of
 //!   independent, ordered, flow-controlled bidirectional streams.
 //! - One request stream is one application exchange. Its method, path,
-//!   headers, and body belong to the application; Portal reserves only the
-//!   two time-exchange requests that precede it, and it adds no headers,
-//!   framing, identifiers, or replay protection of its own.
+//!   headers, and body belong to the application; Portal reserves none of
+//!   them, and it adds no headers, framing, identifiers, or replay
+//!   protection of its own.
 //! - Every request on the connection comes from the peer whose pinned key
 //!   holds it, a member of the group that observed the window. That is the
 //!   only authorization Portal provides; deciding what a request may do,
 //!   whether to run it more than once, and in what order, is the
 //!   application's.
-//! - Once the time exchange completes, the connection belongs to the
+//! - Once the handshake completes, the connection belongs to the
 //!   application, and nothing Portal checks reaches past that point: what the
 //!   peer sends is the peer's choice. The library only acts on its own end:
 //!   it keeps the connection alive with QUIC PINGs while the application
 //!   holds the tunnel, and closes it when the application lets it go or its
 //!   `Portal` retires. A tunnel the application stops holding times out
-//!   after `idle_timeout_seconds` of silence. The agreement is exposed so the
-//!   application can read and send times on the shared clock.
+//!   after `idle_timeout_seconds` of silence.
 //! - Closing a stream ends one exchange; closing the connection ends the
 //!   tunnel. A new tunnel needs a new knock.
 //!

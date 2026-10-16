@@ -95,8 +95,9 @@ whoever runs it.
   the window's key. The tunnel is standard HTTP/3 over QUIC with TLS 1.3, in
   which each side proves live possession of its pinned key, so the trust the
   knock proved holds the connection and nothing is added to TLS.
-- The two clocks are compared only once the connection is authenticated, and
-  no deadline spans the two portals before they agree time.
+- The two portals' clocks are never compared: every time limit is one side's
+  local duration, and the tunnel is generic, so any time agreement belongs to
+  a protocol built on top of it.
 
 ## Verification transitions
 
@@ -107,7 +108,6 @@ whoever runs it.
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
-| Agree time | [12](steps/12-agree-time.md) | Time exchange on that connection | Shared clock for the tunnel's life |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -116,15 +116,14 @@ failure.
 
 Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
 `InvalidMessage`, `InvalidState`, `DiscoveryAuthenticationFailed`,
-`PeerNotAuthorized`, `CredentialInvalid`, `PublicationInactive`,
-`ConnectionBindingFailed`, `InvalidNegotiation`, `KnockRejected`,
+`PeerNotAuthorized`, `PublicationInactive`, `KnockRejected`,
 `CapacityExceeded`, and `DeadlineExceeded`. They describe semantics, not frozen
 Rust names. A pitcher reports a rejected knock only locally. Errors and
 telemetry redact secrets, opened bootstrap bodies, window keys, and knock MACs.
 
 ```text
 PortalKeyValidated -> PortalOpened -> DiscoveryAuthenticated -> KnockAnswered
-            -> PeerTlsAuthenticated -> TimeAgreed -> ApplicationReady -> Closed
+            -> PeerTlsAuthenticated -> ApplicationReady -> Closed
 ```
 
 The pitcher uses its registered publication in place of received discovery,
@@ -184,7 +183,7 @@ artifacts.
 
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
-| Authority services denied; Dropspot and peer reachable | Discovery, time exchange, and a request succeed with zero authority-service requests | all | T1 |
+| Authority services denied; Dropspot and peer reachable | Discovery, a tunnel, and a request succeed with zero authority-service requests | all | T1 |
 | Tampered addresses, nonce, round, or witnessed time; a pitch from another group | No candidate | 8 | T3, T6 |
 | Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T8 |
 | Sealed pitches compared with random slots | The randomness check in [step 5](steps/05-seal-pitches.md) passes | 5 | T6 |
@@ -194,13 +193,10 @@ artifacts.
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
 | Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T9 |
 | Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T9 |
-| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |
+| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 11 | T3, T4 |
 | Copy of a valid knock that arrives first, from another source | Its source fails the handshake without the pinned key; the window is spent | 10, 11 | T4, T10 |
 | Missing client key, a certificate, or a key whose pin differs | Handshake fails | 11 | T2, T4 |
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
-| Publication retires during the time exchange | No ready tunnel | 12 | T3, T4 |
-| Changed timestamp, duplicate header, or wrong method, path, or order | Exchange fails | 12 | T7 |
-| Publication retirement races the pitcher's readiness commit | Retirement first rejects; readiness first leaves the connection to its agreement | 12 | T3, T4 |
-| `Portal` retirement races readiness | Retirement first rejects | 12 | T2, T7 |
+| Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
 | Untrusted clock, portal replacement, credential deadline, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

@@ -1,8 +1,10 @@
 # Step 11: Handshake
 
 The handshake turns an answered knock into a tunnel: HTTP/3 over QUIC, with
-TLS 1.3, run as the standards define them. Trust was proved in the knock;
-this step only holds each side to the key the knock vouched for.
+TLS 1.3, run as the standards define them. It is the last step: trust was
+proved in the knock, this step only holds each side to the key the knock
+vouched for, and the tunnel it produces is generic, for any protocol built on
+top of it.
 
 The catcher dials the address that answered its knock from Step 10, as the TLS
 client, and the pitcher accepts it, as the TLS server, from the source its
@@ -42,10 +44,13 @@ accept(admission) -> Connection                  # the pitcher
 - The pitcher MUST NOT send a QUIC packet to a source it has not admitted.
   Each admission admits one handshake; another connection needs another
   knock.
-- Each side MUST abandon a handshake, and Step 12's exchange after it, that
-  does not complete within `handshake_budget_seconds` of the knock's reply,
-  by its own monotonic clock, and fail with `DeadlineExceeded`. The budget is
-  a local duration, so it needs no agreed time.
+- Each side MUST abandon a handshake that does not complete within
+  `handshake_budget_seconds` of the knock's reply, by its own monotonic
+  clock, and fail with `DeadlineExceeded`. The budget is a local duration, so
+  the two clocks never need to agree.
+- The pitcher MUST complete a handshake only if its `Portal` and the window's
+  publication are still active, serialized with their retirement, so a
+  retired publication never yields a tunnel.
 - Each side MUST set QUIC's `max_idle_timeout` to `idle_timeout_seconds`.
   The connection lives as long as it is not idle that long, and QUIC's own
   keep-alive is how a side keeps it: while the application holds the tunnel,
@@ -66,5 +71,6 @@ accept(admission) -> Connection                  # the pitcher
 
 ## Produces
 
-- For each side, an HTTP/3 connection authenticated by both pinned keys, and
-  the window it belongs to.
+- For each side, a ready tunnel: an HTTP/3 connection authenticated by both
+  pinned keys, which the application uses directly, and the window it
+  belongs to.

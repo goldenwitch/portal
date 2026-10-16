@@ -18,7 +18,6 @@ and this index says where each name lives.
 9. [Observe and hand off](steps/09-observe-and-hand-off.md)
 10. [Knock](steps/10-knock.md)
 11. [Handshake](steps/11-handshake.md)
-12. [Agree time](steps/12-agree-time.md)
 
 ## Reference
 

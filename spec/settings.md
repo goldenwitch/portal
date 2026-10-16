@@ -39,10 +39,7 @@ version marker.
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10 |
 | Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys, pinned by SHA-256 of SubjectPublicKeyInfo | 10, 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
-| Opening paths and headers | `/portal.Portal/Time`, `/Time/Confirm`, `portal-*` | 12 |
-| Clock uncertainty | 250 ms | 12 |
-| Negotiation close | `0x100`, `tunnel negotiation failed` | 12 |
 | `publication_lifetime_seconds` | 3600 | 4 |
-| `handshake_budget_seconds` | 30 | 11, 12 |
+| `handshake_budget_seconds` | 30 | 11 |
 | `idle_timeout_seconds`, QUIC's `max_idle_timeout` for a tunnel | 30 | 11 |
 | `max_active_publications` | 64 | 4, 10 |
