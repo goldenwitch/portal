@@ -34,7 +34,7 @@ community-table   = LF %s"[community]" LF
                     %s"opened_journal_entries = " uint LF
                     %s"window_rounds = " uint LF
                     %s"round_period_ms = " uint LF
-                    %s"round_gap_limit_ms = " uint LF
+                    %s"knock_lifetime_ms = " uint LF
                     %s"dial_address_limit = " dec-octet LF
                     %s"request_deadline_ms = " uint LF
                     %s"well_known_port = " port-number LF
@@ -115,8 +115,7 @@ binary_header_encoding = "lowercase-hex-32-bytes"
 group = "portal.group"
 pitch_key = "portal.pitch.key"
 window_addresses = "portal.window.addresses"
-knock_round_key = "portal.knock.round_key"
-knock_nonce = "portal.knock.nonce"
+knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
 tunnel_key = "portal.tunnel.key"
@@ -167,8 +166,8 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `slots_per_dropspot` is at least 2, and `slot_size_bytes` is in
   4096..65536.
 - `journal_entries`, `opened_journal_entries`, `window_rounds`,
-  `round_period_ms`, and `request_deadline_ms` are positive, and `round_gap_limit_ms` exceeds
-  `round_period_ms`.
+  `round_period_ms`, `knock_lifetime_ms`, and `request_deadline_ms` are
+  positive.
 - `dial_address_limit` and `well_known_port` are positive.
 - In each quorum table, `numerator` and `denominator` are positive, and
   `numerator` is at most `denominator`.
@@ -210,5 +209,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-34ad3d69d718f7275890ab671a5a4184b1dbd47e44680367df25bb8341bb0f90
+663cfe79fe61c91314969c2d12f2f9aab9e6532946dd3dc7027fdbc5d235318f
 ```

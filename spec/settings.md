@@ -22,10 +22,10 @@ version marker.
 | `journal_entries`, the most entries a catcher's journal holds | Pending | 1, 7 |
 | `opened_journal_entries`, the most entries a catcher's opened journal holds | Pending | 1, 8 |
 | `quorum`, the fraction that sets `quorum_dropspot_count`, the distinct Dropspots a window needs | Pending | 1, 4, 5, 9, 12 |
-| `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 12 |
+| `window_rounds`, the contiguous rounds in a window | Pending | 1, 4, 5, 9, 10, 12 |
 | `round_quorum`, the fraction that sets `round_quorum_count`, the distinct rounds a window needs | Pending | 1, 4, 9 |
 | `round_period_ms` | Pending | 1, 4, 10 |
-| `round_gap_limit_ms`, gap limit and knock nonce lifetime | Pending | 1, 10 |
+| `knock_lifetime_ms`, how long after its last round a window answers a knock | Pending | 1, 10 |
 | `dial_address_limit` | Pending | 1, 4 |
 | `request_deadline_ms` | 5000 | 7 |
 | `well_known_port` | 443 | 1, 6, 7 |

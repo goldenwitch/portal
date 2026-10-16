@@ -277,7 +277,7 @@ mod tests {
                 opened_journal_entries: 1,
                 window_rounds: 1,
                 round_period_ms: 1,
-                round_gap_limit_ms: 2,
+                knock_lifetime_ms: 2,
                 dial_address_limit: 1,
                 request_deadline_ms: 1,
                 well_known_port: 443,
@@ -329,7 +329,7 @@ mod tests {
                 opened_journal_entries: 1_024,
                 window_rounds: 3,
                 round_period_ms: 1_000,
-                round_gap_limit_ms: 5_000,
+                knock_lifetime_ms: 5_000,
                 dial_address_limit: 8,
                 request_deadline_ms: 5_000,
                 well_known_port: 443,
@@ -395,11 +395,11 @@ mod tests {
         let manifest = example_manifest();
         assert_eq!(
             manifest.hash_file(),
-            "34ad3d69d718f7275890ab671a5a4184b1dbd47e44680367df25bb8341bb0f90"
+            "663cfe79fe61c91314969c2d12f2f9aab9e6532946dd3dc7027fdbc5d235318f"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         let expected =
-            decode_hex(b"6124e22a0e4be6c3d64d0e3886b0c9daeca9e761599b0d2ce49431062497596d")
+            decode_hex(b"90b143ef017a3e4f6905af59608e264c0d07c5b5308e64a681ef535ee1f3d5ab")
                 .unwrap();
 
         assert_eq!(key.group_key().as_slice(), expected.as_slice());

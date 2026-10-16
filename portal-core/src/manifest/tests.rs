@@ -27,7 +27,7 @@ fn settings() -> ManifestSettings {
             opened_journal_entries: 1_024,
             window_rounds: 3,
             round_period_ms: 1_000,
-            round_gap_limit_ms: 5_000,
+            knock_lifetime_ms: 5_000,
             dial_address_limit: 8,
             request_deadline_ms: 5_000,
             well_known_port: 443,
@@ -348,9 +348,9 @@ fn constraints_reject_settings_the_grammar_admits() {
     };
 
     assert!(
-        violations(|settings| settings.community.round_gap_limit_ms = 1_000)
+        violations(|settings| settings.community.knock_lifetime_ms = 0)
             .iter()
-            .any(|violation| violation.contains("round_gap_limit_ms"))
+            .any(|violation| violation.contains("knock_lifetime_ms"))
     );
     assert!(
         violations(|settings| settings.community.quorum.numerator = 5)

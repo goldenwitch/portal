@@ -54,7 +54,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     let opened_journal_entries = lines.uint("opened_journal_entries")?;
     let window_rounds = lines.uint("window_rounds")?;
     let round_period_ms = lines.uint("round_period_ms")?;
-    let round_gap_limit_ms = lines.uint("round_gap_limit_ms")?;
+    let knock_lifetime_ms = lines.uint("knock_lifetime_ms")?;
     let dial_address_limit = lines.value("dial_address_limit", "an integer in 0..255", |raw| {
         syntax::uint(raw).and_then(|value| u8::try_from(value).ok())
     })?;
@@ -105,7 +105,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             opened_journal_entries,
             window_rounds,
             round_period_ms,
-            round_gap_limit_ms,
+            knock_lifetime_ms,
             dial_address_limit,
             request_deadline_ms,
             well_known_port,

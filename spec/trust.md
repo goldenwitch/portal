@@ -84,11 +84,13 @@ whoever runs it.
 
 ## Direct contact and tunnels
 
-- Direct contact begins with a knock that proves the preshared trust. A knock
-  that reaches the wrong location reveals only the catcher's own address and
-  one opaque packet. A pitcher silently reads every knock and replies only to
-  one that proves the preshared trust, and a catcher dials only literal
-  addresses taken from a pitch.
+- Direct contact begins with a knock keyed by a window's key, which only a
+  member that rebuilt the window from its pitches holds, so a valid knock
+  proves both the preshared trust and that the catcher observed the window. A
+  knock that reaches the wrong location reveals only the catcher's own address
+  and one opaque packet. A pitcher silently reads every knock and replies only
+  to a valid one, at most once per window, and a catcher dials only literal
+  addresses taken from a window.
 - Before a session becomes ready, the pitcher verifies a connection-bound
   block containing exactly `required_contiguous_rounds` contiguous round
   records. Each record holds its round's `knock_material`, which only a catcher
@@ -106,7 +108,7 @@ whoever runs it.
 | Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
 | Turn portal key | [3](steps/03-turn-portal-key.md) | Validated secret `portal.key` | `PortalKey` ready for discovery |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and replay checks | Bootstrap from a member of the group |
-| Accept knock | [10](steps/10-knock.md) | Knock authentication, a fresh unused nonce, and a matching destination | Reply proving the round key; handshake permitted |
+| Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply proving the window key; source admitted to the handshake |
 | Issue tunnel credential | [11](steps/11-handshake.md) | Fresh key generation | Per-tunnel credential and locally retained private key |
 | Authenticate tunnel | [11](steps/11-handshake.md), [12](steps/12-authorize-and-agree-time.md) | Leaf validation, live possession, a verified `run_block` of `required_contiguous_rounds` rounds, and connection-bound proofs under the tunnel key | Authenticated connection tied to its bootstrap and roles |
 | Agree time | [12](steps/12-authorize-and-agree-time.md) | Authenticated time exchange on that connection | Time basis for action validation |
@@ -200,7 +202,7 @@ artifacts.
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
 | Missing, malformed, noncontiguous, or mismatched `run_block` | No ready session | 12 | T11 |
 | `required_contiguous_rounds` contiguous records, each holding its round's `knock_material` | Pitcher verifies the block before authorization proceeds | 12 | T11 |
-| Knock with failed authentication, a stale or reused nonce, or a wrong destination | Pitcher sends nothing | 10 | T10 |
+| Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T10 |
 | Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T10 |
 | Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 12 | T3, T4 |
 | Missing catcher leaf, wrong EKU, or leaf outside the skew-bounded interval | Rejected before release | 11 | T2, T4 |

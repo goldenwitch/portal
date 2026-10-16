@@ -17,7 +17,7 @@ const COMMUNITY_KEYS: [&str; 16] = [
     "opened_journal_entries",
     "window_rounds",
     "round_period_ms",
-    "round_gap_limit_ms",
+    "knock_lifetime_ms",
     "dial_address_limit",
     "request_deadline_ms",
     "well_known_port",
@@ -136,7 +136,7 @@ impl SourceReader {
         let opened_journal_entries = self.uint(table, prefix, "opened_journal_entries");
         let window_rounds = self.uint(table, prefix, "window_rounds");
         let round_period_ms = self.uint(table, prefix, "round_period_ms");
-        let round_gap_limit_ms = self.uint(table, prefix, "round_gap_limit_ms");
+        let knock_lifetime_ms = self.uint(table, prefix, "knock_lifetime_ms");
         let dial_address_limit = self.narrow(table, prefix, "dial_address_limit");
         let request_deadline_ms = self.uint(table, prefix, "request_deadline_ms");
         let well_known_port = self.narrow(table, prefix, "well_known_port");
@@ -154,7 +154,7 @@ impl SourceReader {
             opened_journal_entries: opened_journal_entries?,
             window_rounds: window_rounds?,
             round_period_ms: round_period_ms?,
-            round_gap_limit_ms: round_gap_limit_ms?,
+            knock_lifetime_ms: knock_lifetime_ms?,
             dial_address_limit: dial_address_limit?,
             request_deadline_ms: request_deadline_ms?,
             well_known_port: well_known_port?,

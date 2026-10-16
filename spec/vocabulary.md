@@ -67,8 +67,8 @@ shown here.
   correctly opened pitches at a quorum of distinct Dropspot indexes.
 - **Contiguous run**: a sequence of observed rounds of one publication that
   satisfies the contiguity rule. A catcher keeps a set of runs per publication.
-- **Knock**: the first packet a catcher sends directly to a pitcher. The dial
-  is the knock and the pitcher's reply.
+- **Knock**: the first packet a catcher sends directly to a pitcher, keyed by
+  an observed window's key. The dial is the knock and the pitcher's reply.
 
 ## Handoffs
 
@@ -85,8 +85,9 @@ shown here.
   `bootstrap` and reconstructed `knock_material`, plus the run's `run_block`.
   `connect` consumes that handle and sends the `run_block` for pitcher
   verification.
-- **Direct contact**: `connect` sends the knock and begins the tunnel
-  handshake only after a valid reply. The pitcher answers only a valid knock.
+- **Direct contact**: the catcher knocks each address of an observed window
+  and begins the tunnel handshake only after a valid reply. The pitcher
+  answers only a valid knock, at most once per window.
 - **Active tunnel handoff**: `connect` or `accept` produces the active catcher
   or pitcher tunnel used by request operations. `close` completes the tunnel
   lifecycle.
@@ -109,8 +110,6 @@ Phase-owned handoffs carry operational authority.
   boundary, with write outcomes retained as telemetry and no retransmission.
 - **Witnessed time**: the pitcher's own clock when it emits a round. It is
   compared only with other witnessed times from the same pitcher.
-- **Gap limit**: `round_gap_limit_ms`, the largest allowed difference between
-  the witnessed times of two consecutive rounds in a contiguous run.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
