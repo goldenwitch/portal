@@ -23,6 +23,7 @@ async fn a_pitch_copied_to_another_dropspot_never_opens_there() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
             let mut state = publication.state();
+            dog.show("the publication", &state);
             dog.reach("a pitch stored", &mut state, |state| {
                 state.writes.stored >= 1
             })
@@ -78,6 +79,9 @@ async fn another_groups_catcher_opens_nothing() {
         let [pitcher_portal] = portals(&community.manifest, 1).try_into().unwrap();
         let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
         let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+        let mut state = publication.state();
+        dog.show("the publication", &state);
+        dog.show("the pitcher", &pitcher.state());
 
         let dropspots = Parameters::of(&community.manifest).dropspot_count as u16;
         let mut member = Discoveries::new(&community.manifest, pitcher_portal.key(), &publication);
@@ -89,14 +93,16 @@ async fn another_groups_catcher_opens_nothing() {
         // Only the publication writes, and it replaces a slot only with another member pitch, so
         // every Dropspot holds one from here on; once it settles, nothing more is written.
         publication.retire();
-        dog.settled("the retired publication's writes", &mut publication.state())
+        dog.settled("the retired publication's writes", &mut state)
             .await;
 
         let outsider = Portal::from_key(group(&community.manifest, "other", 1).remove(0))
             .unwrap()
             .catcher();
+        let mut outside = outsider.state();
+        dog.show("the outsider's catcher", &outside);
         let catch = dog
-            .reach("four reads examined", &mut outsider.state(), |state| {
+            .reach("four reads examined", &mut outside, |state| {
                 state.catch.examined >= 4
             })
             .await

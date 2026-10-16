@@ -43,78 +43,107 @@ fn changed(before: &[u8], after: &[u8]) -> Vec<usize> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_write_replaces_one_slot_chosen_at_random_without_saying_which() {
-    let dropspot = Dropspot::serve(loopback(), small()).unwrap();
-    let target = dropspot.local_addr().unwrap();
-    let mut chosen = [0u32; 8];
-    for round in 0..160u32 {
-        let before = dropspot.slots().snapshot();
-        let body = vec![(round % 251) as u8; SLOT];
-        let (status, reply) = request(target, "POST", "/dropspot/write", Some(body.clone())).await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-        assert!(reply.is_empty());
-        let after = dropspot.slots().snapshot();
-        let slots = changed(&before, &after);
-        if let [slot] = slots[..] {
-            assert_eq!(&after[slot * SLOT..(slot + 1) * SLOT], &body[..]);
-            chosen[slot] += 1;
-        } else {
-            // The new body matched what the slot already held.
-            assert!(slots.is_empty());
-        }
-    }
-    // 160 uniform choices over 8 slots: each slot is chosen.
-    assert!(chosen.iter().all(|count| *count > 0), "{chosen:?}");
+    watched(
+        "a_write_replaces_one_slot_chosen_at_random_without_saying_which",
+        |dog| async move {
+            let dropspot = Dropspot::serve(loopback(), small()).unwrap();
+            let target = dropspot.local_addr().unwrap();
+            let mut chosen = [0u32; 8];
+            for round in 0..160u32 {
+                let before = dropspot.slots().snapshot();
+                let body = vec![(round % 251) as u8; SLOT];
+                let (status, reply) = dog
+                    .event(
+                        &format!("write {round}"),
+                        request(target, "POST", "/dropspot/write", Some(body.clone())),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::NO_CONTENT);
+                assert!(reply.is_empty());
+                let after = dropspot.slots().snapshot();
+                let slots = changed(&before, &after);
+                if let [slot] = slots[..] {
+                    assert_eq!(&after[slot * SLOT..(slot + 1) * SLOT], &body[..]);
+                    chosen[slot] += 1;
+                } else {
+                    // The new body matched what the slot already held.
+                    assert!(slots.is_empty());
+                }
+            }
+            // 160 uniform choices over 8 slots: each slot is chosen.
+            assert!(chosen.iter().all(|count| *count > 0), "{chosen:?}");
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropspot_answers_only_its_two_operations() {
-    let dropspot = Dropspot::serve(loopback(), small()).unwrap();
-    let target = dropspot.local_addr().unwrap();
-    let before = dropspot.slots().snapshot();
+    watched(
+        "a_dropspot_answers_only_its_two_operations",
+        |dog| async move {
+            let dropspot = Dropspot::serve(loopback(), small()).unwrap();
+            let target = dropspot.local_addr().unwrap();
+            let before = dropspot.slots().snapshot();
 
-    for (body, status) in [
-        (vec![1; SLOT - 1], StatusCode::BAD_REQUEST),
-        (vec![], StatusCode::BAD_REQUEST),
-        (vec![1; SLOT + 1], StatusCode::PAYLOAD_TOO_LARGE),
-    ] {
-        let length = body.len();
-        assert_eq!(
-            request(target, "POST", "/dropspot/write", Some(body))
-                .await
-                .0,
-            status,
-            "{length} bytes"
-        );
-    }
-    for (method, path) in [
-        ("GET", "/dropspot/write"),
-        ("POST", "/dropspot/read"),
-        ("PUT", "/dropspot/write"),
-        ("GET", "/"),
-        ("DELETE", "/dropspot/read"),
-    ] {
-        let (status, body) = request(target, method, path, None).await;
-        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
-        assert!(body.is_empty());
-    }
-    assert_eq!(dropspot.slots().snapshot(), before);
+            for (body, status) in [
+                (vec![1; SLOT - 1], StatusCode::BAD_REQUEST),
+                (vec![], StatusCode::BAD_REQUEST),
+                (vec![1; SLOT + 1], StatusCode::PAYLOAD_TOO_LARGE),
+            ] {
+                let length = body.len();
+                let (answered, _) = dog
+                    .event(
+                        &format!("a write of {length} bytes"),
+                        request(target, "POST", "/dropspot/write", Some(body)),
+                    )
+                    .await;
+                assert_eq!(answered, status, "{length} bytes");
+            }
+            for (method, path) in [
+                ("GET", "/dropspot/write"),
+                ("POST", "/dropspot/read"),
+                ("PUT", "/dropspot/write"),
+                ("GET", "/"),
+                ("DELETE", "/dropspot/read"),
+            ] {
+                let (status, body) = dog
+                    .event(
+                        &format!("{method} {path}"),
+                        request(target, method, path, None),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
+                assert!(body.is_empty());
+            }
+            assert_eq!(dropspot.slots().snapshot(), before);
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_slot_starts_as_random_bytes() {
-    let first = Dropspot::serve(loopback(), small()).unwrap();
-    let second = Dropspot::serve(loopback(), small()).unwrap();
-    let (status, snapshot) =
-        request(first.local_addr().unwrap(), "GET", "/dropspot/read", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(snapshot.len(), 8 * SLOT);
-    assert_ne!(snapshot, second.slots().snapshot());
-    let zeros = snapshot.iter().filter(|byte| **byte == 0).count();
-    assert!(zeros < snapshot.len() / 100, "{zeros} zero bytes");
+    watched("every_slot_starts_as_random_bytes", |dog| async move {
+        let first = Dropspot::serve(loopback(), small()).unwrap();
+        let second = Dropspot::serve(loopback(), small()).unwrap();
+        let (status, snapshot) = dog
+            .event(
+                "a read of the first Dropspot",
+                request(first.local_addr().unwrap(), "GET", "/dropspot/read", None),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(snapshot.len(), 8 * SLOT);
+        assert_ne!(snapshot, second.slots().snapshot());
+        let zeros = snapshot.iter().filter(|byte| **byte == 0).count();
+        assert!(zeros < snapshot.len() / 100, "{zeros} zero bytes");
+    })
+    .await;
 }
 
 /// An HTTP/3 server that records the header fields of each request it receives.
-async fn recorder() -> (
+fn recorder() -> (
     SocketAddr,
     Arc<Mutex<Vec<http::HeaderMap>>>,
     tokio::task::JoinHandle<()>,
@@ -146,18 +175,30 @@ async fn recorder() -> (
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_write_carries_only_the_pseudo_header_fields() {
-    let (address, recorded, task) = recorder().await;
-    let mut listed = settings(1, address.port());
-    listed.dropspots[0].host = portal::manifest::Host::Ipv4([127, 0, 0, 1].into());
-    let manifest = Manifest::new(listed).unwrap();
+    watched(
+        "a_write_carries_only_the_pseudo_header_fields",
+        |dog| async move {
+            let (address, recorded, task) = recorder();
+            let mut listed = settings(1, address.port());
+            listed.dropspots[0].host = portal::manifest::Host::Ipv4([127, 0, 0, 1].into());
+            let manifest = Manifest::new(listed).unwrap();
 
-    let writer = DropspotWriter::new(&manifest);
-    let status = writer.write(0, Bytes::from(vec![0; SLOT])).await.unwrap();
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let recorded = recorded.lock().unwrap().clone();
-    assert_eq!(recorded.len(), 1);
-    assert!(recorded[0].is_empty(), "{:?}", recorded[0]);
-    task.abort();
+            let writer = DropspotWriter::new(&manifest);
+            let status = dog
+                .event(
+                    "a write to the recorder",
+                    writer.write(0, Bytes::from(vec![0; SLOT])),
+                )
+                .await
+                .unwrap();
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            let recorded = recorded.lock().unwrap().clone();
+            assert_eq!(recorded.len(), 1);
+            assert!(recorded[0].is_empty(), "{:?}", recorded[0]);
+            task.abort();
+        },
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -174,8 +215,10 @@ async fn nothing_waits_for_a_dropspot_to_accept_a_pitch() {
             let [portal] = portals(&manifest, 1).try_into().unwrap();
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let mut state = publication.state();
+            dog.show("the publication", &state);
             let writes = dog
-                .reach("six rounds emitted", &mut publication.state(), |state| {
+                .reach("six rounds emitted", &mut state, |state| {
                     state.writes.rounds >= 6
                 })
                 .await
@@ -195,16 +238,36 @@ async fn each_pitch_is_written_once_with_exactly_one_outcome() {
     watched(
         "each_pitch_is_written_once_with_exactly_one_outcome",
         |dog| async move {
-            // Neither Dropspot ever answers, so every write fails at its deadline.
+            // Neither Dropspot ever answers, so every write fails at its deadline, three round
+            // periods after it is launched.
             let manifest = silent(2, |settings| settings.community.request_deadline_ms = 300);
             let [portal] = portals(&manifest, 1).try_into().unwrap();
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
             let mut state = publication.state();
-            dog.reach("two rounds emitted", &mut state, |state| {
-                state.writes.rounds >= 2
-            })
-            .await;
+            dog.show("the publication", &state);
+            let first = dog
+                .reach("two rounds emitted", &mut state, |state| {
+                    state.writes.rounds >= 2
+                })
+                .await
+                .writes;
+            // The publication's own rounds, on the portal clock, measure the deadline, which runs
+            // on the runtime's timer: the writes of the first rounds fail well before fifteen
+            // more round periods pass.
+            let bound = first.rounds + 15;
+            let failed = dog
+                .reach(
+                    "the first rounds' writes failed, or fifteen more rounds",
+                    &mut state,
+                    |state| state.writes.failed >= first.launched || state.writes.rounds >= bound,
+                )
+                .await;
+            assert!(
+                failed.writes.failed >= first.launched,
+                "the first rounds' writes outlasted fifteen round periods: {first:?}, then \
+                 {failed:?}"
+            );
             publication.retire();
             let writes = dog
                 .settled("every launched write's outcome", &mut state)

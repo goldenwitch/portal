@@ -19,6 +19,8 @@ async fn a_discovery_carries_the_pitchers_addresses_and_its_window_key() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let addresses = pitcher.local_addresses().to_vec();
             let publication = pitcher.publish(addresses.clone()).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
 
             let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
             let discovery = discoveries.next(&dog).await;
@@ -44,10 +46,12 @@ async fn a_restarted_pitcher_is_discovered_again_on_its_new_axis() {
             let pitcher_portal = Portal::from_key(pitcher_key).unwrap();
             let catcher_portal = Portal::from_key(catcher_key).unwrap();
             let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
 
             // The first publication leaves its pitches in the Dropspots, then ends for good.
             let first = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
             let mut state = first.state();
+            dog.show("the first publication", &state);
             dog.reach(
                 "the first publication's pitches stored",
                 &mut state,
@@ -57,9 +61,11 @@ async fn a_restarted_pitcher_is_discovered_again_on_its_new_axis() {
             first.retire();
             dog.settled("the first publication's writes", &mut state)
                 .await;
-            let _second = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let second = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            dog.show("the second publication", &second.state());
 
             let catcher = catcher_portal.catcher();
+            dog.show("the catcher", &catcher.state());
             tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
             let tunnel = dog
                 .event("a tunnel to the second publication", catcher.catch())

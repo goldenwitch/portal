@@ -26,10 +26,10 @@ fn peer_key(connection: &quinn::Connection) -> Vec<u8> {
     keys[0].to_vec()
 }
 
-/// A knock the pitcher at `address` answered, while only these knocks reach it: the socket it
-/// went from, the catcher's tunnel key, and the pitcher's pin from the reply. A window is live
-/// only for its knock lifetime on the pitcher's clock, so a slow sweep can hand out one that is
-/// no longer live; its knock is judged unkeyed, and another fresh window is knocked instead.
+/// A knock for a fresh window that the pitcher at `address` answered, while it is the only
+/// datagram reaching it: the socket it went from, the catcher's tunnel key, and the pitcher's pin
+/// from the reply. The test community's windows answer a knock for as long as the test may run,
+/// so a fresh window's knock is answered, and its verdict is published before the reply leaves.
 async fn answered_knock(
     dog: &Dog,
     pitcher: &Pitcher,
@@ -37,30 +37,22 @@ async fn answered_knock(
     discoveries: &mut Discoveries,
 ) -> (UdpSocket, TunnelKey, Pin) {
     let mut state = pitcher.state();
-    loop {
-        let window = discoveries.fresh(dog).await;
-        let (tunnel_key, knock_key, datagram) = knock(&window);
-        let before = state.now().pitch;
-        let socket = send(address, &datagram).await;
-        let judged = dog
-            .reach("the knock judged", &mut state, |state| {
-                state.pitch.datagrams > before.datagrams
-            })
-            .await
-            .pitch;
-        if judged.answered > before.answered {
-            let (reply, _) = reply(dog, &socket).await;
-            let pin_p = knock_key
-                .open_reply(tunnel_key.pin(), &reply)
-                .expect("a valid reply");
-            return (socket, tunnel_key, pin_p);
-        }
-        assert_eq!(
-            judged.unkeyed,
-            before.unkeyed + 1,
-            "only a knock for a window no longer live goes unanswered: {judged:?}"
-        );
-    }
+    let window = discoveries.fresh(dog).await;
+    let (tunnel_key, knock_key, datagram) = knock(&window);
+    let before = state.now().pitch;
+    let socket = send(address, &datagram).await;
+    let judged = dog
+        .reach("the knock judged", &mut state, |state| {
+            state.pitch.datagrams > before.datagrams
+        })
+        .await
+        .pitch;
+    assert_eq!(judged.answered, before.answered + 1, "{judged:?}");
+    let (reply, _) = reply(dog, &socket).await;
+    let pin_p = knock_key
+        .open_reply(tunnel_key.pin(), &reply)
+        .expect("a valid reply");
+    (socket, tunnel_key, pin_p)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -72,7 +64,9 @@ async fn concurrent_tunnels_hold_distinct_keys_each_from_its_own_knock() {
             let [pitcher_portal, first_portal, second_portal] =
                 portals(&community.manifest, 3).try_into().unwrap();
             let pitcher = Arc::new(pitcher_portal.pitcher(&[loopback()]).unwrap());
-            let _publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
 
             let accepting = pitcher.clone();
             let served = tokio::spawn(async move {
@@ -84,6 +78,8 @@ async fn concurrent_tunnels_hold_distinct_keys_each_from_its_own_knock() {
                 keys
             });
             let (first, second) = (first_portal.catcher(), second_portal.catcher());
+            dog.show("the first catcher", &first.state());
+            dog.show("the second catcher", &second.state());
             let (one, two) = dog
                 .event("both catches", async {
                     tokio::join!(first.catch(), second.catch())
@@ -125,6 +121,8 @@ async fn quic_from_a_source_no_knock_admitted_gets_no_packet() {
             let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let publication = pitcher.publish(vec![address]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
 
             // A relay between a QUIC client and the pitcher: it forwards the client's datagrams
             // from `back`, and counts what the pitcher sends back there, until it is stopped.
@@ -202,6 +200,8 @@ async fn one_admission_admits_one_handshake_under_the_pinned_keys() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let publication = pitcher.publish(vec![address]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
             let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
             let (socket, tunnel_key, pin_p) =
                 answered_knock(&dog, &pitcher, address, &mut discoveries).await;
@@ -274,6 +274,9 @@ async fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             let pitcher = Arc::new(pitcher_portal.pitcher(&[loopback()]).unwrap());
             let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
             let catcher = catcher_portal.catcher();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
+            dog.show("the first catcher", &catcher.state());
             let accepting = pitcher.clone();
             tokio::spawn(async move { echo(accepting.accept().await.unwrap()).await });
             let tunnel = dog.event("the first catch", catcher.catch()).await.unwrap();
@@ -325,6 +328,7 @@ async fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             // and gets no answer.
             let late = late_portal.catcher();
             let mut late_state = late.state();
+            dog.show("the late catcher", &late_state);
             let knocked = tokio::select! {
                 caught = late.catch() => match caught {
                     Ok(tunnel) => panic!(
@@ -370,6 +374,8 @@ async fn a_knock_from_a_retired_portal_is_never_answered() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let publication = pitcher.publish(vec![address]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
             // A fresh window, so retirement, not its knock lifetime, is what ends it.
             let discovery = Discoveries::new(&community.manifest, &catcher_key, &publication)
                 .fresh(&dog)

@@ -21,7 +21,16 @@ async fn the_pitcher_answers_nothing_but_a_valid_knock() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let publication = pitcher.publish(vec![address]).unwrap();
+            let mut state = publication.state();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &state);
             let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
+            // A window's key is made with its first round, so the knock-sized datagram below is
+            // checked against a live window's key, not judged for want of any window.
+            dog.reach("a window open", &mut state, |state| {
+                state.writes.rounds >= 1
+            })
+            .await;
 
             // One knock-sized datagram no window's key made, and four of other sizes, all from
             // one socket; the fence shows none of them was answered.
@@ -58,6 +67,8 @@ async fn a_window_answers_one_knock() {
         let pitcher = portal.pitcher(&[loopback()]).unwrap();
         let address = pitcher.local_addresses()[0];
         let publication = pitcher.publish(vec![address]).unwrap();
+        dog.show("the pitcher", &pitcher.state());
+        dog.show("the publication", &publication.state());
         let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
         let discovery = discoveries.next(&dog).await;
 
@@ -101,6 +112,8 @@ async fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing()
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let publication = pitcher.publish(vec![address]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
             let mut discoveries = Discoveries::new(&community.manifest, &catcher_key, &publication);
             let discovery = discoveries.next(&dog).await;
             let (catcher_key, knock_key, datagram) = knock(&discovery);
@@ -182,11 +195,14 @@ async fn a_retired_publications_windows_answer_no_knock() {
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let address = pitcher.local_addresses()[0];
             let retired = pitcher.publish(vec![address]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the retired publication", &retired.state());
             let discovery = Discoveries::new(&community.manifest, &catcher_key, &retired)
                 .next(&dog)
                 .await;
             retired.retire();
             let publication = pitcher.publish(vec![address]).unwrap();
+            dog.show("the publication", &publication.state());
 
             let (_, _, datagram) = knock(&discovery);
             let socket = send(address, &datagram).await;
@@ -228,6 +244,8 @@ async fn the_reply_leaves_from_the_knocked_address() {
             let port = pitcher.local_addresses()[0].port();
             let knocked = std::net::SocketAddr::from(([127, 0, 0, 77], port));
             let publication = pitcher.publish(vec![knocked]).unwrap();
+            dog.show("the pitcher", &pitcher.state());
+            dog.show("the publication", &publication.state());
             let discovery = Discoveries::new(&community.manifest, &catcher_key, &publication)
                 .next(&dog)
                 .await;

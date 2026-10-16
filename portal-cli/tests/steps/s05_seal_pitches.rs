@@ -26,9 +26,11 @@ async fn a_pitch_opens_only_for_its_group_and_at_the_dropspot_it_was_written_to(
             let portal = portal::Portal::from_key(pitcher_key).unwrap();
             let pitcher = portal.pitcher(&[loopback()]).unwrap();
             let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
+            let mut state = publication.state();
+            dog.show("the publication", &state);
             // Only this publication writes, so a slot that holds one of its pitches holds one of
             // its pitches from then on: the reads below find each stored pitch or a later one.
-            dog.reach("12 pitches stored", &mut publication.state(), |state| {
+            dog.reach("12 pitches stored", &mut state, |state| {
                 state.writes.stored >= 12
             })
             .await;
