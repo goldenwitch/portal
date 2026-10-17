@@ -1,4 +1,4 @@
-//! Open portals of one group find each other through a deployed community and carry bytes,
+//! Portals of one group find each other through a deployed community and carry bytes,
 //! whichever tunnels form between them.
 
 mod support;
@@ -54,7 +54,7 @@ fn pattern(seed: u8, length: usize) -> Vec<u8> {
 }
 
 #[test]
-fn two_open_portals_carry_bytes_both_ways() {
+fn two_portals_carry_bytes_both_ways() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [first, second] = portals(&community.manifest);

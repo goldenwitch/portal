@@ -1,6 +1,7 @@
 //! Step 11: Handshake
 
 use std::{
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -260,62 +261,97 @@ fn an_admission_whose_handshake_never_comes_fails_at_its_deadline() {
     });
 }
 
-#[test]
-fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
-    watched(|dog| async move {
-        let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
-        let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
-        let address = pitcher.local_addresses()[0];
-        // A relay in front of the pitcher, whose address the publication advertises. It passes
-        // on the first knock it reads and the pitcher's datagrams back to that knock's socket,
-        // and holds what that socket sends next until it is released. It drops the rest.
+/// A relay in front of a pitcher, at `address`, for a publication to advertise. It passes on
+/// the first knock it reads, and after it the first `passed` datagrams that knock's socket sends;
+/// it holds the rest that socket sends until released, then passes on what it held and all that
+/// follows. It sends the pitcher's datagrams back to that socket, and drops the rest.
+struct Relay {
+    address: SocketAddr,
+    /// Datagrams sent on to the pitcher.
+    forwarded: watch::Receiver<usize>,
+    /// Datagrams held.
+    held: watch::Receiver<usize>,
+    /// The pitcher's datagrams sent back to the knock's socket.
+    returned: watch::Receiver<usize>,
+    release: Option<oneshot::Sender<()>>,
+}
+
+impl Relay {
+    async fn new(pitcher: SocketAddr, passed: usize) -> Self {
         let front = UdpSocket::bind(loopback()).await.unwrap();
         let back = UdpSocket::bind(loopback()).await.unwrap();
-        let publication = pitcher.publish(vec![front.local_addr().unwrap()]).unwrap();
-        let mut pitched = dog.show("the pitcher", pitcher.state());
-        dog.show("the publication", publication.state());
-        let (holding, mut held) = watch::channel(0_usize);
+        let address = front.local_addr().unwrap();
+        let (forwarding, forwarded) = watch::channel(0);
+        let (holding, held) = watch::channel(0);
+        let (returning, returned) = watch::channel(0);
         let (release, mut released) = oneshot::channel::<()>();
         tokio::spawn(async move {
             let (mut forward, mut backward) = ([0; 2048], [0; 2048]);
             let mut knocker = None;
+            let mut after_the_knock = 0;
             let mut kept: Option<Vec<Vec<u8>>> = Some(Vec::new());
             loop {
-                tokio::select! {
-                    Ok(()) = &mut released, if kept.is_some() => {
-                        for datagram in kept.take().unwrap() {
-                            back.send_to(&datagram, address).await.unwrap();
-                        }
-                    }
+                let passing = tokio::select! {
+                    _ = &mut released, if kept.is_some() => kept.take().unwrap(),
                     Ok((length, from)) = front.recv_from(&mut forward) => {
                         let datagram = forward[..length].to_vec();
                         match (knocker, &mut kept) {
-                            (None, _) => {
-                                knocker = Some(from);
-                                back.send_to(&datagram, address).await.unwrap();
-                            }
-                            (Some(knocked), Some(kept)) if knocked == from => {
+                            (None, _) => knocker = Some(from),
+                            (Some(knocked), _) if knocked != from => continue,
+                            _ if after_the_knock < passed => after_the_knock += 1,
+                            (_, Some(kept)) => {
                                 kept.push(datagram);
                                 holding.send_replace(kept.len());
+                                continue;
                             }
-                            (Some(knocked), None) if knocked == from => {
-                                back.send_to(&datagram, address).await.unwrap();
-                            }
-                            _ => {}
+                            (_, None) => {}
                         }
+                        vec![datagram]
                     }
                     Ok((length, _)) = back.recv_from(&mut backward) => {
-                        if let Some(knocker) = knocker {
-                            front.send_to(&backward[..length], knocker).await.unwrap();
+                        if let Some(knocker) = knocker
+                            && front.send_to(&backward[..length], knocker).await.is_ok()
+                        {
+                            returning.send_modify(|count| *count += 1);
                         }
+                        continue;
+                    }
+                };
+                for datagram in passing {
+                    if back.send_to(&datagram, pitcher).await.is_ok() {
+                        forwarding.send_modify(|count| *count += 1);
                     }
                 }
             }
         });
+        Self {
+            address,
+            forwarded,
+            held,
+            returned,
+            release: Some(release),
+        }
+    }
+
+    fn release(&mut self) {
+        self.release.take().unwrap().send(()).unwrap();
+    }
+}
+
+#[test]
+fn a_handshake_that_comes_after_its_publication_retired_gets_no_packet() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+        // The relay holds the whole dial.
+        let mut relay = Relay::new(pitcher.local_addresses()[0], 0).await;
+        let publication = pitcher.publish(vec![relay.address]).unwrap();
+        let mut pitched = dog.show("the pitcher", pitcher.state());
+        dog.show("the publication", publication.state());
 
         let catcher = catcher_portal.catcher();
-        let mut catching = dog.show("the catcher", catcher.state());
+        dog.show("the catcher", catcher.state());
         let catch = catcher.catch();
         tokio::pin!(catch);
         tokio::select! {
@@ -325,31 +361,92 @@ fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
             ),
             dialed = dog.event(
                 "the dial after the answered knock, held at the relay",
-                held.wait_for(|count| *count >= 1),
+                relay.held.wait_for(|count| *count >= 1),
             ) => {
                 dialed.expect("the relay runs for the whole test");
             }
         }
-        // The knock was answered, and the publication retires before the handshake reaches the
-        // pitcher.
+        // The knock was answered, and its admission fails as the publication retires.
         assert_eq!(pitched.now().pitch.answered, 1);
         publication.retire();
-        release.send(()).unwrap();
+        let pitch = pitched.now().pitch;
+        assert_eq!(
+            (pitch.answered, pitch.failed_handshakes),
+            (1, 1),
+            "{pitch:?}"
+        );
+        assert_eq!(
+            dog.event("the pitcher's failure", pitched.wait_for_failure())
+                .await,
+            Ok(Failure::PublicationInactive)
+        );
 
-        let failed = tokio::select! {
+        // The dial reaches the pitcher from a source no longer admitted: every datagram of it is
+        // judged as a candidate knock, so QUIC never sees one and sends nothing.
+        relay.release();
+        let forwarded = *dog
+            .event(
+                "the held dial passed on",
+                relay.forwarded.wait_for(|count| *count >= 2),
+            )
+            .await
+            .expect("the relay runs for the whole test");
+        let pitch = dog
+            .reach("every datagram passed on judged", &mut pitched, |state| {
+                state.pitch.datagrams >= forwarded as u64
+            })
+            .await
+            .pitch;
+        assert_eq!(pitch.malformed, pitch.datagrams - 1, "{pitch:?}");
+        assert_eq!(
+            (
+                pitch.answered,
+                pitch.failed_handshakes,
+                pitch.ignored_handshakes,
+                pitch.tunnels
+            ),
+            (1, 1, 0, 0)
+        );
+        assert_eq!(
+            *relay.returned.borrow(),
+            1,
+            "only the knock's reply came back"
+        );
+    });
+}
+
+#[test]
+fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+        // The relay passes on the dial's first datagram, and holds the rest of the catcher's side
+        // of the handshake, so the pitcher's side cannot complete.
+        let mut relay = Relay::new(pitcher.local_addresses()[0], 1).await;
+        let publication = pitcher.publish(vec![relay.address]).unwrap();
+        let mut pitched = dog.show("the pitcher", pitcher.state());
+        dog.show("the publication", publication.state());
+
+        let catcher = catcher_portal.catcher();
+        let mut catching = dog.show("the catcher", catcher.state());
+        let catch = catcher.catch();
+        tokio::pin!(catch);
+        tokio::select! {
             caught = &mut catch => panic!(
-                "a publication retired mid-handshake yielded a tunnel, or the catch ended: {:?}",
+                "the catch ended before the pitcher began its handshake: {:?}",
                 caught.map(|tunnel| tunnel.window())
             ),
-            failed = dog.reach(
-                "the catcher's dial failed",
-                &mut catching,
-                |state| state.catch.failed_dials >= 1,
-            ) => failed.catch,
-        };
-        assert_eq!((failed.answered, failed.failed_dials), (1, 1));
+            begun = dog.event(
+                "the pitcher's first handshake packet, after its reply",
+                relay.returned.wait_for(|count| *count >= 2),
+            ) => {
+                begun.expect("the relay runs for the whole test");
+            }
+        }
+        publication.retire();
         let pitch = dog
-            .reach("the pitcher's handshake failed", &mut pitched, |state| {
+            .reach("the pitcher's handshake abandoned", &mut pitched, |state| {
                 state.pitch.failed_handshakes >= 1
             })
             .await
@@ -363,6 +460,20 @@ fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
                 .await,
             Ok(Failure::PublicationInactive)
         );
+
+        relay.release();
+        let failed = tokio::select! {
+            caught = &mut catch => panic!(
+                "a publication retired mid-handshake yielded a tunnel, or the catch ended: {:?}",
+                caught.map(|tunnel| tunnel.window())
+            ),
+            failed = dog.reach(
+                "the catcher's dial failed",
+                &mut catching,
+                |state| state.catch.failed_dials >= 1,
+            ) => failed.catch,
+        };
+        assert_eq!((failed.answered, failed.failed_dials), (1, 1));
     });
 }
 

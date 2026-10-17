@@ -2,7 +2,7 @@
 
 Each reference community is a source and the `.community` and `.hash` files minted
 from it ([manifest](../spec/manifest.md#files)). CI deploys each with its script and
-opens portals through it ([`ci/common.sh`](../ci/common.sh)); a test checks that the
+runs portals through it ([`ci/common.sh`](../ci/common.sh)); a test checks that the
 committed files are what their sources mint.
 
 | Community | Script |

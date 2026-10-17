@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the loopback reference community's Dropspots as one process each, and opens on
+# Deploys the loopback reference community's Dropspots as one process each, and runs on
 # 127.0.0.1 the portals ci/common.sh checks.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"

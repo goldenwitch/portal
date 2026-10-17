@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys the bridge reference community's Dropspots as containers on a dual-stack Docker
-# network, each at its listed address, and opens, in containers of their own, the portals
+# network, each at its listed address, and runs, in containers of their own, the portals
 # ci/common.sh checks.
 #
 # PORTAL_BRIDGE_IPV6=0 deploys only the IPv4 half; the community then has eight Dropspots

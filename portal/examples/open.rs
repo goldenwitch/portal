@@ -62,7 +62,7 @@ async fn open(
     let mut connection = portal.connect(listen, advertise)?;
     let mut state = connection.state();
     eprintln!(
-        "Open at {}; reading {} and writing {} of {} Dropspots",
+        "Listening at {}; reading {} and writing {} of {} Dropspots",
         connection
             .local_addresses()
             .iter()

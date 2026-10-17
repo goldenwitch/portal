@@ -169,7 +169,9 @@ pub fn loopback() -> SocketAddr {
 }
 
 /// A pitcher by hand: writes each round of `rounds`, sealed under `portal`'s group, to its
-/// community's Dropspots, one round after another, until the task is aborted.
+/// community's Dropspots, one round after another, until the task is aborted. It yields after
+/// each round, so the abort, or the runtime's shutdown, ends it even when every write fails
+/// without waiting.
 pub fn emitting(portal: &Portal, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
     let group_key = Zeroizing::new(*portal.key().group_key());
     let writer = DropspotWriter::new(portal.key().manifest());
@@ -179,6 +181,7 @@ pub fn emitting(portal: &Portal, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
             for (y, pitch) in round.unwrap().pitches {
                 let _ = writer.write(y, Bytes::from(pitch)).await;
             }
+            tokio::task::yield_now().await;
         }
     })
 }

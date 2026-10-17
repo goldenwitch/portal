@@ -325,9 +325,8 @@ fn sink<C: Counts>(
     Arc::new(move |delta: &C| state.update(|connection| field(connection).add(delta)))
 }
 
-/// An open portal: a byte pipe to one other open portal of the group, whichever tunnels carry
-/// its bytes. `close`, `abort`, and dropping it are synchronous; `state` shows how the pipe
-/// ends.
+/// A byte pipe to one other member of the group, whichever tunnels carry its bytes. `close`,
+/// `abort`, and dropping it are synchronous; `state` shows how the pipe ends.
 pub struct Connection {
     /// The application's half of the pipe, until it closes or aborts.
     local: Option<DuplexStream>,

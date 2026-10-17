@@ -1,4 +1,4 @@
-# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, open two
+# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, run two
 # members' portals and an outsider's through it, and check what came out of each.
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

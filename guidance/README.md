@@ -13,4 +13,4 @@ against, using the [discovery formalism](../spec/formalism.md) and the
 3. [Sizing slots, rounds, and polls](sizing.md): the slot, round, and poll
    settings, and what they cost each party.
 4. [Versions and publishing](versions-and-publishing.md): the community's
-   identity, how to publish it, and how to leave a community behind.
+   identity, its name, and how to publish it.

@@ -5,7 +5,8 @@ use std::{
     collections::{HashMap, VecDeque},
     fmt,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    ptr,
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -14,7 +15,7 @@ use http::StatusCode;
 use portal_core::{
     failure::Failure,
     knock::{KNOCK_BYTES, Pin},
-    publication::{Answer, Publication as Rounds},
+    publication::Publication as Rounds,
 };
 use quinn::{EndpointConfig, Runtime, TokioRuntime};
 use tokio::{
@@ -142,6 +143,9 @@ pub(crate) struct PublicationShared {
     pub(crate) id: [u8; 32],
     /// `None` once ended: the windows and their keys are forgotten.
     rounds: Mutex<Option<Rounds>>,
+    /// The addresses that admitted a knock for one of its windows, changed only under the
+    /// rounds lock.
+    admitting: Mutex<Vec<Weak<Address>>>,
     /// When it expires on the portal clock.
     expires_ms: i64,
     state: Cell<PublicationState>,
@@ -149,7 +153,8 @@ pub(crate) struct PublicationShared {
 
 impl PublicationShared {
     /// Ends the publication, unless it already ended: `portal` no longer holds it, so its place
-    /// is free by the time its status shows the end.
+    /// is free, and every admission to it whose handshake has not begun has failed, by the time
+    /// its status shows the end.
     pub(crate) fn end(self: &Arc<Self>, portal: &Portal, end: PublicationStatus) {
         portal
             .publications
@@ -158,8 +163,28 @@ impl PublicationShared {
             .retain(|publication| !Arc::ptr_eq(publication, self));
         let mut rounds = self.rounds.lock().expect("publication lock");
         rounds.take();
+        let admitting = std::mem::take(&mut *self.admitting.lock().expect("publication lock"));
+        for address in admitting.iter().filter_map(Weak::upgrade) {
+            address.end(self);
+        }
         // The first end wins: any later one is an invalid transition.
         let _ = self.state.transition(end, |state| state.next_due_ms = None);
+    }
+
+    /// Whether the publication, and its Portal, are still active: checked under the rounds
+    /// lock, so serialized with its end.
+    fn is_active(&self, portal: &Portal) -> bool {
+        let rounds = self.rounds.lock().expect("publication lock");
+        rounds.is_some() && portal.clock.now_ms() < self.expires_ms && portal.is_open()
+    }
+
+    /// Resolves once the publication has ended.
+    async fn ended(&self) {
+        let _ = self
+            .state
+            .observe()
+            .until(|state| state.status != PublicationStatus::Active)
+            .await;
     }
 }
 
@@ -317,9 +342,55 @@ struct Admission {
 struct Address {
     gate: Arc<Gate>,
     pending: Mutex<HashMap<SocketAddr, Admission>>,
+    /// The pitcher's state, where an admission that ends with its publication gets its verdict.
+    state: Arc<Cell<PitcherState>>,
 }
 
 impl Address {
+    /// Admits `source` for `admission`, under the rounds lock of its publication, so the
+    /// admission ends with that publication.
+    fn admit(self: &Arc<Self>, source: SocketAddr, admission: Admission) {
+        let mut admitting = admission
+            .publication
+            .admitting
+            .lock()
+            .expect("publication lock");
+        if !admitting
+            .iter()
+            .any(|address| ptr::eq(address.as_ptr(), Arc::as_ptr(self)))
+        {
+            admitting.push(Arc::downgrade(self));
+        }
+        drop(admitting);
+        self.pending
+            .lock()
+            .expect("admission lock")
+            .insert(source, admission);
+        self.gate.admitted.insert(source);
+    }
+
+    /// Fails every admission to `publication` whose handshake has not begun, and drops it with
+    /// its source's admission: the publication has ended.
+    fn end(&self, publication: &PublicationShared) {
+        let mut ended = 0;
+        self.pending
+            .lock()
+            .expect("admission lock")
+            .retain(|source, admission| {
+                let ends = ptr::eq(Arc::as_ptr(&admission.publication), publication);
+                if ends {
+                    self.gate.admitted.remove(source);
+                    ended += 1;
+                }
+                !ends
+            });
+        if ended > 0 {
+            self.state
+                .update(|state| state.pitch.failed_handshakes += ended);
+            self.state.fail(Failure::PublicationInactive);
+        }
+    }
+
     /// Drops admission `id` unless its handshake began, and with it the source's admission.
     /// Returns whether it did.
     fn expire(&self, source: SocketAddr, id: u64) -> bool {
@@ -395,6 +466,7 @@ impl Pitcher {
             let address = Arc::new(Address {
                 gate,
                 pending: Mutex::new(HashMap::new()),
+                state: cell.clone(),
             });
             pitcher.tasks.push(tokio::spawn(answer_knocks(
                 portal.clone(),
@@ -476,6 +548,7 @@ impl Pitcher {
             let shared = Arc::new(PublicationShared {
                 id: *rounds.id(),
                 rounds: Mutex::new(Some(rounds)),
+                admitting: Mutex::new(Vec::new()),
                 expires_ms: now.saturating_add(
                     i64::try_from(lifecycle.publication_lifetime_seconds.saturating_mul(1_000))
                         .unwrap_or(i64::MAX),
@@ -633,13 +706,18 @@ impl Drop for Write {
 }
 
 /// `answer` over every live window of every active publication, publishing the datagram's
-/// verdict. For a valid knock it draws the tunnel key and publishes `answered` under the lock of
-/// the window's publication, so once that publication ends no answer is counted for it.
+/// verdict. For a valid knock it draws the tunnel key, publishes `answered`, and admits `source`
+/// at `address` as admission `id`, all under the lock of the window's publication, so once that
+/// publication ends no knock is answered or admitted for it. Returns the reply, and when it was
+/// made.
 fn answer(
     portal: &Portal,
-    state: &Cell<PitcherState>,
+    address: &Arc<Address>,
     datagram: &[u8],
-) -> Option<(Arc<PublicationShared>, Answer, TunnelKey)> {
+    source: SocketAddr,
+    id: u64,
+) -> Option<([u8; KNOCK_BYTES], Instant)> {
+    let state = &address.state;
     let verdict = |count: fn(&mut PitchTelemetry)| {
         state.update(|state| {
             state.pitch.datagrams += 1;
@@ -670,7 +748,18 @@ fn answer(
             Some(Ok(answered)) => match TunnelKey::generate() {
                 Ok(tunnel_key) => {
                     verdict(|pitch| pitch.answered += 1);
-                    return Some((publication.clone(), answered, tunnel_key));
+                    let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
+                    let replied = Instant::now();
+                    let admission = Admission {
+                        id,
+                        publication: publication.clone(),
+                        window: answered.w,
+                        tunnel_key,
+                        pin_c: answered.pin_c,
+                        replied,
+                    };
+                    address.admit(source, admission);
+                    return Some((reply, replied));
                 }
                 Err(_) => verdict(|pitch| pitch.no_tunnel_key += 1),
             },
@@ -716,25 +805,11 @@ async fn answer_knocks(
         else {
             break;
         };
-        let Some((publication, answered, tunnel_key)) = answer(&portal, &guard, &bytes) else {
+        let id = next_admission;
+        let Some((reply, replied)) = answer(&portal, &address, &bytes, source, id) else {
             continue;
         };
-        let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
-        let id = next_admission;
         next_admission = next_admission.wrapping_add(1);
-        let replied = Instant::now();
-        address.pending.lock().expect("admission lock").insert(
-            source,
-            Admission {
-                id,
-                publication,
-                window: answered.w,
-                tunnel_key,
-                pin_c: answered.pin_c,
-                replied,
-            },
-        );
-        address.gate.admitted.insert(source);
         // A reply that cannot leave from the knocked address is not sent, and its admission
         // fails at its deadline.
         let _ = address.gate.send(destination, source, &reply).await;
@@ -812,31 +887,41 @@ async fn accept_handshakes(
     while handshakes.join_next().await.is_some() {}
 }
 
-/// Step 11's `accept(admission)`.
+/// Step 11's `accept(admission)`, while the admission's publication and its Portal are active.
 async fn handshake(
     portal: &Portal,
     incoming: quinn::Incoming,
     admission: &Admission,
     idle: Duration,
 ) -> Result<PitcherTunnel, Error> {
+    let publication = &admission.publication;
+    let inactive = |when: &str| {
+        Error::new(
+            Failure::PublicationInactive,
+            format!("the publication ended {when}"),
+        )
+    };
+    // Before TLS uses the tunnel key: an ended publication's handshake gets no packet.
+    if !publication.is_active(portal) {
+        incoming.ignore();
+        return Err(inactive("before the handshake began"));
+    }
     let (config, check) = admission.tunnel_key.accept_config(admission.pin_c, idle);
-    let connection = incoming
+    let connecting = incoming
         .accept_with(Arc::new(config))
-        .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?
-        .await
-        .map_err(|error| Error::new(check.failure(), error.to_string()))?;
-    {
-        // Serialized with retirement: a retired or expired publication never yields a tunnel.
-        let publication = &admission.publication;
-        let rounds = publication.rounds.lock().expect("publication lock");
-        if rounds.is_none() || portal.clock.now_ms() >= publication.expires_ms || !portal.is_open()
-        {
-            connection.close(H3_NO_ERROR.into(), b"");
-            return Err(Error::new(
-                Failure::PublicationInactive,
-                "retired before the handshake completed",
-            ));
+        .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?;
+    let connection = tokio::select! {
+        biased;
+        // Dropping the handshake closes it.
+        () = publication.ended() => return Err(inactive("during the handshake")),
+        connected = connecting => {
+            connected.map_err(|error| Error::new(check.failure(), error.to_string()))?
         }
+    };
+    // Serialized with retirement: a retired or expired publication never yields a tunnel.
+    if !publication.is_active(portal) {
+        connection.close(H3_NO_ERROR.into(), b"");
+        return Err(inactive("as the handshake completed"));
     }
     let h3 = h3::server::builder()
         .send_grease(false)
@@ -895,6 +980,7 @@ mod tests {
         let shared = Arc::new(PublicationShared {
             id: *rounds.id(),
             rounds: Mutex::new(Some(rounds)),
+            admitting: Mutex::new(Vec::new()),
             expires_ms: i64::MAX,
             state: Cell::new(
                 PublicationState {
