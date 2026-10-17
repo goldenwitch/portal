@@ -226,7 +226,10 @@ impl Lifecycle {
 pub enum ManifestError {
     Encoding,
     /// The bytes leave the grammar at this 1-based line.
-    Syntax { line: usize, expected: String },
+    Syntax {
+        line: usize,
+        expected: String,
+    },
     Constraints(Vec<String>),
     HashMismatch,
 }

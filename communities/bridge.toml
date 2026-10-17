@@ -1,16 +1,11 @@
-# The bridge reference community: sixteen Dropspots, each in its own container on the
-# dual-stack Docker network that ci/bridge.sh creates, at the reference values of
-# spec/settings.md: 16 slots of 64 KiB, port 443, and the reference paths. Eight are
-# listed by IPv4 address and eight by IPv6 address.
-#
-# Its shape is partial coverage: each round writes 4 of the 16 Dropspots, each poll
-# reads 4, and a window of 4 rounds needs 4 Dropspots and 2 rounds.
+# The bridge reference community: each Dropspot runs in its own container on the
+# dual-stack Docker network that ci/bridge.sh creates, at spec/settings.md's reference
+# values.
 
 [manifest]
 name = "https://github.com/goldenwitch/portal/communities/bridge"
 version = "1.0.0"
 
-# Position in this list is the Dropspot index.
 [[dropspots]]
 host = "10.77.0.11"
 
