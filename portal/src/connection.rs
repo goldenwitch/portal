@@ -1,32 +1,18 @@
-//! A portal as a pipe: bytes written into a `Connection` come out of one other open portal of
-//! the group, and its bytes come out of this one, whichever tunnels carry them.
-//!
-//! The Portal pitches and catches at once. Every tunnel either role makes carries one HTTP/3
-//! request whose request and response bodies are the tunnel's two directions. Over them, two
-//! connections run a small session:
+//! Every tunnel a `Connection`'s pitcher or catcher makes carries one HTTP/3 request whose
+//! request and response bodies are the tunnel's two directions. Over them, two connections run
+//! a small session:
 //!
 //! - Each connection draws a random session id and sends `Hello` on every tunnel. It pairs with
 //!   the first peer session it hears and answers it with an `Ack` of how much of that peer's
 //!   stream it has received; any other session gets `Refuse`. The first `Ack` each way
 //!   establishes the tunnel. A pair is for life, so bytes never mix between members.
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
-//!   with `Ack`. The writer keeps what is unacknowledged, at most `WINDOW` bytes, and resends it
-//!   on the next tunnel if one fails; the reader drops what it already has.
+//!   with `Ack`. The writer keeps what is unacknowledged and resends it on the next tunnel if
+//!   one fails; the reader drops what it already has.
 //! - `End` carries the total, so the reader sees the end only once every byte has arrived.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
 //!   byte of the peer's, so either side that has read a body's end and ended its own closes
 //!   that tunnel knowing nothing is in flight either way.
-//!
-//! A frame is `U32(length) ‖ U8(kind) ‖ payload`. While unpaired, or paired without a live
-//! tunnel, the connection keeps catching; it keeps publishing until the pipe is complete. A
-//! pair that loses every tunnel for `idle_timeout_seconds` is broken: reads and writes fail.
-//! With 0, a pair waits for its peer without limit.
-//!
-//! The connection's state is one cell: its status, the handle's verbs, the pipe's own progress,
-//! and the counters of its pitcher, catcher, and every publication. `close` and `abort` only
-//! move `local` up; the pipe moves the status by its own table, from its own evidence, and
-//! decides the outcome once. `Ended` follows only once every task is joined, every launched
-//! write has its outcome, and every peer was told.
 
 use std::{
     collections::HashMap,
@@ -89,8 +75,7 @@ enum Frame {
     Refuse,
     /// Stream bytes at an offset.
     Data(u64, Bytes),
-    /// The sender has received this much of the peer's stream, and its end when `ended`. The
-    /// first on a tunnel answers `Hello`: the sender pairs with this tunnel's peer.
+    /// The sender has received this much of the peer's stream, and its end when `ended`.
     Ack { received: u64, ended: bool },
     /// The sender's stream ends after this many bytes.
     End(u64),
@@ -182,10 +167,9 @@ impl Decoder {
 pub enum Local {
     #[default]
     Open,
-    /// `close`, or the handle dropped: what was written still goes out, and the pipe keeps
-    /// finding a peer until it stops.
+    /// `close`, or the handle dropped.
     Closed,
-    /// `abort`: every tunnel closes now, and bytes not yet delivered are lost.
+    /// `abort`.
     Aborted,
 }
 
@@ -217,7 +201,7 @@ pub enum ConnectionStatus {
     /// No link was ever established: finding its peer.
     #[default]
     Unpaired,
-    /// Paired for life, with an established link.
+    /// Paired, with an established link.
     Linked,
     /// Paired, and every link lost: finding the peer again, for `idle_timeout_seconds`, or
     /// without limit when it is 0.
@@ -251,8 +235,7 @@ impl Status for ConnectionStatus {
     }
 }
 
-/// A connection's state: its status, its own verbs, the pipe's progress, and the counters of
-/// everything that finds its peer. It settles once `Ended`.
+/// A connection's state. It settles once `Ended`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ConnectionState {
     pub status: ConnectionStatus,
@@ -280,7 +263,7 @@ impl ConnectionState {
 pub struct Progress {
     /// Tunnels handed to the pipe, in either role.
     pub tunnels: u64,
-    /// Links on which both sides accepted; the first fixes the pair for life.
+    /// Links on which both sides accepted.
     pub established: u64,
     /// Links on which either side refused the other.
     pub refused: u64,
@@ -324,7 +307,7 @@ impl Component for ConnectionState {
     }
 }
 
-/// Applies a component's counter deltas to one field of a connection's state, until it ends.
+/// A `Sink` into one field of a connection's state.
 fn sink<C: Counts>(
     state: &Arc<Cell<ConnectionState>>,
     field: fn(&mut ConnectionState) -> &mut C,
@@ -333,8 +316,9 @@ fn sink<C: Counts>(
     Arc::new(move |delta: &C| state.update(|connection| field(connection).add(delta)))
 }
 
-/// An open portal: a byte pipe to one other open portal of the group. `close`, `abort`, and
-/// dropping it are synchronous; `state` shows how the pipe ends.
+/// An open portal: a byte pipe to one other open portal of the group, whichever tunnels carry
+/// its bytes. `close`, `abort`, and dropping it are synchronous; `state` shows how the pipe
+/// ends.
 pub struct Connection {
     /// The application's half of the pipe, until it closes or aborts.
     local: Option<DuplexStream>,
@@ -344,9 +328,9 @@ pub struct Connection {
 }
 
 impl Portal {
-    /// Opens a pipe to another open portal of the group: pitches from sockets bound at
-    /// `listen`, publishing `advertise` (the bound addresses when empty), and catches at the
-    /// same time. Bytes can be written at once; they leave once a peer is found.
+    /// Opens the pipe: pitches from sockets bound at `listen`, publishing `advertise` (the bound
+    /// addresses when empty), and catches at the same time. Bytes can be written at once; they
+    /// leave once a peer is found.
     pub fn connect(
         self: &Arc<Self>,
         listen: &[SocketAddr],
@@ -547,8 +531,7 @@ impl Tunnel {
 
 /// Keeps a publication, renewing it once it ends, and hands every tunnel the pitcher accepts
 /// to the pipe, until the pipe stops finding. Returns the state of every publication it made
-/// that had not settled: teardown waits for each, so every write it launched has its outcome
-/// in the connection's state.
+/// that had not settled, for teardown to wait on.
 async fn publish_and_accept(
     portal: Arc<Portal>,
     pitcher: Arc<Pitcher>,
@@ -593,8 +576,7 @@ async fn publish_and_accept(
                 if !portal.is_open() {
                     break;
                 }
-                // A renewal begins a new publication, on its own axis. The old one goes first
-                // so the new one is not refused for its place.
+                // The old publication goes first so the new one is not refused for its place.
                 drop(publication.take());
                 publication = pitcher.publish_with(advertise.clone(), Some(writes.clone())).ok();
                 if let Some(publication) = &publication {
@@ -657,8 +639,6 @@ enum Event {
 }
 
 /// Runs one tunnel: sets up its HTTP/3 request, then carries frames both ways until it closes.
-/// A caught tunnel always ends by telling the pitcher, within the grace; a pitched one once its
-/// connection has closed.
 async fn run_tunnel(
     id: u64,
     tunnel: Tunnel,
@@ -716,8 +696,6 @@ async fn carry_caught(
         read_frames(id, Receiving::Caught(receive), events),
         write_frames(Sending::Caught(send), outgoing),
     );
-    // Both bodies ended, which each side does only once nothing is left in flight, so neither
-    // side needs the other to close the tunnel. Otherwise the link is lost.
     if !(clean && finished) {
         quic.close(SEVERED.into(), b"lost");
     }
@@ -897,7 +875,7 @@ struct Pipe {
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
     peer: Option<[u8; 32]>,
-    /// Whether a tunnel with the peer was ever established: the pair is then for life.
+    /// Whether a tunnel with the peer was ever established.
     exchanged: bool,
     links: HashMap<u64, Link>,
     current: Option<u64>,
@@ -959,8 +937,7 @@ impl Pipe {
         let mut last_moved = (0, 0, false);
         let mut rejoin_by = None;
         let mut buffer = vec![0; FRAME_BYTES];
-        // At most one chunk of the peer's bytes waits for the application; meanwhile tunnels
-        // stop being read, and QUIC's flow control holds the peer back.
+        // At most one chunk of the peer's bytes waits for the application.
         let mut pending: Option<Bytes> = None;
         // Whether the application's half still takes the peer's bytes.
         let mut delivering = true;
@@ -989,8 +966,7 @@ impl Pipe {
             }
             let has_link = self.has_link();
             if self.finished {
-                // Everything arrived both ways: no more peers are wanted, and tunnels still
-                // being set up close.
+                // Published at once, so finding stops.
                 self.publish();
                 if tunnels.is_empty() && pending.is_none() {
                     break End::Delivered;
@@ -1004,8 +980,7 @@ impl Pipe {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
             }
-            // A closed pipe lingers while it makes progress: its patience runs from the last
-            // byte acknowledged or received, never from the close.
+            // Patience runs from the last byte acknowledged or received, never from the close.
             let moved = (progress.acked, progress.received, progress.end_acked);
             if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
                 linger_until = Some(
@@ -1014,7 +989,6 @@ impl Pipe {
                 );
             }
             last_moved = moved;
-            // A pair that loses every tunnel has its patience to find its peer again.
             if self.exchanged && !self.finished && !has_link {
                 if rejoin_by.is_none() {
                     rejoin_by = Some(
@@ -1052,8 +1026,7 @@ impl Pipe {
                                 pending = None;
                             }
                         }
-                        // The application closed its half: the pipe still acknowledges what
-                        // arrives, and discards it.
+                        // The application closed its half.
                         _ => {
                             pending = None;
                             delivering = false;
@@ -1181,7 +1154,6 @@ impl Pipe {
         }
     }
 
-    /// Closes every established link, as a lost path would; returns how many.
     fn sever(&mut self) -> u64 {
         let severed: Vec<u64> = self
             .links
@@ -1195,7 +1167,6 @@ impl Pipe {
         severed.len() as u64
     }
 
-    /// Closes a tunnel and drops its link.
     fn cut(&mut self, id: u64, reason: &[u8]) {
         if let Some(connection) = self.connections.get(&id) {
             connection.close(SEVERED.into(), reason);
@@ -1259,7 +1230,7 @@ impl Pipe {
                 }
                 let skip = (self.progress.received - offset) as usize;
                 if skip >= bytes.len() {
-                    // Resent: the acknowledgement that covered it may have been lost.
+                    // Resent.
                     self.ack_due = true;
                     return Ok(None);
                 }
@@ -1277,7 +1248,6 @@ impl Pipe {
                 if !link.ours || link.refused {
                     return Err(());
                 }
-                // The first is the peer's answer to this side's hello: it establishes the link.
                 let first = !link.theirs;
                 link.theirs = true;
                 self.on_ack(received, ended)?;
@@ -1327,7 +1297,6 @@ impl Pipe {
     }
 
     fn on_down(&mut self, id: u64) {
-        // A link that ends in the orderly close, once everything arrived, was not lost.
         let link = self.links.remove(&id);
         if link.is_some_and(|link| link.established()) && !self.finished {
             self.progress.lost += 1;
@@ -1355,7 +1324,6 @@ impl Pipe {
             .current
             .is_none_or(|id| !self.links.get(&id).is_some_and(Link::established))
         {
-            // Failing over resends everything not yet acknowledged.
             self.current = self
                 .links
                 .iter()

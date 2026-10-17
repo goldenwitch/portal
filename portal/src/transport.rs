@@ -42,7 +42,6 @@ use rustls::{
 };
 use zeroize::Zeroizing;
 
-/// ALPN `h3`.
 const ALPN: &[u8] = b"h3";
 
 /// The Protocol block's TLS: TLS 1.3 with its two cipher suites and two key exchanges.
@@ -120,14 +119,13 @@ fn finish_server(
     config
 }
 
-/// A caller's view of a Dropspot: TLS 1.3 and ALPN `h3` without SNI, and no verification of
-/// the certificate the Dropspot presents, which is listed by address and trusted for nothing.
+/// The caller's side of Step 6's Dropspot transport.
 pub fn dropspot_client(deadline: Duration) -> quinn::ClientConfig {
     let tls = client_tls(Arc::new(UnverifiedDropspot)).with_no_client_auth();
     finish_client(tls, transport(deadline, false))
 }
 
-/// A Dropspot's own transport: a fresh self-signed certificate, TLS 1.3, and ALPN `h3`.
+/// The Dropspot's side of Step 6's transport, with a fresh self-signed certificate.
 pub fn dropspot_server() -> Result<quinn::ServerConfig, TlsError> {
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
         .map_err(|error| TlsError::General(error.to_string()))?;
@@ -196,15 +194,15 @@ impl ServerCertVerifier for UnverifiedDropspot {
     }
 }
 
-/// A fresh P-256 tunnel key for one connection, and its pin. TLS reaches the private key only
-/// through this value: once it is dropped, no handshake can use the key again, though rustls keeps
-/// its configuration for as long as the connection lives.
+/// A tunnel key and its pin. TLS reaches the private key only through this value: once it is
+/// dropped, no handshake can use the key again, though rustls keeps its configuration for as
+/// long as the connection lives.
 pub struct TunnelKey {
     slot: Arc<KeySlot>,
     pin: Pin,
 }
 
-/// The one place a tunnel key's TLS configurations find it; emptied when the key is dropped.
+/// The one place a tunnel key's TLS configurations find it.
 #[derive(Debug)]
 struct KeySlot(Mutex<Option<Arc<CertifiedKey>>>);
 
@@ -354,7 +352,6 @@ impl PinCheck {
         spki: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        // Tunnel keys sign with ECDSA-SHA256 on P-256 and nothing else.
         if dss.scheme != SignatureScheme::ECDSA_NISTP256_SHA256 {
             return Err(TlsError::PeerMisbehaved(
                 rustls::PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme,
