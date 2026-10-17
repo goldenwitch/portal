@@ -234,11 +234,12 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
             encoding::label::PITCH_KEY,
             &[&0u16.to_be_bytes(), &[9; 32]],
         );
+        let body = pitch::SALT_BYTES..slot.len() - crate::crypto::TAG_BYTES;
         let mut plaintext = round_data.to_vec();
-        plaintext.resize(4096 - 48, 0);
+        plaintext.resize(body.len(), 0);
         let tag = crate::crypto::seal_in_place(&key, &mut plaintext);
-        slot[32..4096 - 16].copy_from_slice(&plaintext);
-        slot[4096 - 16..].copy_from_slice(&tag);
+        slot[body.end..].copy_from_slice(&tag);
+        slot[body].copy_from_slice(&plaintext);
         pitch::open(&GROUP_KEY, 0, &slot, &parameters())
     };
 

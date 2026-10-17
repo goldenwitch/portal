@@ -51,12 +51,13 @@ open_window(w, addresses) -> Window
   \operatorname{Scalar}(\mathtt{key}),
   \operatorname{Text}(\mathtt{"portal.window.addresses"})) \\
 \mathtt{sealed\_addresses} &= \operatorname{ChaCha20\text{-}Poly1305}(
-  \mathtt{address\_key}, \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
+  \mathtt{address\_key}, \mathtt{nonce} = \mathrm{zero},
   \mathtt{aad} = \mathrm{empty}, \operatorname{Addresses}(\mathtt{addresses}))
 \end{aligned}
 ```
 
-- Each random coefficient MUST be 64 bytes of secure entropy reduced modulo ℓ.
+- Each random coefficient MUST be uniformly random modulo ℓ, drawn from
+  secure entropy.
 - `addresses` MUST be literal IP socket addresses where the pitcher accepts
   knocks, in its order of preference.
 - Values of `width` at `Q` distinct points rebuild `width(0)`, and values of

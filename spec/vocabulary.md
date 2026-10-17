@@ -113,7 +113,8 @@ owns one handoff and passes its result to the next.
   remains portal-local.
 - **Active publication**: a publication the pitcher keeps, with its windows'
   keys and addresses, while it emits rounds and answers knocks.
-- **Pin**: the SHA-256 of a tunnel key's `SubjectPublicKeyInfo`.
+- **Pin**: the hash of a tunnel key's `SubjectPublicKeyInfo` that a knock or
+  reply carries (Step 10).
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
 

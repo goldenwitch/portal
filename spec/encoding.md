@@ -16,7 +16,8 @@ byte length followed by the bytes:
 ```
 
 `Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
-their exact ASCII bytes with no terminator. Hashes and nonces are 32 bytes.
+their exact ASCII bytes with no terminator. Hashes, MACs, salts, and nonces
+have the fixed widths of the Protocol block's algorithms and settings.
 The schemas fix field order.
 
 Use `Text` for a label or string explicitly wrapped in `Text(...)`.
@@ -55,8 +56,8 @@ MACs and pins are compared as fixed-length bytes in constant time.
 ## Scalars
 
 A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
-`Scalar(x)` is its 32-byte little-endian encoding, the one exception to
-big-endian integers. A parser accepts only values below ℓ.
+`Scalar(x)` is its encoding by the Protocol block's `scalar_encoding`, the
+one exception to big-endian integers. A parser accepts only values below ℓ.
 
 ## Tests
 

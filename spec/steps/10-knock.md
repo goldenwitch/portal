@@ -37,7 +37,8 @@ two pins the key vouches for are all the trust the tunnel needs.
   It is random and shared only through a quorum of the window's pitches, so
   holding it proves the catcher took in the window, and a pitch sealed under
   `group_key` is the only way to learn any share of it.
-- A tunnel key is a fresh P-256 key pair drawn from secure entropy, and
+- A tunnel key is a fresh key pair of the Protocol block's `tunnel_keys`,
+  drawn from secure entropy, and
   `SubjectPublicKeyInfo` is the DER encoding of its public key (RFC 5280).
   $\mathtt{pin}_c$ is the catcher's and $\mathtt{pin}_p$ the pitcher's. A
   private key MUST stay with the portal that drew it and MUST serve only the
@@ -57,9 +58,9 @@ knock(discovery) -> Contact
         tunnel_key[a] = a fresh tunnel key, pin_c[a] its pin
         send pin_c[a] ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c[a])
             as one UDP datagram from a fresh local socket to a
-    on the first datagram from any a whose last 32 bytes equal
-            HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
-            compared in constant time, where pin_p is its first 32 bytes:
+    on the first datagram from any a that is pin_p ‖ tag, a pin and a tag,
+            where tag = HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
+            compared in constant time:
         return Contact { discovery, a, the socket, tunnel_key[a], pin_p }
 ```
 
@@ -83,8 +84,7 @@ pitcher's own clock, while its publication is active.
 
 ```text
 answer(datagram, source) -> nothing
-    check |datagram| = 64
-    pin_c, tag = datagram split after 32 bytes
+    check datagram is pin_c ‖ tag, a pin and a tag
     for each live window of each active publication:
         knock_key = HMAC-SHA256(Scalar(window.key), Text("portal.knock.key"))
         if tag = HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c),

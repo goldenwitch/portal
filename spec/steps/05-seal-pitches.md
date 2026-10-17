@@ -21,13 +21,13 @@ the bytes, so a pitch counts only where it was written.
 \mathtt{round\_data} &= \mathtt{publication\_id} \Vert \operatorname{U64}(r) \Vert
   \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert
   \mathtt{window\_share}_{w_1} \Vert \cdots \Vert \mathtt{window\_share}_{w_n} \\
-\mathtt{salt} &= 32\,\mathrm{bytes\ of\ secure\ entropy} \\
+\mathtt{salt} &= \mathtt{salt\_bytes}\ \mathrm{bytes\ of\ secure\ entropy} \\
 \mathtt{sealing\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_key},
   \operatorname{Text}(\mathtt{"portal.pitch.key"}) \Vert
   \operatorname{U16}(y) \Vert \mathtt{salt}) \\
 \mathtt{pitch} &= \mathtt{salt} \Vert
   \operatorname{ChaCha20\text{-}Poly1305}(\mathtt{sealing\_key},
-    \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
+    \mathtt{nonce} = \mathrm{zero},
     \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathrm{zero\ bytes})
 \end{aligned}
 ```
@@ -36,7 +36,8 @@ the bytes, so a pitch counts only where it was written.
   `max(r, window_rounds - 1)` through `r + window_rounds - 1`.
 - The zero bytes make $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$.
   A round's contents fit in one pitch when
-  $\lvert\mathtt{round\_data}\rvert \le \mathtt{slot\_size\_bytes} - 48$.
+  $\lvert\mathtt{round\_data}\rvert \le \mathtt{slot\_size\_bytes} - \mathtt{salt\_bytes}$
+  less the AEAD's tag.
 - Each pitch MUST draw its own `salt`, which gives it its own `sealing_key`,
   so the zero nonce never repeats under a key. The pitches of a round are
   sealed under unrelated keys, so nothing in their bytes links them.
