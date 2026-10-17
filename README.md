@@ -7,13 +7,14 @@ but cannot tell a pitch from random bytes
 
 ## Open a portal
 
-A portal opens from its group's secret `portal.key`, minted from a community
+A member turns its group's secret `portal.key`, minted from a community
 ([Step 1](spec/steps/01-mint-community.md),
 [Step 2](spec/steps/02-mint-portal.md)) by
-[`portal-cli`](portal-cli/README.md#workflow). Members of a group open their
-portals and find each other, and the bytes written into one come out of the
-other. [`Connection`](portal/src/connection.rs) says how a pipe ends, and what
-each end shows.
+[`portal-cli`](portal-cli/README.md#workflow), and its portal opens once it
+has found and reached a peer ([Step 3](spec/steps/03-turn-portal-key.md)):
+the bytes written into one portal come out of the other.
+[`Connection`](portal/src/connection.rs) says how a pipe ends, and what each
+end shows.
 
 ```rust
 let portal = Portal::open("portal.key")?;
@@ -54,8 +55,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-The tests [deploy their Dropspots](portal-cli/tests/support/network.rs) on
-`127.0.0.2` and up.
+The tests that [deploy](portal-cli/tests/support/network.rs) a community
+serve its Dropspots on `127.0.0.2` and up.
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
 [^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.

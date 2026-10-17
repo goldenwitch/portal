@@ -33,7 +33,8 @@ use crate::{
     tunnel::{H3_NO_ERROR, PitcherTunnel},
 };
 
-/// How many unread datagrams an address queues before it drops more.
+/// How many unread datagrams an address queues before it drops more. Step 10 states no such
+/// bound, though no pitcher can read every datagram of an unbounded flood with `answer`.
 const KNOCK_QUEUE: usize = 1024;
 
 /// How long a source stays admitted after its handshake fails or its tunnel closes, so QUIC's
