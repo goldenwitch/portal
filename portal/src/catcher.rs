@@ -47,7 +47,8 @@ pub struct CatchTelemetry {
     pub discoveries: u64,
     /// Discoveries of this Portal's own publications.
     pub own: u64,
-    /// Discoveries that waited too long to be knocked to still be live.
+    /// Discoveries that waited to be knocked longer than a window is live, if its rounds come
+    /// every `round_period_ms`.
     pub stale: u64,
     /// Knocks sent.
     pub knocks: u64,
@@ -154,7 +155,7 @@ pub struct Catcher {
     guard: WeakGuard<CatcherState>,
     state: Observed<CatcherState>,
     discoveries: tokio::sync::Mutex<Tail<Discovered>>,
-    /// The longest a window can stay live after it is observed.
+    /// The wait past which a discovery is `stale`.
     stale_after_ms: i64,
     budget: Duration,
     idle: Duration,
@@ -238,7 +239,12 @@ impl Catcher {
                     });
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
-                    match dial(&self.portal, contact, self.budget, self.idle).await {
+                    let dialed = tokio::select! {
+                        biased;
+                        () = self.portal.retired() => return Err(retired()),
+                        dialed = dial(&self.portal, contact, self.budget, self.idle) => dialed,
+                    };
+                    match dialed {
                         Ok(tunnel) => return Ok(tunnel),
                         Err(error) => {
                             transition(guard, CatcherStatus::Knocking, |state| {
@@ -339,13 +345,17 @@ async fn open_and_observe(
         let (position, entry) = entries.next().await;
         let skipped = position - last - 1;
         last = position;
-        let opener = portal.clone();
+        let (opener, held) = (portal.clone(), guard.clone());
         let pitches = tokio::task::spawn_blocking(move || {
             let (y, blob) = &*entry;
             let parameters = opener.parameters;
-            blob.chunks(parameters.slot_size_bytes)
+            let pitches = blob
+                .chunks(parameters.slot_size_bytes)
                 .filter_map(|slot| pitch::open(opener.key.group_key(), *y, slot, &parameters).ok())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            // An abort cannot stop this task, so the catcher stops only once it is done.
+            drop(held);
+            pitches
         })
         .await
         .unwrap_or_default();

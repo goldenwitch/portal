@@ -13,7 +13,7 @@ pub(super) fn mint(
     group_label: &str,
     output_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    // Every failure here is Step 2's InvalidPortalKey.
+    // Every failed check is Step 2's InvalidPortalKey; writing the key fails with its I/O error.
     let invalid = |detail: String| portal::Error::new(Failure::InvalidPortalKey, detail);
     if !community_path
         .extension()

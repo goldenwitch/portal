@@ -9,7 +9,7 @@ use portal::{Connection, ConnectionState, ConnectionStatus, End, Local, Lost, Po
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
-    network::{deploy, loopback, portals},
+    network::{deploy, loopback, portals, silent},
     watchdog::{Dog, WATCHDOG, watched},
 };
 
@@ -329,15 +329,17 @@ fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
 #[test]
 fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
     watched(|dog| async move {
-        let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
+        // Its Dropspots never answer, so every write is in flight until its request deadline.
+        let manifest = silent(4, |_| {});
+        let [portal] = portals(&manifest);
         let mut connection = portal.connect(&[loopback()], vec![]).unwrap();
         let mut state = dog.show("the pipe", connection.state());
-        // Aborted while the first round's writes are in flight.
-        dog.reach("the first round's writes launched", &mut state, |state| {
-            state.writes.launched >= 1
-        })
-        .await;
+        let launched = dog
+            .reach("the first round's writes launched", &mut state, |state| {
+                state.writes.launched >= 1
+            })
+            .await;
+        assert_eq!(launched.writes.settled(), 0, "{launched:?}");
         connection.abort();
         let settled = dog.settled("the aborted pipe ended", &mut state).await;
         assert_eq!(settled.ended(), Some(End::Abandoned), "{settled:?}");

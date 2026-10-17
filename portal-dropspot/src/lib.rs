@@ -164,7 +164,7 @@ async fn respond(
     stream.finish().await
 }
 
-/// Reads a write's body, stopping one byte past a slot, and stores it.
+/// Reads a write's body, stopping at the first chunk that takes it past a slot, and stores it.
 async fn store(
     stream: &mut h3::server::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>,
     slots: &Slots,

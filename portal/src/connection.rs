@@ -5,7 +5,8 @@
 //! - Each connection draws a random session id and sends `Hello` on every tunnel. It pairs with
 //!   the first peer session it hears and answers it with an `Ack` of how much of that peer's
 //!   stream it has received; any other session gets `Refuse`. The first `Ack` each way
-//!   establishes the tunnel. A pair is for life, so bytes never mix between members.
+//!   establishes the tunnel. From then the pair is for life, so bytes never mix between
+//!   members; until then, a pair can be released (`Pipe::release`).
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
 //!   with `Ack`. The writer keeps what is unacknowledged and resends it on the next tunnel if
 //!   one fails; the reader drops what it already has.
@@ -180,9 +181,12 @@ pub enum Local {
 pub enum End {
     /// Every byte this side wrote, and its end, reached the peer's pipe, which acknowledged
     /// them; and every byte and the end of the peer's reached this one, unless the application
-    /// closed first. A pipe acknowledges what reaches it, not what its application reads.
+    /// closed first. A pipe acknowledges what reaches it, not what its application reads. A pipe
+    /// closed with nothing written before any link was established had nothing to deliver, and
+    /// is `Delivered` too.
     Delivered,
-    /// Aborted, or closed with bytes the peer never acknowledged when patience ran out.
+    /// Aborted, closed with its end unacknowledged when patience ran out, or undecided when the
+    /// pipe's task was dropped.
     Abandoned,
     /// The pipe broke before it finished: reads and writes fail.
     Broken(Lost),
@@ -212,7 +216,9 @@ pub enum ConnectionStatus {
     Finished,
     /// The outcome, decided once and before its effect.
     Stopping(End),
-    /// Every task is joined, every launched write has its outcome, and every peer was told.
+    /// Torn down: publishing and catching have stopped, every launched write has its outcome,
+    /// and every tunnel was closed. Unless the pipe was aborted, teardown also joined every
+    /// tunnel's task and gave each peer a grace to be told; any task left is aborted.
     Ended(End),
 }
 
@@ -404,9 +410,10 @@ impl Connection {
         &self.addresses
     }
 
-    /// Closes the handle: every byte it wrote is read and goes out, its end follows, and the
-    /// pipe acknowledges and discards whatever the peer still sends. Reads and writes fail
-    /// with `NotConnected` from now on. Idempotent.
+    /// Closes the handle: the pipe goes on sending every byte it wrote, then its end, until
+    /// they are acknowledged or it ends without them (`End`), and acknowledges and discards
+    /// whatever the peer still sends. Reads and writes fail with `NotConnected` from now on.
+    /// Idempotent.
     pub fn close(&mut self) {
         self.raise(Local::Closed);
         self.local = None;
@@ -874,8 +881,8 @@ fn transition(state: &Cell<ConnectionState>, status: ConnectionStatus) {
 struct Pipe {
     session: [u8; 32],
     state: Arc<Cell<ConnectionState>>,
-    /// How long a pair may go without a tunnel, and a closed connection lingers without
-    /// progress.
+    /// How long a pair may go without an established link, and a closed connection lingers
+    /// without progress.
     patience: Option<Duration>,
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
@@ -1087,7 +1094,7 @@ impl Pipe {
         // it, finding stops.
         self.publish();
         transition(&self.state, ConnectionStatus::Stopping(end));
-        // 2. Every tunnel still open closes, linked or not; a pipe that finished has none left.
+        // 2. Every tunnel still open closes, linked or not.
         for connection in self.connections.values() {
             connection.close(SEVERED.into(), b"ended");
         }

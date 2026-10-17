@@ -192,9 +192,10 @@ fn a_retired_publications_windows_answer_no_knock() {
     });
 }
 
-// Windows routes all of 127.0.0.0/8 to itself but sends only from 127.0.0.1 there, so this
-// loopback stand-in for a host with several addresses runs where loopback has them all.
-#[cfg(unix)]
+// Windows routes all of 127.0.0.0/8 to itself but sends only from 127.0.0.1 there, and macOS
+// gives loopback only 127.0.0.1, so this loopback stand-in for a host with several addresses
+// runs on Linux, where loopback has them all.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_reply_leaves_from_the_knocked_address() {
     watched(|dog| async move {

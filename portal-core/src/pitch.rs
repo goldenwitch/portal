@@ -44,8 +44,8 @@ pub struct Pitch {
 
 /// The windows that cover round `r`, or `None` past the last round a publication may emit.
 pub fn covering_windows(r: u64, window_rounds: u64) -> Option<RangeInclusive<u64>> {
-    let last = r.checked_add(window_rounds - 1)?;
-    Some(r.max(window_rounds - 1)..=last)
+    let past = r.checked_add(window_rounds)?;
+    Some(r.max(window_rounds - 1)..=past - 1)
 }
 
 impl RoundData {

@@ -49,7 +49,8 @@ impl Manifest {
     /// Parses the canonical form.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
         let manifest = Self::new(parse::parse(bytes)?)?;
-        // The grammar admits one canonical form, so rendering reproduces any accepted input.
+        // The grammar admits only the rendering of the settings it holds, so this rejects
+        // whatever else the parser let through.
         if manifest.bytes != bytes {
             return Err(ManifestError::Syntax {
                 line: first_differing_line(&manifest.bytes, bytes),

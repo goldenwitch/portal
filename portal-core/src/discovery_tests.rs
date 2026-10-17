@@ -98,6 +98,14 @@ fn every_pitch_is_one_slot_and_opens_at_its_index() {
 }
 
 #[test]
+fn no_window_covers_a_round_past_the_last_a_publication_may_emit() {
+    // A publication ends before round 2^64 - window_rounds (Step 4).
+    let last = u64::MAX - 3;
+    assert_eq!(pitch::covering_windows(last, 3), Some(last..=u64::MAX - 1));
+    assert_eq!(pitch::covering_windows(last + 1, 3), None);
+}
+
+#[test]
 fn a_quorum_of_dropspots_and_rounds_rebuilds_the_window() {
     let (mut publication, mut entropy) = publication(2);
     let rounds = rounds(&mut publication, &mut entropy, 3);
@@ -360,40 +368,46 @@ fn a_restart_begins_a_new_axis_that_is_discovered_again() {
 #[test]
 fn a_live_window_answers_one_knock_and_a_retired_one_none() {
     let (mut publication, mut entropy) = publication(12);
-    let rounds = rounds(&mut publication, &mut entropy, 3);
-    let discovery = observe(&open_all(&rounds))
-        .into_iter()
-        .find(|discovery| discovery.w == 2)
-        .unwrap();
-    let knock_key = crate::knock::KnockKey::new(&discovery.key);
+    let emitted = rounds(&mut publication, &mut entropy, 3);
+    // Rounds 0 to 2 hold quorums of windows 2 and 3.
+    let discoveries = observe(&open_all(&emitted));
+    let knock_key = |w| {
+        let discovery = discoveries.iter().find(|discovery| discovery.w == w);
+        crate::knock::KnockKey::new(&discovery.expect("the window observed").key)
+    };
     let pin_c = [5; 32];
-    let knock = knock_key.knock(&pin_c);
+    let knock = |w| knock_key(w).knock(&pin_c);
 
     assert!(publication.answer(&[0; 64], 1_300).is_none());
-    assert!(publication.answer(&knock[..63], 1_300).is_none());
-    let answer = publication.answer(&knock, 1_300).unwrap().unwrap();
+    assert!(publication.answer(&knock(2)[..63], 1_300).is_none());
+    let answer = publication.answer(&knock(2), 1_300).unwrap().unwrap();
     assert_eq!((answer.w, answer.pin_c), (2, pin_c));
     let reply = answer.knock_key.reply(&pin_c, &[6; 32]);
-    assert_eq!(knock_key.open_reply(&pin_c, &reply), Some([6; 32]));
+    assert_eq!(knock_key(2).open_reply(&pin_c, &reply), Some([6; 32]));
     // The window has answered; a replayed knock gets nothing.
     assert_eq!(
-        publication.answer(&knock, 1_300).unwrap().err(),
+        publication.answer(&knock(2), 1_300).unwrap().err(),
         Some(Failure::KnockRejected)
     );
+    // Another publication's windows do not know its key.
+    let mut other = Publication::new(parameters(), addresses(), &mut Seeded(13)).unwrap();
+    rounds(&mut other, &mut Seeded(14), 3);
+    assert!(other.answer(&knock(3), 1_300).is_none());
 
-    // Window 3's last round is round 3, so it lives until knock_lifetime_ms after it.
-    let window_3 = observe(&open_all(&rounds))
-        .into_iter()
-        .find(|discovery| discovery.w == 3);
-    if let Some(window_3) = window_3 {
-        let knock = crate::knock::KnockKey::new(&window_3.key).knock(&pin_c);
-        let mut late = Publication::new(parameters(), addresses(), &mut Seeded(12)).unwrap();
-        assert!(
-            late.answer(&knock, 0).is_none(),
-            "another publication's window"
-        );
-    }
-    let witnessed = rounds[2].witnessed_ms;
+    // Window 2's last round is round 2, so it lives until knock_lifetime_ms after that round's
+    // witnessed time; window 3's last round has not come, so it lives on.
+    let witnessed = emitted[2].witnessed_ms;
+    publication.forget(witnessed + 999);
+    assert!(publication.window(2).is_some());
     publication.forget(witnessed + 1_000);
     assert!(publication.window(2).is_none());
+    assert!(publication.window(3).is_some());
+    // Round 3, window 3's last, starts its knock lifetime.
+    let last = publication
+        .emit(&GROUP_KEY, witnessed + 1_000, &mut entropy)
+        .unwrap();
+    let ends = last.witnessed_ms + 1_000;
+    assert!(publication.answer(&knock(3), ends - 1).unwrap().is_ok());
+    publication.forget(ends);
+    assert!(publication.window(3).is_none());
 }

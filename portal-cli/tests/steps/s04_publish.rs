@@ -77,7 +77,7 @@ fn a_read_ends_at_its_deadline_as_system_clock_rounds_come_one_period_apart() {
     watched(|dog| async move {
         const PERIODS: u64 = 10;
         // The yardstick: a read of a Dropspot that never answers ends at its deadline, ten round
-        // periods on the runtime's timer, which the portal clock does not use.
+        // periods on the runtime's timer.
         let manifest = silent(1, |settings| {
             settings.community.request_deadline_ms = PERIODS * settings.community.round_period_ms
         });

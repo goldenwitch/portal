@@ -2,7 +2,7 @@
 //! accepted handshakes.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -69,8 +69,8 @@ impl Status for PublicationStatus {
 /// launched has an outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicationState {
-    /// Decided under the rounds lock, before its effect: once not `Active`, no round is emitted
-    /// and no window answers.
+    /// Changed under the rounds lock, once the rounds are taken: once not `Active`, no round is
+    /// emitted and no window answers.
     pub status: PublicationStatus,
     pub writes: WriteTelemetry,
     /// The witnessed time of the last round, published with it.
@@ -218,7 +218,7 @@ pub struct PitchTelemetry {
     pub ignored_handshakes: u64,
     /// Admitted handshakes that failed or passed their deadline.
     pub failed_handshakes: u64,
-    /// The failed handshakes whose peer did not hold the pinned key.
+    /// The failed handshakes whose peer's key lacked the pin its knock carried.
     pub unauthorized_handshakes: u64,
     /// Ready tunnels, published before `accept` can return them.
     pub tunnels: u64,
@@ -679,7 +679,8 @@ fn answer(
     None
 }
 
-/// Answers the datagrams the gate queues at one address.
+/// Answers the datagrams the gate queues at one address, and expires each admission whose
+/// handshake has not begun once the handshake budget runs out.
 async fn answer_knocks(
     portal: Arc<Portal>,
     address: Arc<Address>,
@@ -688,12 +689,27 @@ async fn answer_knocks(
     budget: Duration,
 ) {
     let mut next_admission = 0u64;
-    while let Some(Datagram {
-        bytes,
-        source,
-        destination,
-    }) = knocks.recv().await
-    {
+    // Every admission has the same budget, so they fall due in the order they were made.
+    let mut expiries = VecDeque::new();
+    loop {
+        let due = expiries.front().map(|&(at, _, _)| at);
+        let datagram = tokio::select! {
+            datagram = knocks.recv() => datagram,
+            () = or_never(due.map(tokio::time::sleep_until)) => {
+                if let Some((_, source, id)) = expiries.pop_front() {
+                    address.expire(source, id);
+                }
+                continue;
+            }
+        };
+        let Some(Datagram {
+            bytes,
+            source,
+            destination,
+        }) = datagram
+        else {
+            break;
+        };
         let Some((publication, answered, tunnel_key)) = answer(&portal, &guard, &bytes) else {
             continue;
         };
@@ -714,11 +730,7 @@ async fn answer_knocks(
         );
         address.gate.admitted.insert(source);
         let _ = address.gate.send(destination, source, &reply).await;
-        let address = address.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep_until(later(replied, budget)).await;
-            address.expire(source, id);
-        });
+        expiries.push_back((later(replied, budget), source, id));
     }
 }
 
@@ -770,7 +782,6 @@ async fn accept_handshakes(
             match outcome {
                 Ok(tunnel) => {
                     guard.update(|state| state.pitch.tunnels += 1);
-                    drop(guard);
                     let connection = tunnel.connection.clone();
                     let _ = tunnels.send(tunnel);
                     connection.closed().await;
@@ -829,4 +840,86 @@ async fn handshake(
         connection,
         h3,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use portal_core::{
+        knock::KnockKey, manifest::Manifest, observe::Observer, pitch,
+        portal_key::GROUP_SECRET_BYTES,
+    };
+
+    use super::*;
+    use crate::PortalKey;
+
+    #[tokio::test]
+    async fn no_admission_outlives_its_stopped_pitcher() {
+        let manifest = Manifest::from_files(
+            include_bytes!("../../communities/loopback.community"),
+            include_bytes!("../../communities/loopback.hash"),
+        )
+        .unwrap();
+        let mut secret = [7; GROUP_SECRET_BYTES];
+        let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
+        let portal = Portal::from_key(key).unwrap();
+        let pitcher = portal
+            .pitcher(&[SocketAddr::from((Ipv4Addr::LOCALHOST, 0))])
+            .unwrap();
+        let address = pitcher.local_addresses()[0];
+
+        // A publication whose rounds the test emits and opens itself, so it holds a live
+        // window's key.
+        let parameters = portal.parameters;
+        let group_key = portal.key.group_key();
+        let mut rounds = Rounds::new(parameters, vec![address], &mut OsEntropy).unwrap();
+        let now = portal.clock.now_ms();
+        let (mut opened, mut discoveries) = (Vec::new(), Vec::new());
+        let mut observer = Observer::new(parameters);
+        for witnessed in now..now + parameters.window_rounds as i64 {
+            let round = rounds.emit(group_key, witnessed, &mut OsEntropy).unwrap();
+            for (y, slot) in round.pitches {
+                opened.push(pitch::open(group_key, y, &slot, &parameters).unwrap());
+                discoveries.extend(observer.observe(opened.last().unwrap(), &opened));
+            }
+        }
+        let shared = Arc::new(PublicationShared {
+            id: *rounds.id(),
+            rounds: Mutex::new(Some(rounds)),
+            expires_ms: i64::MAX,
+            state: Cell::new(
+                PublicationState {
+                    status: PublicationStatus::Active,
+                    writes: WriteTelemetry::default(),
+                    last_witnessed_ms: None,
+                    next_due_ms: None,
+                },
+                None,
+            ),
+        });
+        portal.publications.lock().unwrap().push(shared.clone());
+
+        let tunnel_key = TunnelKey::generate().unwrap();
+        let knock = KnockKey::new(&discoveries[0].key).knock(tunnel_key.pin());
+        let socket = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        socket.send_to(&knock, address).await.unwrap();
+        let mut state = pitcher.state();
+        state
+            .until(|state| state.pitch.answered >= 1)
+            .await
+            .unwrap();
+        // The test, the Portal, and the admission, whose handshake budget has far to run.
+        let held = Arc::strong_count(&shared);
+
+        drop(pitcher);
+        assert_eq!(state.settled().await.status, PitcherStatus::Stopped);
+        assert_eq!(
+            Arc::strong_count(&shared),
+            held - 1,
+            "the admission is gone"
+        );
+    }
 }

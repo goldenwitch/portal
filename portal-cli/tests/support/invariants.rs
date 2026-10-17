@@ -33,8 +33,8 @@ fn failing(checks: &[(bool, &'static str)]) -> Vec<&'static str> {
 }
 
 /// A snapshot does not carry W, the community's `dropspots_written_per_round`, so
-/// `launched == W·rounds` is checked as: `launched` is the same whole number of writes for every
-/// round, and none without a round.
+/// `launched == W·rounds` is checked as far as one can be: `launched` is a whole multiple of
+/// `rounds`, and 0 without a round.
 fn writes(writes: &WriteTelemetry) -> Vec<(bool, &'static str)> {
     let per_round = writes.launched.checked_div(writes.rounds).unwrap_or(0);
     vec![

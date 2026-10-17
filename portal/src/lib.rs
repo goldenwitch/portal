@@ -48,8 +48,8 @@ pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;
 
-/// How many of its own most recent publication ids a Portal remembers after they retire, so its
-/// catcher never knocks them while their pitches linger.
+/// How many of its own most recent publication ids a Portal remembers, from when it publishes
+/// each, so its catcher never knocks one of those while its pitches linger.
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
 /// A member's Portal: `connect` makes it a pipe to another member, or `pitcher` and `catcher`
@@ -79,7 +79,7 @@ impl Portal {
         Ok(Self::from_key_with(key, clock))
     }
 
-    /// A runtime Portal whose protocol schedules run on `clock`.
+    /// A runtime Portal whose portal clock is `clock`.
     #[doc(hidden)]
     pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
         Arc::new(Self {

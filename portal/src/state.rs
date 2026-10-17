@@ -315,8 +315,9 @@ impl<C: Component> Cell<C> {
     }
 }
 
-/// Moves a cell to its final status when its last clone drops. Every task that can publish into
-/// the cell holds a clone, so that move is always the last.
+/// Moves a cell to its final status when its last clone drops. Every task of the component it
+/// guards holds a clone until it ends, so that move comes after everything they publish; a
+/// settled cell ignores anything else that publishes into it, such as the gate.
 pub(crate) struct Guard<C: Component>(Arc<Settle<C>>);
 
 pub(crate) struct Settle<C: Component> {

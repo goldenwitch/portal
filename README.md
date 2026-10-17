@@ -1,7 +1,8 @@
 # Portal
 
 Portal is a protocol for establishing point to point tunnels through a
-Dropspot community that learns nothing about who is talking or what they say
+Dropspot community, which sees the address and timing of every write and read
+but cannot tell a pitch from random bytes
 ([Dropspot threats](spec/trust.md#dropspot-threats)).[^mint][^rescue]
 
 ## Open a portal

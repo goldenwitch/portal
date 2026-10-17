@@ -1,9 +1,13 @@
 //! Step 11: Handshake
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use portal::{
-    CatcherStatus, Failure, PitchTelemetry, PitcherStatus, PublicationStatus, quinn,
+    CatcherStatus, DropspotWriter, Failure, OsEntropy, PitchTelemetry, PitcherStatus,
+    PublicationStatus, bytes::Bytes, core::publication::Publication as Rounds, quinn,
     quinn::rustls::pki_types::CertificateDer, transport::TunnelKey,
 };
 use tokio::{
@@ -15,7 +19,7 @@ use crate::support::{
     network::{
         Discoveries, deploy, echo, exchange, fence, knock, loopback, portals, publishing, send,
     },
-    watchdog::watched,
+    watchdog::{WATCHDOG, watched},
 };
 
 fn peer_key(connection: &quinn::Connection) -> Vec<u8> {
@@ -316,6 +320,68 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             "{pitch:?}, {retired:?}"
         );
         assert_eq!(late_state.now().catch.answered, 0);
+    });
+}
+
+#[test]
+fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
+    watched(|dog| async move {
+        // A handshake budget and idle timeout past the watchdog, so only retirement can end the
+        // dial.
+        let community = deploy(4, |settings| {
+            let past_the_watchdog = 2 * WATCHDOG.as_secs();
+            settings.lifecycle.handshake_budget_seconds = past_the_watchdog;
+            settings.lifecycle.idle_timeout_seconds = past_the_watchdog;
+        });
+        let [portal] = portals(&community.manifest);
+        // A pitcher by hand: it publishes the address of a socket that answers a knock and
+        // never answers the handshake that follows.
+        let pitcher = UdpSocket::bind(loopback()).await.unwrap();
+        let address = pitcher.local_addr().unwrap();
+        let rounds = Rounds::new(*portal.parameters(), vec![address], &mut OsEntropy).unwrap();
+        let rounds = Arc::new(Mutex::new(rounds));
+        let emitting = {
+            let (rounds, group_key) = (rounds.clone(), *portal.key().group_key());
+            let writer = DropspotWriter::new(&community.manifest);
+            tokio::spawn(async move {
+                for witnessed in 1.. {
+                    let round = rounds
+                        .lock()
+                        .unwrap()
+                        .emit(&group_key, witnessed, &mut OsEntropy);
+                    for (y, pitch) in round.unwrap().pitches {
+                        let _ = writer.write(y, Bytes::from(pitch)).await;
+                    }
+                }
+            })
+        };
+        let catcher = portal.catcher();
+        let mut state = dog.show("the catcher", catcher.state());
+        let catching =
+            tokio::spawn(async move { catcher.catch().await.err().map(|error| error.failure()) });
+        let mut buffer = [0; 2048];
+        loop {
+            let (length, source) = dog
+                .event("a knock", pitcher.recv_from(&mut buffer))
+                .await
+                .unwrap();
+            let answered = rounds.lock().unwrap().answer(&buffer[..length], 0);
+            if let Some(Ok(answer)) = answered {
+                let reply = answer.knock_key.reply(&answer.pin_c, &[7; 32]);
+                pitcher.send_to(&reply, source).await.unwrap();
+                break;
+            }
+        }
+        emitting.abort();
+
+        dog.wait_for("the catch dialing", &mut state, CatcherStatus::Dialing)
+            .await;
+        portal.retire();
+        let failure = dog
+            .event("the catch ending with its Portal", catching)
+            .await
+            .unwrap();
+        assert_eq!(failure, Some(Failure::InvalidState));
     });
 }
 

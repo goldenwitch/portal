@@ -20,8 +20,8 @@ cargo run -p portal-cli -- validate portal.key
   to replace an existing file.
 - `validate` reads a `.community` file with the `.hash` file beside it and
   reports its name, version, Dropspot count, quorum counts, and community hash. For a
-  source, it lists every missing, malformed, or unknown setting and every
-  broken constraint.
+  source, it lists every missing, malformed, or unknown setting, or, once
+  every setting reads, every broken constraint.
 - `mint` writes `NAME.community` and `NAME.hash`
   ([Step 1](../spec/steps/01-mint-community.md)) beside the source, or at a
   given `.community` path.

@@ -16,9 +16,10 @@ impl Entropy for OsEntropy {
     }
 }
 
-/// Milliseconds on the portal's own clock, which every protocol schedule runs on: round ticks,
-/// publication expiry, window liveness, and catcher staleness. The system clock when the portal
-/// opened, advanced by the monotonic clock since, so it never moves backward.
+/// Milliseconds on the portal's own clock, which round ticks, publication expiry, window
+/// liveness, and catcher staleness run on; budgets, deadlines, and patience run on the
+/// runtime's timer. The system clock when the portal opened, advanced by the monotonic clock
+/// since, so it never moves backward.
 #[derive(Debug, Clone)]
 pub struct Clock(Source);
 
@@ -100,12 +101,13 @@ impl ManualTime {
     }
 }
 
-/// `at + by`, or a time no deadline reaches when a manifest's duration does not fit the clock.
+/// How far on tokio's timer puts a sleep without end: no deadline reaches it, and tokio counts
+/// on every platform's monotonic clock holding it, where a century overflows on FreeBSD.
+const THIRTY_YEARS: Duration = Duration::from_secs(30 * 365 * 24 * 60 * 60);
+
+/// `at + by`, or thirty years on when a manifest's duration does not fit the clock.
 pub(crate) fn later(at: tokio::time::Instant, by: Duration) -> tokio::time::Instant {
-    const CENTURY: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
-    at.checked_add(by)
-        .or_else(|| at.checked_add(CENTURY))
-        .unwrap_or(at)
+    at.checked_add(by).unwrap_or_else(|| at + THIRTY_YEARS)
 }
 
 /// Awaits `future`, or never resolves when there is none.
@@ -116,10 +118,19 @@ pub(crate) async fn or_never<T>(future: Option<impl Future<Output = T>>) -> T {
     }
 }
 
-#[cfg(all(test, feature = "manual-clock"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_duration_past_the_clock_ends_thirty_years_on() {
+        let at = tokio::time::Instant::now();
+        let second = Duration::from_secs(1);
+        assert_eq!(later(at, second) - at, second);
+        assert_eq!(later(at, Duration::MAX) - at, THIRTY_YEARS);
+    }
+
+    #[cfg(feature = "manual-clock")]
     #[tokio::test]
     async fn a_manual_clock_sleeps_until_it_is_advanced_to_the_mark() {
         let (clock, time) = Clock::manual(1_000);
