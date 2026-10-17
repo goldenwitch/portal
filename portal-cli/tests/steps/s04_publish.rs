@@ -127,6 +127,34 @@ fn at_most_max_active_publications_are_active() {
     });
 }
 
+/// Also Step 10's: a pitcher lists only addresses where it receives inbound UDP.
+#[test]
+fn a_publication_ends_with_its_pitcher() {
+    watched(|dog| async move {
+        let community = deploy(2, |settings| settings.lifecycle.max_active_publications = 1);
+        let [portal] = portals(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &portal);
+        let mut state = publication.state();
+        dog.reach("the first round", &mut state, |state| {
+            state.writes.rounds >= 1
+        })
+        .await;
+
+        // Its sockets close, so its windows seal addresses nothing reads.
+        drop(pitcher);
+        assert_eq!(publication.state().now().status, PublicationStatus::Retired);
+        let retired = dog
+            .settled("every write of the publication done", &mut state)
+            .await;
+        assert_eq!(retired.status, PublicationStatus::Retired, "{retired:?}");
+        assert_eq!(retired.next_due_ms, None, "{retired:?}");
+
+        // Its place is free while its holder still holds it.
+        let _next = publishing(&dog, &portal);
+        drop(publication);
+    });
+}
+
 #[test]
 fn a_publication_seals_only_literal_addresses_that_fit() {
     watched(|_| async {

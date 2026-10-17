@@ -47,7 +47,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(3);
 pub enum PublicationStatus {
     /// Emitting rounds; its live windows answer knocks.
     Active,
-    /// Retired by its holder, or with its Portal.
+    /// Retired by its holder, or with its pitcher or its Portal.
     Retired,
     /// `publication_lifetime_seconds` passed on the portal clock.
     Expired,
@@ -188,7 +188,7 @@ impl PublicationShared {
     }
 }
 
-/// A publication the pitcher keeps active; dropping it retires it.
+/// A publication the pitcher keeps active; dropping it, or its pitcher, retires it.
 pub struct Publication {
     portal: Arc<Portal>,
     shared: Arc<PublicationShared>,
@@ -280,7 +280,7 @@ pub enum PitcherStatus {
     Answering,
     /// The Portal retired: every knock is unkeyed.
     Retired,
-    /// Dropped: its tasks are aborted and its endpoints closed.
+    /// Dropped: its publications are retired, its tasks aborted, and its endpoints closed.
     Stopping,
     /// Every task it ran has ended.
     Stopped,
@@ -414,6 +414,8 @@ pub struct Pitcher {
     tunnels: tokio::sync::Mutex<mpsc::UnboundedReceiver<PitcherTunnel>>,
     guard: Guard<PitcherState>,
     tasks: Vec<JoinHandle<()>>,
+    /// The publications it made, which end with it: their windows seal its addresses.
+    publications: Mutex<Vec<Weak<PublicationShared>>>,
 }
 
 impl Pitcher {
@@ -437,6 +439,7 @@ impl Pitcher {
             tunnels: tokio::sync::Mutex::new(tunnels),
             guard: guard.clone(),
             tasks: Vec::new(),
+            publications: Mutex::new(Vec::new()),
         };
         for address in addresses {
             let bind_error = |error: std::io::Error| {
@@ -566,6 +569,10 @@ impl Pitcher {
             publications.push(shared.clone());
             (shared, now)
         };
+        let mut made = self.publications.lock().expect("publication lock");
+        made.retain(|publication| publication.strong_count() > 0);
+        made.push(Arc::downgrade(&shared));
+        drop(made);
         let task = tokio::spawn(emit_rounds(
             portal.clone(),
             shared.clone(),
@@ -587,6 +594,10 @@ impl Pitcher {
 
 impl Drop for Pitcher {
     fn drop(&mut self) {
+        let made = self.publications.get_mut().expect("publication lock");
+        for publication in made.iter().filter_map(Weak::upgrade) {
+            publication.end(&self.portal, PublicationStatus::Retired);
+        }
         let stopping = self.guard.transition(PitcherStatus::Stopping, |_| {});
         debug_assert!(stopping.is_ok(), "{stopping:?}");
         for task in &self.tasks {
