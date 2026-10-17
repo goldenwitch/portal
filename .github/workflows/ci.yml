@@ -90,8 +90,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build the Dropspot and portal-cli
-        run: cargo build --release -p portal-dropspot -p portal-cli
+      - name: Build the Dropspot, portal-cli, and the open example
+        run: |
+          cargo build --release -p portal-dropspot -p portal-cli
+          cargo build --release -p portal --example open
 
       - name: Mint each reference community from its source
         run: |

@@ -8,7 +8,6 @@ publish = false
 clap.workspace = true
 getrandom.workspace = true
 portal = { path = "../portal" }
-tokio = { workspace = true, features = ["io-std"] }
 toml.workspace = true
 zeroize.workspace = true
 
@@ -18,3 +17,4 @@ workspace = true
 [dev-dependencies]
 portal = { path = "../portal", features = ["manual-clock"] }
 portal-dropspot = { path = "../portal-dropspot" }
+tokio.workspace = true

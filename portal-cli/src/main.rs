@@ -3,17 +3,14 @@
 use std::{
     error::Error,
     fs,
-    net::SocketAddr,
     path::{Path, PathBuf},
     process::ExitCode,
-    time::Duration,
 };
 
 use clap::{Parser, Subcommand};
 use portal::{core::parameters::Parameters, manifest::Manifest};
 use portal_cli::{EXAMPLE_SOURCE, error_messages, mint};
 
-mod open;
 mod portal_key;
 
 #[derive(Debug, Parser)]
@@ -59,22 +56,6 @@ enum Command {
         #[arg(long = "output-dir", value_name = "DIRECTORY", default_value = ".")]
         output_directory: PathBuf,
     },
-    /// Open a portal: find the group's other open portals through the community, write
-    /// standard input into the pipe, and write what comes out of it to standard output.
-    Open {
-        #[arg(value_name = "KEY")]
-        key: PathBuf,
-        /// An address to read knocks at; repeat for more.
-        #[arg(long, value_name = "ADDRESS", required = true)]
-        listen: Vec<SocketAddr>,
-        /// An address to publish, where knocks reach a listening address; the listening
-        /// addresses by default. A portal behind address translation publishes its public one.
-        #[arg(long, value_name = "ADDRESS")]
-        advertise: Vec<SocketAddr>,
-        /// Give up when the pipe has not ended after this many seconds.
-        #[arg(long, value_name = "SECONDS", default_value_t = 600)]
-        timeout: u64,
-    },
 }
 
 fn main() -> ExitCode {
@@ -104,30 +85,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             group_label,
             output_directory,
         } => portal_key::mint(&community, &group_label, &output_directory),
-        Command::Open {
-            key,
-            listen,
-            advertise,
-            timeout,
-        } => {
-            let runtime = runtime()?;
-            let opened = runtime.block_on(open::open(
-                &key,
-                &listen,
-                advertise,
-                Duration::from_secs(timeout),
-            ));
-            // A read of standard input cannot be cancelled; the process ends without it.
-            runtime.shutdown_background();
-            opened
-        }
     }
-}
-
-fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
 }
 
 fn initialize(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {

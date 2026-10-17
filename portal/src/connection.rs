@@ -20,6 +20,7 @@
 //! A frame is `U32(length) ‖ U8(kind) ‖ payload`. While unpaired, or paired without a live
 //! tunnel, the connection keeps catching; it keeps publishing until the pipe is complete. A
 //! pair that loses every tunnel for `idle_timeout_seconds` is broken: reads and writes fail.
+//! With 0, a pair waits for its peer without limit.
 //!
 //! The connection's state is one cell: its status, the handle's verbs, the pipe's own progress,
 //! and the counters of its pitcher, catcher, and every publication. `close` and `abort` only
@@ -191,8 +192,9 @@ pub enum Local {
 /// How a pipe ended, decided once from this side's evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
-    /// Every byte this side wrote, and its end, arrived; and so did every byte and the end of
-    /// the peer's, unless the application closed first.
+    /// Every byte this side wrote, and its end, reached the peer's pipe, which acknowledged
+    /// them; and every byte and the end of the peer's reached this one, unless the application
+    /// closed first. A pipe acknowledges what reaches it, not what its application reads.
     Delivered,
     /// Aborted, or closed with bytes the peer never acknowledged when patience ran out.
     Abandoned,
@@ -217,7 +219,8 @@ pub enum ConnectionStatus {
     Unpaired,
     /// Paired for life, with an established link.
     Linked,
-    /// Paired, and every link lost: finding the peer again, for `idle_timeout_seconds`.
+    /// Paired, and every link lost: finding the peer again, for `idle_timeout_seconds`, or
+    /// without limit when it is 0.
     Rejoining,
     /// Every byte and the end arrived both ways: no more finding.
     Finished,

@@ -28,15 +28,17 @@ both.
 Members of a group open their portals and they find each other: each portal
 pitches and catches through the community's Dropspots at once, pairs with one
 other open portal of the group, and the bytes written into one come out of the
-other, in order and complete, whichever tunnels carry them. If a tunnel fails,
-the pair finds each other again and resends what was not yet acknowledged; a
-peer that is gone for good turns into an error, never a silent end.
+other. [`Connection`](portal/src/connection.rs) says how a pipe ends, and what
+each end shows.
 
 ```rust
 let portal = Portal::open("portal.key")?;
 let mut pipe = portal.connect(&["192.0.2.10:7000".parse()?], vec![])?;
 pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 ```
+
+The [`open` example](portal/examples/open.rs) runs a portal as a pipe between
+standard input and standard output.
 
 The [reference communities](communities/README.md) come with scripts that
 deploy every Dropspot and open two members' portals and an outsider's.
@@ -57,7 +59,7 @@ deploy every Dropspot and open two members' portals and an outsider's.
 	tokio, quinn, and rustls.
 - [`portal-dropspot`](portal-dropspot/README.md) serves a Dropspot.
 - [`portal-cli`](portal-cli/README.md) owns the CLI workflows for community
-	minting, `PortalKey` provisioning, validation, and running a rendezvous.
+	minting, `PortalKey` provisioning, and validation.
 - [`communities`](communities/README.md) holds the reference communities, and
 	[`ci`](ci/) the scripts that deploy them.
 

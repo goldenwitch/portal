@@ -24,7 +24,7 @@ mint_keys loopback
 
 open_portal() {
     local name=$1 key=$2 port=$3 message=$4 timeout=$5
-    echo "$message" | "$bin/portal-cli" open "$work/$key/portal.key" --listen "127.0.0.1:$port" \
+    echo "$message" | "$bin/examples/open" "$work/$key/portal.key" --listen "127.0.0.1:$port" \
         --timeout "$timeout" >"$work/$name.out" 2>"$work/$name.err"
 }
 open_portal first member 7000 "hello from the first member" 120 &

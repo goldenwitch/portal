@@ -1,13 +1,59 @@
-//! `open`: a portal as a pipe between standard input and standard output.
+//! A portal as a pipe between standard input and standard output:
+//!
+//! ```sh
+//! echo hello | cargo run -p portal --example open -- portal.key --listen 192.0.2.10:7000
+//! ```
+//!
+//! It needs the community's Dropspots running, and reports to standard error, ending with the
+//! pipe's final state.
 
-use std::{error::Error, net::SocketAddr, path::Path, time::Duration};
+use std::{
+    error::Error, net::SocketAddr, path::Path, path::PathBuf, process::ExitCode, time::Duration,
+};
 
+use clap::Parser;
 use portal::{End, Portal};
 use tokio::io::AsyncWriteExt;
 
+#[derive(Debug, Parser)]
+struct Arguments {
+    #[arg(value_name = "KEY")]
+    key: PathBuf,
+    /// An address to read knocks at; repeat for more.
+    #[arg(long, value_name = "ADDRESS", required = true)]
+    listen: Vec<SocketAddr>,
+    /// An address to publish, where knocks reach a listening address; the listening
+    /// addresses by default. A portal behind address translation publishes its public one.
+    #[arg(long, value_name = "ADDRESS")]
+    advertise: Vec<SocketAddr>,
+    /// Give up when the pipe has not ended after this many seconds.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600)]
+    timeout: u64,
+}
+
+fn main() -> ExitCode {
+    let arguments = Arguments::parse();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime builds");
+    let opened = runtime.block_on(open(
+        &arguments.key,
+        &arguments.listen,
+        arguments.advertise,
+        Duration::from_secs(arguments.timeout),
+    ));
+    // A read of standard input cannot be cancelled; the process ends without it.
+    runtime.shutdown_background();
+    match opened {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Opens the portal, writes standard input into it, and writes what comes out of it to
 /// standard output, until both have ended and the pipe has. Reports go to standard error.
-pub(super) async fn open(
+async fn open(
     key: &Path,
     listen: &[SocketAddr],
     advertise: Vec<SocketAddr>,
@@ -29,11 +75,7 @@ pub(super) async fn open(
         portal.parameters().dropspot_count,
     );
 
-    // The command's only clock: the user's deadline.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "--timeout is the user's deadline"
-    )]
+    // The example's only clock: the user's deadline.
     let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let carried = {

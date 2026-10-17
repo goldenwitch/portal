@@ -735,6 +735,7 @@ name = "portal"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "clap",
  "getrandom 0.4.3",
  "h3",
  "h3-quinn",
