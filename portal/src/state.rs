@@ -1,8 +1,8 @@
 //! A component's state as a contract. Each component authors its statuses and the table of
-//! moves between them; its status moves only through `transition`, which checks that table, and
-//! every move and failure is journaled in the same send, so waits replay the journal and never
-//! miss a status however briefly it was held. No snapshot is ever torn, and a state that settles
-//! never changes again.
+//! transitions between them; its status changes only through `transition`, which checks that
+//! table. Every status change and failure is written to the component's scrivener before the
+//! state shows it, so waits replay the journal and never miss a status however briefly it was
+//! held. No snapshot is ever torn, and a state that settles never changes again.
 
 use std::{
     error::Error as StdError,
@@ -14,7 +14,7 @@ use std::{
 use portal_core::failure::Failure;
 use tokio::sync::watch;
 
-use crate::Error;
+use crate::{Error, scrivener::Scrivener};
 
 /// A component's statuses and the transitions between them: each component authors its own
 /// table.
@@ -42,25 +42,29 @@ pub enum Event<S> {
     FailureOccurred(Failure),
 }
 
-/// A component's state and its journal, published together.
-type Journaled<C> = (C, Vec<Event<<C as Contract>::Status>>);
+type Journal<C> = Arc<Scrivener<Event<<C as Contract>::Status>>>;
 
 /// A component's state as its observers see it, now or once it reaches a condition.
-pub struct Observed<C: Contract>(watch::Receiver<Journaled<C>>);
+pub struct Observed<C: Contract> {
+    state: watch::Receiver<C>,
+    journal: Journal<C>,
+}
 
 impl<C: Contract> Clone for Observed<C> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            state: self.state.clone(),
+            journal: self.journal.clone(),
+        }
     }
 }
 
 impl<C: Contract> fmt::Debug for Observed<C> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (state, journal) = &*self.0.borrow();
         formatter
             .debug_struct("Observed")
-            .field("state", state)
-            .field("journal", journal)
+            .field("state", &self.now())
+            .field("journal", &self.journal())
             .finish()
     }
 }
@@ -68,12 +72,13 @@ impl<C: Contract> fmt::Debug for Observed<C> {
 impl<C: Contract> Observed<C> {
     /// The state now.
     pub fn now(&self) -> C {
-        self.0.borrow().0.clone()
+        self.state.borrow().clone()
     }
 
     /// Every status the component changed to and every failure that occurred, in order.
     pub fn journal(&self) -> Vec<Event<C::Status>> {
-        self.0.borrow().1.clone()
+        let events = self.journal.read_all();
+        events.into_iter().map(|(_, event)| *event).collect()
     }
 
     /// The state once the component's status has changed to `status`, at any time since it
@@ -108,13 +113,13 @@ impl<C: Contract> Observed<C> {
     ) -> Result<C, Unreachable<C>> {
         let mut held = false;
         let waited = self
-            .0
-            .wait_for(|(state, _)| {
+            .state
+            .wait_for(|state| {
                 held = reached(state);
                 held || state.is_settled()
             })
             .await
-            .map(|journaled| journaled.0.clone());
+            .map(|state| state.clone());
         match waited {
             Ok(state) if held => Ok(state),
             Ok(state) => Err(Unreachable(state)),
@@ -125,31 +130,33 @@ impl<C: Contract> Observed<C> {
     /// The final state, or the last one if every publisher is gone first.
     pub async fn settled(&mut self) -> C {
         let settled = self
-            .0
-            .wait_for(|(state, _)| state.is_settled())
+            .state
+            .wait_for(C::is_settled)
             .await
-            .map(|journaled| journaled.0.clone());
+            .map(|state| state.clone());
         settled.unwrap_or_else(|_| self.now())
     }
 
-    /// The state, and the first event `matches` accepts, from the journal's start.
+    /// The state, and the first event `matches` accepts, from the journal's start. Once the
+    /// state settles, or every publisher is gone, its journal is final.
     async fn first(
         &mut self,
-        mut matches: impl FnMut(&Event<C::Status>) -> bool,
+        matches: impl Fn(&Event<C::Status>) -> bool,
     ) -> Result<(C, Event<C::Status>), Unreachable<C>> {
-        let mut found = None;
-        let waited = self
-            .0
-            .wait_for(|(state, journal)| {
-                found = journal.iter().copied().find(&mut matches);
-                found.is_some() || state.is_settled()
-            })
-            .await
-            .map(|journaled| journaled.0.clone());
-        match (waited, found) {
-            (Ok(state), Some(event)) => Ok((state, event)),
-            (Ok(state), None) => Err(Unreachable(state)),
-            (Err(_), _) => Err(Unreachable(self.now())),
+        let journal = self.journal.clone();
+        let state = &mut self.state;
+        let found = tokio::select! {
+            biased;
+            (_, event) = journal.wait_for(0, &matches) => Some(*event),
+            _ = state.wait_for(C::is_settled) => journal
+                .read_all()
+                .into_iter()
+                .map(|(_, event)| *event)
+                .find(&matches),
+        };
+        match found {
+            Some(event) => Ok((self.now(), event)),
+            None => Err(Unreachable(self.now())),
         }
     }
 }
@@ -208,40 +215,46 @@ pub(crate) trait Component: Contract {
 /// Applies a component's counter deltas to one field of another cell.
 pub(crate) type Sink<C> = Arc<dyn Fn(&C) + Send + Sync>;
 
-/// One component's state cell, and the sink its counter deltas also go to.
+/// One component's state cell, its journal, and the sink its counter deltas also go to.
 pub(crate) struct Cell<C: Component> {
-    sender: watch::Sender<Journaled<C>>,
+    sender: watch::Sender<C>,
+    journal: Journal<C>,
     sink: Option<Sink<C::Counts>>,
 }
 
 impl<C: Component> Cell<C> {
     pub(crate) fn new(initial: C, sink: Option<Sink<C::Counts>>) -> Self {
-        let journal = vec![Event::StatusChanged(initial.status())];
+        let journal = Arc::new(Scrivener::new());
+        journal.write(Event::StatusChanged(initial.status()));
         Self {
-            sender: watch::Sender::new((initial, journal)),
+            sender: watch::Sender::new(initial),
+            journal,
             sink,
         }
     }
 
     pub(crate) fn observe(&self) -> Observed<C> {
-        Observed(self.sender.subscribe())
+        Observed {
+            state: self.sender.subscribe(),
+            journal: self.journal.clone(),
+        }
     }
 
     pub(crate) fn now(&self) -> C {
-        self.sender.borrow().0.clone()
+        self.sender.borrow().clone()
     }
 
     /// Changes fields other than the status, in one send that wakes observers only if a field
     /// changed. A settled state ignores it.
     pub(crate) fn update(&self, change: impl FnOnce(&mut C)) {
-        self.send(None, |state| {
+        self.send(|state| {
             if state.is_settled() {
-                return Err(());
+                return false;
             }
             let status = state.status();
             change(state);
             debug_assert_eq!(state.status(), status, "only `transition` moves the status");
-            Ok(())
+            true
         });
     }
 
@@ -254,39 +267,44 @@ impl<C: Component> Cell<C> {
         change: impl FnOnce(&mut C),
     ) -> Result<bool, Error> {
         let mut changed = Ok(false);
-        self.send(Some(Event::StatusChanged(to)), |state| {
+        self.send(|state| {
             let from = state.status();
             if from == to {
-                return Err(());
+                return false;
             }
             if state.is_settled() || !from.is_valid(to) {
                 changed = Err(Error::new(
                     Failure::InvalidState,
                     format!("invalid transition: {from:?} → {to:?}"),
                 ));
-                return Err(());
+                return false;
             }
+            // Written first, so the state never shows a status its journal does not hold.
+            self.journal.write(Event::StatusChanged(to));
             state.set_status(to);
             change(state);
             changed = Ok(true);
-            Ok(())
+            true
         });
         changed
     }
 
     /// Journals a failure. A settled state ignores it.
     pub(crate) fn fail(&self, failure: Failure) {
-        self.send(Some(Event::FailureOccurred(failure)), |state| {
-            if state.is_settled() { Err(()) } else { Ok(()) }
+        self.send(|state| {
+            if !state.is_settled() {
+                self.journal.write(Event::FailureOccurred(failure));
+            }
+            false
         });
     }
 
-    /// One send: `change`, then `event` journaled, and the counters it changed to the sink in
-    /// the same order. Nothing is sent if `change` returns `Err`, or nothing changed.
-    fn send(&self, event: Option<Event<C::Status>>, change: impl FnOnce(&mut C) -> Result<(), ()>) {
-        self.sender.send_if_modified(|(state, journal)| {
+    /// One send of `change`, and the counters it changed to the sink in the same order. Nothing
+    /// is sent if `change` returns false, or no field changed.
+    fn send(&self, change: impl FnOnce(&mut C) -> bool) {
+        self.sender.send_if_modified(|state| {
             let before = state.clone();
-            if change(state).is_err() {
+            if !change(state) {
                 return false;
             }
             if let Some(sink) = &self.sink {
@@ -295,8 +313,7 @@ impl<C: Component> Cell<C> {
                     sink(&delta);
                 }
             }
-            journal.extend(event);
-            event.is_some() || *state != before
+            *state != before
         });
     }
 }

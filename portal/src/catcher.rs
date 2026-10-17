@@ -17,8 +17,8 @@ use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
 use crate::{
     Error, OsEntropy, Portal,
     dropspot::DropspotReader,
-    journal::{self, Journal},
     platform::later,
+    scrivener::{Scrivener, Tail},
     state::{Cell, Component, Contract, Guard, Observed, Sink, Status, WeakGuard, counts},
     transport::{TunnelKey, unspecified},
     tunnel::{CatcherTunnel, H3_NO_ERROR, h3_client},
@@ -33,12 +33,14 @@ const DISCOVERY_QUEUE: usize = 64;
 /// What the catcher has read, opened, and knocked, recorded only locally.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CatchTelemetry {
-    /// Reads appended to the journal, each published just before its append.
+    /// Reads written to the journal, each published just before its write.
     pub reads: u64,
     /// Reads that failed or passed their deadline.
     pub failed_reads: u64,
     /// Journal entries whose every slot was tried.
     pub examined: u64,
+    /// Journal entries the full journal dropped before they were examined.
+    pub skipped: u64,
     /// Pitches opened, published with the entry they came from before any is observed.
     pub opened: u64,
     /// Windows observed, published before they are handed off.
@@ -59,6 +61,7 @@ counts!(CatchTelemetry {
     reads,
     failed_reads,
     examined,
+    skipped,
     opened,
     discoveries,
     own,
@@ -153,7 +156,7 @@ pub struct Catcher {
     /// The background's guard, while any of it runs.
     guard: WeakGuard<CatcherState>,
     state: Observed<CatcherState>,
-    discoveries: tokio::sync::Mutex<journal::Reader<Discovered>>,
+    discoveries: tokio::sync::Mutex<Tail<Discovered>>,
     /// The longest a window can stay live after it is observed:
     /// `(window_rounds - 1) x round_period_ms + knock_lifetime_ms`.
     stale_after_ms: i64,
@@ -170,9 +173,11 @@ impl Catcher {
         let cell = Arc::new(Cell::new(CatcherState::default(), sink));
         let state = cell.observe();
         let guard = Guard::new(cell, CatcherStatus::Stopped);
-        let journal = Arc::new(Journal::new(settings.community.journal_entries as usize));
-        let discovered = Arc::new(Journal::new(DISCOVERY_QUEUE));
-        let discoveries = discovered.reader();
+        let journal = Arc::new(Scrivener::bounded(
+            settings.community.journal_entries as usize,
+        ));
+        let discovered = Arc::new(Scrivener::bounded(DISCOVERY_QUEUE));
+        let discoveries = discovered.tail(0);
 
         let mut work = JoinSet::new();
         let reader = DropspotReader::new(portal.key.manifest());
@@ -248,7 +253,7 @@ impl Catcher {
                         }
                     }
                 }
-                discovered = discoveries.next() => {
+                (_, discovered) = discoveries.next() => {
                     let waited = self.portal.clock.now_ms().saturating_sub(discovered.0);
                     if waited > self.stale_after_ms {
                         guard.update(|state| state.catch.stale += 1);
@@ -301,7 +306,7 @@ async fn until_retired(portal: Arc<Portal>, work: impl Future<Output = ()>) {
 async fn read_loop(
     portal: Arc<Portal>,
     reader: DropspotReader,
-    journal: Arc<Journal<(u16, Bytes)>>,
+    journal: Arc<Scrivener<(u16, Bytes)>>,
     guard: Guard<CatcherState>,
 ) {
     while portal.is_open() {
@@ -313,7 +318,7 @@ async fn read_loop(
         match reader.read(y).await {
             Ok(blob) => {
                 guard.update(|state| state.catch.reads += 1);
-                journal.append((y, blob));
+                journal.write((y, blob));
             }
             Err(_) => {
                 guard.update(|state| state.catch.failed_reads += 1);
@@ -328,16 +333,20 @@ async fn read_loop(
 /// journal as it then stands, and hands off each window that meets the quorum.
 async fn open_and_observe(
     portal: Arc<Portal>,
-    journal: Arc<Journal<(u16, Bytes)>>,
-    discovered: Arc<Journal<Discovered>>,
+    journal: Arc<Scrivener<(u16, Bytes)>>,
+    discovered: Arc<Scrivener<Discovered>>,
     guard: Guard<CatcherState>,
 ) {
     let community = &portal.key.manifest().settings().community;
     let mut opened = VecDeque::new();
     let mut observer = Observer::new(portal.parameters);
-    let mut entries = journal.reader();
+    // From the journal's start, however late this task first runs.
+    let mut entries = journal.tail(0);
+    let mut last = 0;
     loop {
-        let entry = entries.next().await;
+        let (position, entry) = entries.next().await;
+        let skipped = position - last - 1;
+        last = position;
         let opener = portal.clone();
         let pitches = tokio::task::spawn_blocking(move || {
             let (y, blob) = &*entry;
@@ -350,6 +359,7 @@ async fn open_and_observe(
         .unwrap_or_default();
         guard.update(|state| {
             state.catch.examined += 1;
+            state.catch.skipped += skipped;
             state.catch.opened += pitches.len() as u64;
         });
         for pitch in pitches {
@@ -369,7 +379,7 @@ async fn open_and_observe(
                     }
                 });
                 if !own {
-                    discovered.append((portal.clock.now_ms(), discovery));
+                    discovered.write((portal.clock.now_ms(), discovery));
                 }
             }
         }

@@ -66,7 +66,10 @@ fn pitch(pitch: &PitchTelemetry) -> Vec<(bool, &'static str)> {
 
 fn catch(catch: &CatchTelemetry) -> Vec<(bool, &'static str)> {
     vec![
-        (catch.examined <= catch.reads, "examined <= reads"),
+        (
+            catch.examined + catch.skipped <= catch.reads,
+            "examined + skipped <= reads",
+        ),
         (
             catch.own + catch.stale <= catch.discoveries,
             "own + stale <= discoveries",
