@@ -128,10 +128,10 @@ impl AsyncUdpSocket for Gate {
     }
 
     fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
+        // QUIC never sends to a source no knock admitted: the datagram is dropped unsent.
         if self.admitted.contains(&transmit.destination) {
             self.inner.try_send(transmit)
         } else {
-            // Dropped unsent.
             Ok(())
         }
     }
@@ -156,7 +156,7 @@ impl AsyncUdpSocket for Gate {
             }
             let stride = meta.stride.max(1);
             for datagram in bufs[0][..meta.len].chunks(stride) {
-                // Knocks are read, never waited for.
+                // A full queue drops the datagram: knocks are read, never waited for.
                 let queued = self.knocks.try_send(Datagram {
                     bytes: datagram.to_vec(),
                     source: meta.addr,

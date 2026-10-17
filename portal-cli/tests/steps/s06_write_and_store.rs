@@ -249,8 +249,8 @@ fn each_pitch_is_written_once_with_exactly_one_outcome() {
             .settled("every launched write's outcome", &mut state)
             .await
             .writes;
-        // Each pitch was launched once, with its round, and had exactly one outcome, an error:
-        // nothing was stored or refused.
+        // Each pitch was launched once, with its round, and had exactly one outcome: an error,
+        // which is telemetry only. Nothing was stored or refused.
         assert_eq!(writes.launched, 2 * writes.rounds, "{writes:?}");
         assert_eq!(writes.failed, writes.launched, "{writes:?}");
         assert_eq!((writes.stored, writes.refused), (0, 0), "{writes:?}");

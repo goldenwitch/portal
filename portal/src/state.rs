@@ -1,7 +1,8 @@
 //! A component's state as a contract. Each component authors its statuses and the table of
 //! transitions between them; its status changes only through `transition`, which checks that
 //! table. Every status change and failure is written to the component's scrivener before the
-//! state shows it, and no snapshot is ever torn.
+//! state shows it, so waits replay the journal and never miss a status however briefly it was
+//! held. No snapshot is ever torn, and a state that settles never changes again.
 
 use std::{
     error::Error as StdError,
@@ -15,7 +16,8 @@ use tokio::sync::watch;
 
 use crate::{Error, scrivener::Scrivener};
 
-/// A component's statuses and the transitions between them.
+/// A component's statuses and the transitions between them: each component authors its own
+/// table.
 pub trait Status: Copy + Eq + fmt::Debug + Send + Sync + 'static {
     /// Whether `self → to` is a valid transition. A transition to the same status never asks:
     /// it is a no-op.
@@ -277,6 +279,7 @@ impl<C: Component> Cell<C> {
                 ));
                 return false;
             }
+            // Written first, so the state never shows a status its journal does not hold.
             self.journal.write(Event::StatusChanged(to));
             state.set_status(to);
             change(state);

@@ -5,7 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use super::{MAX_DROPSPOTS, ManifestSettings, syntax};
 
-/// The bound on every `uint`.
+/// The bound on every `uint`, 2^63 - 1.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
 
 pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {

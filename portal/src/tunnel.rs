@@ -1,4 +1,5 @@
-//! Step 11's ready tunnel.
+//! Step 11's ready tunnel: the HTTP/3 connection authenticated by both pinned keys, which the
+//! application uses directly.
 
 use bytes::Bytes;
 use http::Request;

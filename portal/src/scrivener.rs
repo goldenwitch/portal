@@ -1,5 +1,7 @@
 //! Coven's scrivener: an append-only journal whose entries have positions from 1, which tails
-//! and waits follow in order.
+//! and waits follow in order. A bounded one drops its oldest entry when an append finds it
+//! full; a tail that had not reached the dropped entries skips them, and the gap in positions
+//! shows how many.
 
 use std::{
     collections::VecDeque,
@@ -54,7 +56,7 @@ impl<T> Scrivener<T> {
         position
     }
 
-    /// A `Tail` from after position `after`.
+    /// Follows the entries after position `after`, in order, as they are written.
     pub(crate) fn tail(self: &Arc<Self>, after: u64) -> Tail<T> {
         Tail {
             written: self.written.subscribe(),
@@ -96,8 +98,8 @@ pub(crate) struct Tail<T> {
 }
 
 impl<T> Tail<T> {
-    /// The next entry and its position, now or once it is written. A gap in positions skips the
-    /// entries a bounded scrivener dropped before they were reached, and shows how many.
+    /// The next entry and its position, now or once it is written. A position past the one
+    /// after the last skips the entries a bounded scrivener dropped before they were reached.
     pub(crate) async fn next(&mut self) -> (u64, Arc<T>) {
         loop {
             {

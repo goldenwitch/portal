@@ -1,4 +1,5 @@
-//! Step 4's window `key`.
+//! Step 4's window key: shared over a grid of rounds and Dropspots, it seals the addresses
+//! where the pitcher accepts knocks.
 
 use alloc::vec::Vec;
 use core::{fmt, net::SocketAddr};
@@ -12,6 +13,7 @@ use crate::{
     failure::Failure,
 };
 
+/// A window's `key`, its `knock_material`.
 pub struct WindowKey(Scalar);
 
 impl WindowKey {
@@ -23,12 +25,13 @@ impl WindowKey {
         &self.0
     }
 
+    /// `address_key = HMAC-SHA256(Scalar(key), Text("portal.window.addresses"))`.
     fn address_key(&self) -> Zeroizing<[u8; 32]> {
         let scalar = Zeroizing::new(encoding::scalar(&self.0));
         crypto::hmac(&*scalar, label::WINDOW_ADDRESSES, &[])
     }
 
-    /// The `sealed_addresses` of `addresses` under this key.
+    /// Seals `Addresses(addresses)` under this key's `address_key`.
     pub fn seal_addresses(&self, addresses: &[SocketAddr], limit: u8) -> Result<Vec<u8>, Failure> {
         let mut sealed = encoding::addresses(addresses, limit)?;
         let tag = crypto::seal_in_place(&self.address_key(), &mut sealed);

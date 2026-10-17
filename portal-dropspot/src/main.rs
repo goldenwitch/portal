@@ -6,7 +6,7 @@ use clap::Parser;
 use portal::manifest::{Host, Manifest};
 use portal_dropspot::{Dropspot, Settings};
 
-/// Serve a Dropspot.
+/// Serve a Dropspot over HTTP/3. It prints nothing while it serves.
 #[derive(Debug, Parser)]
 #[command(name = "portal-dropspot")]
 struct Arguments {
@@ -89,7 +89,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The address Dropspot index `index` of `manifest` is served at.
+/// The address Dropspot index `index` of `manifest` is served at: its host and the community's
+/// `well_known_port`.
 fn target(manifest: &Manifest, index: usize) -> Option<SocketAddr> {
     let port = manifest.settings().community.well_known_port;
     manifest

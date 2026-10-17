@@ -1,5 +1,5 @@
 //! The catcher: Step 7's polling, Step 8's opening, Step 9's observing, Step 10's knocks, and
-//! Step 11's dial.
+//! Step 11's dial. It reads Dropspots and never writes to them.
 
 use std::{collections::VecDeque, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -30,7 +30,7 @@ const FAILED_READ_PAUSE: Duration = Duration::from_millis(50);
 /// The most handed-off windows waiting to be knocked; a newer one drops the oldest.
 const DISCOVERY_QUEUE: usize = 64;
 
-/// What the catcher has read, opened, and knocked.
+/// What the catcher has read, opened, and knocked, recorded only locally.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CatchTelemetry {
     /// Reads written to the journal, each published just before its write.
@@ -45,7 +45,7 @@ pub struct CatchTelemetry {
     pub opened: u64,
     /// Windows observed, published before they are handed off.
     pub discoveries: u64,
-    /// Discoveries of this Portal's own publications.
+    /// Discoveries of this Portal's own publications, which it never knocks.
     pub own: u64,
     /// Discoveries that waited too long to be knocked to still be live.
     pub stale: u64,
@@ -71,13 +71,14 @@ counts!(CatchTelemetry {
     failed_dials
 });
 
-/// What a catcher is doing.
+/// What a catcher is doing. It polls, opens, and observes in the background throughout; one
+/// `catch` at a time knocks what it observes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum CatcherStatus {
     /// No `catch` is running.
     #[default]
     Polling,
-    /// A `catch` is knocking.
+    /// A `catch` is knocking each discovery as it is handed off.
     Knocking,
     /// A knock was answered: the `catch` is dialing the address that replied.
     Dialing,
@@ -101,7 +102,8 @@ impl Status for CatcherStatus {
     }
 }
 
-/// A catcher's state. It settles once `Stopped`.
+/// A catcher's state. It settles once the catcher is dropped or its Portal retires, and every
+/// task it ran has ended.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CatcherState {
     pub status: CatcherStatus,
@@ -132,7 +134,8 @@ impl Component for CatcherState {
     }
 }
 
-/// Step 10's contact.
+/// A contact: the discovery's window, the address that replied, the socket that knocked, the
+/// catcher's tunnel key, and the pitcher's pin.
 struct Contact {
     window: u64,
     address: SocketAddr,
@@ -146,14 +149,16 @@ struct Contact {
 type Discovered = (i64, Discovery);
 
 /// The catcher of a Portal. From creation until it is dropped or the Portal retires, it polls,
-/// opens, and observes in the background, whatever it has found.
+/// opens, and observes in the background, whatever it has found; `catch` knocks what it
+/// observes.
 pub struct Catcher {
     portal: Arc<Portal>,
     /// The background's guard, while any of it runs.
     guard: WeakGuard<CatcherState>,
     state: Observed<CatcherState>,
     discoveries: tokio::sync::Mutex<Tail<Discovered>>,
-    /// The longest a window can stay live after it is observed.
+    /// The longest a window can stay live after it is observed:
+    /// `(window_rounds - 1) x round_period_ms + knock_lifetime_ms`.
     stale_after_ms: i64,
     budget: Duration,
     idle: Duration,
@@ -210,9 +215,10 @@ impl Catcher {
         self.state.clone()
     }
 
-    /// Knocks each discovery as it is handed off, never the Portal's own publications, until one
-    /// knock is answered and its handshake yields a ready tunnel. Fails at once once the Portal
-    /// is retired.
+    /// Knocks each discovery as it is handed off until one knock is answered and its handshake
+    /// yields a ready tunnel. Polling goes on in the background either way. The Portal's own
+    /// publications are never knocked: a Portal is one role in a rendezvous. Fails at once once
+    /// the Portal is retired.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
         let retired = || Error::new(Failure::InvalidState, "the Portal is retired");
         if !self.portal.is_open() {
@@ -295,7 +301,8 @@ async fn until_retired(portal: Arc<Portal>, work: impl Future<Output = ()>) {
     }
 }
 
-/// `read_loop(journal)`.
+/// `read_loop`: reads a Dropspot chosen uniformly at random, then another, as often as it can,
+/// appending each read with the index it chose.
 async fn read_loop(
     portal: Arc<Portal>,
     reader: DropspotReader,
@@ -321,7 +328,9 @@ async fn read_loop(
     }
 }
 
-/// `open_journal` and `observe` in one task.
+/// `open_journal` and `observe` in one: tries every slot of every entry under the index it was
+/// read from, appends each pitch that opens to the opened journal, counts it with the opened
+/// journal as it then stands, and hands off each window that meets the quorum.
 async fn open_and_observe(
     portal: Arc<Portal>,
     journal: Arc<Scrivener<(u16, Bytes)>>,
@@ -360,6 +369,8 @@ async fn open_and_observe(
             opened.push_back(pitch);
             let entry = opened.back().expect("just appended");
             for discovery in observer.observe(entry, &opened) {
+                // A Portal is one role in a rendezvous: its own windows are never knocked, and
+                // their keys are not kept.
                 let own = portal.published(&discovery.publication_id);
                 guard.update(|state| {
                     state.catch.discoveries += 1;
@@ -375,7 +386,8 @@ async fn open_and_observe(
     }
 }
 
-/// `knock(discovery)`, abandoned after `budget` without a valid reply.
+/// `knock`: one datagram from a fresh socket to each of the discovery's addresses, all launched
+/// at once; the first valid reply makes a contact.
 async fn knock(
     discovered: Arc<Discovered>,
     budget: Duration,
@@ -397,6 +409,7 @@ async fn knock(
             let mut buffer = [0; KNOCK_BYTES + 1];
             loop {
                 let (length, from) = socket.recv_from(&mut buffer).await.ok()?;
+                // Every datagram but a valid reply from the knocked address is ignored.
                 if from != address {
                     continue;
                 }
@@ -424,7 +437,8 @@ async fn knock(
     tokio::time::timeout(budget, first).await.ok().flatten()
 }
 
-/// `dial(contact)`.
+/// `dial`: QUIC from the socket that knocked to the address that replied, authenticated by the
+/// catcher's tunnel key and accepting only the pitcher's pinned key.
 async fn dial(
     portal: &Portal,
     contact: Contact,

@@ -52,8 +52,7 @@ use portal_core::parameters::Parameters;
 /// catcher never knocks them while their pitches linger.
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
-/// A member's Portal: `connect` makes it a pipe to another member, or `pitcher` and `catcher`
-/// each play one role of a rendezvous.
+/// The runtime Portal opened from a secret `portal.key` file.
 pub struct Portal {
     key: PortalKey,
     parameters: Parameters,
@@ -64,7 +63,7 @@ pub struct Portal {
 }
 
 impl Portal {
-    /// Turns the `portal.key` at `path` (Step 3).
+    /// Reads and validates `path` before returning a runtime Portal.
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
         let invalid = |detail: String| Error::new(Failure::InvalidPortalKey, detail);
         let file = fs::read(path).map_err(|error| invalid(format!("read portal.key: {error}")))?;
@@ -101,7 +100,8 @@ impl Portal {
         Pitcher::bind(self, addresses, None)
     }
 
-    /// A catcher for this Portal's group.
+    /// A catcher for this Portal's group, which starts `dropspots_read_per_poll` read loops and
+    /// one task that opens and observes what they read.
     pub fn catcher(self: &Arc<Self>) -> Catcher {
         Catcher::new(self, None)
     }
@@ -135,6 +135,7 @@ impl Portal {
         }
     }
 
+    /// Records one of this Portal's publication ids.
     pub(crate) fn record_publication(&self, id: [u8; 32]) {
         let mut published = self.published.lock().expect("publication lock");
         if published.len() == REMEMBERED_PUBLICATIONS {
@@ -143,7 +144,8 @@ impl Portal {
         published.push_back(id);
     }
 
-    /// Whether `id` is one of this Portal's own publications, active or remembered.
+    /// Whether `id` is one of this Portal's own publications: any active one, or one of the most
+    /// recent retired ones whose pitches may linger.
     pub(crate) fn published(&self, id: &[u8; 32]) -> bool {
         let active = self.publications.lock().expect("publication lock");
         active.iter().any(|publication| &publication.id == id)

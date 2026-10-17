@@ -31,7 +31,8 @@ use zeroize::Zeroizing;
 
 use super::watchdog::{Dog, WATCHDOG};
 
-/// A small, fast community of `dropspots` Dropspots at `port`.
+/// A small, fast community: 4 Dropspots of 8 slots of 4096 bytes, 100 ms rounds, and windows
+/// of 3 rounds that need 2 Dropspots and 2 rounds.
 pub fn settings(dropspots: usize, port: u16) -> ManifestSettings {
     ManifestSettings {
         name: "urn:portal:test:loopback".to_owned(),
@@ -167,7 +168,8 @@ pub fn loopback() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
 }
 
-/// A catcher's discovery done by hand, in sweeps driven by one publication's progress: when a
+/// A catcher's discovery done by hand, driven by one publication's progress: each sweep reads
+/// every Dropspot, opens what it can under the group key, and observes each new pitch. When a
 /// sweep turns up nothing new it waits for the publication to store another pitch, so it never
 /// polls on a timer and stalls only if that publication does.
 pub struct Discoveries {
@@ -182,6 +184,7 @@ pub struct Discoveries {
     known: HashSet<([u8; 32], u64, u16)>,
     /// Windows observed and not yet handed out, oldest first.
     pending: VecDeque<Discovery>,
+    /// What the sweeps have seen, for the watchdog's report.
     sweeps: Arc<Mutex<Sweeps>>,
 }
 
@@ -198,12 +201,13 @@ struct Sweeps {
     opened: u64,
     /// Windows observed.
     observed: u64,
-    /// The length of `Discoveries::pending`, as of the last look.
+    /// Windows observed and not yet handed out, as of the last look.
     pending: usize,
 }
 
 impl Discoveries {
-    /// Discovers windows under `key` in the Dropspots of `manifest`, driven by `publication`.
+    /// Discovers windows under `key` in the Dropspots of `manifest`, waiting on `publication`
+    /// whenever a sweep turns up nothing new.
     pub fn new(manifest: &Manifest, key: &PortalKey, publication: &Publication) -> Self {
         let parameters = Parameters::of(manifest);
         Self {
@@ -261,7 +265,8 @@ impl Discoveries {
             .await;
     }
 
-    /// The first `found`: checked before any sweep and after each one. The watchdog's report
+    /// The first `found`: checked before any sweep and after each one. A sweep that finds
+    /// nothing waits for the publication to store a pitch after it began. The watchdog's report
     /// shows what the sweeps have seen.
     async fn sweep_until<T>(
         &mut self,
@@ -299,8 +304,8 @@ impl Discoveries {
         found
     }
 
-    /// Reads every Dropspot once, appending each new pitch that opens to `opened` and each
-    /// window it completes to `pending`.
+    /// Reads every Dropspot once, appending each new pitch that opens to the journal and each
+    /// window it completes to `pending`. A read that fails is recorded and skipped.
     async fn sweep(&mut self, dog: &Dog, what: &str) {
         let parameters = self.parameters;
         lock(&self.sweeps).sweeps += 1;

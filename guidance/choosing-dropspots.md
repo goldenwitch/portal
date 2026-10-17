@@ -1,30 +1,41 @@
 # Choosing Dropspots
 
-The Dropspot list is the community's attack surface, drawn from the
-[commons](../spec/trust.md#dropspot-threats).
+The Dropspot list is the community's attack surface. Dropspots live in the
+commons: anyone can run one, and each index counts once whoever runs it.
 
 ## Independence
 
-The [capture and withholding floors](choosing-quorum.md) count the indices one
-party holds. A party is anyone who can act on several indices at once: one
-operator, one hosting provider, one network, or one jurisdiction that can
-compel them. Keep the largest group of indices under one party below the
-smaller of the two floors.
+An operator controls every index it runs. The
+[capture](../spec/formalism.md#capture) and
+[withholding](../spec/formalism.md#withholding) forms price what control buys,
+and these are the fewest indices each takes:
 
-A Dropspot that disappears withholds everything, and it stays in the list for
-the community's whole life ([Step 1](../spec/steps/01-mint-community.md)), so
-choose operators you expect to stay up that long.
+| Goal | Indices needed |
+| --- | --- |
+| Present a recorded window to a catcher | `quorum_dropspot_count` |
+| Withhold every window | `dropspot_count - quorum_dropspot_count + 1` |
+
+Choose Dropspots so that no single party holds either count. A party is anyone
+who can act on several indices at once: one operator, one hosting provider,
+one network, or one jurisdiction that can compel them. Keep the largest group
+of indices under one party below the smaller of the two floors.
+
+A Dropspot that disappears withholds everything. Discovery stops once
+`dropspot_count - quorum_dropspot_count + 1` listed Dropspots are
+unreachable, so choose operators you expect to stay up for the community's
+whole life.
 
 ## Hosts
 
-An address follows whoever routes it, so an index ends if its address is
-renumbered.
+Each entry is one IPv4 or IPv6 address, fixed when the community is minted.
+An address follows whoever routes it, and the index ends if the address is
+renumbered. Portals connect to it directly by address.
 
 ## Observation
 
-The manifest is public, so the community's Dropspot set is too, and a portal
-that touches that set is visible to each operator in it
-([capture and Sybil](../spec/trust.md#capture-and-sybil)).
+Every Dropspot sees the network address and timing of everyone who writes to
+or reads from it. The manifest is public, so the community's Dropspot set is
+too, and a portal that touches that set is visible to each operator in it.
 
 ## `dropspot_count`
 

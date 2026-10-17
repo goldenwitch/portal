@@ -1,4 +1,5 @@
-//! Shamir sharing over the Ed25519 scalar field.
+//! Shamir sharing over the Ed25519 scalar field: polynomials modulo ℓ and Lagrange
+//! interpolation at 0.
 
 use alloc::vec::Vec;
 
@@ -17,7 +18,7 @@ pub struct Polynomial {
 }
 
 impl Polynomial {
-    /// A random polynomial of `degree`, its coefficients drawn as in Step 4.
+    /// A polynomial of `degree`, each coefficient 64 bytes of secure entropy reduced modulo ℓ.
     pub fn random(degree: u64, entropy: &mut dyn Entropy) -> Result<Self, Failure> {
         let mut coefficients = Vec::new();
         for _ in 0..=degree {

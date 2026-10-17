@@ -1,11 +1,12 @@
-//! The core parameters, read from a manifest.
+//! The core parameters discovery uses, read from a manifest.
 
 use crate::crypto::TAG_BYTES;
 use crate::manifest::{Manifest, Quorum};
 
+/// The settings discovery reads, with the quorum counts computed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parameters {
-    /// N.
+    /// N, the Dropspots in the community's list.
     pub dropspot_count: u64,
     /// M.
     pub slots_per_dropspot: u64,
@@ -17,9 +18,9 @@ pub struct Parameters {
     pub dropspots_read_per_poll: u64,
     /// G.
     pub window_rounds: u64,
-    /// Q.
+    /// Q = `ceil(quorum x dropspot_count)`: the distinct Dropspots a window needs.
     pub quorum_dropspot_count: u64,
-    /// K.
+    /// K = `ceil(round_quorum x window_rounds)`: the distinct rounds a window needs.
     pub round_quorum_count: u64,
     /// T.
     pub round_period_ms: u64,
@@ -48,12 +49,13 @@ impl Parameters {
         }
     }
 
-    /// The most `round_data` one pitch holds.
+    /// The most `round_data` one pitch holds: `slot_size_bytes - 48`.
     pub fn round_data_capacity(&self) -> usize {
         self.slot_size_bytes - crate::pitch::SALT_BYTES - TAG_BYTES
     }
 }
 
+/// `ceil(numerator x total / denominator)` for `0 < numerator <= denominator`.
 fn quorum_count(quorum: Quorum, total: u64) -> u64 {
     let scaled = u128::from(quorum.numerator) * u128::from(total);
     u64::try_from(scaled.div_ceil(u128::from(quorum.denominator)))

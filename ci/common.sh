@@ -1,4 +1,5 @@
-# Shared by ci/loopback.sh and ci/bridge.sh.
+# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, open two
+# members' portals and an outsider's through it, and check what came out of each.
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin=${PORTAL_BIN:-$root/target/release}
@@ -9,6 +10,7 @@ hosts() {
     sed -n 's/^host = "\[\{0,1\}\([^]"]*\)\]\{0,1\}"$/\1/p' "$root/communities/$1.toml"
 }
 
+# Mints a member key and an outsider key (another group) for the community.
 mint_keys() {
     mkdir -p "$work/member" "$work/outsider"
     "$bin/portal-cli" validate "$root/communities/$1.community"

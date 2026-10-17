@@ -47,6 +47,7 @@ fn publication(seed: u64) -> (Publication, Seeded) {
     (publication, entropy)
 }
 
+/// Emits `count` rounds 100 ms apart, starting at 1000 ms.
 fn rounds(publication: &mut Publication, entropy: &mut Seeded, count: u64) -> Vec<Round> {
     (0..count)
         .map(|index| {

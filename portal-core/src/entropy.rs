@@ -4,18 +4,20 @@ use alloc::{collections::BTreeSet, vec::Vec};
 
 use crate::failure::Failure;
 
+/// A source of secure entropy.
 pub trait Entropy {
     /// Fills `bytes` from secure entropy, or fails with `InvalidState` without filling them.
     fn fill(&mut self, bytes: &mut [u8]) -> Result<(), Failure>;
 }
 
+/// `N` bytes of secure entropy.
 pub fn bytes<const N: usize>(entropy: &mut dyn Entropy) -> Result<[u8; N], Failure> {
     let mut bytes = [0; N];
     entropy.fill(&mut bytes)?;
     Ok(bytes)
 }
 
-/// An integer drawn uniformly from `0..bound`.
+/// An integer drawn uniformly from `0..bound`, by rejection sampling.
 pub fn below(entropy: &mut dyn Entropy, bound: u64) -> Result<u64, Failure> {
     assert!(bound > 0, "a uniform choice needs a nonempty range");
     // The largest multiple of `bound` that fits in a u64 sets which draws are kept.

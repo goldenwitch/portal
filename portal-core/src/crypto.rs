@@ -1,4 +1,4 @@
-//! The Protocol block's sealing primitives.
+//! The two primitives sealing uses: HMAC-SHA256 and ChaCha20-Poly1305 with a zero nonce.
 
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 use hmac::{Hmac, Mac};
@@ -9,6 +9,7 @@ use crate::{encoding, failure::Failure};
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// The Poly1305 tag length.
 pub const TAG_BYTES: usize = 16;
 
 /// `HMAC-SHA256(key, Text(label) ‖ parts…)`.

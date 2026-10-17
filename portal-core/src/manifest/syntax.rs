@@ -5,7 +5,7 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::{Host, Version};
 
-/// `uint`.
+/// `uint`: no sign, no leading zeros, at most 19 digits.
 pub(super) fn uint(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
     let canonical = text == "0"
@@ -44,7 +44,7 @@ pub(super) fn uri(text: &str) -> bool {
         && encoded(fragment, path_or_query)
 }
 
-/// `hier-part`.
+/// `hier-part`: an authority and `path-abempty`, or a path with no authority.
 fn uri_hier_part(hier_part: &str) -> bool {
     let path = |byte| pchar(byte) || byte == b'/';
     match hier_part.strip_prefix("//") {
@@ -56,7 +56,7 @@ fn uri_hier_part(hier_part: &str) -> bool {
     }
 }
 
-/// `authority`.
+/// `authority = [ userinfo "@" ] host [ ":" port ]`.
 fn uri_authority(authority: &str) -> bool {
     let (userinfo, host_port) = match authority.split_once('@') {
         Some((userinfo, host_port)) => (userinfo, host_port),
@@ -148,7 +148,7 @@ pub(super) fn version(text: &str) -> Option<Version> {
     numbers.next().is_none().then_some(version)
 }
 
-/// `host`, with IPv6 in its RFC 5952 form.
+/// `host`: a dotted IPv4 address or a bracketed RFC 5952 IPv6 address.
 pub(super) fn host(text: &str) -> Option<Host> {
     if let Some(inner) = text
         .strip_prefix('[')
