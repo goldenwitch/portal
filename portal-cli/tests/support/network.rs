@@ -176,7 +176,7 @@ pub fn emitting(portal: &Portal, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
     let group_key = Zeroizing::new(*portal.key().group_key());
     let writer = DropspotWriter::new(portal.key().manifest());
     tokio::spawn(async move {
-        for witnessed in 1.. {
+        for witnessed in 1..=i64::MAX {
             let round = lock(&rounds).emit(&group_key, witnessed, &mut OsEntropy);
             for (y, pitch) in round.unwrap().pitches {
                 let _ = writer.write(y, Bytes::from(pitch)).await;
