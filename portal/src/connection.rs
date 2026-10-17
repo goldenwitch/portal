@@ -985,8 +985,8 @@ impl Pipe {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
             }
-            // A closed pipe lingers while it makes progress: its patience runs from the last
-            // byte acknowledged or received, never from the close.
+            // A closed pipe lingers while it makes progress: its patience starts at the close and
+            // again with each byte acknowledged or received.
             let moved = (progress.acked, progress.received, progress.end_acked);
             if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
                 linger_until = Some(
