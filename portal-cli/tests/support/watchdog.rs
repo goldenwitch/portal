@@ -1,7 +1,5 @@
-//! The tests' only wall time. A test is a state machine: it awaits the transitions it needs, and
-//! those establish success. The watchdog never decides an outcome; when a test stalls it fails
-//! it, naming each wait still pending, the last one that finished, and the state of every
-//! component the test showed it, each as it is at that moment.
+//! The test watchdog of `spec/vocabulary.md`, and the tests' only wall time: it fails a test that
+//! stalls, with `Dog`'s report.
 
 use std::{
     collections::BTreeMap,
@@ -71,8 +69,7 @@ impl Drop for Pending {
 }
 
 impl Dog {
-    /// The first state of `state`, now or later, for which `reached` holds, checked against
-    /// every invariant. Panics if `state` settles, or loses its last publisher, first.
+    /// `Observed::until`, checked against every invariant, and a panic where it is `Unreachable`.
     ///
     /// `reached` must stay true once it is true: wait on fields that move one way, with `>=`,
     /// and assert `==` on the snapshot this returns.
@@ -99,8 +96,8 @@ impl Dog {
         }
     }
 
-    /// The state once `state`'s status has changed to `status`, at any time since it began,
-    /// checked against every invariant. Panics if it settles, or loses its last publisher, first.
+    /// `Observed::wait_for`, checked against every invariant, and a panic where it is
+    /// `Unreachable`.
     pub async fn wait_for<S>(&self, what: &str, state: &mut Observed<S>, status: S::Status) -> S
     where
         S: Contract + Invariants,
@@ -119,8 +116,7 @@ impl Dog {
         }
     }
 
-    /// The final state of `state`, checked against every invariant. Panics if its last publisher
-    /// went away without settling it.
+    /// `Observed::settled`, checked against every invariant, and a panic if it never settled.
     pub async fn settled<S>(&self, what: &str, state: &mut Observed<S>) -> S
     where
         S: Contract + Invariants,
@@ -214,7 +210,6 @@ impl Dog {
     }
 }
 
-/// Shows `state` as it is when called.
 fn describe<S>(state: &Observed<S>) -> Describe
 where
     S: Contract,
@@ -227,10 +222,9 @@ fn lines(lines: impl Iterator<Item = String>) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Runs the test `body` on a multi-thread runtime it owns, under the watchdog: it fails the test
-/// after `WATCHDOG`, reporting every wait still pending, and is the only wall time a test has.
-/// The test first waits for its turn, which the watchdog does not count. The panic is raised on
-/// the test's own thread, which names the test.
+/// Runs the test `body` under the watchdog, on a multi-thread runtime it owns. The test first
+/// waits for its turn, which the watchdog does not count. The panic is raised on the test's own
+/// thread, which names the test.
 pub fn watched<F: Future<Output = ()>>(body: impl FnOnce(Dog) -> F) {
     let runtime = tokio::runtime::Runtime::new().expect("a test runtime builds");
     runtime.block_on(async {

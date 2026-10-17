@@ -1,6 +1,4 @@
-//! Open portals of one group find each other through a deployed community and carry bytes,
-//! whichever tunnels form between them. Each test awaits the transitions it needs; the watchdog
-//! only reports a stall.
+//! `Connection`, the pipe between open portals of one group, through a deployed community.
 
 mod support;
 
@@ -133,8 +131,8 @@ fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
                     .await
                     .unwrap();
                 if index == 10 {
-                    // The pipe buffers this much before any peer is found; once a tunnel carries
-                    // it, every tunnel closes mid-stream, as a lost path would close it.
+                    // The pipe buffers this much before any peer is found, so the severing comes
+                    // mid-stream.
                     severed = dog
                         .event("every established link severed", writing.sever_tunnels())
                         .await;
@@ -201,8 +199,7 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
             .await
             .unwrap();
 
-        // The peer vanishes without ending its side; a pair is for life, so the pipe breaks once
-        // idle_timeout_seconds pass without it.
+        // The peer vanishes without ending its side.
         gone.abort();
         leaving.retire();
         let mut rest = Vec::new();
@@ -238,7 +235,7 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
         dog.event("the early pipe took its bytes", early.write_all(EARLY))
             .await
             .unwrap();
-        // Closing is synchronous, so it comes before the late portal exists.
+        // Closed before the late portal exists.
         early.close();
         let closed = dog
             .reach(
@@ -411,10 +408,9 @@ fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
         let (mut writing, mut reading) = delivered_one_way(&dog, &writer, &reader, false).await;
         let (mut written, mut read) = (writing.state(), reading.state());
         // The peer vanishes without ending its side. Its Portal retires first, so it neither
-        // catches nor answers a knock again. This side then loses every established link, as a
-        // lost path would lose it, and its patience to find the peer again runs from the loss.
-        // Last, the peer's pipe aborts, closing every tunnel to this side, so one that was still
-        // being set up cannot link the two again.
+        // catches nor answers a knock again. This side then loses every established link, and its
+        // patience to find the peer again runs from the loss. Last, the peer's pipe aborts, so a
+        // tunnel still being set up cannot link the two again.
         reader.retire();
         let severed = dog
             .event("every established link severed", writing.sever_tunnels())

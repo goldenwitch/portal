@@ -1,8 +1,4 @@
-//! A Dropspot: the store of Steps 6 and 7, served over HTTP/3 on QUIC.
-//!
-//! It holds `slots_per_dropspot` slots of `slot_size_bytes` bytes, replaces a slot chosen
-//! uniformly at random on each write, and returns every slot on each read. It authenticates,
-//! decrypts, validates, and logs nothing.
+//! A Dropspot: the store of Steps 6 and 7.
 
 use std::{
     io,
@@ -14,7 +10,7 @@ use bytes::{BufMut, Bytes};
 use http::{Method, Response, StatusCode};
 use portal::{OsEntropy, core::entropy, manifest::Community, transport};
 
-/// The settings a Dropspot's operator sets; every Dropspot of a community uses the community's.
+/// The settings a Dropspot's operator sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub slots_per_dropspot: usize,
@@ -47,8 +43,7 @@ impl Default for Settings {
     }
 }
 
-/// The slots, each starting as bytes drawn from secure entropy, and the settings they are served
-/// under.
+/// The slots, and the settings they are served under.
 struct Slots {
     settings: Settings,
     bytes: Mutex<Vec<u8>>,
@@ -64,8 +59,7 @@ impl Slots {
         })
     }
 
-    /// `store(body)`: replaces a slot chosen uniformly from secure entropy, without saying which.
-    /// The body reader has already answered a body longer than a slot.
+    /// Step 6's `store(body)`. The body reader has already answered a body longer than a slot.
     fn store(&self, body: &[u8]) -> StatusCode {
         let size = self.settings.slot_size_bytes;
         if body.len() != size {
@@ -81,7 +75,7 @@ impl Slots {
         StatusCode::NO_CONTENT
     }
 
-    /// `snapshot()`: every slot, in slot order.
+    /// Step 7's `snapshot()`.
     fn snapshot(&self) -> Bytes {
         Bytes::copy_from_slice(&self.bytes.lock().expect("slot lock"))
     }
@@ -94,7 +88,7 @@ pub struct Dropspot {
 }
 
 impl Dropspot {
-    /// Serves fresh slots at `bind` over HTTP/3, with a self-signed certificate of its own.
+    /// Serves fresh slots at `bind`.
     pub fn serve(bind: SocketAddr, settings: Settings) -> io::Result<Self> {
         let config = transport::dropspot_server().map_err(io::Error::other)?;
         let endpoint = quinn::Endpoint::server(config, bind)?;
@@ -107,7 +101,7 @@ impl Dropspot {
         self.endpoint.local_addr()
     }
 
-    /// Every slot, in slot order.
+    /// Step 7's `snapshot()`, taken without a request.
     pub fn snapshot(&self) -> Bytes {
         self.slots.snapshot()
     }

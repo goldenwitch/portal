@@ -1,5 +1,4 @@
-//! What holds in every snapshot of a component's state, whatever the interleaving. The watchdog
-//! asserts it on every state a wait returns.
+//! What holds in every snapshot of a component's state, whatever the interleaving.
 
 use std::fmt::Debug;
 
