@@ -134,6 +134,17 @@ resumption_disabled = true
 zero_rtt_disabled = true
 ```
 
+Each setting that names an algorithm takes a member of an enum, and the steps
+write the operation it names. This specification defines one member of each:
+
+| Setting | Member | Written |
+| --- | --- | --- |
+| `digest_algorithm` | `"SHA-256"` (FIPS 180-4) | `Hash(x)` |
+| `sealing.key_derivation` | `"HMAC-SHA256"` (RFC 2104) | `MAC(key, x)` |
+| `sealing.aead` | `"ChaCha20Poly1305"` (RFC 8439) | `AEAD(key, nonce, aad, x)` |
+| `tunnel_keys.pin` | `"SHA-256 of SubjectPublicKeyInfo"` | `Pin(tunnel key)` |
+| `knock_material.sharing` | `"Shamir over the Ed25519 scalar field"` (RFC 8032) | `ℓ`, the field's order |
+
 ## Constraints
 
 A manifest that matches the grammar is valid when it also satisfies:
@@ -164,7 +175,7 @@ Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 
 ```math
 \mathtt{community\_hash} =
-  \operatorname{SHA256}(\operatorname{U32}(|L|) \Vert L \Vert
+  \operatorname{Hash}(\operatorname{U32}(|L|) \Vert L \Vert
     \operatorname{U64}(|M|) \Vert M)
 ```
 
@@ -176,7 +187,7 @@ A minted community is two files with one name, each in the encoding's
 lowercase hexadecimal, `Hex`:
 
 - `NAME.community` holds `Hex` of the canonical form.
-- `NAME.hash` holds `Hex` of its community hash, 64 digits.
+- `NAME.hash` holds `Hex` of its community hash.
 
 A reader decodes the `.community` file, applies the grammar to the bytes it
 holds, and accepts a `.hash` file only when it matches.

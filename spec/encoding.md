@@ -55,7 +55,8 @@ MACs and pins are compared as fixed-length bytes in constant time.
 
 ## Scalars
 
-A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
+A scalar is an integer modulo ℓ, the order of `knock_material.sharing`'s
+field.
 `Scalar(x)` is its encoding by the Protocol block's `scalar_encoding`, the
 one exception to big-endian integers. A parser accepts only values below ℓ.
 

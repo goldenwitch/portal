@@ -48,7 +48,7 @@ its copy, each member derives `group_key`, the group's preshared trust.
 
 ```math
 \mathtt{group\_key} =
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_secret},
+  \operatorname{MAC}(\mathtt{group\_secret},
     \operatorname{Text}(\mathtt{"portal.group"}) \Vert
     \mathtt{community\_hash} \Vert
     \operatorname{Text}(\mathtt{group\_label}))

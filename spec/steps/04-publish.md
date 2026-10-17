@@ -47,10 +47,10 @@ open_window(w, addresses) -> Window
 
 ```math
 \begin{aligned}
-\mathtt{address\_key} &= \operatorname{HMAC\text{-}SHA256}(
+\mathtt{address\_key} &= \operatorname{MAC}(
   \operatorname{Scalar}(\mathtt{key}),
   \operatorname{Text}(\mathtt{"portal.window.addresses"})) \\
-\mathtt{sealed\_addresses} &= \operatorname{ChaCha20\text{-}Poly1305}(
+\mathtt{sealed\_addresses} &= \operatorname{AEAD}(
   \mathtt{address\_key}, \mathtt{nonce} = \mathrm{zero},
   \mathtt{aad} = \mathrm{empty}, \operatorname{Addresses}(\mathtt{addresses}))
 \end{aligned}

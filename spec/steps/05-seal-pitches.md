@@ -22,11 +22,11 @@ the bytes, so a pitch counts only where it was written.
   \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert
   \mathtt{window\_share}_{w_1} \Vert \cdots \Vert \mathtt{window\_share}_{w_n} \\
 \mathtt{salt} &= \mathtt{salt\_bytes}\ \mathrm{bytes\ of\ secure\ entropy} \\
-\mathtt{sealing\_key} &= \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_key},
+\mathtt{sealing\_key} &= \operatorname{MAC}(\mathtt{group\_key},
   \operatorname{Text}(\mathtt{"portal.pitch.key"}) \Vert
   \operatorname{U16}(y) \Vert \mathtt{salt}) \\
 \mathtt{pitch} &= \mathtt{salt} \Vert
-  \operatorname{ChaCha20\text{-}Poly1305}(\mathtt{sealing\_key},
+  \operatorname{AEAD}(\mathtt{sealing\_key},
     \mathtt{nonce} = \mathrm{zero},
     \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathrm{zero\ bytes})
 \end{aligned}

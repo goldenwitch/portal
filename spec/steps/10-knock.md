@@ -18,16 +18,15 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 ```math
 \begin{aligned}
-\mathtt{knock\_key} &= \operatorname{HMAC\text{-}SHA256}(
+\mathtt{knock\_key} &= \operatorname{MAC}(
   \operatorname{Scalar}(\mathtt{key}),
   \operatorname{Text}(\mathtt{"portal.knock.key"})) \\
-\mathtt{pin} &= \operatorname{SHA256}(\mathtt{SubjectPublicKeyInfo})
-  \text{ of a tunnel key} \\
+\mathtt{pin} &= \operatorname{Pin}(\text{a tunnel key}) \\
 \mathtt{knock} &= \mathtt{pin}_c \Vert
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
+  \operatorname{MAC}(\mathtt{knock\_key},
     \operatorname{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\
 \mathtt{reply} &= \mathtt{pin}_p \Vert
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
+  \operatorname{MAC}(\mathtt{knock\_key},
     \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert
     \mathtt{pin}_c \Vert \mathtt{pin}_p)
 \end{aligned}
@@ -44,8 +43,8 @@ two pins the key vouches for are all the trust the tunnel needs.
   private key MUST stay with the portal that drew it and MUST serve only the
   one connection its pin was sent for.
 - Every byte of a knock and a reply is indistinguishable from random to
-  anyone without `knock_key`: a pin hashes a fresh key, and the rest is an
-  HMAC output.
+  anyone without `knock_key`: a pin hashes a fresh key, and the rest is a
+  MAC output.
 - The knock binds no address: `knock_key` belongs to one window of one
   pitcher, so a knock verifies only at that pitcher, wherever it is sent.
 
@@ -53,13 +52,13 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 ```text
 knock(discovery) -> Contact
-    knock_key = HMAC-SHA256(Scalar(discovery.key), Text("portal.knock.key"))
+    knock_key = MAC(Scalar(discovery.key), Text("portal.knock.key"))
     for each address a in discovery.addresses, all launched at once:
         tunnel_key[a] = a fresh tunnel key, pin_c[a] its pin
-        send pin_c[a] ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c[a])
+        send pin_c[a] ‖ MAC(knock_key, Text("portal.knock") ‖ pin_c[a])
             as one UDP datagram from a fresh local socket to a
     on the first datagram from any a that is pin_p ‖ tag, a pin and a tag,
-            where tag = HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
+            where tag = MAC(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
             compared in constant time:
         return Contact { discovery, a, the socket, tunnel_key[a], pin_p }
 ```
@@ -86,14 +85,14 @@ pitcher's own clock, while its publication is active.
 answer(datagram, source) -> nothing
     check datagram is pin_c ‖ tag, a pin and a tag
     for each live window of each active publication:
-        knock_key = HMAC-SHA256(Scalar(window.key), Text("portal.knock.key"))
-        if tag = HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c),
+        knock_key = MAC(Scalar(window.key), Text("portal.knock.key"))
+        if tag = MAC(knock_key, Text("portal.knock") ‖ pin_c),
                 compared in constant time:
             check window has answered no knock
             mark window as having answered a knock
             tunnel_key = a fresh tunnel key, pin_p its pin
             admit { source, window, tunnel_key, pin_c }
-            send pin_p ‖ HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c ‖ pin_p)
+            send pin_p ‖ MAC(knock_key, Text("portal.knock.reply") ‖ pin_c ‖ pin_p)
                 as one UDP datagram from the knocked address to source
             return
     fail KnockRejected
@@ -107,7 +106,7 @@ answer(datagram, source) -> nothing
   A publication then has at most
   `window_rounds + floor(knock_lifetime_ms / round_period_ms)` live windows,
   so `answer` computes at most `max_active_publications` times that many
-  HMACs for one datagram, and draws a tunnel key only for a knock that
+  MACs for one datagram, and draws a tunnel key only for a knock that
   verifies.
 - Each window MUST answer at most one knock, so a recorded knock replayed
   later gets nothing. A copy of a knock that arrives first admits only a

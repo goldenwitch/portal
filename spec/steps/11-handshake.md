@@ -32,10 +32,9 @@ accept(admission) -> Connection                  # the pitcher
 ```
 
 - Both sides MUST present their tunnel keys as RFC 7250 raw public keys and
-  MUST NOT accept a certificate. A key's pin is
-  $\operatorname{SHA256}(\mathtt{SubjectPublicKeyInfo})$, as in Step 10,
-  compared in constant time; a key without the expected pin MUST fail the
-  handshake with `PeerNotAuthorized`.
+  MUST NOT accept a certificate. A key's pin is $\operatorname{Pin}$ of it, as
+  in Step 10, compared in constant time; a key without the expected pin MUST
+  fail the handshake with `PeerNotAuthorized`.
 - TLS MUST use the Protocol block's cipher suites and key exchange.
   Resumption, session tickets, and 0-RTT MUST be disabled, so every
   connection proves live possession of both pinned keys in a full handshake.
