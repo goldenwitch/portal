@@ -1,5 +1,4 @@
-//! Step 10's knock and reply: two datagrams keyed by a window's key that carry the pins of
-//! fresh tunnel keys.
+//! Step 10's knock and reply.
 
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -11,7 +10,6 @@ use crate::{
     window::WindowKey,
 };
 
-/// `SHA256(SubjectPublicKeyInfo)` of a tunnel key.
 pub type Pin = [u8; 32];
 
 /// The length of a knock and of a reply.
@@ -27,7 +25,7 @@ pub fn pins_match(left: &Pin, right: &Pin) -> bool {
     left.ct_eq(right).into()
 }
 
-/// `knock_key = HMAC-SHA256(Scalar(key), Text("portal.knock.key"))`.
+/// Step 10's `knock_key`.
 #[derive(Clone)]
 pub struct KnockKey(Zeroizing<[u8; 32]>);
 
@@ -37,7 +35,7 @@ impl KnockKey {
         Self(crypto::hmac(&*scalar, label::KNOCK_KEY, &[]))
     }
 
-    /// `pin_c ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c)`.
+    /// The knock for `pin_c`.
     pub fn knock(&self, pin_c: &Pin) -> [u8; KNOCK_BYTES] {
         concat(pin_c, &crypto::hmac(&*self.0, label::KNOCK, &[pin_c]))
     }
@@ -48,7 +46,7 @@ impl KnockKey {
         crypto::hmac_matches(&*self.0, label::KNOCK, &[&pin_c], tag).then_some(pin_c)
     }
 
-    /// `pin_p ‖ HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c ‖ pin_p)`.
+    /// The reply to the knock for `pin_c`, carrying `pin_p`.
     pub fn reply(&self, pin_c: &Pin, pin_p: &Pin) -> [u8; KNOCK_BYTES] {
         concat(
             pin_p,

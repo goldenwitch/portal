@@ -1,4 +1,4 @@
-//! Writes settings in the manifest's one canonical byte form.
+//! Writes settings in the manifest's canonical form.
 
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;

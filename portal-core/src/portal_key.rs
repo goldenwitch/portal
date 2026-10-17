@@ -1,4 +1,4 @@
-//! The secret PortalKey credential defined by Step 2.
+//! Step 2's `PortalKey`.
 
 use alloc::{
     string::{String, ToString},
@@ -14,14 +14,11 @@ use crate::{
     manifest::Manifest,
 };
 
-/// The fixed group-secret length in the community Protocol block.
+/// The Protocol block's `group_secret_bytes`.
 pub const GROUP_SECRET_BYTES: usize = 32;
 
-/// A validated community and its secret group credentials.
-///
-/// The group label and community hash are public. The group secret and derived
-/// key are cleared when this value is dropped, though callers and libraries may
-/// retain their own copies of data they were given.
+/// The group secret and key are cleared when this value is dropped, though callers and
+/// libraries may retain their own copies of data they were given.
 pub struct PortalKey {
     manifest: Manifest,
     group_label: String,
@@ -47,7 +44,6 @@ impl PortalKey {
             .ok()
             .filter(|_| !text.is_empty())
             .ok_or(InvalidPortalKey::InvalidGroupLabel)?;
-        // HMAC-SHA256(group_secret, Text("portal.group") ‖ community_hash ‖ Text(group_label)).
         let hash = manifest.community_hash();
         let group_key = crypto::hmac(&*secret, label::GROUP, &[hash, &prefix, text]);
         Ok(Self {
@@ -58,7 +54,7 @@ impl PortalKey {
         })
     }
 
-    /// Parses a lowercase-hex `portal.key` file and validates every field.
+    /// Step 3's `turn`, from the file's contents.
     pub fn from_file(file: &[u8]) -> Result<Self, InvalidPortalKey> {
         let bytes = encoding::parse_hex(file).ok_or(InvalidPortalKey::Encoding)?;
         let malformed = |_| InvalidPortalKey::Malformed;
@@ -84,8 +80,7 @@ impl PortalKey {
         Self::from_secret(manifest, group_label, &mut group_secret)
     }
 
-    /// Serializes this credential as lowercase hexadecimal, clearing the
-    /// returned secret-bearing buffer when it is dropped.
+    /// The `portal.key` file.
     pub fn to_file(&self) -> Zeroizing<Vec<u8>> {
         let fits = "from_secret checked that both fit a Prefixed";
         let mut bytes = Zeroizing::new(Vec::new());

@@ -1,4 +1,4 @@
-//! Step 9: counting opened pitches toward their windows until a window's key can be rebuilt.
+//! Step 9: observe and hand off.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -10,8 +10,7 @@ use curve25519_dalek::Scalar;
 
 use crate::{parameters::Parameters, pitch::Pitch, shamir, window::WindowKey};
 
-/// An observed window: where its pitcher accepts knocks, and the key that proves the catcher
-/// took it in.
+/// Step 9's `Discovery`.
 pub struct Discovery {
     pub publication_id: [u8; 32],
     pub w: u64,
@@ -29,7 +28,6 @@ impl fmt::Debug for Discovery {
     }
 }
 
-/// The catcher's observation state: which windows it has handed off.
 pub struct Observer {
     parameters: Parameters,
     handed_off: BTreeSet<([u8; 32], u64)>,
@@ -59,8 +57,7 @@ impl Observer {
                 continue;
             }
             let first = share.w + 1 - self.parameters.window_rounds;
-            // Distinct Dropspots give width shares at y + 1, distinct rounds length shares at
-            // r - first + 1; a second pitch from one of either adds nothing.
+            // A second pitch from one Dropspot or one round adds nothing.
             let mut widths = BTreeMap::new();
             let mut lengths = BTreeMap::new();
             for pitch in opened.clone() {

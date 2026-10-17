@@ -1,5 +1,4 @@
-//! The byte formats of `spec/encoding.md`: fixed-width integers, `Prefixed`, `Text`,
-//! `Addresses`, `Scalar`, and `Hex`.
+//! The byte formats of `spec/encoding.md`.
 
 use alloc::{string::String, vec::Vec};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -19,11 +18,10 @@ pub mod label {
     pub const KNOCK_REPLY: &str = "portal.knock.reply";
 }
 
-/// The byte length of one encoded address of each family.
 const IPV4_ADDRESS_BYTES: usize = 1 + 4 + 2;
 const IPV6_ADDRESS_BYTES: usize = 1 + 16 + 2;
 
-/// `U32(|bytes|)`, the prefix of `Prefixed(bytes)` and `Text(bytes)`.
+/// The prefix of `Prefixed(bytes)`.
 pub fn length_prefix(bytes: &[u8]) -> Result<[u8; 4], Failure> {
     u32::try_from(bytes.len())
         .map(u32::to_be_bytes)
@@ -65,12 +63,12 @@ pub fn parse_hex(hex: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     Some(bytes)
 }
 
-/// `Scalar(x)`: the 32-byte little-endian encoding.
+/// `Scalar(x)`.
 pub fn scalar(x: &Scalar) -> [u8; 32] {
     x.to_bytes()
 }
 
-/// The scalar a canonical `Scalar` encoding holds; values at or above ℓ are rejected.
+/// The scalar a `Scalar` encoding holds.
 pub fn parse_scalar(bytes: [u8; 32]) -> Result<Scalar, Failure> {
     Option::from(Scalar::from_canonical_bytes(bytes)).ok_or(Failure::InvalidMessage)
 }
@@ -83,7 +81,7 @@ pub fn max_addresses_bytes(limit: u8) -> usize {
 /// The fewest bytes `Addresses` takes.
 pub const MIN_ADDRESSES_BYTES: usize = 1 + IPV4_ADDRESS_BYTES;
 
-/// Checks that `addresses` have one representation each and fit the community's limit.
+/// Checks that `addresses` meet the rules of `Addresses`.
 pub fn check_addresses(addresses: &[SocketAddr], limit: u8) -> Result<(), Failure> {
     if addresses.is_empty() || addresses.len() > usize::from(limit) {
         return Err(Failure::InvalidMessage);
@@ -124,7 +122,7 @@ pub fn addresses(addresses: &[SocketAddr], limit: u8) -> Result<Vec<u8>, Failure
     Ok(out)
 }
 
-/// The addresses an `Addresses` encoding holds, consuming all of `bytes`.
+/// The addresses an `Addresses` encoding holds.
 pub fn parse_addresses(bytes: &[u8], limit: u8) -> Result<Vec<SocketAddr>, Failure> {
     let mut reader = Reader::new(bytes);
     let count = reader.u8()?;
