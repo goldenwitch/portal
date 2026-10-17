@@ -72,10 +72,6 @@ jobs:
       - name: Run the specification checks and portal CLI on a CRLF checkout
         run: cargo test -p portal-core -p portal-cli --all-targets
 
-  # Each reference community in communities/ is deployed: its Dropspots run as
-  # their own processes or containers at their listed addresses, two members
-  # open their portals and each reads the other's message out of its own, and
-  # an outsider's portal reads the Dropspots and finds no one.
   communities:
     name: Dropspot communities
     runs-on: ubuntu-24.04

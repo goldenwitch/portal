@@ -1,4 +1,4 @@
-//! The two primitives sealing uses: HMAC-SHA256 and ChaCha20-Poly1305 with a zero nonce.
+//! The Protocol block's sealing primitives.
 
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 use hmac::{Hmac, Mac};

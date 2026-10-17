@@ -42,10 +42,9 @@ use rustls::{
 };
 use zeroize::Zeroizing;
 
-/// ALPN `h3`.
 const ALPN: &[u8] = b"h3";
 
-/// The Protocol block's TLS: TLS 1.3 with its two cipher suites and two key exchanges.
+/// The Protocol block's cipher suites and key exchanges.
 fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         cipher_suites: vec![
@@ -57,7 +56,7 @@ fn crypto_provider() -> Arc<CryptoProvider> {
     })
 }
 
-/// QUIC transport settings: `max_idle_timeout`, and a PING after half of it in silence.
+/// QUIC transport settings: Step 11's `max_idle_timeout`, and its keep-alive.
 fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport.max_idle_timeout(Some(
@@ -120,14 +119,13 @@ fn finish_server(
     config
 }
 
-/// A caller's view of a Dropspot: TLS 1.3 and ALPN `h3` without SNI, and no verification of
-/// the certificate the Dropspot presents, which is listed by address and trusted for nothing.
+/// The caller's side of Step 6's Dropspot transport.
 pub fn dropspot_client(deadline: Duration) -> quinn::ClientConfig {
     let tls = client_tls(Arc::new(UnverifiedDropspot)).with_no_client_auth();
     finish_client(tls, transport(deadline, false))
 }
 
-/// A Dropspot's own transport: a fresh self-signed certificate, TLS 1.3, and ALPN `h3`.
+/// The Dropspot's side of Step 6's transport, with a fresh self-signed certificate.
 pub fn dropspot_server() -> Result<quinn::ServerConfig, TlsError> {
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
         .map_err(|error| TlsError::General(error.to_string()))?;
@@ -196,15 +194,15 @@ impl ServerCertVerifier for UnverifiedDropspot {
     }
 }
 
-/// A fresh P-256 tunnel key for one connection, and its pin. TLS reaches the private key only
-/// through this value: once it is dropped, no handshake can use the key again, though rustls keeps
-/// its configuration for as long as the connection lives.
+/// A tunnel key and its pin. TLS reaches the private key only through this value: once it is
+/// dropped, no handshake can use the key again, though rustls keeps its configuration for as
+/// long as the connection lives.
 pub struct TunnelKey {
     slot: Arc<KeySlot>,
     pin: Pin,
 }
 
-/// The one place a tunnel key's TLS configurations find it; emptied when the key is dropped.
+/// The one place a tunnel key's TLS configurations find it.
 #[derive(Debug)]
 struct KeySlot(Mutex<Option<Arc<CertifiedKey>>>);
 

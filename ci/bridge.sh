@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Deploys the bridge reference community's sixteen Dropspots as containers on a dual-stack
-# Docker network, each at its listed address and port 443, opens two members' portals and an
-# outsider's in containers of their own, and checks that the members' messages crossed and the
-# outsider found no one.
+# Deploys the bridge reference community's Dropspots as containers on a dual-stack Docker
+# network, each at its listed address, and opens, in containers of their own, the portals
+# ci/common.sh checks.
 #
-# PORTAL_BRIDGE_IPV6=0 deploys only the IPv4 half, for hosts without IPv6; the community
-# then has eight Dropspots withheld, fewer than its withholding floor.
+# PORTAL_BRIDGE_IPV6=0 deploys only the IPv4 half; the community then has eight Dropspots
+# withheld, fewer than its withholding floor.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -75,7 +74,7 @@ member_received second "hello from the first member"
 outsider_found_no_one
 ((status[first] == 0 && status[second] == 0 && status[outsider] != 0))
 
-# A Dropspot emits no logs, telemetry, or diagnostics.
+# Step 6: a Dropspot emits no logs, telemetry, or diagnostics.
 for container in $(docker ps -aq --filter label=portal-bridge --filter name=dropspot-); do
     if [[ -n $(docker logs "$container" 2>&1) ]]; then
         echo "Dropspot container $container wrote output" >&2

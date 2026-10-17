@@ -1,5 +1,5 @@
 //! The catcher: Step 7's polling, Step 8's opening, Step 9's observing, Step 10's knocks, and
-//! Step 11's dial. It reads Dropspots and never writes to them.
+//! Step 11's dial.
 
 use std::{collections::VecDeque, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -45,7 +45,7 @@ pub struct CatchTelemetry {
     pub opened: u64,
     /// Windows observed, published before they are handed off.
     pub discoveries: u64,
-    /// Discoveries of this Portal's own publications, which it never knocks.
+    /// Discoveries of this Portal's own publications.
     pub own: u64,
     /// Discoveries that waited too long to be knocked to still be live.
     pub stale: u64,
@@ -71,14 +71,13 @@ counts!(CatchTelemetry {
     failed_dials
 });
 
-/// What a catcher is doing. It polls, opens, and observes in the background throughout; one
-/// `catch` at a time knocks what it observes.
+/// What a catcher is doing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum CatcherStatus {
     /// No `catch` is running.
     #[default]
     Polling,
-    /// A `catch` is knocking each discovery as it is handed off.
+    /// A `catch` is knocking.
     Knocking,
     /// A knock was answered: the `catch` is dialing the address that replied.
     Dialing,
@@ -102,8 +101,7 @@ impl Status for CatcherStatus {
     }
 }
 
-/// A catcher's state. It settles once the catcher is dropped or its Portal retires, and every
-/// task it ran has ended.
+/// A catcher's state. It settles once `Stopped`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CatcherState {
     pub status: CatcherStatus,
@@ -134,8 +132,7 @@ impl Component for CatcherState {
     }
 }
 
-/// A contact: the discovery's window, the address that replied, the socket that knocked, the
-/// catcher's tunnel key, and the pitcher's pin.
+/// Step 10's contact.
 struct Contact {
     window: u64,
     address: SocketAddr,
@@ -157,8 +154,7 @@ pub struct Catcher {
     guard: WeakGuard<CatcherState>,
     state: Observed<CatcherState>,
     discoveries: tokio::sync::Mutex<Tail<Discovered>>,
-    /// The longest a window can stay live after it is observed:
-    /// `(window_rounds - 1) x round_period_ms + knock_lifetime_ms`.
+    /// The longest a window can stay live after it is observed.
     stale_after_ms: i64,
     budget: Duration,
     idle: Duration,
@@ -215,10 +211,9 @@ impl Catcher {
         self.state.clone()
     }
 
-    /// Knocks each discovery as it is handed off until one knock is answered and its handshake
-    /// yields a ready tunnel. Polling goes on in the background either way. The Portal's own
-    /// publications are never knocked: a Portal is one role in a rendezvous. Fails at once once
-    /// the Portal is retired.
+    /// Knocks each discovery as it is handed off, never the Portal's own publications, until one
+    /// knock is answered and its handshake yields a ready tunnel. Fails at once once the Portal
+    /// is retired.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
         let retired = || Error::new(Failure::InvalidState, "the Portal is retired");
         if !self.portal.is_open() {
@@ -301,8 +296,7 @@ async fn until_retired(portal: Arc<Portal>, work: impl Future<Output = ()>) {
     }
 }
 
-/// `read_loop`: reads a Dropspot chosen uniformly at random, then another, as often as it can,
-/// appending each read with the index it chose.
+/// Step 7's `read_loop`.
 async fn read_loop(
     portal: Arc<Portal>,
     reader: DropspotReader,
@@ -328,9 +322,7 @@ async fn read_loop(
     }
 }
 
-/// `open_journal` and `observe` in one: tries every slot of every entry under the index it was
-/// read from, appends each pitch that opens to the opened journal, counts it with the opened
-/// journal as it then stands, and hands off each window that meets the quorum.
+/// Step 8's `open_journal` and Step 9's `observe`, in one task.
 async fn open_and_observe(
     portal: Arc<Portal>,
     journal: Arc<Scrivener<(u16, Bytes)>>,
@@ -369,8 +361,7 @@ async fn open_and_observe(
             opened.push_back(pitch);
             let entry = opened.back().expect("just appended");
             for discovery in observer.observe(entry, &opened) {
-                // A Portal is one role in a rendezvous: its own windows are never knocked, and
-                // their keys are not kept.
+                // The Portal's own windows are not kept for `catch`.
                 let own = portal.published(&discovery.publication_id);
                 guard.update(|state| {
                     state.catch.discoveries += 1;
@@ -386,8 +377,7 @@ async fn open_and_observe(
     }
 }
 
-/// `knock`: one datagram from a fresh socket to each of the discovery's addresses, all launched
-/// at once; the first valid reply makes a contact.
+/// Step 10's `knock(discovery)`.
 async fn knock(
     discovered: Arc<Discovered>,
     budget: Duration,
@@ -437,8 +427,7 @@ async fn knock(
     tokio::time::timeout(budget, first).await.ok().flatten()
 }
 
-/// `dial`: QUIC from the socket that knocked to the address that replied, authenticated by the
-/// catcher's tunnel key and accepting only the pitcher's pinned key.
+/// Step 11's `dial(contact)`.
 async fn dial(
     portal: &Portal,
     contact: Contact,

@@ -1,5 +1,3 @@
-//! The local failure categories of the trust contract.
-
 use core::fmt;
 
 /// A local failure, by the category `spec/trust.md` names for it.

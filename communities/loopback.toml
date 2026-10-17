@@ -1,18 +1,11 @@
-# The loopback reference community: eight Dropspots on 127.0.1.1 through 127.0.1.8,
-# which any Linux host routes to itself, so one machine can serve them all without
-# privileges:
-#
-#     portal-dropspot --community communities/loopback.community \
-#         --index 0 --index 1 --index 2 --index 3 --index 4 --index 5 --index 6 --index 7
-#
-# Its shape is small and fast: full coverage (every round writes every Dropspot),
-# 4 KiB slots, and quarter-second rounds.
+# The loopback reference community: any Linux host routes its Dropspots' addresses to
+# itself, so one machine can serve them all without privileges. Its shape is small and
+# fast, with full coverage.
 
 [manifest]
 name = "https://github.com/goldenwitch/portal/communities/loopback"
 version = "1.0.0"
 
-# Position in this list is the Dropspot index.
 [[dropspots]]
 host = "127.0.1.1"
 

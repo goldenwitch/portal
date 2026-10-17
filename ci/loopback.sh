@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Deploys the loopback reference community's Dropspots as one process each on 127.0.1.x, opens
-# two members' portals and an outsider's on 127.0.0.1, and checks that the members' messages
-# crossed and the outsider found no one.
+# Deploys the loopback reference community's Dropspots as one process each, and opens on
+# 127.0.0.1 the portals ci/common.sh checks.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -45,7 +44,7 @@ member_received second "hello from the first member"
 outsider_found_no_one
 ((statuses[0] == 0 && statuses[1] == 0 && statuses[2] != 0))
 
-# A Dropspot emits no logs, telemetry, or diagnostics.
+# Step 6: a Dropspot emits no logs, telemetry, or diagnostics.
 for log in "$work"/dropspot-*.log; do
     if [[ -s $log ]]; then
         echo "a Dropspot wrote output: $log" >&2

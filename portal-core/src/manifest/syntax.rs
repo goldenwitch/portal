@@ -5,7 +5,7 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::{Host, Version};
 
-/// `uint`: no sign, no leading zeros, at most 19 digits.
+/// `uint`.
 pub(super) fn uint(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
     let canonical = text == "0"
@@ -148,7 +148,7 @@ pub(super) fn version(text: &str) -> Option<Version> {
     numbers.next().is_none().then_some(version)
 }
 
-/// `host`: a dotted IPv4 address or a bracketed RFC 5952 IPv6 address.
+/// `host`, with IPv6 in its RFC 5952 form.
 pub(super) fn host(text: &str) -> Option<Host> {
     if let Some(inner) = text
         .strip_prefix('[')

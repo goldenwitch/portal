@@ -51,8 +51,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Opens the portal, writes standard input into it, and writes what comes out of it to
-/// standard output, until both have ended and the pipe has. Reports go to standard error.
+/// Carries both directions until each has ended and the pipe has.
 async fn open(
     key: &Path,
     listen: &[SocketAddr],
@@ -99,8 +98,8 @@ async fn open(
         Some(Ok(_)) => connection.close(),
         _ => connection.abort(),
     }
-    // Aborting cuts the pipe's grace short, so the second wait lasts at most until the writes
-    // still in flight pass their request deadline.
+    // Once aborted, the pipe settles by the time the writes still in flight pass their request
+    // deadline.
     let report = tokio::select! {
         report = state.settled() => report,
         () = &mut deadline => {

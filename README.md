@@ -1,33 +1,16 @@
 # Portal
 
 Portal is a protocol for establishing point to point tunnels through a
-Dropspot community that learns nothing about who is talking or what they say.
-Each Dropspot is credential-free opaque storage: it sees network metadata,
-never group or pitch content.[^mint][^rescue]
-
-The Portal protocol and verification contracts are independent of a particular
-runtime. A platform implementation supplies execution and timers, QUIC,
-networking, secure entropy, and a clock through its adapters. The
-[platform boundary](spec/trust.md#platform-boundary) describes this contract.
-
-## Provision a Portal
-
-A community is an agreed set of parameters. Its [manifest](spec/manifest.md) is
-one canonical byte string, and its SHA-256 community hash identifies the
-community. Discovery and tunnel contexts bind the hash, so any change, including
-only the name or version, makes a new community.
-
-Each group of a community shares a `PortalKey`. `portal.key` contains the
-group's secret and grants membership: share it only with intended members; do
-not publish it. [`portal-cli`](portal-cli/README.md#workflow) mints the
-community from an editable source, then the group's `PortalKey`, and validates
-both.
+Dropspot community that learns nothing about who is talking or what they say
+([Dropspot threats](spec/trust.md#dropspot-threats)).[^mint][^rescue]
 
 ## Open a portal
 
-Members of a group open their portals and they find each other: each portal
-pitches and catches through the community's Dropspots at once, pairs with one
-other open portal of the group, and the bytes written into one come out of the
+A portal opens from its group's secret `portal.key`, minted from a community
+([Step 1](spec/steps/01-mint-community.md),
+[Step 2](spec/steps/02-mint-portal.md)) by
+[`portal-cli`](portal-cli/README.md#workflow). Members of a group open their
+portals and find each other, and the bytes written into one come out of the
 other. [`Connection`](portal/src/connection.rs) says how a pipe ends, and what
 each end shows.
 
@@ -40,9 +23,6 @@ pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 The [`open` example](portal/examples/open.rs) runs a portal as a pipe between
 standard input and standard output.
 
-The [reference communities](communities/README.md) come with scripts that
-deploy every Dropspot and open two members' portals and an outsider's.
-
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal
@@ -51,23 +31,20 @@ deploy every Dropspot and open two members' portals and an outsider's.
 - [Proposals](proposals/) hold designs under review that are not part of the
 	specification, such as
 	[dual key regression for group keys](proposals/dual-key-regression.md).
-- [`portal-core`](portal-core/Cargo.toml) holds Portal's own constructions as
-	`no_std` functions with no I/O, starting with the community manifest parser
-	and community hash.
+- [`portal-core`](portal-core/src/lib.rs) holds Portal's own constructions,
+	for any platform that supplies the
+	[platform boundary](spec/trust.md#platform-boundary).
 - [`portal`](portal/Cargo.toml) is the core Rust library: the pitcher and
 	catcher runtimes, the Dropspot caller, the knock, and the HTTP/3 tunnel, on
 	tokio, quinn, and rustls.
 - [`portal-dropspot`](portal-dropspot/README.md) serves a Dropspot.
-- [`portal-cli`](portal-cli/README.md) owns the CLI workflows for community
-	minting, `PortalKey` provisioning, and validation.
+- [`portal-cli`](portal-cli/README.md) is the provisioning command line.
 - [`communities`](communities/README.md) holds the reference communities, and
 	[`ci`](ci/) the scripts that deploy them.
 
 ## Development
 
-The Rust workspace acceptance gate runs formatting, compiler checks, Clippy,
-and the full test suite, which carries rendezvous through Dropspots on
-`127.0.0.2` and up:
+The Rust workspace acceptance gate:
 
 ```powershell
 cargo fmt --all -- --check
@@ -76,8 +53,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-CI also deploys each [reference community](communities/README.md) and carries a
-rendezvous through it.
+The tests [deploy their Dropspots](portal-cli/tests/support/network.rs) on
+`127.0.0.2` and up.
 
 [^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
 [^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.

@@ -46,7 +46,7 @@ impl Manifest {
         })
     }
 
-    /// Parses the canonical form; see `spec/manifest.md`.
+    /// Parses the canonical form.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
         let manifest = Self::new(parse::parse(bytes)?)?;
         // The grammar admits one canonical form, so rendering reproduces any accepted input.
@@ -59,7 +59,7 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Reads a `.community` file: the canonical form in lowercase hexadecimal.
+    /// Reads a `.community` file.
     pub(crate) fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
         Self::parse(&encoding::parse_hex(file).ok_or(ManifestError::Encoding)?)
     }
@@ -73,12 +73,12 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// The `.community` file: the canonical form in lowercase hexadecimal.
+    /// The `.community` file.
     pub fn community_file(&self) -> String {
         encoding::hex(&self.bytes)
     }
 
-    /// The `.hash` file: the community hash in lowercase hexadecimal.
+    /// The `.hash` file.
     pub fn hash_file(&self) -> String {
         encoding::hex(&self.community_hash)
     }
@@ -125,7 +125,7 @@ impl fmt::Display for Version {
     }
 }
 
-/// One entry of the ordered Dropspot list; its position is its index.
+/// One entry of the Dropspot list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropspot {
     pub host: Host,
@@ -224,7 +224,7 @@ impl Lifecycle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
-    /// A `.community` file holds something other than pairs of lowercase hex digits.
+    /// A `.community` file holds something other than `Hex`.
     Encoding,
     /// The bytes leave the grammar at this 1-based line.
     Syntax { line: usize, expected: String },
@@ -251,7 +251,7 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `SHA256(U32(|L|) || L || U64(|M|) || M)` with `L` the hash domain and `M` the canonical form.
+/// The community hash of the canonical form.
 fn community_hash(canonical: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update((HASH_DOMAIN.len() as u32).to_be_bytes());

@@ -1,5 +1,4 @@
-//! Steps 5 and 8: sealing a round's contents into a pitch bound to one Dropspot index, and
-//! opening a slot under the index it was read from.
+//! Steps 5 and 8: sealing and opening pitches.
 
 use alloc::vec::Vec;
 use core::{fmt, ops::RangeInclusive};
@@ -17,8 +16,7 @@ use crate::{
 /// The salt that opens every pitch.
 pub const SALT_BYTES: usize = 32;
 
-/// One window's share in a pitch: its width share for the pitch's Dropspot, its length share
-/// for the pitch's round, and its sealed addresses.
+/// Step 5's `window_share` of window `w`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WindowShare {
     pub w: u64,
@@ -44,15 +42,13 @@ pub struct Pitch {
     pub data: RoundData,
 }
 
-/// The windows that cover round `r`: `max(r, window_rounds - 1)` through
-/// `r + window_rounds - 1`, or `None` past the last round a publication may emit.
+/// The windows that cover round `r`, or `None` past the last round a publication may emit.
 pub fn covering_windows(r: u64, window_rounds: u64) -> Option<RangeInclusive<u64>> {
     let last = r.checked_add(window_rounds - 1)?;
     Some(r.max(window_rounds - 1)..=last)
 }
 
 impl RoundData {
-    /// `publication_id ‖ U64(r) ‖ I64(witnessed_ms) ‖ window_share…`.
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Failure> {
         let mut out = Zeroizing::new(Vec::new());
         out.extend_from_slice(&self.publication_id);
@@ -66,7 +62,7 @@ impl RoundData {
         Ok(out)
     }
 
-    /// Splits `plaintext` as `round_data ‖ zero bytes`, accepting only the schema.
+    /// Splits `plaintext` as `round_data ‖ zero bytes`.
     fn parse(plaintext: &[u8], parameters: &Parameters) -> Result<Self, Failure> {
         let mut reader = Reader::new(plaintext);
         let publication_id = reader.array()?;
@@ -103,13 +99,12 @@ impl RoundData {
     }
 }
 
-/// `sealing_key = HMAC-SHA256(group_key, Text("portal.pitch.key") ‖ U16(y) ‖ salt)`.
+/// Step 5's `sealing_key`.
 fn sealing_key(group_key: &[u8; 32], y: u16, salt: &[u8]) -> Zeroizing<[u8; 32]> {
     crypto::hmac(group_key, label::PITCH_KEY, &[&y.to_be_bytes(), salt])
 }
 
-/// `salt ‖ ChaCha20-Poly1305(sealing_key, round_data ‖ zero bytes)`, exactly one slot long,
-/// or `CapacityExceeded` when the round's contents do not fit in one pitch.
+/// Step 5's `pitch`, or `CapacityExceeded` when the round's contents do not fit in one.
 pub fn seal(
     group_key: &[u8; 32],
     y: u16,
@@ -131,8 +126,7 @@ pub fn seal(
     Ok(pitch)
 }
 
-/// `open(y, slot)`: the pitch a slot read from Dropspot index `y` holds. Any slot that fails
-/// to open or split fails with `InvalidMessage`, whatever it held.
+/// Step 8's `open(y, slot)`. Any slot that fails to open or split fails with `InvalidMessage`.
 pub fn open(
     group_key: &[u8; 32],
     y: u16,

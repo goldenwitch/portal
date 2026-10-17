@@ -128,10 +128,10 @@ impl AsyncUdpSocket for Gate {
     }
 
     fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
-        // QUIC never sends to a source no knock admitted: the datagram is dropped unsent.
         if self.admitted.contains(&transmit.destination) {
             self.inner.try_send(transmit)
         } else {
+            // Dropped unsent.
             Ok(())
         }
     }

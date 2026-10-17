@@ -1,5 +1,5 @@
 //! The caller's half of the Dropspot contract (Steps 6 and 7): one HTTP/3 request on its own
-//! QUIC connection from its own socket, carrying only the pseudo-header fields HTTP/3 requires.
+//! QUIC connection from its own socket.
 
 use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -182,7 +182,7 @@ impl DropspotWriter {
         Self(Dropspots::new(manifest))
     }
 
-    /// `write(y, body)`: POSTs `body` to Dropspot index `y`, returning the status.
+    /// Step 6's `write(y, body)`.
     pub async fn write(&self, y: u16, body: Bytes) -> Result<StatusCode, RequestError> {
         let (status, _) = self.0.request(y, Method::POST, Some(body), 0).await?;
         Ok(status)
@@ -198,8 +198,7 @@ impl DropspotReader {
         Self(Dropspots::new(manifest))
     }
 
-    /// `read(y)`: every slot of Dropspot index `y`, checked to be 200 and exactly
-    /// `slots_per_dropspot x slot_size_bytes` bytes.
+    /// Step 7's `read(y)`.
     pub async fn read(&self, y: u16) -> Result<Bytes, RequestError> {
         let expected = self.0.snapshot_bytes;
         let (status, body) = self.0.request(y, Method::GET, None, expected).await?;

@@ -1,5 +1,4 @@
-//! The platform adapters a hosted Portal draws on: secure entropy from the operating system and
-//! a clock that only moves forward.
+//! The platform adapters a hosted Portal draws on.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

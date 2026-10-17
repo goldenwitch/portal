@@ -1,5 +1,5 @@
 //! The pitcher: Step 4's publication, Step 6's writes, Step 10's answers, and Step 11's
-//! accepted handshakes. It writes to Dropspots and never reads them.
+//! accepted handshakes.
 
 use std::{
     collections::HashMap,
@@ -103,7 +103,7 @@ impl Component for PublicationState {
     }
 }
 
-/// The outcomes of a publication's writes, which are telemetry only.
+/// The outcomes of a publication's writes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WriteTelemetry {
     /// Rounds emitted.
@@ -148,8 +148,7 @@ pub(crate) struct PublicationShared {
 
 impl PublicationShared {
     /// Ends the publication, unless it already ended: `portal` no longer holds it, so its place
-    /// is free by the time its status shows the end; then no more rounds, and its windows answer
-    /// no knocks.
+    /// is free by the time its status shows the end.
     pub(crate) fn end(self: &Arc<Self>, portal: &Portal, end: PublicationStatus) {
         portal
             .publications
@@ -175,7 +174,7 @@ impl Publication {
         self.shared.state.observe()
     }
 
-    /// Ends the publication: no more rounds, and its windows answer no knocks. Idempotent.
+    /// Ends the publication as `Retired`. Idempotent.
     pub fn retire(&self) {
         self.shared.end(&self.portal, PublicationStatus::Retired);
         self.task.abort();
@@ -213,7 +212,7 @@ pub struct PitchTelemetry {
     pub spent: u64,
     /// Valid knocks for which no tunnel key could be drawn; their windows are spent.
     pub no_tunnel_key: u64,
-    /// Knocks answered, published under the window's lock before the admission and the reply.
+    /// Knocks answered, published before the admission and the reply.
     pub answered: u64,
     /// QUIC handshakes from an admitted source with no admission left; nothing is sent.
     pub ignored_handshakes: u64,
@@ -253,8 +252,7 @@ pub enum PitcherStatus {
     /// admit.
     #[default]
     Answering,
-    /// The Portal retired: every knock is unkeyed, and every handshake not yet complete fails.
-    /// Tunnels already returned keep working.
+    /// The Portal retired: every knock is unkeyed.
     Retired,
     /// Dropped: its tasks are aborted and its endpoints closed.
     Stopping,
@@ -273,7 +271,7 @@ impl Status for PitcherStatus {
     }
 }
 
-/// A pitcher's state. It settles once the pitcher is dropped and every task it ran has ended.
+/// A pitcher's state. It settles once `Stopped`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PitcherState {
     pub status: PitcherStatus,
@@ -304,8 +302,7 @@ impl Component for PitcherState {
     }
 }
 
-/// One admission: the source a knock came from, the window it was keyed by, the pitcher's
-/// tunnel key, and the catcher's pin.
+/// Step 10's admission, keyed by its source.
 struct Admission {
     id: u64,
     publication: Arc<PublicationShared>,
@@ -335,8 +332,7 @@ impl Address {
     }
 }
 
-/// The pitcher of a Portal: its addresses, which read knocks and accept the handshakes they
-/// admit, and the publications that advertise them.
+/// The pitcher of a Portal: its addresses, and the publications that advertise them.
 pub struct Pitcher {
     portal: Arc<Portal>,
     local: Vec<SocketAddr>,
@@ -527,10 +523,10 @@ impl Drop for Pitcher {
 }
 
 /// Emits one round each time one falls due on the portal clock while the publication is active,
-/// writing each pitch to the Dropspot it was sealed for, all at once and waiting on none.
-/// Rounds stay on the grid `first_due + k x round_period_ms`: a round is never early, and a
-/// slot missed entirely is skipped rather than doubled up. Between rounds it forgets each
-/// window's key as the window stops being live, and the publication's at expiry.
+/// and writes it (Step 6). Rounds stay on the grid `first_due + k x round_period_ms`: a round is
+/// never early, and a slot missed entirely is skipped rather than doubled up. Between rounds it
+/// forgets each window's key as the window stops being live (Step 10), and the publication's at
+/// expiry.
 async fn emit_rounds(
     portal: Arc<Portal>,
     shared: Arc<PublicationShared>,
@@ -574,7 +570,6 @@ async fn emit_rounds(
             };
             match active.emit(portal.key.group_key(), witnessed, &mut OsEntropy) {
                 Ok(round) => {
-                    // Published with the round, before any of its writes is spawned.
                     shared.state.update(|state| {
                         state.writes.rounds += 1;
                         state.writes.launched += round.pitches.len() as u64;
@@ -619,8 +614,8 @@ async fn emit_rounds(
     }
 }
 
-/// One launched write. Its outcome is published when it drops, so every launched write has
-/// exactly one: failed if its task ends before the Dropspot answered.
+/// One launched write. Its outcome is published when it drops: failed if its task ends before
+/// the Dropspot answered.
 struct Write {
     publication: Arc<PublicationShared>,
     outcome: fn(&mut WriteTelemetry),
@@ -668,7 +663,6 @@ fn answer(
         };
         match rounds.answer(datagram, now) {
             None => continue,
-            // The window already answered a knock.
             Some(Err(_)) => verdict(|pitch| pitch.spent += 1),
             Some(Ok(answered)) => match TunnelKey::generate() {
                 Ok(tunnel_key) => {
@@ -680,12 +674,12 @@ fn answer(
         }
         return None;
     }
-    // KnockRejected: no live window's key made it.
+    // KnockRejected.
     verdict(|pitch| pitch.unkeyed += 1);
     None
 }
 
-/// Reads every datagram from a source no knock admitted, and replies only to a valid knock.
+/// Answers the datagrams the gate queues at one address.
 async fn answer_knocks(
     portal: Arc<Portal>,
     address: Arc<Address>,
@@ -700,7 +694,6 @@ async fn answer_knocks(
         destination,
     }) = knocks.recv().await
     {
-        // A datagram that is not answered is recorded only in the verdict; nothing is sent.
         let Some((publication, answered, tunnel_key)) = answer(&portal, &guard, &bytes) else {
             continue;
         };
@@ -720,7 +713,6 @@ async fn answer_knocks(
             },
         );
         address.gate.admitted.insert(source);
-        // From the knocked address, whichever local address the knock reached.
         let _ = address.gate.send(destination, source, &reply).await;
         let address = address.clone();
         tokio::spawn(async move {
@@ -757,7 +749,6 @@ async fn accept_handshakes(
             .expect("admission lock")
             .remove(&source);
         let Some(admission) = admission else {
-            // A second handshake on one admission: nothing is sent.
             guard.update(|state| state.pitch.ignored_handshakes += 1);
             incoming.ignore();
             continue;
@@ -795,7 +786,6 @@ async fn accept_handshakes(
                     guard.fail(error.failure());
                 }
             }
-            // The admission covers the connection's own closing packets.
             tokio::time::sleep(CLOSE_GRACE).await;
             address.gate.admitted.remove(&source);
         });
@@ -803,8 +793,7 @@ async fn accept_handshakes(
     while handshakes.join_next().await.is_some() {}
 }
 
-/// `accept(admission)`: the full TLS 1.3 handshake under the admission's keys, completed only
-/// while the Portal and the window's publication are active.
+/// Step 11's `accept(admission)`.
 async fn handshake(
     portal: &Portal,
     incoming: quinn::Incoming,

@@ -1,5 +1,4 @@
-//! Step 4's publication: rounds on one axis, each carrying shares of every window that covers
-//! it, sealed by Step 5 for the Dropspots the round writes.
+//! Step 4's publication.
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, net::SocketAddr};
@@ -15,22 +14,20 @@ use crate::{
     window::WindowKey,
 };
 
-/// One round: its number, witnessed time, and one pitch for each chosen Dropspot index.
+/// Step 4's `Round`, with each pitch sealed for its index.
 pub struct Round {
     pub r: u64,
     pub witnessed_ms: i64,
     pub pitches: Vec<(u16, Vec<u8>)>,
 }
 
-/// A knock a live window answered: the window, the catcher's pin, and the window's knock key,
-/// which vouches for the reply.
+/// A knock a live window answered, with the knock key that vouches for the reply.
 pub struct Answer {
     pub w: u64,
     pub pin_c: Pin,
     pub knock_key: KnockKey,
 }
 
-/// The pitcher's publication: its id, its next round, and its live windows.
 pub struct Publication {
     id: [u8; 32],
     parameters: Parameters,
@@ -41,7 +38,7 @@ pub struct Publication {
     windows: VecDeque<Window>,
 }
 
-/// A window the pitcher keeps: its shares, knock key, and sealed addresses.
+/// A window the pitcher keeps.
 pub(crate) struct Window {
     w: u64,
     first: u64,
@@ -49,15 +46,14 @@ pub(crate) struct Window {
     length: Polynomial,
     knock_key: KnockKey,
     sealed_addresses: Vec<u8>,
-    /// Live from its first round until this, `knock_lifetime_ms` after the witnessed time of its
-    /// last; `None` until that round is emitted.
+    /// When the window stops being live; `None` until its last round is emitted.
     ends_ms: Option<i64>,
     answered: bool,
 }
 
 impl Publication {
-    /// `publish`: a publication with a fresh id whose windows seal `addresses`. Fails when a
-    /// round of `window_rounds` shares at these addresses would not fit in one pitch.
+    /// Step 4's `publish` for `addresses`. Fails when a round of `window_rounds` shares at these
+    /// addresses would not fit in one pitch.
     pub fn new(
         parameters: Parameters,
         addresses: Vec<SocketAddr>,
@@ -91,8 +87,7 @@ impl Publication {
         self.windows.iter().find(|window| window.w == w)
     }
 
-    /// `emit`: opens the window this round begins and seals one pitch for each of
-    /// `dropspots_written_per_round` Dropspot indices chosen uniformly at random.
+    /// Step 4's `emit`.
     pub fn emit(
         &mut self,
         group_key: &[u8; 32],
@@ -178,8 +173,7 @@ impl Publication {
 }
 
 impl Window {
-    /// `open_window(w, addresses)` for the window whose first round is `first`: draws the width
-    /// and length polynomials and seals `addresses`.
+    /// Step 4's `open_window` for the window whose first round is `first`.
     fn open(
         first: u64,
         parameters: &Parameters,
@@ -202,8 +196,7 @@ impl Window {
         })
     }
 
-    /// The window's share in a pitch of round `r` for Dropspot index `y`: `width(y + 1)`,
-    /// `length(r - first + 1)`, and its sealed addresses.
+    /// The window's share in a pitch of round `r` for Dropspot index `y`.
     pub(crate) fn share(&self, y: u16, r: u64) -> WindowShare {
         WindowShare {
             w: self.w,

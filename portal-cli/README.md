@@ -8,7 +8,7 @@ and validation.
 
 ```powershell
 cargo run -p portal-cli -- init manifest.toml
-# Edit manifest.toml, which starts as the example community.
+# Edit manifest.toml.
 cargo run -p portal-cli -- validate manifest.toml
 cargo run -p portal-cli -- mint manifest.toml
 cargo run -p portal-cli -- validate manifest.community
@@ -22,18 +22,18 @@ cargo run -p portal-cli -- validate portal.key
   reports its name, version, Dropspot count, quorum counts, and community hash. For a
   source, it lists every missing, malformed, or unknown setting and every
   broken constraint.
-- `mint` writes `NAME.community` and `NAME.hash` beside the source, or at a
-  given `.community` path. It adds the fixed Protocol block and computes the
-  quorum counts; neither appears in the source.
-- `mint-key` reads a `.community` file and its matching `.hash`, draws the
-  group secret from secure operating-system entropy, and writes a secret
-  `portal.key` in the output directory. It never overwrites an existing key;
-  mint a new group and distribute a new key to rotate. `validate` checks a
-  `.key` file without printing its secret. On Unix, the file is created with
-  mode `0600`; on Windows, it inherits the output directory's access-control
-  list. The repository ignores files named `portal.key` to prevent accidental
-  commits.
+- `mint` writes `NAME.community` and `NAME.hash`
+  ([Step 1](../spec/steps/01-mint-community.md)) beside the source, or at a
+  given `.community` path.
+- `mint-key` writes a group's secret `portal.key`
+  ([Step 2](../spec/steps/02-mint-portal.md)) in the output directory, from a
+  `.community` file and the `.hash` beside it, drawing the group secret from
+  operating-system entropy. It never overwrites an existing key. `validate`
+  checks a `.key` file without printing its secret. On Unix, the file is
+  created with mode `0600`; on Windows, it inherits the output directory's
+  access-control list. The repository ignores files named `portal.key` to
+  prevent accidental commits.
 
-The source holds the manifest name and version, the ordered Dropspot list, the
-community settings, and the lifecycle settings, with any comments and spacing
-its authors want. A Dropspot's position in the list is its index.
+The source holds every manifest setting but the Protocol block, which `mint`
+adds, with any comments and spacing its authors want; they, and its line
+endings, leave the community it mints unchanged.
