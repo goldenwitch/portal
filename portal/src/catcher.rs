@@ -21,7 +21,7 @@ use crate::{
     scrivener::{Scrivener, Tail},
     state::{Cell, Component, Contract, Guard, Observed, Sink, Status, WeakGuard, counts},
     transport::{TunnelKey, unspecified},
-    tunnel::{CatcherTunnel, H3_NO_ERROR, h3_client},
+    tunnel::{CatcherTunnel, H3_NO_ERROR, tunnel_client},
 };
 
 /// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
@@ -462,7 +462,7 @@ async fn dial(
             .map_err(|error| invalid(&error))?
             .await
             .map_err(|error| Error::new(check.failure(), error.to_string()))?;
-        let (sender, driver) = h3_client(&connection).await.map_err(Error::tunnel)?;
+        let (sender, driver) = tunnel_client(&connection).await.map_err(Error::tunnel)?;
         Ok::<_, Error>((connection, sender, driver))
     };
     let outcome = tokio::time::timeout_at(later(contact.replied, budget), handshake).await;

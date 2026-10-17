@@ -225,6 +225,147 @@ fn one_admission_admits_one_handshake_under_the_pinned_keys() {
 }
 
 #[test]
+fn an_admission_whose_handshake_never_comes_fails_at_its_deadline() {
+    watched(|dog| async move {
+        // No handshake budget: an admission passes its deadline once its reply has left.
+        let community = deploy(4, |settings| {
+            settings.lifecycle.handshake_budget_seconds = 0
+        });
+        let [portal] = portals(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &portal);
+        let address = pitcher.local_addresses()[0];
+        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let socket = UdpSocket::bind(loopback()).await.unwrap();
+        fence(&dog, &socket, address, &mut discoveries).await;
+
+        let mut state = pitcher.state();
+        let pitch = dog
+            .reach(
+                "the fence's admission past its deadline",
+                &mut state,
+                |state| state.pitch.failed_handshakes >= 1,
+            )
+            .await
+            .pitch;
+        assert_eq!(
+            (pitch.answered, pitch.failed_handshakes, pitch.tunnels),
+            (1, 1, 0)
+        );
+        assert_eq!(
+            dog.event("the pitcher's failure", state.wait_for_failure())
+                .await,
+            Ok(Failure::DeadlineExceeded)
+        );
+    });
+}
+
+#[test]
+fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
+        let address = pitcher.local_addresses()[0];
+        // A relay in front of the pitcher, whose address the publication advertises. It passes
+        // on the first knock it reads and the pitcher's datagrams back to that knock's socket,
+        // and holds what that socket sends next until it is released. It drops the rest.
+        let front = UdpSocket::bind(loopback()).await.unwrap();
+        let back = UdpSocket::bind(loopback()).await.unwrap();
+        let publication = pitcher.publish(vec![front.local_addr().unwrap()]).unwrap();
+        let mut pitched = dog.show("the pitcher", pitcher.state());
+        dog.show("the publication", publication.state());
+        let (holding, mut held) = watch::channel(0_usize);
+        let (release, mut released) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let (mut forward, mut backward) = ([0; 2048], [0; 2048]);
+            let mut knocker = None;
+            let mut kept: Option<Vec<Vec<u8>>> = Some(Vec::new());
+            loop {
+                tokio::select! {
+                    Ok(()) = &mut released, if kept.is_some() => {
+                        for datagram in kept.take().unwrap() {
+                            back.send_to(&datagram, address).await.unwrap();
+                        }
+                    }
+                    Ok((length, from)) = front.recv_from(&mut forward) => {
+                        let datagram = forward[..length].to_vec();
+                        match (knocker, &mut kept) {
+                            (None, _) => {
+                                knocker = Some(from);
+                                back.send_to(&datagram, address).await.unwrap();
+                            }
+                            (Some(knocked), Some(kept)) if knocked == from => {
+                                kept.push(datagram);
+                                holding.send_replace(kept.len());
+                            }
+                            (Some(knocked), None) if knocked == from => {
+                                back.send_to(&datagram, address).await.unwrap();
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok((length, _)) = back.recv_from(&mut backward) => {
+                        if let Some(knocker) = knocker {
+                            front.send_to(&backward[..length], knocker).await.unwrap();
+                        }
+                    }
+                }
+            }
+        });
+
+        let catcher = catcher_portal.catcher();
+        let mut catching = dog.show("the catcher", catcher.state());
+        let catch = catcher.catch();
+        tokio::pin!(catch);
+        tokio::select! {
+            caught = &mut catch => panic!(
+                "the catch ended before its dial reached the relay: {:?}",
+                caught.map(|tunnel| tunnel.window())
+            ),
+            dialed = dog.event(
+                "the dial after the answered knock, held at the relay",
+                held.wait_for(|count| *count >= 1),
+            ) => {
+                dialed.expect("the relay runs for the whole test");
+            }
+        }
+        // The knock was answered, and the publication retires before the handshake reaches the
+        // pitcher.
+        assert_eq!(pitched.now().pitch.answered, 1);
+        publication.retire();
+        release.send(()).unwrap();
+
+        let failed = tokio::select! {
+            caught = &mut catch => panic!(
+                "a publication retired mid-handshake yielded a tunnel, or the catch ended: {:?}",
+                caught.map(|tunnel| tunnel.window())
+            ),
+            failed = dog.reach(
+                "the catcher's dial failed",
+                &mut catching,
+                |state| state.catch.failed_dials >= 1,
+            ) => failed.catch,
+        };
+        assert_eq!((failed.answered, failed.failed_dials), (1, 1));
+        let pitch = dog
+            .reach("the pitcher's handshake failed", &mut pitched, |state| {
+                state.pitch.failed_handshakes >= 1
+            })
+            .await
+            .pitch;
+        assert_eq!(
+            (pitch.answered, pitch.failed_handshakes, pitch.tunnels),
+            (1, 1, 0)
+        );
+        assert_eq!(
+            dog.event("the pitcher's failure", pitched.wait_for_failure())
+                .await,
+            Ok(Failure::PublicationInactive)
+        );
+    });
+}
+
+#[test]
 fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
@@ -236,7 +377,7 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         let accepting = pitcher.clone();
         tokio::spawn(async move { echo(accepting.accept().await.unwrap()).await });
         let tunnel = dog.event("the first catch", catcher.catch()).await.unwrap();
-        // The pitcher's side of the handshake completes a moment after the catcher's.
+        // The pitcher publishes its tunnel a moment after the catcher's dial returns.
         dog.reach(
             "the pitcher's side of the tunnel",
             &mut pitcher.state(),

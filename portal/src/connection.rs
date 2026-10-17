@@ -691,7 +691,7 @@ async fn carry_caught(
     let mut sender = tunnel.sender();
     let setup = async move {
         let (send, mut receive) = sender.send_request(request).await.ok()?.split();
-        // The pitcher's answer shows it completed the handshake and holds the tunnel too.
+        // The pitcher's answer shows its pipe holds the tunnel too.
         match receive.recv_response().await {
             Ok(response) if response.status() == StatusCode::OK => Some((send, receive)),
             _ => None,

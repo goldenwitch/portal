@@ -216,7 +216,7 @@ pub struct PitchTelemetry {
     pub answered: u64,
     /// QUIC handshakes from an admitted source with no admission left; nothing is sent.
     pub ignored_handshakes: u64,
-    /// Admitted handshakes that failed or passed their deadline.
+    /// Admitted handshakes that failed or passed their deadline, begun or not.
     pub failed_handshakes: u64,
     /// The failed handshakes whose peer's key lacked the pin its knock carried.
     pub unauthorized_handshakes: u64,
@@ -320,15 +320,17 @@ struct Address {
 
 impl Address {
     /// Drops admission `id` unless its handshake began, and with it the source's admission.
-    fn expire(&self, source: SocketAddr, id: u64) {
+    /// Returns whether it did.
+    fn expire(&self, source: SocketAddr, id: u64) -> bool {
         let mut pending = self.pending.lock().expect("admission lock");
-        if pending
+        let expired = pending
             .get(&source)
-            .is_some_and(|admission| admission.id == id)
-        {
+            .is_some_and(|admission| admission.id == id);
+        if expired {
             pending.remove(&source);
             self.gate.admitted.remove(&source);
         }
+        expired
     }
 }
 
@@ -679,7 +681,7 @@ fn answer(
     None
 }
 
-/// Answers the datagrams the gate queues at one address, and expires each admission whose
+/// Answers the datagrams the gate queues at one address, and fails each admission whose
 /// handshake has not begun once the handshake budget runs out.
 async fn answer_knocks(
     portal: Arc<Portal>,
@@ -696,8 +698,11 @@ async fn answer_knocks(
         let datagram = tokio::select! {
             datagram = knocks.recv() => datagram,
             () = or_never(due.map(tokio::time::sleep_until)) => {
-                if let Some((_, source, id)) = expiries.pop_front() {
-                    address.expire(source, id);
+                if let Some((_, source, id)) = expiries.pop_front()
+                    && address.expire(source, id)
+                {
+                    guard.update(|state| state.pitch.failed_handshakes += 1);
+                    guard.fail(Failure::DeadlineExceeded);
                 }
                 continue;
             }
@@ -729,6 +734,8 @@ async fn answer_knocks(
             },
         );
         address.gate.admitted.insert(source);
+        // A reply that cannot leave from the knocked address is not sent, and its admission
+        // fails at its deadline.
         let _ = address.gate.send(destination, source, &reply).await;
         expiries.push_back((later(replied, budget), source, id));
     }

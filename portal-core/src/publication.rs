@@ -52,8 +52,9 @@ pub(crate) struct Window {
 }
 
 impl Publication {
-    /// Step 4's `publish` for `addresses`. Fails when a round of `window_rounds` shares at these
-    /// addresses would not fit in one pitch.
+    /// Step 4's `publish` for `addresses`. It also fails, before any round, when a round of
+    /// `window_rounds` shares at these addresses would not fit in one pitch: every round from
+    /// `window_rounds - 1` on carries that many, so `emit` would fail each of them.
     pub fn new(
         parameters: Parameters,
         addresses: Vec<SocketAddr>,

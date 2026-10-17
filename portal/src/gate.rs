@@ -73,7 +73,7 @@ impl Gate {
 
     /// Sends one datagram from `source`, the local address a knock reached, waiting for the
     /// socket to take it. Only a socket bound to every address needs the source named; if the
-    /// platform will not send from it, the datagram leaves from the default source instead.
+    /// platform will not send from it, nothing is sent.
     pub async fn send(
         &self,
         source: Option<IpAddr>,
@@ -85,18 +85,6 @@ impl Gate {
             .local_addr()
             .is_ok_and(|local| local.ip().is_unspecified());
         let source = source.filter(|_| wildcard);
-        match self.send_from(source, destination, contents).await {
-            Err(_) if source.is_some() => self.send_from(None, destination, contents).await,
-            result => result,
-        }
-    }
-
-    async fn send_from(
-        &self,
-        source: Option<IpAddr>,
-        destination: SocketAddr,
-        contents: &[u8],
-    ) -> io::Result<()> {
         let transmit = Transmit {
             destination,
             ecn: None,
@@ -206,6 +194,8 @@ mod tests {
     struct Recording {
         incoming: Mutex<VecDeque<(Vec<u8>, SocketAddr)>>,
         sent: Mutex<Vec<(SocketAddr, Vec<u8>)>>,
+        /// Bound to every address, on a platform that will not send from a named one.
+        wildcard: bool,
     }
 
     #[derive(Debug)]
@@ -223,6 +213,9 @@ mod tests {
         }
 
         fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
+            if self.wildcard && transmit.src_ip.is_some() {
+                return Err(io::ErrorKind::AddrNotAvailable.into());
+            }
             self.sent
                 .lock()
                 .unwrap()
@@ -251,7 +244,11 @@ mod tests {
         }
 
         fn local_addr(&self) -> io::Result<SocketAddr> {
-            Ok(source(1))
+            if self.wildcard {
+                Ok(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 1)))
+            } else {
+                Ok(source(1))
+            }
         }
     }
 
@@ -302,5 +299,25 @@ mod tests {
         // Nothing more to read.
         let received = gate.poll_recv(&mut context, &mut [IoSliceMut::new(&mut buffer)], &mut meta);
         assert!(received.is_pending());
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_cannot_leave_from_the_knocked_address_is_not_sent() {
+        let inner = Arc::new(Recording {
+            wildcard: true,
+            ..Recording::default()
+        });
+        let (knocks, _queued) = mpsc::channel(1);
+        let gate = Gate::new(
+            inner.clone(),
+            knocks,
+            Arc::new(Cell::new(PitcherState::default(), None)),
+        );
+        let knocked = IpAddr::from([127, 0, 0, 77]);
+        assert!(gate.send(Some(knocked), source(8), b"reply").await.is_err());
+        assert!(
+            inner.sent.lock().unwrap().is_empty(),
+            "a reply from another address would be ignored"
+        );
     }
 }
