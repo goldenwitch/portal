@@ -5,7 +5,7 @@ use std::{collections::VecDeque, net::SocketAddr, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use portal_core::{
-    entropy,
+    entropy::{self, Entropy},
     failure::Failure,
     knock::{KNOCK_BYTES, KnockKey, Pin},
     observe::{Discovery, Observer},
@@ -35,7 +35,8 @@ const DISCOVERY_QUEUE: usize = 64;
 pub struct CatchTelemetry {
     /// Reads written to the journal, each published just before its write.
     pub reads: u64,
-    /// Reads that failed or passed their deadline.
+    /// Reads that failed, passed their deadline, or drew no Dropspot index; a draw that fails is
+    /// also journaled as a failure.
     pub failed_reads: u64,
     /// Journal entries whose every slot was tried.
     pub examined: u64,
@@ -45,13 +46,16 @@ pub struct CatchTelemetry {
     pub opened: u64,
     /// Windows observed, published before they are handed off.
     pub discoveries: u64,
-    /// Discoveries of this Portal's own publications.
+    /// Discoveries of this Portal's own publications, active or remembered.
     pub own: u64,
     /// Discoveries that waited to be knocked longer than a window is live, if its rounds come
     /// every `round_period_ms`.
     pub stale: u64,
     /// Knocks sent.
     pub knocks: u64,
+    /// Knocks not sent because drawing their tunnel key, binding their socket, or sending
+    /// failed; each is also journaled as a failure.
+    pub failed_knocks: u64,
     /// Knocks answered with a valid reply.
     pub answered: u64,
     /// Handshakes after a valid reply that failed.
@@ -68,6 +72,7 @@ counts!(CatchTelemetry {
     own,
     stale,
     knocks,
+    failed_knocks,
     answered,
     failed_dials
 });
@@ -186,6 +191,7 @@ impl Catcher {
                     reader.clone(),
                     journal.clone(),
                     guard.clone(),
+                    OsEntropy,
                 ),
             ));
         }
@@ -212,9 +218,9 @@ impl Catcher {
         self.state.clone()
     }
 
-    /// Knocks each discovery as it is handed off, never the Portal's own publications, until one
-    /// knock is answered and its handshake yields a ready tunnel. Fails at once once the Portal
-    /// is retired.
+    /// Knocks each discovery as it is handed off, never one of the Portal's own publications,
+    /// active or remembered, until one knock is answered and its handshake yields a ready tunnel.
+    /// Fails at once once the Portal is retired.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
         let retired = || Error::new(Failure::InvalidState, "the Portal is retired");
         if !self.portal.is_open() {
@@ -302,17 +308,23 @@ async fn until_retired(portal: Arc<Portal>, work: impl Future<Output = ()>) {
     }
 }
 
-/// Step 7's `read_loop`.
+/// Step 7's `read_loop`, drawing each index from `entropy`.
 async fn read_loop(
     portal: Arc<Portal>,
     reader: DropspotReader,
     journal: Arc<Scrivener<(u16, Bytes)>>,
     guard: Guard<CatcherState>,
+    mut entropy: impl Entropy,
 ) {
     while portal.is_open() {
-        let Ok(index) = entropy::below(&mut OsEntropy, portal.parameters.dropspot_count) else {
-            tokio::time::sleep(FAILED_READ_PAUSE).await;
-            continue;
+        let index = match entropy::below(&mut entropy, portal.parameters.dropspot_count) {
+            Ok(index) => index,
+            Err(failure) => {
+                guard.update(|state| state.catch.failed_reads += 1);
+                guard.fail(failure);
+                tokio::time::sleep(FAILED_READ_PAUSE).await;
+                continue;
+            }
         };
         let y = u16::try_from(index).expect("Dropspot indices fit in U16");
         match reader.read(y).await {
@@ -371,7 +383,7 @@ async fn open_and_observe(
             opened.push_back(pitch);
             let entry = opened.back().expect("just appended");
             for discovery in observer.observe(entry, &opened) {
-                // The Portal's own windows are not kept for `catch`.
+                // The Portal's own windows, active or remembered, are not kept for `catch`.
                 let own = portal.published(&discovery.publication_id);
                 guard.update(|state| {
                     state.catch.discoveries += 1;
@@ -399,12 +411,20 @@ async fn knock(
     for address in discovery.addresses.iter().copied() {
         let (knock_key, guard, window) = (knock_key.clone(), guard.clone(), discovery.w);
         replies.spawn(async move {
-            let tunnel_key = TunnelKey::generate().ok()?;
-            let socket = UdpSocket::bind(unspecified(address)).await.ok()?;
-            socket
-                .send_to(&knock_key.knock(tunnel_key.pin()), address)
-                .await
-                .ok()?;
+            let sent = async {
+                let tunnel_key = TunnelKey::generate().ok()?;
+                let socket = UdpSocket::bind(unspecified(address)).await.ok()?;
+                socket
+                    .send_to(&knock_key.knock(tunnel_key.pin()), address)
+                    .await
+                    .ok()?;
+                Some((tunnel_key, socket))
+            };
+            let Some((tunnel_key, socket)) = sent.await else {
+                guard.update(|state| state.catch.failed_knocks += 1);
+                guard.fail(Failure::InvalidState);
+                return None;
+            };
             guard.update(|state| state.catch.knocks += 1);
             let mut buffer = [0; KNOCK_BYTES + 1];
             loop {
@@ -482,4 +502,50 @@ async fn dial(
         driver,
         endpoint,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use portal_core::manifest::Manifest;
+
+    use super::*;
+    use crate::{GROUP_SECRET_BYTES, PortalKey};
+
+    /// Secure entropy that is never available.
+    struct Unavailable;
+
+    impl Entropy for Unavailable {
+        fn fill(&mut self, _: &mut [u8]) -> Result<(), Failure> {
+            Err(Failure::InvalidState)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_loop_that_draws_no_index_counts_and_fails_without_reading() {
+        let manifest = Manifest::from_files(
+            include_bytes!("../../communities/loopback.community"),
+            include_bytes!("../../communities/loopback.hash"),
+        )
+        .unwrap();
+        let mut secret = [7; GROUP_SECRET_BYTES];
+        let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
+        let portal = Portal::from_key(key).unwrap();
+        let cell = Arc::new(Cell::new(CatcherState::default(), None));
+        let mut state = cell.observe();
+        let journal = Arc::new(Scrivener::bounded(1));
+        tokio::spawn(read_loop(
+            portal.clone(),
+            DropspotReader::new(portal.key.manifest()),
+            journal.clone(),
+            Guard::new(cell, CatcherStatus::Stopped),
+            Unavailable,
+        ));
+
+        assert_eq!(state.wait_for_failure().await, Ok(Failure::InvalidState));
+        portal.retire();
+        let catch = state.settled().await.catch;
+        assert!(catch.failed_reads >= 1, "{catch:?}");
+        assert_eq!(catch.reads, 0, "{catch:?}");
+        assert!(journal.read_all().is_empty());
+    }
 }

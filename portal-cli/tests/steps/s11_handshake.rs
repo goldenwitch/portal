@@ -6,9 +6,9 @@ use std::{
 };
 
 use portal::{
-    CatcherStatus, DropspotWriter, Failure, OsEntropy, PitchTelemetry, PitcherStatus,
-    PublicationStatus, bytes::Bytes, core::publication::Publication as Rounds, quinn,
-    quinn::rustls::pki_types::CertificateDer, transport::TunnelKey,
+    CatcherStatus, Failure, OsEntropy, PitchTelemetry, PitcherStatus, PublicationStatus,
+    core::publication::Publication as Rounds, quinn, quinn::rustls::pki_types::CertificateDer,
+    transport::TunnelKey,
 };
 use tokio::{
     net::UdpSocket,
@@ -17,7 +17,8 @@ use tokio::{
 
 use crate::support::{
     network::{
-        Discoveries, deploy, echo, exchange, fence, knock, loopback, portals, publishing, send,
+        Discoveries, deploy, echo, emitting, exchange, fence, knock, loopback, portals, publishing,
+        send,
     },
     watchdog::{WATCHDOG, watched},
 };
@@ -481,21 +482,7 @@ fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
         let address = pitcher.local_addr().unwrap();
         let rounds = Rounds::new(*portal.parameters(), vec![address], &mut OsEntropy).unwrap();
         let rounds = Arc::new(Mutex::new(rounds));
-        let emitting = {
-            let (rounds, group_key) = (rounds.clone(), *portal.key().group_key());
-            let writer = DropspotWriter::new(&community.manifest);
-            tokio::spawn(async move {
-                for witnessed in 1.. {
-                    let round = rounds
-                        .lock()
-                        .unwrap()
-                        .emit(&group_key, witnessed, &mut OsEntropy);
-                    for (y, pitch) in round.unwrap().pitches {
-                        let _ = writer.write(y, Bytes::from(pitch)).await;
-                    }
-                }
-            })
-        };
+        let emitting = emitting(&portal, rounds.clone());
         let catcher = portal.catcher();
         let mut state = dog.show("the catcher", catcher.state());
         let catching =

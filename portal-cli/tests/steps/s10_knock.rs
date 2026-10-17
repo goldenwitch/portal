@@ -1,11 +1,17 @@
 //! Step 10: Knock
 
-use std::time::Duration;
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use portal::{quinn, transport::TunnelKey};
+use portal::{
+    Failure, OsEntropy, core::publication::Publication as Rounds, quinn, transport::TunnelKey,
+};
 
 use crate::support::{
-    network::{Discoveries, deploy, fence, knock, portals, publishing, reply, send},
+    network::{Discoveries, deploy, emitting, fence, knock, portals, publishing, reply, send},
     watchdog::watched,
 };
 
@@ -218,5 +224,39 @@ fn the_reply_leaves_from_the_knocked_address() {
         let (reply, from) = reply(&dog, "a reply", &socket).await;
         assert_eq!(from, knocked);
         assert!(knock_key.open_reply(tunnel_key.pin(), &reply).is_some());
+    });
+}
+
+#[test]
+fn a_knock_that_cannot_be_sent_is_counted_and_fails() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [portal] = portals(&community.manifest);
+        // A pitcher by hand whose one address is the limited broadcast address, to which a socket
+        // that may not broadcast cannot send.
+        let address = SocketAddr::from((Ipv4Addr::BROADCAST, 9));
+        let rounds = Rounds::new(*portal.parameters(), vec![address], &mut OsEntropy).unwrap();
+        let emitting = emitting(&portal, Arc::new(Mutex::new(rounds)));
+        let catcher = portal.catcher();
+        let mut state = dog.show("the catcher", catcher.state());
+
+        let failed = tokio::select! {
+            caught = catcher.catch() => panic!(
+                "the catch ended: {:?}",
+                caught.map(|tunnel| tunnel.window())
+            ),
+            failed = dog.reach(
+                "a knock that could not be sent",
+                &mut state,
+                |state| state.catch.failed_knocks >= 1,
+            ) => failed.catch,
+        };
+        assert_eq!(failed.knocks, 0, "{failed:?}");
+        assert_eq!(
+            dog.event("the catcher's failure", state.wait_for_failure())
+                .await,
+            Ok(Failure::InvalidState)
+        );
+        emitting.abort();
     });
 }

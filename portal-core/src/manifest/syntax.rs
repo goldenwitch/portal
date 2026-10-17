@@ -24,7 +24,7 @@ pub(super) fn quoted(text: &str) -> Option<&str> {
         .filter(|content| !content.contains('"'))
 }
 
-/// `URI` from RFC 3986.
+/// `URI` from RFC 3986, with IPv6 in its RFC 5952 form.
 pub(super) fn uri(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else {
         return false;
@@ -99,8 +99,14 @@ fn ip_literal(literal: &str) -> bool {
                     .bytes()
                     .all(|byte| unreserved(byte) || sub_delim(byte) || byte == b':')
         }),
-        None => literal.parse::<Ipv6Addr>().is_ok(),
+        None => ipv6(literal).is_some(),
     }
+}
+
+/// `IPv6address` in its RFC 5952 form.
+fn ipv6(text: &str) -> Option<Ipv6Addr> {
+    let address: Ipv6Addr = text.parse().ok()?;
+    (format!("{address}") == text).then_some(address)
 }
 
 /// Every byte is allowed or starts a `pct-encoded` triplet.
@@ -154,8 +160,7 @@ pub(super) fn host(text: &str) -> Option<Host> {
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
     {
-        let address: Ipv6Addr = inner.parse().ok()?;
-        return (format!("{address}") == inner).then_some(Host::Ipv6(address));
+        return ipv6(inner).map(Host::Ipv6);
     }
     let address: Ipv4Addr = text.parse().ok()?;
     (format!("{address}") == text).then_some(Host::Ipv4(address))

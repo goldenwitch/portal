@@ -40,6 +40,6 @@ outsider_found_no_one() {
     grep -q "the pipe did not end" "$work/outsider.err"
     grep -Eq "[^_]reads: [1-9]" "$work/outsider.err"
     grep -Eq "discoveries: ([0-9]+), own: \1," "$work/outsider.err"
-    grep -q "knocks: 0," "$work/outsider.err"
+    grep -Eq "[^_]knocks: 0," "$work/outsider.err"
     grep -q "tunnels: 0," "$work/outsider.err"
 }

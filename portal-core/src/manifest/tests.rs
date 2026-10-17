@@ -314,6 +314,8 @@ fn names_are_uris() {
         "1https://example.com",
         "https://example.com:80a/",
         "https://[2001:db8::g]/",
+        "https://[2001:DB8::1]/",
+        "https://[2001:db8:0:0:0:0:0:1]/",
         "https://[2001:db8::1/",
         "https://[2001:db8::1]x/",
         "https://a@b@example.com/",
@@ -323,6 +325,19 @@ fn names_are_uris() {
         let mut named = settings();
         named.name = String::from(name);
         assert!(Manifest::new(named).is_err(), "{name}");
+    }
+
+    // RFC 5952 holds for an IPv6 address in a name as in a host.
+    let mut named = settings();
+    named.name = String::from("https://[2001:db8::1]/x");
+    let text = String::from_utf8(Manifest::new(named).unwrap().as_bytes().to_vec()).unwrap();
+    assert!(parse_text(&text).is_ok());
+    for variant in ["[2001:DB8::1]/x", "[2001:db8:0:0:0:0:0:1]/x"] {
+        assert_eq!(
+            syntax_line(parse_text(&text.replace("[2001:db8::1]/x", variant))),
+            line_of(&text, "name = "),
+            "{variant}"
+        );
     }
 }
 

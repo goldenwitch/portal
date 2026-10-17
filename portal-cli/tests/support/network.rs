@@ -9,14 +9,15 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, GROUP_SECRET_BYTES, Observed, Pitcher, PitcherTunnel, Portal,
-    PortalKey, Publication, PublicationState,
+    CatcherTunnel, DropspotReader, DropspotWriter, GROUP_SECRET_BYTES, Observed, OsEntropy,
+    Pitcher, PitcherTunnel, Portal, PortalKey, Publication, PublicationState,
     bytes::{BufMut, Bytes},
     core::{
         knock::{KnockKey, Pin},
         observe::{Discovery, Observer},
         parameters::Parameters,
         pitch::{self, Pitch},
+        publication::Publication as Rounds,
     },
     h3, h3_quinn, http,
     manifest::{
@@ -26,7 +27,7 @@ use portal::{
     transport::TunnelKey,
 };
 use portal_dropspot::{Dropspot, Settings};
-use tokio::net::UdpSocket;
+use tokio::{net::UdpSocket, task::JoinHandle};
 use zeroize::Zeroizing;
 
 use super::watchdog::{Dog, WATCHDOG};
@@ -165,6 +166,21 @@ pub fn publishing(dog: &Dog, portal: &Arc<Portal>) -> (Pitcher, Publication) {
 
 pub fn loopback() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+}
+
+/// A pitcher by hand: writes each round of `rounds`, sealed under `portal`'s group, to its
+/// community's Dropspots, one round after another, until the task is aborted.
+pub fn emitting(portal: &Portal, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
+    let group_key = Zeroizing::new(*portal.key().group_key());
+    let writer = DropspotWriter::new(portal.key().manifest());
+    tokio::spawn(async move {
+        for witnessed in 1.. {
+            let round = lock(&rounds).emit(&group_key, witnessed, &mut OsEntropy);
+            for (y, pitch) in round.unwrap().pitches {
+                let _ = writer.write(y, Bytes::from(pitch)).await;
+            }
+        }
+    })
 }
 
 /// A catcher's discovery done by hand, in sweeps driven by one publication's progress: when a
@@ -356,8 +372,8 @@ impl Discoveries {
     }
 }
 
-fn lock(sweeps: &Mutex<Sweeps>) -> MutexGuard<'_, Sweeps> {
-    sweeps.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Sends `datagram` to `address` from a fresh loopback socket, and returns the socket.
