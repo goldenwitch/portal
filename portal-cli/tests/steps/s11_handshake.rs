@@ -625,7 +625,7 @@ fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
 }
 
 #[test]
-fn a_knock_from_a_retired_portal_is_never_answered() {
+fn a_retired_portal_never_answers_a_knock() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [portal] = portals(&community.manifest);
