@@ -16,8 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Code agrees with spec/: the Protocol block, grammar keys, and the example
-  # manifest's hash are read from the spec itself.
   rust:
     name: Rust workspace
     runs-on: ubuntu-24.04
@@ -50,7 +48,6 @@ jobs:
       - name: Build portal-core without std
         run: cargo build -p portal-core --target thumbv7em-none-eabi
 
-  # A manifest source mints to its community hash on a host that rewrites line endings.
   e2e:
     name: Portal end-to-end
     runs-on: windows-2025
@@ -72,10 +69,6 @@ jobs:
       - name: Run the specification checks and portal CLI on a CRLF checkout
         run: cargo test -p portal-core -p portal-cli --all-targets
 
-  # Each reference community in communities/ is deployed: its Dropspots run as
-  # their own processes or containers at their listed addresses, two members
-  # open their portals and each reads the other's message out of its own, and
-  # an outsider's portal reads the Dropspots and finds no one.
   communities:
     name: Dropspot communities
     runs-on: ubuntu-24.04

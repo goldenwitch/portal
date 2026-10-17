@@ -1,6 +1,5 @@
-# Tests are state machines: each awaits the transitions it needs and never reads or waits on wall
-# time. The test watchdog (`watched` in tests/support/watchdog.rs) is the only clock, under an
-# #[expect].
+# tests/support/watchdog.rs says why tests never read or wait on wall time, and is the one
+# place that does.
 disallowed-methods = [
     { path = "tokio::time::sleep", reason = "a sleep guesses how long a transition takes: await the state with `Dog::reach`, or the future with `Dog::event`" },
     { path = "tokio::time::sleep_until", reason = "a sleep guesses how long a transition takes: await the state with `Dog::reach`, or the future with `Dog::event`" },
