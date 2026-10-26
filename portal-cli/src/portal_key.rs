@@ -38,6 +38,7 @@ pub(super) fn mint(
         .map_err(|error| invalid(error.to_string()))?;
 
     write_key_file(&output_path, &portal_key.to_file())?;
+    // Step 2: once portal.key is written, minting erases group_secret; dropping the key does.
     drop(portal_key);
     println!("Minted secret PortalKey at {}", output_path.display());
     Ok(())
@@ -65,6 +66,7 @@ fn write_key_file(path: &Path, contents: &[u8]) -> Result<(), Box<dyn Error>> {
     {
         use std::os::unix::fs::OpenOptionsExt;
 
+        // The file is secret (Step 2).
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(|error| {

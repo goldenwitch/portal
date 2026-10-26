@@ -62,7 +62,9 @@ impl Publication {
     ) -> Result<Self, Failure> {
         let sealed = encoding::addresses(&addresses, parameters.dial_address_limit)?.len()
             + crypto::TAG_BYTES;
+        // Step 5's `window_share`: two scalars and `Prefixed(sealed_addresses)`.
         let share = 32 + 32 + 4 + sealed;
+        // `round_data` also leads with the publication id, `U64(r)`, and `I64(witnessed_ms)`.
         let fits = u128::from(parameters.window_rounds) * share as u128 + 48
             <= parameters.round_data_capacity() as u128;
         if !fits {
@@ -101,6 +103,7 @@ impl Publication {
         if r > u64::MAX - parameters.window_rounds {
             return Err(Failure::PublicationInactive);
         }
+        // Step 4 has each round's witnessed time later than the previous round's.
         if self
             .last_witnessed_ms
             .is_some_and(|last| witnessed_ms <= last)

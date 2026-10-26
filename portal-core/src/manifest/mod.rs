@@ -20,6 +20,7 @@ use crate::encoding;
 
 pub use protocol::PROTOCOL_BLOCK;
 
+/// `L` of the community hash.
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
 pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 

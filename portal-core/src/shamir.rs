@@ -21,6 +21,8 @@ impl Polynomial {
     pub fn random(degree: u64, entropy: &mut dyn Entropy) -> Result<Self, Failure> {
         let mut coefficients = Vec::new();
         for _ in 0..=degree {
+            // Twice a scalar's width, reduced modulo ℓ: uniform but for a negligible bias, as
+            // Step 4 asks of each coefficient.
             let mut wide = entropy::bytes::<64>(entropy)?;
             coefficients.push(Scalar::from_bytes_mod_order_wide(&wide));
             wide.zeroize();

@@ -36,7 +36,8 @@ pub fn prefixed(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `Hex(bytes)`, written into exactly the capacity it needs so it never reallocates.
+/// `Hex(bytes)`, written into exactly the capacity it needs so it never reallocates: a caller
+/// that clears it once dropped, as `PortalKey::to_file` does, leaves no stale copy behind.
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(bytes.len() * 2);
@@ -88,6 +89,8 @@ pub fn check_addresses(addresses: &[SocketAddr], limit: u8) -> Result<(), Failur
         return Err(Failure::InvalidMessage);
     }
     for (index, address) in addresses.iter().enumerate() {
+        // `Addresses` carries no flow label either, so it must be zero like the scope id, or two
+        // addresses would share one encoding.
         let canonical = address.port() != 0
             && match address {
                 SocketAddr::V4(_) => true,

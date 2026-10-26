@@ -13,7 +13,7 @@ use crate::{
     parameters::Parameters,
 };
 
-/// The salt that opens every pitch.
+/// The Protocol block's `salt_bytes`: the salt each pitch begins with.
 pub const SALT_BYTES: usize = 32;
 
 /// Step 5's `window_share` of window `w`.
@@ -151,6 +151,8 @@ impl Drop for WindowShare {
     }
 }
 
+// These two Debugs show only round and window numbers: diagnostics redact opened pitches
+// (`spec/trust.md`, error and state contract).
 impl fmt::Debug for WindowShare {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

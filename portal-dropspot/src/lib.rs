@@ -50,6 +50,7 @@ struct Slots {
 }
 
 impl Slots {
+    /// Fresh slots, each starting as secure entropy (Step 6).
     fn new(settings: Settings) -> io::Result<Self> {
         let mut bytes = vec![0; settings.slots_per_dropspot * settings.slot_size_bytes];
         getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
@@ -66,6 +67,7 @@ impl Slots {
             return StatusCode::BAD_REQUEST;
         }
         let slots = self.settings.slots_per_dropspot as u64;
+        // Step 6 draws each write's slot from secure entropy, so without it nothing is stored.
         let Ok(slot) = entropy::below(&mut OsEntropy, slots) else {
             return StatusCode::SERVICE_UNAVAILABLE;
         };
@@ -131,6 +133,7 @@ async fn accept(endpoint: quinn::Endpoint, slots: Arc<Slots>) {
             while let Ok(Some(resolver)) = h3.accept().await {
                 let slots = slots.clone();
                 tokio::spawn(async move {
+                    // A request that fails ends silently: a Dropspot emits no diagnostics (Step 6).
                     if let Ok((request, stream)) = resolver.resolve_request().await {
                         let _ = respond(request, stream, &slots).await;
                     }

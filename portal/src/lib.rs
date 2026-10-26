@@ -79,7 +79,8 @@ impl Portal {
         Ok(Self::from_key_with(key, clock))
     }
 
-    /// A runtime Portal whose portal clock is `clock`.
+    /// A runtime Portal whose portal clock is `clock`. Hidden: outside this crate, only the
+    /// tests' `Clock::manual` makes a clock to pass.
     #[doc(hidden)]
     pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
         Arc::new(Self {
@@ -127,6 +128,8 @@ impl Portal {
     pub fn retire(&self) {
         let publications = {
             let mut publications = self.publications.lock().expect("publication lock");
+            // Closed under the lock `publish_with` holds while it checks `is_open`, so no
+            // publication joins the list after it is taken.
             self.open.send_replace(false);
             std::mem::take(&mut *publications)
         };

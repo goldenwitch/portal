@@ -1,4 +1,5 @@
 //! Helpers the `portal-cli` integration tests share.
+// Each test crate compiles this module and uses only some of it.
 #![allow(dead_code)]
 
 use std::{

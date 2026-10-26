@@ -383,7 +383,9 @@ async fn open_and_observe(
             opened.push_back(pitch);
             let entry = opened.back().expect("just appended");
             for discovery in observer.observe(entry, &opened) {
-                // The Portal's own windows, active or remembered, are not kept for `catch`.
+                // The Portal's own windows, active or remembered, are not kept for `catch`: a
+                // portal never holds both the publication and the discovery of one rendezvous
+                // (`spec/vocabulary.md`, handoffs).
                 let own = portal.published(&discovery.publication_id);
                 guard.update(|state| {
                     state.catch.discoveries += 1;
@@ -426,6 +428,8 @@ async fn knock(
                 return None;
             };
             guard.update(|state| state.catch.knocks += 1);
+            // One byte past a reply, so a longer datagram is seen as too long, not cut to a
+            // reply's length.
             let mut buffer = [0; KNOCK_BYTES + 1];
             loop {
                 let (length, from) = socket.recv_from(&mut buffer).await.ok()?;

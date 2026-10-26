@@ -56,7 +56,8 @@ const PIPE_BYTES: usize = 64 * 1024;
 /// Tunnel events waiting for the pipe; past it, tunnels stop reading and QUIC's flow control
 /// holds the peer back.
 const EVENTS: usize = 16;
-/// The QUIC error code of a tunnel closed before its pipe completed.
+/// The QUIC error code of a tunnel closed before its pipe completed: RFC 9114's
+/// `H3_GENERAL_PROTOCOL_ERROR`.
 const SEVERED: u32 = 0x101;
 /// How long teardown lets a closed tunnel's endpoint keep telling its peer. The close leaves at
 /// once; this covers resending it to packets that still arrive, and bounds the wait for a

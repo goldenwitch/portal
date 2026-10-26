@@ -3,6 +3,7 @@
 use crate::crypto::TAG_BYTES;
 use crate::manifest::{Manifest, Quorum};
 
+/// Each field's doc, where it has one, is its symbol in `spec/formalism.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parameters {
     /// N.

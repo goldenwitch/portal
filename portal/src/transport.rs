@@ -56,7 +56,7 @@ fn crypto_provider() -> Arc<CryptoProvider> {
     })
 }
 
-/// QUIC transport settings: Step 11's `max_idle_timeout`, and its keep-alive.
+/// QUIC transport settings: a `max_idle_timeout`, and with `keep_alive`, Step 11's keep-alive.
 fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport.max_idle_timeout(Some(
@@ -92,6 +92,7 @@ fn finish_client(
     transport: Arc<TransportConfig>,
 ) -> quinn::ClientConfig {
     tls.alpn_protocols = vec![ALPN.to_vec()];
+    // No SNI (Steps 6 and 11); no 0-RTT or resumption (Step 11), for Dropspots too.
     tls.enable_sni = false;
     tls.enable_early_data = false;
     tls.resumption = Resumption::disabled();
@@ -108,6 +109,7 @@ fn finish_server(
     transport: Arc<TransportConfig>,
 ) -> quinn::ServerConfig {
     tls.alpn_protocols = vec![ALPN.to_vec()];
+    // No 0-RTT, session tickets, or resumption (Step 11), for Dropspots too.
     tls.max_early_data_size = 0;
     tls.send_tls13_tickets = 0;
     tls.session_storage = Arc::new(NoServerSessionStorage {});
@@ -147,6 +149,8 @@ pub fn dropspot_server() -> Result<quinn::ServerConfig, TlsError> {
     ))
 }
 
+/// Accepts whatever certificate a Dropspot presents: Step 6's transport has callers not verify
+/// it.
 #[derive(Debug)]
 struct UnverifiedDropspot;
 

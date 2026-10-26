@@ -1,6 +1,6 @@
 //! The socket under each of a pitcher's addresses. QUIC sees only datagrams from sources a
-//! knock admitted and sends only to them; every other datagram is a candidate knock, read
-//! silently.
+//! knock admitted and sends only to them (Step 11); every other datagram is a candidate knock,
+//! read silently (Step 10).
 
 use std::{
     collections::HashSet,

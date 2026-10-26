@@ -27,7 +27,8 @@ impl<T> Scrivener<T> {
         Self::bounded(usize::MAX)
     }
 
-    /// A scrivener that keeps at most `capacity` entries, dropping the oldest.
+    /// A scrivener that keeps at most `capacity` entries, or one when `capacity` is 0, dropping
+    /// the oldest.
     pub(crate) fn bounded(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),

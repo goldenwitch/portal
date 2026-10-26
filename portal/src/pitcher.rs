@@ -666,6 +666,7 @@ async fn emit_rounds(
                     Some(round)
                 }
                 Err(Failure::PublicationInactive) => {
+                    // `end` takes the rounds lock itself.
                     drop(rounds);
                     shared.end(&portal, PublicationStatus::Exhausted);
                     return;
