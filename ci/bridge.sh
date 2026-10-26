@@ -10,6 +10,8 @@ source "$(dirname "$0")/common.sh"
 
 ipv6=${PORTAL_BRIDGE_IPV6:-1}
 network=portal-bridge
+# The containers run the host's binaries, mounted in, so the image's C library must be at least
+# as new as the host's; ubuntu:24.04 matches the CI runner.
 image=${PORTAL_BRIDGE_IMAGE:-ubuntu:24.04}
 
 cleanup() {
@@ -19,6 +21,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A container given only an IPv6 address, as an IPv6 Dropspot is, gets an IPv4 one
+# automatically; the range keeps those clear of the listed hosts and the portals'.
 subnets=(--subnet 10.77.0.0/24 --ip-range 10.77.0.192/26)
 if ((ipv6)); then
     subnets+=(--ipv6 --subnet fd77:77::/64)
@@ -30,6 +34,7 @@ run() {
         -v "$bin:/opt/portal:ro" -v "$root/communities:/communities:ro" "$@" >/dev/null
 }
 
+# Without IPv6, the IPv6 Dropspots are skipped and the rest keep their indices.
 index=0
 deployed=0
 for host in $(hosts bridge); do
@@ -44,12 +49,15 @@ for host in $(hosts bridge); do
     index=$((index + 1))
     deployed=$((deployed + 1))
 done
+# A Dropspot that exited at start, unable to bind its address say, fails here rather than as a
+# portal that finds no one.
 running=$(docker ps -q --filter label=portal-bridge --filter status=running | wc -l)
 echo "Deployed $deployed of $index Dropspots; $running running"
 ((running == deployed))
 mint_keys bridge
 
-# A portal in its own container at 10.77.0.<host> and fd77:77::<host>, listening on both.
+# A portal in its own container at 10.77.0.<host> and fd77:77::<host>, listening on both. As in
+# ci/loopback.sh, the outsider's timeout is how long it reads.
 open_portal() {
     local name=$1 key=$2 host=$3 message=$4 timeout=$5
     local address=(--ip "10.77.0.$host") listen="--listen '10.77.0.$host:7000'"
@@ -64,6 +72,7 @@ open_portal first member 100 "hello from the first member" 120
 open_portal second member 101 "hello from the second member" 120
 open_portal outsider outsider 102 "hello from an outsider" 15
 
+# Every portal's status is collected before any is judged, as in ci/loopback.sh.
 declare -A status
 for name in first second outsider; do
     status[$name]=$(docker wait "$name")

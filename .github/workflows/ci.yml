@@ -8,16 +8,20 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The jobs only read the repository.
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run it supersedes.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Code agrees with spec/: the Protocol block, grammar keys, and the example
-  # manifest's hash are read from the spec itself.
+  # The workspace builds, is formatted, passes Clippy with every warning an error,
+  # and passes its tests on Linux. The tests read the Protocol block, grammar keys,
+  # and the example manifest's hash from spec/ itself, so code that drifts from
+  # the spec fails here.
   rust:
     name: Rust workspace
     runs-on: ubuntu-24.04
@@ -25,6 +29,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
+      # The newest stable Rust on each run: a new release's lints can fail a
+      # commit that passed before.
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -46,17 +52,21 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
-      # portal-core stays no_std: a bare-metal target has no std to fall back on.
+      # portal-core is no_std, which keeps its constructions free of I/O. On the
+      # host, std is always there for a dependency to pull in; only a target
+      # without std fails when one does.
       - name: Build portal-core without std
         run: cargo build -p portal-core --target thumbv7em-none-eabi
 
-  # A manifest source mints to its community hash on a host that rewrites line endings.
+  # On Windows, with a checkout that rewrites line endings: a manifest source still
+  # mints to its community hash, and portal-cli's tests, the step tests and the
+  # rendezvous on loopback included, pass on Windows' network stack.
   e2e:
     name: Portal end-to-end
     runs-on: windows-2025
     steps:
-      # Spec files and the example source check out with CRLF; keep eol rules
-      # for them out of .gitattributes.
+      # Spec files and the example source check out with CRLF; an eol rule for
+      # them in .gitattributes would hide what this job checks.
       - name: Convert checkouts to CRLF line endings
         run: git config --global core.autocrlf true
 
@@ -72,9 +82,15 @@ jobs:
       - name: Run the specification checks and portal CLI on a CRLF checkout
         run: cargo test -p portal-core -p portal-cli --all-targets
 
+  # The committed reference communities are what their sources mint, and portals
+  # rendezvous through each with its Dropspots deployed as their own processes or
+  # containers at their listed addresses: two members' messages cross, and an
+  # outsider reads the same Dropspots and finds no one. What each run checks is
+  # ci/common.sh's.
   communities:
     name: Dropspot communities
     runs-on: ubuntu-24.04
+    # A hung Dropspot or portal fails the job, not GitHub's six-hour default.
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -86,11 +102,15 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      # The scripts run these from target/release.
       - name: Build the Dropspot, portal-cli, and the open example
         run: |
           cargo build --release -p portal-dropspot -p portal-cli
           cargo build --release -p portal --example open
 
+      # Dropspots and portals load the committed .community and .hash files, so
+      # each pair must be byte for byte what its source mints: a source edited
+      # without minting again, or a change to how communities mint, fails here.
       - name: Mint each reference community from its source
         run: |
           for source in communities/*.toml; do
@@ -100,8 +120,11 @@ jobs:
             cmp "$RUNNER_TEMP/$name.hash" "communities/$name.hash"
           done
 
+      # Every Dropspot on one host, at full coverage, with no privileges needed.
       - name: Loopback community, one Dropspot process per index
         run: ci/loopback.sh
 
+      # Dropspots on IPv4 and IPv6 addresses, at partial coverage and the
+      # reference values of spec/settings.md.
       - name: Bridge community, one Dropspot container per index
         run: ci/bridge.sh

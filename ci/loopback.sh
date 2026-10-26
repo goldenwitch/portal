@@ -11,6 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Each Dropspot's output goes to a file the Step 6 check below reads.
 index=0
 for host in $(hosts loopback); do
     "$bin/portal-dropspot" --community "$root/communities/loopback.community" --index "$index" \
@@ -26,6 +27,8 @@ open_portal() {
     echo "$message" | "$bin/examples/open" "$work/$key/portal.key" --listen "127.0.0.1:$port" \
         --timeout "$timeout" >"$work/$name.out" 2>"$work/$name.err"
 }
+# The outsider's pipe can end only at its timeout, so its timeout is how long it reads; the
+# members' bound how long their rendezvous may take.
 open_portal first member 7000 "hello from the first member" 120 &
 first=$!
 open_portal second member 7001 "hello from the second member" 120 &
@@ -33,6 +36,8 @@ second=$!
 open_portal outsider outsider 7002 "hello from an outsider" 10 &
 outsider=$!
 
+# Every portal's status is collected before any is judged, so a failure still shows what
+# each portal reported.
 statuses=()
 for pid in "$first" "$second" "$outsider"; do
     status=0
