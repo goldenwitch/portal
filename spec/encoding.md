@@ -17,8 +17,8 @@ byte length followed by the bytes:
 
 `Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
 their exact ASCII bytes with no terminator. Hashes, MACs, salts, and nonces
-have the fixed widths of the Protocol block's algorithms and settings.
-The schemas fix field order.
+have fixed widths, which the community's manifest defines when the community
+is minted. The schemas fix field order.
 
 Use `Text` for a label or string explicitly wrapped in `Text(...)`.
 
