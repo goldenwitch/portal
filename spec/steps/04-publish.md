@@ -62,8 +62,7 @@ open_window(w, addresses) -> Window
   knocks, in its order of preference.
 - Values of `width` at `Q` distinct points rebuild `width(0)`, and values of
   `length` at `K` distinct points rebuild `length(0)`, by Lagrange
-  interpolation at 0; fewer reveal nothing about them (Shamir, "How to Share
-  a Secret", CACM 1979).
+  interpolation at 0; fewer reveal nothing about them.
 - The pitcher MUST keep each window's `key` and `addresses`.
 - Each `address_key` seals exactly once, so its zero nonce never repeats.
 

@@ -1,7 +1,7 @@
 # Portal Vocabulary
 
-This is the canonical vocabulary for the Portal contracts. The roles are
-pitcher and catcher; no other role names are used.
+This is the canonical vocabulary for the Portal contracts. A rendezvous has
+two roles, pitcher and catcher; no other names are used for them.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
 "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in the
@@ -38,6 +38,12 @@ shown here.
 - **Community parameters**: the settings in the
   [Settings table](settings.md). The core parameters are the settings the
   [discovery formalism](formalism.md#symbols) names; discovery uses them.
+- **Composition**: the components a community's Protocol block declares and
+  the composition role each one fills ([manifest](manifest.md#composition)).
+- **Component**: one algorithm of a composition: a type and its own
+  configuration, declared once.
+- **Composition role**: one use of an algorithm in the steps, such as
+  `group_key`, filled by one component. It is not a rendezvous role.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
 - **Dropspot server target**: one network target mapped to one Dropspot index.

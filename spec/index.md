@@ -25,7 +25,8 @@ and this index says where each name lives.
 - [Settings](settings.md): every setting, its reference value, and the steps
   that use it.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
-  block, the community hash, a community's files, and the test vector.
+  block and its composition, the community hash, a community's files, and the
+  test vector.
 - [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, `Addresses`, `Scalar`, and
   the byte formats that more than one document uses.
 - [Discovery formalism](formalism.md): what discovery costs.

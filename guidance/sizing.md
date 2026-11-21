@@ -46,7 +46,7 @@ for everyone.
 - `knock_lifetime_ms` ([step 10](../spec/steps/10-knock.md#answering)) should
   cover how long the window's pitches linger in slots plus the catcher's
   journal delay; longer costs the pitcher about
-  `knock_lifetime_ms / round_period_ms` more HMACs for every datagram it reads.
+  `knock_lifetime_ms / round_period_ms` more MACs for every datagram it reads.
 
 ## `window_rounds` and `round_quorum`
 

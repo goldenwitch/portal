@@ -2,7 +2,7 @@
 
 use crate::manifest::{Manifest, Protocol, Quorum};
 
-/// Each field's doc, where it has one, is its symbol in `spec/formalism.md`.
+/// A field documented by one letter has that symbol in `spec/formalism.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parameters {
     /// N.

@@ -38,8 +38,8 @@ two pins the key vouches for are all the trust the tunnel needs.
   holding it proves the catcher took in the window, and a pitch sealed under
   `group_key` is the only way to learn any share of it.
 - A tunnel key is a fresh key pair of the Protocol block's `tunnel_keys`,
-  drawn from secure entropy, and
-  `SubjectPublicKeyInfo` is the DER encoding of its public key (RFC 5280).
+  drawn from secure entropy, and `SubjectPublicKeyInfo` is the DER encoding
+  of its public key (RFC 5280).
   $\mathtt{pin}_c$ is the catcher's and $\mathtt{pin}_p$ the pitcher's. A
   private key MUST stay with the portal that drew it and MUST serve only the
   one connection its pin was sent for.

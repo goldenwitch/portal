@@ -175,7 +175,7 @@ composes them:
 | `HMAC` (RFC 2104) | `hash`, a part that provides `Hash` | `MAC(key, x)` |
 | `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
 | `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order, and `Scalar(x)` |
-| `Shamir` (CACM 1979) | `field`, a part that provides `ℓ` and `Scalar` | Sharing and interpolation modulo `ℓ` |
+| `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ` and `Scalar` | Random polynomials modulo `ℓ` and their interpolation at 0 |
 
 | Role | Needs | Used for |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ composes them:
 | `pitch` | `AEAD` | `pitch` (Steps 5, 8) |
 | `address_key` | `MAC` | `address_key` (Steps 4, 9) |
 | `addresses` | `AEAD` | `sealed_addresses` (Steps 4, 9) |
-| `window_key` | Sharing | A window's `width`, `length`, and `key` (Steps 4, 9) |
+| `window_key` | Polynomials | A window's `width`, `length`, and `key` (Steps 4, 9) |
 | `knock_key` | `MAC` | `knock_key` (Step 10) |
 | `knock` | `MAC` | `knock` (Step 10) |
 | `knock_reply` | `MAC` | `reply` (Step 10) |

@@ -48,8 +48,8 @@ the bytes, so a pitch counts only where it was written.
 - Only a member of the group holds `group_key`, so only a member can open a
   pitch, and its tag shows that a member sealed it for `y`.
 - Nothing in a pitch is in the clear: the salt is uniform, and the ciphertext
-  and tag are pseudorandom (RFC 8439), so every byte of a pitch is
-  indistinguishable from random to anyone without `group_key`.
+  and tag are pseudorandom, so every byte of a pitch is indistinguishable
+  from random to anyone without `group_key`.
 
 ## Consumes
 

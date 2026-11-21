@@ -1,4 +1,5 @@
-//! The byte formats of `spec/encoding.md`.
+//! The byte formats of `spec/encoding.md`, but for `Scalar`, which its field component writes
+//! (`shamir`).
 
 use alloc::{string::String, vec::Vec};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
