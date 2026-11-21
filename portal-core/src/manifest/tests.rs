@@ -2,7 +2,11 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
-use crate::parameters::Parameters;
+use crate::{
+    crypto::{ChaCha20Poly1305, Hmac, Nonce, Sha256},
+    parameters::Parameters,
+    shamir::{Ed25519Scalars, ScalarEncoding, Shamir},
+};
 
 /// The example source's settings, whose community is `spec/manifest.md`'s test vector.
 pub(crate) fn settings() -> ManifestSettings {
@@ -93,6 +97,71 @@ fn specification_block(fence: &str) -> String {
 fn the_protocol_block_matches_the_specification() {
     let block = specification_block("```toml\n");
     assert_eq!(block, PROTOCOL_BLOCK);
+}
+
+#[test]
+fn every_role_holds_the_component_its_slot_names() {
+    let hmac = Hmac { hash: Sha256 };
+    let aead = ChaCha20Poly1305 { nonce: Nonce::Zero };
+    let shamir = Shamir {
+        field: Ed25519Scalars {
+            encoding: ScalarEncoding::LittleEndian32,
+        },
+    };
+    assert_eq!(
+        *Manifest::new(settings()).unwrap().protocol(),
+        Protocol {
+            community_hash: Sha256,
+            group_key: hmac,
+            pitch_key: hmac,
+            pitch: aead,
+            address_key: hmac,
+            addresses: aead,
+            window_key: shamir,
+            knock_key: hmac,
+            knock: hmac,
+            knock_reply: hmac,
+            pin: Sha256,
+        }
+    );
+}
+
+#[test]
+fn a_composition_reads_only_when_every_slot_resolves() {
+    let text = manifest_text();
+    assert!(Protocol::read(&text).is_some());
+    for (from, to) in [
+        // A role named for a component that does not provide what it needs.
+        ("group_key = \"hmac\"", "group_key = \"sha256\""),
+        // A slot named for no component.
+        ("pin = \"sha256\"", "pin = \"missing\""),
+        // A part of the wrong type.
+        ("\nhash = \"sha256\"", "\nhash = \"aead\""),
+        // A type this crate does not have.
+        ("algorithm = \"HMAC\"", "algorithm = \"HMAC-2\""),
+        // Configuration its type does not take.
+        ("nonce = \"zero\"", "nonce = \"counter\""),
+        (
+            "algorithm = \"SHA-256\"\n",
+            "algorithm = \"SHA-256\"\nrounds = \"64\"\n",
+        ),
+        // A role left out, added, or out of order.
+        ("knock = \"hmac\"\n", ""),
+        (
+            "pin = \"sha256\"\n",
+            "pin = \"sha256\"\nextra = \"sha256\"\n",
+        ),
+        (
+            "knock = \"hmac\"\nknock_reply = \"hmac\"\n",
+            "knock_reply = \"hmac\"\nknock = \"hmac\"\n",
+        ),
+    ] {
+        let changed = text.replace(from, to);
+        assert_ne!(changed, text, "{from}");
+        assert!(Protocol::read(&changed).is_none(), "{to}");
+        // The canonical form admits none of them either.
+        assert!(parse_text(&changed).is_err(), "{to}");
+    }
 }
 
 #[test]

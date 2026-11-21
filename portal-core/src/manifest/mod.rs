@@ -18,7 +18,8 @@ use sha2::{Digest, Sha256};
 
 use crate::encoding;
 
-pub use protocol::PROTOCOL_BLOCK;
+pub(crate) use protocol::{Component, Components};
+pub use protocol::{PROTOCOL_BLOCK, Protocol};
 
 /// `L` of the community hash.
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
@@ -28,6 +29,7 @@ pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     settings: ManifestSettings,
+    protocol: Protocol,
     bytes: Vec<u8>,
     community_hash: [u8; 32],
 }
@@ -39,9 +41,12 @@ impl Manifest {
             return Err(ManifestError::Constraints(violations));
         }
         let bytes = render::render(&settings);
+        let text = core::str::from_utf8(&bytes).expect("the canonical form is ASCII");
+        let protocol = Protocol::read(text).expect("every role of the Protocol block resolves");
         let community_hash = community_hash(&bytes);
         Ok(Self {
             settings,
+            protocol,
             bytes,
             community_hash,
         })
@@ -87,6 +92,11 @@ impl Manifest {
 
     pub fn settings(&self) -> &ManifestSettings {
         &self.settings
+    }
+
+    /// The composition: the component that fills each role.
+    pub fn protocol(&self) -> &Protocol {
+        &self.protocol
     }
 
     pub fn as_bytes(&self) -> &[u8] {

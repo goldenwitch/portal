@@ -33,11 +33,11 @@ version marker.
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9 |
 | `group_secret_bytes` | 32 | 2 |
 | Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*` | 2, 4, 5, 8, 9, 10 |
-| Sealing | HMAC-SHA256 keys, ChaCha20-Poly1305, 32-byte salt | 4, 5, 8, 9 |
+| [Components and roles](manifest.md#composition) | SHA-256, HMAC over it, ChaCha20-Poly1305, and Shamir over the Ed25519 scalar field, one for each role | 1, 2, 4, 5, 8, 9, 10, 11 |
+| `salt_bytes` | 32 | 5, 8 |
 | Index encoding | `U16` | 5, 8 |
-| `knock_material` sharing | Shamir over the Ed25519 scalar field; 32-byte scalars | 4, 5, 8, 9 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10 |
-| Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys, pinned by SHA-256 of SubjectPublicKeyInfo | 10, 11 |
+| Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys | 10, 11 |
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | `publication_lifetime_seconds` | 3600 | 4 |
 | `handshake_budget_seconds` | 30 | 11 |

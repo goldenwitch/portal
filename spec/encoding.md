@@ -53,10 +53,10 @@ manifest decides every schema.
 
 ## Scalars
 
-A scalar is an integer modulo ℓ, the order of `knock_material.sharing`'s
-field.
-`Scalar(x)` is its encoding by the Protocol block's `scalar_encoding`, the
-one exception to big-endian integers. A parser accepts only values below ℓ.
+A scalar is an integer modulo ℓ, the order of the field that the `window_key`
+role's component shares over. `Scalar(x)` is its encoding by that field's
+`encoding`, the one exception to big-endian integers. A parser accepts only
+values below ℓ.
 
 ## Tests
 

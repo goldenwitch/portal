@@ -21,7 +21,8 @@ two pins the key vouches for are all the trust the tunnel needs.
 \mathtt{knock\_key} &= \operatorname{MAC}(
   \operatorname{Scalar}(\mathtt{key}),
   \operatorname{Text}(\mathtt{"portal.knock.key"})) \\
-\mathtt{pin} &= \operatorname{Pin}(\text{a tunnel key}) \\
+\mathtt{pin} &= \operatorname{Hash}(\mathtt{SubjectPublicKeyInfo})
+  \text{ of a tunnel key} \\
 \mathtt{knock} &= \mathtt{pin}_c \Vert
   \operatorname{MAC}(\mathtt{knock\_key},
     \operatorname{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\

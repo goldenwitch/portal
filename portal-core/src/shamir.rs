@@ -1,4 +1,5 @@
-//! Shamir sharing over the Ed25519 scalar field.
+//! The sharing components a Protocol block composes: Shamir sharing, over the Ed25519 scalar
+//! field.
 
 use alloc::vec::Vec;
 
@@ -8,7 +9,54 @@ use zeroize::Zeroize;
 use crate::{
     entropy::{self, Entropy},
     failure::Failure,
+    manifest::{Component, Components},
 };
+
+/// The Ed25519 scalar field (RFC 8032): the integers modulo ℓ, written as its configuration
+/// says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ed25519Scalars {
+    pub encoding: ScalarEncoding,
+}
+
+/// How a scalar is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarEncoding {
+    /// 32 bytes, least significant first.
+    LittleEndian32,
+}
+
+impl Component for Ed25519Scalars {
+    const ALGORITHM: &'static str = "Ed25519 scalar field";
+
+    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
+        let [("encoding", "32-bytes-little-endian")] = configuration else {
+            return None;
+        };
+        Some(Self {
+            encoding: ScalarEncoding::LittleEndian32,
+        })
+    }
+}
+
+/// Shamir sharing ("How to Share a Secret", CACM 1979) over the field it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shamir {
+    pub field: Ed25519Scalars,
+}
+
+impl Component for Shamir {
+    const ALGORITHM: &'static str = "Shamir";
+
+    fn read(configuration: &[(&str, &str)], components: &Components<'_>) -> Option<Self> {
+        let [("field", field)] = configuration else {
+            return None;
+        };
+        Some(Self {
+            field: components.resolve(field)?,
+        })
+    }
+}
 
 /// A polynomial modulo ℓ whose coefficients are secret.
 pub struct Polynomial {

@@ -87,7 +87,6 @@ address_port_encoding = "u16-big-endian"
 publication_id_bytes = 32
 cleartext_version_marker = false
 reserves_extension_space = false
-digest_algorithm = "SHA-256"
 group_secret_bytes = 32
 address_ipv6_scope_id = 0
 address_families = [4, 6]
@@ -97,7 +96,6 @@ reject_ipv4_mapped_ipv6 = true
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
-scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
 
 [protocol.labels]
 group = "portal.group"
@@ -107,21 +105,45 @@ knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
 
-[protocol.sealing]
-key_derivation = "HMAC-SHA256"
-aead = "ChaCha20Poly1305"
-salt_bytes = 32
+[protocol.components.sha256]
+algorithm = "SHA-256"
+
+[protocol.components.hmac]
+algorithm = "HMAC"
+hash = "sha256"
+
+[protocol.components.aead]
+algorithm = "ChaCha20Poly1305"
 nonce = "zero"
 
-[protocol.knock_material]
-sharing = "Shamir over the Ed25519 scalar field"
-share_bytes = 32
+[protocol.components.scalars]
+algorithm = "Ed25519 scalar field"
+encoding = "32-bytes-little-endian"
+
+[protocol.components.shamir]
+algorithm = "Shamir"
+field = "scalars"
+
+[protocol.roles]
+community_hash = "sha256"
+group_key = "hmac"
+pitch_key = "hmac"
+pitch = "aead"
+address_key = "hmac"
+addresses = "aead"
+window_key = "shamir"
+knock_key = "hmac"
+knock = "hmac"
+knock_reply = "hmac"
+pin = "sha256"
+
+[protocol.sealing]
+salt_bytes = 32
 
 [protocol.tunnel_keys]
 key = "P-256"
 signature = "ECDSA-SHA256"
 presentation = "RFC 7250 raw public key"
-pin = "SHA-256 of SubjectPublicKeyInfo"
 
 [protocol.tls]
 version = "1.3"
@@ -133,17 +155,41 @@ resumption_disabled = true
 zero_rtt_disabled = true
 ```
 
+## Composition
+
 Each algorithm is a component that the steps use only through its operation,
 so a better one can replace it without changing a step. The Protocol block
-names the algorithm behind each operation:
+composes them:
 
-| Operation | Setting | Algorithm |
+- A component is a table, `[protocol.components.NAME]`. Its `algorithm` names
+  its type, and every line after that is the type's own configuration.
+- A slot holds the name of the component that fills it. Each role in
+  `[protocol.roles]` is a slot, and so is each part a component has, such as
+  HMAC's `hash`.
+- A reader reads each component by its type, then resolves every slot to a
+  component that provides what the slot needs.
+
+| Type | Configuration | Provides |
 | --- | --- | --- |
-| `Hash(x)` | `digest_algorithm` | SHA-256 (FIPS 180-4) |
-| `MAC(key, x)` | `sealing.key_derivation` | HMAC-SHA256 (RFC 2104) |
-| `AEAD(key, nonce, aad, x)` | `sealing.aead` | ChaCha20-Poly1305 (RFC 8439) |
-| `Pin(tunnel key)` | `tunnel_keys.pin` | SHA-256 of `SubjectPublicKeyInfo` |
-| `ℓ`, the sharing field's order | `knock_material.sharing` | Shamir over the Ed25519 scalar field (RFC 8032) |
+| `SHA-256` (FIPS 180-4) | None | `Hash(x)` |
+| `HMAC` (RFC 2104) | `hash`, a part that provides `Hash` | `MAC(key, x)` |
+| `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
+| `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order, and `Scalar(x)` |
+| `Shamir` (CACM 1979) | `field`, a part that provides `ℓ` and `Scalar` | Sharing and interpolation modulo `ℓ` |
+
+| Role | Needs | Used for |
+| --- | --- | --- |
+| `community_hash` | `Hash` | The [community hash](#community-hash) |
+| `group_key` | `MAC` | `group_key` (Step 2) |
+| `pitch_key` | `MAC` | `sealing_key` (Steps 5, 8) |
+| `pitch` | `AEAD` | `pitch` (Steps 5, 8) |
+| `address_key` | `MAC` | `address_key` (Steps 4, 9) |
+| `addresses` | `AEAD` | `sealed_addresses` (Steps 4, 9) |
+| `window_key` | Sharing | A window's `width`, `length`, and `key` (Steps 4, 9) |
+| `knock_key` | `MAC` | `knock_key` (Step 10) |
+| `knock` | `MAC` | `knock` (Step 10) |
+| `knock_reply` | `MAC` | `reply` (Step 10) |
+| `pin` | `Hash` | A tunnel key's pin (Steps 10, 11) |
 
 ## Constraints
 
@@ -197,5 +243,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-be7511f92017abaf3f435de5593ad94dd0024f060b90c49b95211a81542ab7fa
+07a213272c2a001023595985086f1d189d2f5af3e6bd72a936454041dc7622b4
 ```
