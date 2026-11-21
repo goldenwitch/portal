@@ -3,7 +3,6 @@
 use alloc::{string::String, vec::Vec};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
-use curve25519_dalek::Scalar;
 use zeroize::Zeroizing;
 
 use crate::failure::Failure;
@@ -63,16 +62,6 @@ pub fn parse_hex(hex: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         bytes.push(digit(*high)? << 4 | digit(*low)?);
     }
     Some(bytes)
-}
-
-/// `Scalar(x)`.
-pub fn scalar(x: &Scalar) -> [u8; 32] {
-    x.to_bytes()
-}
-
-/// The scalar a `Scalar` encoding holds.
-pub fn parse_scalar(bytes: [u8; 32]) -> Result<Scalar, Failure> {
-    Option::from(Scalar::from_canonical_bytes(bytes)).ok_or(Failure::InvalidMessage)
 }
 
 /// The most bytes `Addresses` takes for `limit` addresses.
@@ -283,18 +272,5 @@ mod tests {
             parse_addresses(&over_limit, 8),
             Err(Failure::InvalidMessage)
         );
-    }
-
-    #[test]
-    fn scalars_are_canonical() {
-        let x = Scalar::from(7u64);
-        assert_eq!(parse_scalar(scalar(&x)), Ok(x));
-        // ℓ itself, little-endian, is the smallest non-canonical encoding.
-        let order = [
-            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9,
-            0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
-        ];
-        assert_eq!(parse_scalar(order), Err(Failure::InvalidMessage));
-        assert_eq!(parse_scalar([0xff; 32]), Err(Failure::InvalidMessage));
     }
 }

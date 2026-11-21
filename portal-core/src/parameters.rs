@@ -1,7 +1,6 @@
-//! The core parameters, read from a manifest.
+//! The core parameters and the composition, read from a manifest.
 
-use crate::crypto::TAG_BYTES;
-use crate::manifest::{Manifest, Quorum};
+use crate::manifest::{Manifest, Protocol, Quorum};
 
 /// Each field's doc, where it has one, is its symbol in `spec/formalism.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +26,8 @@ pub struct Parameters {
     /// E.
     pub knock_lifetime_ms: u64,
     pub dial_address_limit: u8,
+    /// The component that fills each role.
+    pub protocol: Protocol,
 }
 
 impl Parameters {
@@ -46,12 +47,13 @@ impl Parameters {
             round_period_ms: community.round_period_ms,
             knock_lifetime_ms: community.knock_lifetime_ms,
             dial_address_limit: community.dial_address_limit,
+            protocol: *manifest.protocol(),
         }
     }
 
     /// The most `round_data` one pitch holds.
     pub fn round_data_capacity(&self) -> usize {
-        self.slot_size_bytes - crate::pitch::SALT_BYTES - TAG_BYTES
+        self.slot_size_bytes - crate::pitch::SALT_BYTES - self.protocol.pitch.tag_bytes()
     }
 }
 

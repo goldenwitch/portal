@@ -1,12 +1,12 @@
 //! Step 10's knock and reply.
 
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto,
-    encoding::{self, label},
+    crypto::{Hmac, Sha256},
+    encoding::label,
+    manifest::Protocol,
     window::WindowKey,
 };
 
@@ -16,9 +16,10 @@ pub type Pin = [u8; 32];
 /// The length of a knock and of a reply.
 pub const KNOCK_BYTES: usize = 64;
 
-/// The pin of the tunnel key whose DER `SubjectPublicKeyInfo` is `spki`.
-pub fn pin(spki: &[u8]) -> Pin {
-    Sha256::digest(spki).into()
+/// The pin of the tunnel key whose DER `SubjectPublicKeyInfo` is `spki`, by the hash that fills
+/// the `pin` role.
+pub fn pin(hash: &Sha256, spki: &[u8]) -> Pin {
+    hash.hash(&[spki])
 }
 
 /// Whether two pins are equal, compared in constant time.
@@ -26,39 +27,53 @@ pub fn pins_match(left: &Pin, right: &Pin) -> bool {
     left.ct_eq(right).into()
 }
 
-/// Step 10's `knock_key`.
+/// Step 10's `knock_key`, with the components that fill the `knock` and `knock_reply` roles.
 #[derive(Clone)]
-pub struct KnockKey(Zeroizing<[u8; 32]>);
+pub struct KnockKey {
+    key: Zeroizing<[u8; 32]>,
+    knock: Hmac,
+    reply: Hmac,
+}
 
 impl KnockKey {
-    pub fn new(key: &WindowKey) -> Self {
-        let scalar = Zeroizing::new(encoding::scalar(key.scalar()));
-        Self(crypto::hmac(&*scalar, label::KNOCK_KEY, &[]))
+    pub fn new(key: &WindowKey, protocol: &Protocol) -> Self {
+        let scalar = Zeroizing::new(protocol.window_key.field.encode(key.scalar()));
+        Self {
+            key: protocol.knock_key.mac(&*scalar, label::KNOCK_KEY, &[]),
+            knock: protocol.knock,
+            reply: protocol.knock_reply,
+        }
     }
 
     /// Step 10's `knock` for `pin_c`.
     pub fn knock(&self, pin_c: &Pin) -> [u8; KNOCK_BYTES] {
-        concat(pin_c, &crypto::hmac(&*self.0, label::KNOCK, &[pin_c]))
+        concat(pin_c, &self.knock.mac(&*self.key, label::KNOCK, &[pin_c]))
     }
 
     /// The catcher's pin when `datagram` is a knock under this key.
     pub fn open_knock(&self, datagram: &[u8]) -> Option<Pin> {
         let (pin_c, tag) = split(datagram)?;
-        crypto::hmac_matches(&*self.0, label::KNOCK, &[&pin_c], tag).then_some(pin_c)
+        self.knock
+            .matches(&*self.key, label::KNOCK, &[&pin_c], tag)
+            .then_some(pin_c)
     }
 
     /// Step 10's `reply` to the knock for `pin_c`, carrying `pin_p`.
     pub fn reply(&self, pin_c: &Pin, pin_p: &Pin) -> [u8; KNOCK_BYTES] {
         concat(
             pin_p,
-            &crypto::hmac(&*self.0, label::KNOCK_REPLY, &[pin_c, pin_p]),
+            &self
+                .reply
+                .mac(&*self.key, label::KNOCK_REPLY, &[pin_c, pin_p]),
         )
     }
 
     /// The pitcher's pin when `datagram` is a reply under this key to the knock for `pin_c`.
     pub fn open_reply(&self, pin_c: &Pin, datagram: &[u8]) -> Option<Pin> {
         let (pin_p, tag) = split(datagram)?;
-        crypto::hmac_matches(&*self.0, label::KNOCK_REPLY, &[pin_c, &pin_p], tag).then_some(pin_p)
+        self.reply
+            .matches(&*self.key, label::KNOCK_REPLY, &[pin_c, &pin_p], tag)
+            .then_some(pin_p)
     }
 }
 
@@ -88,9 +103,10 @@ mod tests {
     use curve25519_dalek::Scalar;
 
     use super::*;
+    use crate::manifest::tests::protocol;
 
     fn key(value: u64) -> KnockKey {
-        KnockKey::new(&WindowKey::from_scalar(Scalar::from(value)))
+        KnockKey::new(&WindowKey::from_scalar(Scalar::from(value)), &protocol())
     }
 
     #[test]

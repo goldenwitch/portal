@@ -239,6 +239,16 @@ impl Discoveries {
         }
     }
 
+    /// A knock for `discovery` with a fresh tunnel key: the key, the knock key, and the
+    /// datagram.
+    pub fn knock(&self, discovery: &Discovery) -> (TunnelKey, KnockKey, [u8; 64]) {
+        let protocol = &self.parameters.protocol;
+        let tunnel_key = TunnelKey::generate(protocol.pin).unwrap();
+        let knock_key = KnockKey::new(&discovery.key, protocol);
+        let datagram = knock_key.knock(tunnel_key.pin());
+        (tunnel_key, knock_key, datagram)
+    }
+
     /// The next window observed, oldest first.
     pub async fn next(&mut self, dog: &Dog) -> Discovery {
         self.sweep_until(dog, "a window observed", |this| this.pending.pop_front())
@@ -408,7 +418,7 @@ pub async fn fence(
     discoveries: &mut Discoveries,
 ) -> (TunnelKey, Pin) {
     let window = discoveries.fresh(dog).await;
-    let (tunnel_key, knock_key, datagram) = knock(&window);
+    let (tunnel_key, knock_key, datagram) = discoveries.knock(&window);
     socket.send_to(&datagram, address).await.unwrap();
     let (first, from) = reply(dog, "the reply to the fence's knock", socket).await;
     let pin = knock_key
@@ -421,14 +431,6 @@ pub async fn fence(
             )
         });
     (tunnel_key, pin)
-}
-
-/// A knock for `discovery` with a fresh tunnel key: the key and the datagram.
-pub fn knock(discovery: &Discovery) -> (TunnelKey, KnockKey, [u8; 64]) {
-    let tunnel_key = TunnelKey::generate().unwrap();
-    let knock_key = KnockKey::new(&discovery.key);
-    let datagram = knock_key.knock(tunnel_key.pin());
-    (tunnel_key, knock_key, datagram)
 }
 
 /// One HTTP/3 request to a Dropspot at `target`, as any caller could send it: the status and

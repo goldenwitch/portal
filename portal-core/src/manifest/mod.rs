@@ -14,9 +14,7 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-use sha2::{Digest, Sha256};
-
-use crate::encoding;
+use crate::{crypto::Sha256, encoding};
 
 pub(crate) use protocol::{Component, Components};
 pub use protocol::{PROTOCOL_BLOCK, Protocol};
@@ -43,7 +41,7 @@ impl Manifest {
         let bytes = render::render(&settings);
         let text = core::str::from_utf8(&bytes).expect("the canonical form is ASCII");
         let protocol = Protocol::read(text).expect("every role of the Protocol block resolves");
-        let community_hash = community_hash(&bytes);
+        let community_hash = community_hash(&protocol.community_hash, &bytes);
         Ok(Self {
             settings,
             protocol,
@@ -263,14 +261,14 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// The community hash of the canonical form.
-fn community_hash(canonical: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update((HASH_DOMAIN.len() as u32).to_be_bytes());
-    hasher.update(HASH_DOMAIN);
-    hasher.update((canonical.len() as u64).to_be_bytes());
-    hasher.update(canonical);
-    hasher.finalize().into()
+/// The community hash of the canonical form, by the hash that fills the `community_hash` role.
+fn community_hash(hash: &Sha256, canonical: &[u8]) -> [u8; 32] {
+    hash.hash(&[
+        &(HASH_DOMAIN.len() as u32).to_be_bytes(),
+        HASH_DOMAIN,
+        &(canonical.len() as u64).to_be_bytes(),
+        canonical,
+    ])
 }
 
 fn first_differing_line(expected: &[u8], actual: &[u8]) -> usize {

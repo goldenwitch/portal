@@ -7,7 +7,6 @@ use curve25519_dalek::Scalar;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    crypto,
     encoding::{self, Reader, label},
     failure::Failure,
     parameters::Parameters,
@@ -49,14 +48,15 @@ pub fn covering_windows(r: u64, window_rounds: u64) -> Option<RangeInclusive<u64
 }
 
 impl RoundData {
-    pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    pub fn encode(&self, parameters: &Parameters) -> Result<Zeroizing<Vec<u8>>, Failure> {
+        let scalars = &parameters.protocol.window_key.field;
         let mut out = Zeroizing::new(Vec::new());
         out.extend_from_slice(&self.publication_id);
         out.extend_from_slice(&self.r.to_be_bytes());
         out.extend_from_slice(&self.witnessed_ms.to_be_bytes());
         for share in &self.shares {
-            out.extend_from_slice(&encoding::scalar(&share.width));
-            out.extend_from_slice(&encoding::scalar(&share.length));
+            out.extend_from_slice(&scalars.encode(&share.width));
+            out.extend_from_slice(&scalars.encode(&share.length));
             encoding::prefixed(&mut out, &share.sealed_addresses)?;
         }
         Ok(out)
@@ -70,12 +70,14 @@ impl RoundData {
         let witnessed_ms = reader.i64()?;
         let windows =
             covering_windows(r, parameters.window_rounds).ok_or(Failure::InvalidMessage)?;
-        let sealed_bytes = encoding::MIN_ADDRESSES_BYTES + crypto::TAG_BYTES
-            ..=encoding::max_addresses_bytes(parameters.dial_address_limit) + crypto::TAG_BYTES;
+        let scalars = &parameters.protocol.window_key.field;
+        let tag_bytes = parameters.protocol.addresses.tag_bytes();
+        let sealed_bytes = encoding::MIN_ADDRESSES_BYTES + tag_bytes
+            ..=encoding::max_addresses_bytes(parameters.dial_address_limit) + tag_bytes;
         let mut shares = Vec::new();
         for w in windows {
-            let width = encoding::parse_scalar(reader.array()?)?;
-            let length = encoding::parse_scalar(reader.array()?)?;
+            let width = scalars.parse(reader.array()?)?;
+            let length = scalars.parse(reader.array()?)?;
             let sealed_addresses = reader.prefixed()?;
             if !sealed_bytes.contains(&sealed_addresses.len()) {
                 return Err(Failure::InvalidMessage);
@@ -100,8 +102,16 @@ impl RoundData {
 }
 
 /// Step 5's `sealing_key`.
-fn sealing_key(group_key: &[u8; 32], y: u16, salt: &[u8]) -> Zeroizing<[u8; 32]> {
-    crypto::hmac(group_key, label::PITCH_KEY, &[&y.to_be_bytes(), salt])
+fn sealing_key(
+    group_key: &[u8; 32],
+    y: u16,
+    salt: &[u8],
+    parameters: &Parameters,
+) -> Zeroizing<[u8; 32]> {
+    parameters
+        .protocol
+        .pitch_key
+        .mac(group_key, label::PITCH_KEY, &[&y.to_be_bytes(), salt])
 }
 
 /// Step 5's `pitch`, or `CapacityExceeded` when the round's contents do not fit in one.
@@ -112,7 +122,7 @@ pub fn seal(
     data: &RoundData,
     parameters: &Parameters,
 ) -> Result<Vec<u8>, Failure> {
-    let round_data = data.encode()?;
+    let round_data = data.encode(parameters)?;
     if round_data.len() > parameters.round_data_capacity() {
         return Err(Failure::CapacityExceeded);
     }
@@ -120,7 +130,10 @@ pub fn seal(
     pitch.extend_from_slice(&salt);
     pitch.extend_from_slice(&round_data);
     pitch.resize(SALT_BYTES + parameters.round_data_capacity(), 0);
-    let tag = crypto::seal_in_place(&sealing_key(group_key, y, &salt), &mut pitch[SALT_BYTES..]);
+    let tag = parameters.protocol.pitch.seal_in_place(
+        &sealing_key(group_key, y, &salt, parameters),
+        &mut pitch[SALT_BYTES..],
+    );
     pitch.extend_from_slice(&tag);
     debug_assert_eq!(pitch.len(), parameters.slot_size_bytes);
     Ok(pitch)
@@ -137,9 +150,14 @@ pub fn open(
         return Err(Failure::InvalidMessage);
     }
     let (salt, sealed) = slot.split_at(SALT_BYTES);
-    let (ciphertext, tag) = sealed.split_at(sealed.len() - crypto::TAG_BYTES);
+    let aead = &parameters.protocol.pitch;
+    let (ciphertext, tag) = sealed.split_at(sealed.len() - aead.tag_bytes());
     let mut plaintext = Zeroizing::new(ciphertext.to_vec());
-    crypto::open_in_place(&sealing_key(group_key, y, salt), &mut plaintext, tag)?;
+    aead.open_in_place(
+        &sealing_key(group_key, y, salt, parameters),
+        &mut plaintext,
+        tag,
+    )?;
     let data = RoundData::parse(&plaintext, parameters)?;
     Ok(Pitch { y, data })
 }

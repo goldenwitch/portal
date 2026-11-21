@@ -1,7 +1,7 @@
 //! Step 9: Observe and hand off
 
 use crate::support::{
-    network::{Discoveries, deploy, echo, exchange, knock, portals, publishing, reply, send},
+    network::{Discoveries, deploy, echo, exchange, portals, publishing, reply, send},
     watchdog::watched,
 };
 
@@ -17,7 +17,7 @@ fn a_discovery_carries_the_pitchers_addresses_and_its_window_key() {
         let discovery = discoveries.next(&dog).await;
         assert_eq!(discovery.addresses, addresses);
         // Only the window's key makes a knock the pitcher answers.
-        let (tunnel_key, knock_key, datagram) = knock(&discovery);
+        let (tunnel_key, knock_key, datagram) = discoveries.knock(&discovery);
         let socket = send(addresses[0], &datagram).await;
         let (reply, _) = reply(&dog, "a reply", &socket).await;
         assert!(knock_key.open_reply(tunnel_key.pin(), &reply).is_some());

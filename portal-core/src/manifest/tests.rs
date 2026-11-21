@@ -52,6 +52,11 @@ pub(crate) fn settings() -> ManifestSettings {
     }
 }
 
+/// The example community's composition.
+pub(crate) fn protocol() -> Protocol {
+    *Manifest::new(settings()).unwrap().protocol()
+}
+
 fn parameters(settings: ManifestSettings) -> Parameters {
     Parameters::of(&Manifest::new(settings).unwrap())
 }

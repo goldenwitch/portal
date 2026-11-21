@@ -9,7 +9,6 @@ use core::{fmt, str};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    crypto,
     encoding::{self, Reader, label},
     manifest::Manifest,
 };
@@ -46,7 +45,11 @@ impl PortalKey {
             .ok_or(InvalidPortalKey::InvalidGroupLabel)?;
         // Step 2's `group_key`.
         let hash = manifest.community_hash();
-        let group_key = crypto::hmac(&*secret, label::GROUP, &[hash, &prefix, text]);
+        let group_key =
+            manifest
+                .protocol()
+                .group_key
+                .mac(&*secret, label::GROUP, &[hash, &prefix, text]);
         Ok(Self {
             manifest,
             group_label,

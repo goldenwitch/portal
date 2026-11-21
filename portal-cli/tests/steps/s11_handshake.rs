@@ -18,8 +18,7 @@ use tokio::{
 
 use crate::support::{
     network::{
-        Discoveries, deploy, echo, emitting, exchange, fence, knock, loopback, portals, publishing,
-        send,
+        Discoveries, deploy, echo, emitting, exchange, fence, loopback, portals, publishing, send,
     },
     watchdog::{WATCHDOG, watched},
 };
@@ -111,7 +110,7 @@ fn quic_from_a_source_no_knock_admitted_gets_no_packet() {
             }
         });
 
-        let key = TunnelKey::generate().unwrap();
+        let key = TunnelKey::generate(community.manifest.protocol().pin).unwrap();
         let (config, _) = key.dial_config([0; 32], Duration::from_secs(5));
         let endpoint = quinn::Endpoint::client(loopback()).unwrap();
         let dial = endpoint.connect_with(config, relay, "127.0.0.1").unwrap();
@@ -632,14 +631,13 @@ fn a_retired_portal_never_answers_a_knock() {
         let (pitcher, publication) = publishing(&dog, &portal);
         let address = pitcher.local_addresses()[0];
         // A fresh window, so retirement, not its knock lifetime, is what ends it.
-        let discovery = Discoveries::new(&community.manifest, portal.key(), &publication)
-            .fresh(&dog)
-            .await;
+        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let discovery = discoveries.fresh(&dog).await;
         portal.retire();
 
         // No live window is left to fence with, but a knock's verdict is published before any
         // reply could be sent.
-        let (_, _, datagram) = knock(&discovery);
+        let (_, _, datagram) = discoveries.knock(&discovery);
         let _socket = send(address, &datagram).await;
         let pitch = dog
             .reach("the knock judged", &mut pitcher.state(), |state| {

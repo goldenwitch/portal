@@ -31,6 +31,7 @@ fn parameters() -> Parameters {
         round_period_ms: 100,
         knock_lifetime_ms: 1_000,
         dial_address_limit: 4,
+        protocol: crate::manifest::tests::protocol(),
     }
 }
 
@@ -229,21 +230,22 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
         };
         let mut slot = pitch::seal(&GROUP_KEY, 0, [9; 32], &data, &parameters()).unwrap();
         // Re-seal the exact plaintext given, padded with zeros, under the same salt.
-        let key = crate::crypto::hmac(
+        let protocol = parameters().protocol;
+        let key = protocol.pitch_key.mac(
             &GROUP_KEY,
             encoding::label::PITCH_KEY,
             &[&0u16.to_be_bytes(), &[9; 32]],
         );
-        let body = pitch::SALT_BYTES..slot.len() - crate::crypto::TAG_BYTES;
+        let body = pitch::SALT_BYTES..slot.len() - protocol.pitch.tag_bytes();
         let mut plaintext = round_data.to_vec();
         plaintext.resize(body.len(), 0);
-        let tag = crate::crypto::seal_in_place(&key, &mut plaintext);
+        let tag = protocol.pitch.seal_in_place(&key, &mut plaintext);
         slot[body.end..].copy_from_slice(&tag);
         slot[body].copy_from_slice(&plaintext);
         pitch::open(&GROUP_KEY, 0, &slot, &parameters())
     };
 
-    let bytes = well_formed.encode().unwrap().to_vec();
+    let bytes = well_formed.encode(&parameters()).unwrap().to_vec();
     assert_eq!(
         seal_raw(&bytes),
         Ok(Pitch {
@@ -260,7 +262,7 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
         r: 1,
         ..well_formed.clone()
     }
-    .encode()
+    .encode(&parameters())
     .unwrap()
     .to_vec();
     let mut short_sealed = well_formed.clone();
@@ -269,7 +271,7 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
         nonzero_padding,
         noncanonical,
         missing_window,
-        short_sealed.encode().unwrap().to_vec(),
+        short_sealed.encode(&parameters()).unwrap().to_vec(),
         bytes[..40].to_vec(),
     ] {
         assert_eq!(seal_raw(&variant), Err(Failure::InvalidMessage));
@@ -374,7 +376,10 @@ fn a_live_window_answers_one_knock_and_a_retired_one_none() {
     let discoveries = observe(&open_all(&emitted));
     let knock_key = |w| {
         let discovery = discoveries.iter().find(|discovery| discovery.w == w);
-        crate::knock::KnockKey::new(&discovery.expect("the window observed").key)
+        crate::knock::KnockKey::new(
+            &discovery.expect("the window observed").key,
+            &parameters().protocol,
+        )
     };
     let pin_c = [5; 32];
     let knock = |w| knock_key(w).knock(&pin_c);

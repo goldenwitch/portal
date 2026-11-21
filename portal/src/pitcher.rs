@@ -455,7 +455,7 @@ impl Pitcher {
             ));
             // QUIC needs a server configuration to see a handshake at all; each admitted
             // handshake replaces it with one for its own keys, so this one never completes.
-            let unreachable = TunnelKey::generate()
+            let unreachable = TunnelKey::generate(portal.parameters.protocol.pin)
                 .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?
                 .accept_config([0; 32], idle)
                 .0;
@@ -757,7 +757,7 @@ fn answer(
         match rounds.answer(datagram, now) {
             None => continue,
             Some(Err(_)) => verdict(|pitch| pitch.spent += 1),
-            Some(Ok(answered)) => match TunnelKey::generate() {
+            Some(Ok(answered)) => match TunnelKey::generate(portal.parameters.protocol.pin) {
                 Ok(tunnel_key) => {
                     verdict(|pitch| pitch.answered += 1);
                     let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
@@ -1006,8 +1006,9 @@ mod tests {
         });
         portal.publications.lock().unwrap().push(shared.clone());
 
-        let tunnel_key = TunnelKey::generate().unwrap();
-        let knock = KnockKey::new(&discoveries[0].key).knock(tunnel_key.pin());
+        let tunnel_key = TunnelKey::generate(parameters.protocol.pin).unwrap();
+        let knock =
+            KnockKey::new(&discoveries[0].key, &parameters.protocol).knock(tunnel_key.pin());
         let socket = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();

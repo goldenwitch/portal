@@ -8,6 +8,7 @@ use portal_core::{
     entropy::{self, Entropy},
     failure::Failure,
     knock::{KNOCK_BYTES, KnockKey, Pin},
+    manifest::Protocol,
     observe::{Discovery, Observer},
     pitch,
 };
@@ -265,7 +266,12 @@ impl Catcher {
                     if waited > self.stale_after_ms {
                         guard.update(|state| state.catch.stale += 1);
                     } else {
-                        knocks.spawn(knock(discovered.clone(), self.budget, guard.clone()));
+                        knocks.spawn(knock(
+                            discovered.clone(),
+                            self.portal.parameters.protocol,
+                            self.budget,
+                            guard.clone(),
+                        ));
                     }
                 }
             }
@@ -404,17 +410,18 @@ async fn open_and_observe(
 /// Step 10's `knock(discovery)`.
 async fn knock(
     discovered: Arc<Discovered>,
+    protocol: Protocol,
     budget: Duration,
     guard: Guard<CatcherState>,
 ) -> Option<Contact> {
     let (_, discovery) = &*discovered;
-    let knock_key = KnockKey::new(&discovery.key);
+    let knock_key = KnockKey::new(&discovery.key, &protocol);
     let mut replies = JoinSet::new();
     for address in discovery.addresses.iter().copied() {
         let (knock_key, guard, window) = (knock_key.clone(), guard.clone(), discovery.w);
         replies.spawn(async move {
             let sent = async {
-                let tunnel_key = TunnelKey::generate().ok()?;
+                let tunnel_key = TunnelKey::generate(protocol.pin).ok()?;
                 let socket = UdpSocket::bind(unspecified(address)).await.ok()?;
                 socket
                     .send_to(&knock_key.knock(tunnel_key.pin()), address)

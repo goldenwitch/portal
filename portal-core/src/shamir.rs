@@ -1,5 +1,5 @@
 //! The sharing components a Protocol block composes: Shamir sharing, over the Ed25519 scalar
-//! field.
+//! field. Each is its own type, with the configuration it needs and the operation it provides.
 
 use alloc::vec::Vec;
 
@@ -26,6 +26,24 @@ pub enum ScalarEncoding {
     LittleEndian32,
 }
 
+impl Ed25519Scalars {
+    /// `Scalar(x)`.
+    pub fn encode(&self, x: &Scalar) -> [u8; 32] {
+        match self.encoding {
+            ScalarEncoding::LittleEndian32 => x.to_bytes(),
+        }
+    }
+
+    /// The scalar a `Scalar` encoding holds, which is below ℓ.
+    pub fn parse(&self, bytes: [u8; 32]) -> Result<Scalar, Failure> {
+        match self.encoding {
+            ScalarEncoding::LittleEndian32 => {
+                Option::from(Scalar::from_canonical_bytes(bytes)).ok_or(Failure::InvalidMessage)
+            }
+        }
+    }
+}
+
 impl Component for Ed25519Scalars {
     const ALGORITHM: &'static str = "Ed25519 scalar field";
 
@@ -43,6 +61,44 @@ impl Component for Ed25519Scalars {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shamir {
     pub field: Ed25519Scalars,
+}
+
+impl Shamir {
+    /// A random polynomial of `degree`, its coefficients drawn as in Step 4.
+    pub fn polynomial(
+        &self,
+        degree: u64,
+        entropy: &mut dyn Entropy,
+    ) -> Result<Polynomial, Failure> {
+        let mut coefficients = Vec::new();
+        for _ in 0..=degree {
+            // Twice a scalar's width, reduced modulo ℓ: uniform but for a negligible bias, as
+            // Step 4 asks of each coefficient.
+            let mut wide = entropy::bytes::<64>(entropy)?;
+            coefficients.push(Scalar::from_bytes_mod_order_wide(&wide));
+            wide.zeroize();
+        }
+        Ok(Polynomial { coefficients })
+    }
+
+    /// The value at 0 of the polynomial through `points`, whose `x` values are distinct and
+    /// nonzero.
+    pub fn interpolate_at_zero(&self, points: &[(u64, Scalar)]) -> Scalar {
+        let mut value = Scalar::ZERO;
+        for (i, (xi, yi)) in points.iter().enumerate() {
+            let mut numerator = Scalar::ONE;
+            let mut denominator = Scalar::ONE;
+            for (j, (xj, _)) in points.iter().enumerate() {
+                if i != j {
+                    let xj = Scalar::from(*xj);
+                    numerator *= xj;
+                    denominator *= xj - Scalar::from(*xi);
+                }
+            }
+            value += yi * numerator * denominator.invert();
+        }
+        value
+    }
 }
 
 impl Component for Shamir {
@@ -65,19 +121,6 @@ pub struct Polynomial {
 }
 
 impl Polynomial {
-    /// A random polynomial of `degree`, its coefficients drawn as in Step 4.
-    pub fn random(degree: u64, entropy: &mut dyn Entropy) -> Result<Self, Failure> {
-        let mut coefficients = Vec::new();
-        for _ in 0..=degree {
-            // Twice a scalar's width, reduced modulo ℓ: uniform but for a negligible bias, as
-            // Step 4 asks of each coefficient.
-            let mut wide = entropy::bytes::<64>(entropy)?;
-            coefficients.push(Scalar::from_bytes_mod_order_wide(&wide));
-            wide.zeroize();
-        }
-        Ok(Self { coefficients })
-    }
-
     /// The value at `x`.
     pub fn at(&self, x: u64) -> Scalar {
         let x = Scalar::from(x);
@@ -94,24 +137,6 @@ impl Drop for Polynomial {
     }
 }
 
-/// The value at 0 of the polynomial through `points`, whose `x` values are distinct and nonzero.
-pub fn interpolate_at_zero(points: &[(u64, Scalar)]) -> Scalar {
-    let mut value = Scalar::ZERO;
-    for (i, (xi, yi)) in points.iter().enumerate() {
-        let mut numerator = Scalar::ONE;
-        let mut denominator = Scalar::ONE;
-        for (j, (xj, _)) in points.iter().enumerate() {
-            if i != j {
-                let xj = Scalar::from(*xj);
-                numerator *= xj;
-                denominator *= xj - Scalar::from(*xi);
-            }
-        }
-        value += yi * numerator * denominator.invert();
-    }
-    value
-}
-
 #[cfg(test)]
 mod tests {
     use alloc::vec;
@@ -119,35 +144,53 @@ mod tests {
     use super::*;
     use crate::entropy::testing::Seeded;
 
+    const SCALARS: Ed25519Scalars = Ed25519Scalars {
+        encoding: ScalarEncoding::LittleEndian32,
+    };
+    const SHAMIR: Shamir = Shamir { field: SCALARS };
+
     #[test]
     fn any_degree_plus_one_points_rebuild_the_constant_term() {
         let mut entropy = Seeded(3);
-        let polynomial = Polynomial::random(2, &mut entropy).unwrap();
+        let polynomial = SHAMIR.polynomial(2, &mut entropy).unwrap();
         let secret = polynomial.at(0);
         for xs in [[1, 2, 3], [5, 9, 16], [16, 2, 7]] {
             let points: Vec<_> = xs.iter().map(|x| (*x, polynomial.at(*x))).collect();
-            assert_eq!(interpolate_at_zero(&points), secret);
+            assert_eq!(SHAMIR.interpolate_at_zero(&points), secret);
         }
         let more: Vec<_> = (1..=6).map(|x| (x, polynomial.at(x))).collect();
-        assert_eq!(interpolate_at_zero(&more), secret);
+        assert_eq!(SHAMIR.interpolate_at_zero(&more), secret);
     }
 
     #[test]
     fn fewer_points_do_not_rebuild_it() {
         let mut entropy = Seeded(4);
-        let polynomial = Polynomial::random(2, &mut entropy).unwrap();
+        let polynomial = SHAMIR.polynomial(2, &mut entropy).unwrap();
         let points = vec![(1, polynomial.at(1)), (2, polynomial.at(2))];
-        assert_ne!(interpolate_at_zero(&points), polynomial.at(0));
+        assert_ne!(SHAMIR.interpolate_at_zero(&points), polynomial.at(0));
     }
 
     #[test]
     fn a_constant_polynomial_is_its_secret_everywhere() {
         let mut entropy = Seeded(5);
-        let polynomial = Polynomial::random(0, &mut entropy).unwrap();
+        let polynomial = SHAMIR.polynomial(0, &mut entropy).unwrap();
         assert_eq!(polynomial.at(9), polynomial.at(0));
         assert_eq!(
-            interpolate_at_zero(&[(4, polynomial.at(4))]),
+            SHAMIR.interpolate_at_zero(&[(4, polynomial.at(4))]),
             polynomial.at(0)
         );
+    }
+
+    #[test]
+    fn scalars_are_canonical() {
+        let x = Scalar::from(7u64);
+        assert_eq!(SCALARS.parse(SCALARS.encode(&x)), Ok(x));
+        // ℓ itself, little-endian, is the smallest non-canonical encoding.
+        let order = [
+            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9,
+            0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+        ];
+        assert_eq!(SCALARS.parse(order), Err(Failure::InvalidMessage));
+        assert_eq!(SCALARS.parse([0xff; 32]), Err(Failure::InvalidMessage));
     }
 }

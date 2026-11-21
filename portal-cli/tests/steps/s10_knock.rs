@@ -11,7 +11,7 @@ use portal::{
 };
 
 use crate::support::{
-    network::{Discoveries, deploy, emitting, fence, knock, portals, publishing, reply, send},
+    network::{Discoveries, deploy, emitting, fence, portals, publishing, reply, send},
     watchdog::watched,
 };
 
@@ -63,7 +63,7 @@ fn a_window_answers_one_knock() {
         let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
         let discovery = discoveries.next(&dog).await;
 
-        let (tunnel_key, knock_key, datagram) = knock(&discovery);
+        let (tunnel_key, knock_key, datagram) = discoveries.knock(&discovery);
         let first = send(address, &datagram).await;
         let (reply, _) = reply(&dog, "a reply", &first).await;
         let pin_p = knock_key
@@ -73,7 +73,7 @@ fn a_window_answers_one_knock() {
 
         // A recorded knock replayed later, or a fresh one for the same window, gets nothing.
         let later = send(address, &datagram).await;
-        let (_, _, again) = knock(&discovery);
+        let (_, _, again) = discoveries.knock(&discovery);
         later.send_to(&again, address).await.unwrap();
         fence(&dog, &later, address, &mut discoveries).await;
 
@@ -99,7 +99,7 @@ fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing() {
         let address = pitcher.local_addresses()[0];
         let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
         let discovery = discoveries.next(&dog).await;
-        let (catcher_key, knock_key, datagram) = knock(&discovery);
+        let (catcher_key, knock_key, datagram) = discoveries.knock(&discovery);
 
         // A copy sent first, from another source, is answered...
         let copier = send(address, &datagram).await;
@@ -109,7 +109,7 @@ fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing() {
             .expect("a valid reply");
         // ...but its source does not hold the key behind the knock's pin, so its handshake
         // fails.
-        let impostor = TunnelKey::generate().unwrap();
+        let impostor = TunnelKey::generate(community.manifest.protocol().pin).unwrap();
         let (config, _) = impostor.dial_config(pin_p, Duration::from_secs(5));
         let endpoint = quinn::Endpoint::new(
             quinn::EndpointConfig::default(),
@@ -171,14 +171,13 @@ fn a_retired_publications_windows_answer_no_knock() {
         let [portal] = portals(&community.manifest);
         let (pitcher, retired) = publishing(&dog, &portal);
         let address = pitcher.local_addresses()[0];
-        let discovery = Discoveries::new(&community.manifest, portal.key(), &retired)
-            .next(&dog)
-            .await;
+        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &retired);
+        let discovery = discoveries.next(&dog).await;
         retired.retire();
         let publication = pitcher.publish(vec![address]).unwrap();
         dog.show("the new publication", publication.state());
 
-        let (_, _, datagram) = knock(&discovery);
+        let (_, _, datagram) = discoveries.knock(&discovery);
         let socket = send(address, &datagram).await;
         // A fresh window holds a pitch witnessed after a round of the new publication, so it is
         // the new publication's: the retired one witnessed its last round before that.
@@ -215,11 +214,10 @@ fn the_reply_leaves_from_the_knocked_address() {
         let publication = pitcher.publish(vec![knocked]).unwrap();
         dog.show("the pitcher", pitcher.state());
         dog.show("the publication", publication.state());
-        let discovery = Discoveries::new(&community.manifest, portal.key(), &publication)
-            .next(&dog)
-            .await;
+        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let discovery = discoveries.next(&dog).await;
 
-        let (tunnel_key, knock_key, datagram) = knock(&discovery);
+        let (tunnel_key, knock_key, datagram) = discoveries.knock(&discovery);
         let socket = send(knocked, &datagram).await;
         let (reply, from) = reply(&dog, "a reply", &socket).await;
         assert_eq!(from, knocked);

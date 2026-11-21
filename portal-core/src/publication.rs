@@ -4,7 +4,7 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, net::SocketAddr};
 
 use crate::{
-    crypto, encoding,
+    encoding,
     entropy::{self, Entropy},
     failure::Failure,
     knock::{KnockKey, Pin},
@@ -61,7 +61,7 @@ impl Publication {
         entropy: &mut dyn Entropy,
     ) -> Result<Self, Failure> {
         let sealed = encoding::addresses(&addresses, parameters.dial_address_limit)?.len()
-            + crypto::TAG_BYTES;
+            + parameters.protocol.addresses.tag_bytes();
         // Step 5's `window_share`: two scalars and `Prefixed(sealed_addresses)`.
         let share = 32 + 32 + 4 + sealed;
         // `round_data` also leads with the publication id, `U64(r)`, and `I64(witnessed_ms)`.
@@ -184,16 +184,17 @@ impl Window {
         addresses: &[SocketAddr],
         entropy: &mut dyn Entropy,
     ) -> Result<Self, Failure> {
-        let width = Polynomial::random(parameters.quorum_dropspot_count - 1, entropy)?;
-        let length = Polynomial::random(parameters.round_quorum_count - 1, entropy)?;
+        let shamir = &parameters.protocol.window_key;
+        let width = shamir.polynomial(parameters.quorum_dropspot_count - 1, entropy)?;
+        let length = shamir.polynomial(parameters.round_quorum_count - 1, entropy)?;
         let key = WindowKey::from_scalar(width.at(0) + length.at(0));
-        let sealed_addresses = key.seal_addresses(addresses, parameters.dial_address_limit)?;
+        let sealed_addresses = key.seal_addresses(addresses, parameters)?;
         Ok(Self {
             w: first + parameters.window_rounds - 1,
             first,
             width,
             length,
-            knock_key: KnockKey::new(&key),
+            knock_key: KnockKey::new(&key, &parameters.protocol),
             sealed_addresses,
             ends_ms: None,
             answered: false,

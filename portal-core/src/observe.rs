@@ -8,7 +8,7 @@ use core::{fmt, net::SocketAddr};
 
 use curve25519_dalek::Scalar;
 
-use crate::{parameters::Parameters, pitch::Pitch, shamir, window::WindowKey};
+use crate::{parameters::Parameters, pitch::Pitch, shamir::Shamir, window::WindowKey};
 
 /// Step 9's discovery.
 pub struct Discovery {
@@ -77,12 +77,11 @@ impl Observer {
             if widths.len() < quorum || lengths.len() < round_quorum {
                 continue;
             }
+            let shamir = &self.parameters.protocol.window_key;
             let key = WindowKey::from_scalar(
-                interpolate(widths, quorum) + interpolate(lengths, round_quorum),
+                interpolate(shamir, widths, quorum) + interpolate(shamir, lengths, round_quorum),
             );
-            if let Ok(addresses) =
-                key.open_addresses(&share.sealed_addresses, self.parameters.dial_address_limit)
-            {
+            if let Ok(addresses) = key.open_addresses(&share.sealed_addresses, &self.parameters) {
                 self.handed_off.insert((publication_id, share.w));
                 discoveries.push(Discovery {
                     publication_id,
@@ -96,7 +95,7 @@ impl Observer {
     }
 }
 
-fn interpolate(points: BTreeMap<u64, Scalar>, count: usize) -> Scalar {
+fn interpolate(shamir: &Shamir, points: BTreeMap<u64, Scalar>, count: usize) -> Scalar {
     let points: Vec<(u64, Scalar)> = points.into_iter().take(count).collect();
-    shamir::interpolate_at_zero(&points)
+    shamir.interpolate_at_zero(&points)
 }

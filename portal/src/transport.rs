@@ -12,6 +12,7 @@ use std::{
 };
 
 use portal_core::{
+    crypto::Sha256,
     failure::Failure,
     knock::{self, Pin},
 };
@@ -204,6 +205,8 @@ impl ServerCertVerifier for UnverifiedDropspot {
 pub struct TunnelKey {
     slot: Arc<KeySlot>,
     pin: Pin,
+    /// The component that fills the `pin` role, which pins this key and checks its peer's.
+    hash: Sha256,
 }
 
 /// The one place a tunnel key's TLS configurations find it.
@@ -251,8 +254,9 @@ impl Drop for TunnelKey {
 }
 
 impl TunnelKey {
-    /// Draws a fresh key pair from secure entropy.
-    pub fn generate() -> Result<Self, TlsError> {
+    /// Draws a fresh key pair from secure entropy, pinned by `hash`, the component that fills
+    /// the `pin` role.
+    pub fn generate(hash: Sha256) -> Result<Self, TlsError> {
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
             .map_err(|error| TlsError::General(error.to_string()))?;
         let private = Zeroizing::new(key.serialize_der());
@@ -266,11 +270,12 @@ impl TunnelKey {
             .ok_or_else(|| TlsError::General("a P-256 key has a public key".into()))?
             .as_ref()
             .to_vec();
-        let pin = knock::pin(&spki);
+        let pin = knock::pin(&hash, &spki);
         let certified = CertifiedKey::new(vec![CertificateDer::from(spki)], signing);
         Ok(Self {
             slot: Arc::new(KeySlot(Mutex::new(Some(Arc::new(certified))))),
             pin,
+            hash,
         })
     }
 
@@ -284,7 +289,7 @@ impl TunnelKey {
         pin_p: Pin,
         idle_timeout: Duration,
     ) -> (quinn::ClientConfig, PinCheck) {
-        let check = PinCheck::new(pin_p);
+        let check = PinCheck::new(pin_p, self.hash);
         let tls = client_tls(Arc::new(check.clone())).with_client_cert_resolver(self.slot.clone());
         (finish_client(tls, transport(idle_timeout, true)), check)
     }
@@ -295,7 +300,7 @@ impl TunnelKey {
         pin_c: Pin,
         idle_timeout: Duration,
     ) -> (quinn::ServerConfig, PinCheck) {
-        let check = PinCheck::new(pin_c);
+        let check = PinCheck::new(pin_c, self.hash);
         let tls = rustls::ServerConfig::builder_with_provider(crypto_provider())
             .with_protocol_versions(&[&TLS13])
             .expect("the provider supports TLS 1.3")
@@ -315,13 +320,15 @@ impl fmt::Debug for TunnelKey {
 #[derive(Debug, Clone)]
 pub struct PinCheck {
     expected: Pin,
+    hash: Sha256,
     mismatched: Arc<AtomicBool>,
 }
 
 impl PinCheck {
-    fn new(expected: Pin) -> Self {
+    fn new(expected: Pin, hash: Sha256) -> Self {
         Self {
             expected,
+            hash,
             mismatched: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -341,7 +348,7 @@ impl PinCheck {
     }
 
     fn check(&self, spki: &CertificateDer<'_>) -> Result<(), TlsError> {
-        if knock::pins_match(&knock::pin(spki.as_ref()), &self.expected) {
+        if knock::pins_match(&knock::pin(&self.hash, spki.as_ref()), &self.expected) {
             Ok(())
         } else {
             self.mismatched.store(true, Ordering::SeqCst);
@@ -500,8 +507,8 @@ mod tests {
     #[tokio::test]
     async fn the_two_pinned_keys_complete_a_handshake() {
         let (pitcher, catcher) = (
-            TunnelKey::generate().unwrap(),
-            TunnelKey::generate().unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
         );
         let (server, server_check) = pitcher.accept_config(*catcher.pin(), IDLE);
         let (address, served) = serve(server).await;
@@ -514,10 +521,10 @@ mod tests {
     #[tokio::test]
     async fn a_key_whose_pin_differs_fails_on_either_side() {
         let (pitcher, catcher) = (
-            TunnelKey::generate().unwrap(),
-            TunnelKey::generate().unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
         );
-        let other = TunnelKey::generate().unwrap();
+        let other = TunnelKey::generate(Sha256).unwrap();
 
         let (server, server_check) = pitcher.accept_config(*other.pin(), IDLE);
         let (address, served) = serve(server).await;
@@ -537,8 +544,8 @@ mod tests {
     #[tokio::test]
     async fn a_dropped_tunnel_key_serves_no_further_handshake() {
         let (pitcher, catcher) = (
-            TunnelKey::generate().unwrap(),
-            TunnelKey::generate().unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
         );
         let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
@@ -547,7 +554,7 @@ mod tests {
         let _connection = dial(client, address).await;
         assert!(!served.await.unwrap(), "the catcher's key is gone");
 
-        let catcher = TunnelKey::generate().unwrap();
+        let catcher = TunnelKey::generate(Sha256).unwrap();
         let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
         drop(pitcher);
@@ -562,29 +569,32 @@ mod tests {
     #[tokio::test]
     async fn a_missing_client_key_fails() {
         let (pitcher, catcher) = (
-            TunnelKey::generate().unwrap(),
-            TunnelKey::generate().unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
         );
         let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
         let (address, served) = serve(server).await;
-        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin()))).with_no_client_auth();
+        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin(), Sha256))).with_no_client_auth();
         let _connection = dial(finish_client(tls, transport(IDLE, false)), address).await;
         assert!(!served.await.unwrap());
     }
 
     #[tokio::test]
     async fn a_certificate_is_never_accepted_for_a_raw_public_key() {
-        let pitcher = TunnelKey::generate().unwrap();
+        let pitcher = TunnelKey::generate(Sha256).unwrap();
         // A certificate for a key whose pin the pitcher expects.
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let certificate = rcgen::CertificateParams::new(Vec::<String>::new())
             .unwrap()
             .self_signed(&key)
             .unwrap();
-        let pin_c = knock::pin(&rcgen::PublicKeyData::subject_public_key_info(&key));
+        let pin_c = knock::pin(
+            &Sha256,
+            &rcgen::PublicKeyData::subject_public_key_info(&key),
+        );
         let (server, _) = pitcher.accept_config(pin_c, IDLE);
         let (address, served) = serve(server).await;
-        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin())))
+        let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin(), Sha256)))
             .with_client_auth_cert(
                 vec![certificate.der().clone()],
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
@@ -594,7 +604,7 @@ mod tests {
         assert!(!served.await.unwrap());
 
         // And a catcher never accepts a pitcher's certificate.
-        let catcher = TunnelKey::generate().unwrap();
+        let catcher = TunnelKey::generate(Sha256).unwrap();
         let (address, served) = serve(dropspot_server().unwrap()).await;
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
         assert!(dial(client, address).await.is_none());
