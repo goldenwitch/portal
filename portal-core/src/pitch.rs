@@ -62,7 +62,7 @@ impl RoundData {
         Ok(out)
     }
 
-    /// Splits `plaintext` as `round_data ‖ zero bytes`.
+    /// Splits `plaintext` as `round_data ‖ padding`.
     fn parse(plaintext: &[u8], parameters: &Parameters) -> Result<Self, Failure> {
         let mut reader = Reader::new(plaintext);
         let publication_id = reader.array()?;

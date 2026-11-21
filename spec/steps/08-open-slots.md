@@ -25,7 +25,7 @@ open(y, slot) -> Pitch
     sealing_key = MAC(group_key, Text("portal.pitch.key") ‖ U16(y) ‖ salt)   # Step 5
     plaintext = AEAD open of the rest of slot under sealing_key,
                 with a zero nonce and empty aad
-    split plaintext as round_data ‖ zero bytes:                        # Step 5
+    split plaintext as round_data ‖ padding:                           # Step 5
         publication_id, r, witnessed_ms,
         then one window share for each window w that covers r, in order of w
     return Pitch { y, publication_id, r, witnessed_ms,

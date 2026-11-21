@@ -55,7 +55,7 @@ fn a_pitch_opens_only_for_its_group_and_at_the_dropspot_it_was_written_to() {
         assert!(!pitches.is_empty());
 
         // Every byte of a pitch looks random: a chi-square over byte values stays near its 255
-        // degrees of freedom, though most of each pitch seals zero bytes.
+        // degrees of freedom, though most of each pitch seals padding.
         let mut counts = [0u64; 256];
         for byte in pitches.iter().flatten() {
             counts[usize::from(*byte)] += 1;

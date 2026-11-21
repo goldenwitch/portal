@@ -30,16 +30,15 @@ the bytes, so a pitch counts only where it was written.
 \mathtt{pitch} &= \mathtt{salt} \Vert
   \operatorname{AEAD}(\mathtt{sealing\_key},
     \mathtt{nonce} = \mathrm{zero},
-    \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathrm{zero\ bytes})
+    \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathtt{padding})
 \end{aligned}
 ```
 
 - $w_1 < \cdots < w_n$ are the windows that cover round `r`:
   `max(r, window_rounds - 1)` through `r + window_rounds - 1`.
-- The zero bytes make $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$.
-  A round's contents fit in one pitch when
-  $\lvert\mathtt{round\_data}\rvert \le \mathtt{slot\_size\_bytes} - \mathtt{salt\_bytes}$
-  less the AEAD's tag.
+- `padding` is as many 0 bits as make
+  $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$. A round's contents
+  fit in one pitch when the pitch with no padding is no longer than that.
 - Each pitch MUST draw its own `salt`, which gives it its own `sealing_key`,
   so the zero nonce never repeats under a key. The pitches of a round are
   sealed under unrelated keys, so nothing in their bytes links them.
