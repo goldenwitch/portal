@@ -17,7 +17,7 @@ use core::{
 use crate::{crypto::Sha256, encoding};
 
 pub(crate) use protocol::{Component, Components};
-pub use protocol::{PROTOCOL_BLOCK, Protocol};
+pub use protocol::{MacRole, PROTOCOL_BLOCK, Protocol};
 
 /// `L` of the community hash.
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";

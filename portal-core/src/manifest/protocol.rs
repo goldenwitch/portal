@@ -1,10 +1,13 @@
 //! The Protocol block of `spec/manifest.md`, byte for byte, and the composition it holds.
 
-use alloc::vec::Vec;
+use alloc::vec::{IntoIter, Vec};
+
+use zeroize::Zeroizing;
 
 use super::syntax;
 use crate::{
     crypto::{ChaCha20Poly1305, Hmac, Sha256},
+    encoding::label,
     shamir::Shamir,
 };
 
@@ -28,9 +31,9 @@ fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
 
 [protocol.labels]
-group = "portal.group"
+group_key = "portal.group"
 pitch_key = "portal.pitch.key"
-window_addresses = "portal.window.addresses"
+address_key = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
@@ -85,28 +88,49 @@ resumption_disabled = true
 zero_rtt_disabled = true
 "#;
 
-/// A community's composition: the component that fills each role of `[protocol.roles]`.
+/// A community's composition: the component that fills each role of `[protocol.roles]`, and
+/// with it, for a role that needs `MAC`, the label of its name in `[protocol.labels]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Protocol {
     pub community_hash: Sha256,
-    pub group_key: Hmac,
-    pub pitch_key: Hmac,
+    pub group_key: MacRole,
+    pub pitch_key: MacRole,
     pub pitch: ChaCha20Poly1305,
-    pub address_key: Hmac,
+    pub address_key: MacRole,
     pub addresses: ChaCha20Poly1305,
     pub window_key: Shamir,
-    pub knock_key: Hmac,
-    pub knock: Hmac,
-    pub knock_reply: Hmac,
+    pub knock_key: MacRole,
+    pub knock: MacRole,
+    pub knock_reply: MacRole,
     pub pin: Sha256,
+}
+
+/// A role that needs `MAC`: the component that fills it, and its label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MacRole {
+    pub component: Hmac,
+    pub label: &'static str,
+}
+
+impl MacRole {
+    /// `MAC(key, Text(label) ‖ parts…)`.
+    pub fn mac(&self, key: &[u8], parts: &[&[u8]]) -> Zeroizing<[u8; 32]> {
+        self.component.mac(key, self.label, parts)
+    }
+
+    /// Whether `tag` is `MAC(key, Text(label) ‖ parts…)`, compared in constant time.
+    pub fn matches(&self, key: &[u8], parts: &[&[u8]], tag: &[u8]) -> bool {
+        self.component.matches(key, self.label, parts, tag)
+    }
 }
 
 impl Protocol {
     /// Reads the composition a manifest's canonical form holds: each component by its type,
-    /// then each role by the component its slot names. `None` unless every slot resolves.
+    /// then each role by the component its slot names. `None` unless every slot resolves and
+    /// every role that needs `MAC` has the label this crate writes for it.
     pub(super) fn read(canonical: &str) -> Option<Self> {
         let mut components = Components(Vec::new());
-        let mut roles = Vec::new();
+        let (mut roles, mut labels) = (Vec::new(), Vec::new());
         // One empty line precedes each table after the first.
         for table in canonical.split("\n\n") {
             let mut lines = table.lines();
@@ -126,33 +150,65 @@ impl Protocol {
                 });
             } else if header == "[protocol.roles]" {
                 roles = lines.map(entry).collect::<Option<_>>()?;
+            } else if header == "[protocol.labels]" {
+                labels = lines.map(entry).collect::<Option<_>>()?;
             }
         }
 
-        let mut roles = roles.into_iter();
-        // The roles in the block's order, each naming the component that fills it.
-        let mut role = |name: &str| {
-            let (role, component) = roles.next()?;
-            (role == name).then_some(component)
+        let mut slots = Slots {
+            components: &components,
+            roles: roles.into_iter(),
+            labels: labels.into_iter(),
         };
         let protocol = Self {
-            community_hash: components.resolve(role("community_hash")?)?,
-            group_key: components.resolve(role("group_key")?)?,
-            pitch_key: components.resolve(role("pitch_key")?)?,
-            pitch: components.resolve(role("pitch")?)?,
-            address_key: components.resolve(role("address_key")?)?,
-            addresses: components.resolve(role("addresses")?)?,
-            window_key: components.resolve(role("window_key")?)?,
-            knock_key: components.resolve(role("knock_key")?)?,
-            knock: components.resolve(role("knock")?)?,
-            knock_reply: components.resolve(role("knock_reply")?)?,
-            pin: components.resolve(role("pin")?)?,
+            community_hash: slots.fill("community_hash")?,
+            group_key: slots.fill_mac("group_key", label::GROUP_KEY)?,
+            pitch_key: slots.fill_mac("pitch_key", label::PITCH_KEY)?,
+            pitch: slots.fill("pitch")?,
+            address_key: slots.fill_mac("address_key", label::ADDRESS_KEY)?,
+            addresses: slots.fill("addresses")?,
+            window_key: slots.fill("window_key")?,
+            knock_key: slots.fill_mac("knock_key", label::KNOCK_KEY)?,
+            knock: slots.fill_mac("knock", label::KNOCK)?,
+            knock_reply: slots.fill_mac("knock_reply", label::KNOCK_REPLY)?,
+            pin: slots.fill("pin")?,
         };
-        roles.next().is_none().then_some(protocol)
+        slots.is_spent().then_some(protocol)
     }
 }
 
-/// `key = "value"`, as every line of a component and of the roles is written.
+/// The roles and labels of a Protocol block, taken in the block's order.
+struct Slots<'a, 'c> {
+    components: &'c Components<'a>,
+    roles: IntoIter<(&'a str, &'a str)>,
+    labels: IntoIter<(&'a str, &'a str)>,
+}
+
+impl Slots<'_, '_> {
+    /// The component that fills the next role, which is `role`.
+    fn fill<T: Component>(&mut self, role: &str) -> Option<T> {
+        let (named, component) = self.roles.next()?;
+        if named != role {
+            return None;
+        }
+        self.components.resolve(component)
+    }
+
+    /// The next role, which is `role` and needs `MAC`, with the next label, which has its name
+    /// and is `label`.
+    fn fill_mac(&mut self, role: &str, label: &'static str) -> Option<MacRole> {
+        let component = self.fill(role)?;
+        let (named, written) = self.labels.next()?;
+        (named == role && written == label).then_some(MacRole { component, label })
+    }
+
+    /// Whether every role and label was taken.
+    fn is_spent(&mut self) -> bool {
+        self.roles.next().is_none() && self.labels.next().is_none()
+    }
+}
+
+/// `key = "value"`, as every line of a component, of the roles, and of the labels is written.
 fn entry(line: &str) -> Option<(&str, &str)> {
     let (key, value) = line.split_once(" = ")?;
     Some((key, syntax::quoted(value)?))

@@ -27,7 +27,7 @@ observe(opened) -> never returns
             widths  = (y + 1, width share) for each distinct y among pitches
             lengths = (r - first + 1, length share) for each distinct r among pitches
             if |widths| >= Q and |lengths| >= K:
-                key = interpolate(Q of widths) + interpolate(K of lengths) mod ℓ   # Step 4
+                key = Rebuild(Q of widths) + Rebuild(K of lengths) mod ℓ           # Step 4
                 address_key = MAC(Scalar(key), Text("portal.window.addresses"))   # Step 4
                 addresses = Addresses parsed from the AEAD open of the
                             window's sealed_addresses under address_key,
@@ -35,9 +35,6 @@ observe(opened) -> never returns
                 unless the open or parse failed:
                     hand off Discovery { p, w, key, addresses }
 ```
-
-- `interpolate` is Lagrange interpolation at 0 over the given points, modulo
-  ℓ.
 
 ## Consumes
 

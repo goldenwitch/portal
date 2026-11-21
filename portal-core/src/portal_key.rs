@@ -9,7 +9,7 @@ use core::{fmt, str};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    encoding::{self, Reader, label},
+    encoding::{self, Reader},
     manifest::Manifest,
 };
 
@@ -45,11 +45,10 @@ impl PortalKey {
             .ok_or(InvalidPortalKey::InvalidGroupLabel)?;
         // Step 2's `group_key`.
         let hash = manifest.community_hash();
-        let group_key =
-            manifest
-                .protocol()
-                .group_key
-                .mac(&*secret, label::GROUP, &[hash, &prefix, text]);
+        let group_key = manifest
+            .protocol()
+            .group_key
+            .mac(&*secret, &[hash, &prefix, text]);
         Ok(Self {
             manifest,
             group_label,
@@ -198,12 +197,12 @@ mod tests {
         let manifest = manifest();
         assert_eq!(
             manifest.hash_file(),
-            "07a213272c2a001023595985086f1d189d2f5af3e6bd72a936454041dc7622b4"
+            "b5d7412035d4c447e46a676a6854c207625d39c84abfade40003e9e738133dc2"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         assert_eq!(
             encoding::hex(key.group_key()),
-            "4d4df172814435b9cf8843e5a4617c8d56c222b771714cbc422465bfc6e614f4"
+            "8736bc424e1a5065054eba4fae6e7c0da9261c5f434a6dd0a28028504df2777a"
         );
     }
 

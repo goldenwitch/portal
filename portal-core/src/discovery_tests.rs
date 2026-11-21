@@ -7,7 +7,6 @@ use core::net::SocketAddr;
 use curve25519_dalek::Scalar;
 
 use crate::{
-    encoding,
     entropy::testing::{Failed, Seeded},
     failure::Failure,
     observe::{Discovery, Observer},
@@ -231,11 +230,9 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
         let mut slot = pitch::seal(&GROUP_KEY, 0, [9; 32], &data, &parameters()).unwrap();
         // Re-seal the exact plaintext given, padded with zeros, under the same salt.
         let protocol = parameters().protocol;
-        let key = protocol.pitch_key.mac(
-            &GROUP_KEY,
-            encoding::label::PITCH_KEY,
-            &[&0u16.to_be_bytes(), &[9; 32]],
-        );
+        let key = protocol
+            .pitch_key
+            .mac(&GROUP_KEY, &[&0u16.to_be_bytes(), &[9; 32]]);
         let body = pitch::SALT_BYTES..slot.len() - protocol.pitch.tag_bytes();
         let mut plaintext = round_data.to_vec();
         plaintext.resize(body.len(), 0);

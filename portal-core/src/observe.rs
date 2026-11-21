@@ -79,7 +79,7 @@ impl Observer {
             }
             let shamir = &self.parameters.protocol.window_key;
             let key = WindowKey::from_scalar(
-                interpolate(shamir, widths, quorum) + interpolate(shamir, lengths, round_quorum),
+                rebuild(shamir, widths, quorum) + rebuild(shamir, lengths, round_quorum),
             );
             if let Ok(addresses) = key.open_addresses(&share.sealed_addresses, &self.parameters) {
                 self.handed_off.insert((publication_id, share.w));
@@ -95,7 +95,8 @@ impl Observer {
     }
 }
 
-fn interpolate(shamir: &Shamir, points: BTreeMap<u64, Scalar>, count: usize) -> Scalar {
-    let points: Vec<(u64, Scalar)> = points.into_iter().take(count).collect();
-    shamir.interpolate_at_zero(&points)
+/// `Rebuild` over the first `threshold` of `shares`, each under its index.
+fn rebuild(shamir: &Shamir, shares: BTreeMap<u64, Scalar>, threshold: usize) -> Scalar {
+    let shares: Vec<(u64, Scalar)> = shares.into_iter().take(threshold).collect();
+    shamir.rebuild(&shares)
 }

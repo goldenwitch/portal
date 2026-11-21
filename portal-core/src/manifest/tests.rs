@@ -106,7 +106,10 @@ fn the_protocol_block_matches_the_specification() {
 
 #[test]
 fn every_role_holds_the_component_its_slot_names() {
-    let hmac = Hmac { hash: Sha256 };
+    let mac = |label| MacRole {
+        component: Hmac { hash: Sha256 },
+        label,
+    };
     let aead = ChaCha20Poly1305 { nonce: Nonce::Zero };
     let shamir = Shamir {
         field: Ed25519Scalars {
@@ -117,15 +120,15 @@ fn every_role_holds_the_component_its_slot_names() {
         *Manifest::new(settings()).unwrap().protocol(),
         Protocol {
             community_hash: Sha256,
-            group_key: hmac,
-            pitch_key: hmac,
+            group_key: mac("portal.group"),
+            pitch_key: mac("portal.pitch.key"),
             pitch: aead,
-            address_key: hmac,
+            address_key: mac("portal.window.addresses"),
             addresses: aead,
             window_key: shamir,
-            knock_key: hmac,
-            knock: hmac,
-            knock_reply: hmac,
+            knock_key: mac("portal.knock.key"),
+            knock: mac("portal.knock"),
+            knock_reply: mac("portal.knock.reply"),
             pin: Sha256,
         }
     );
@@ -150,6 +153,9 @@ fn a_composition_reads_only_when_every_slot_resolves() {
             "algorithm = \"SHA-256\"\n",
             "algorithm = \"SHA-256\"\nrounds = \"64\"\n",
         ),
+        // A label that is not the one its role writes, or is missing.
+        ("\"portal.knock.reply\"", "\"portal.knock.answer\""),
+        ("address_key = \"portal.window.addresses\"\n", ""),
         // A role left out, added, or out of order.
         ("knock = \"hmac\"\n", ""),
         (

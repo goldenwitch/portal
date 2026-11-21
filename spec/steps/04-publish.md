@@ -39,9 +39,10 @@ through `w`. Let `Q` be `quorum_dropspot_count` and `K` be
 
 ```text
 open_window(w, addresses) -> Window
-    width  = polynomial mod ℓ of degree Q - 1, every coefficient random
-    length = polynomial mod ℓ of degree K - 1, every coefficient random
-    key = width(0) + length(0) mod ℓ
+    width_secret, length_secret = two random scalars
+    width  = Split(width_secret, Q)
+    length = Split(length_secret, K)
+    key = width_secret + length_secret mod ℓ
     return Window { w, first, width, length, key, addresses, sealed_addresses }
 ```
 
@@ -56,13 +57,12 @@ open_window(w, addresses) -> Window
 \end{aligned}
 ```
 
-- Each random coefficient MUST be uniformly random modulo ℓ, drawn from
-  secure entropy.
+- The two secrets and each `Split` MUST draw from secure entropy.
 - `addresses` MUST be literal IP socket addresses where the pitcher accepts
   knocks, in its order of preference.
-- Values of `width` at `Q` distinct points rebuild `width(0)`, and values of
-  `length` at `K` distinct points rebuild `length(0)`, by Lagrange
-  interpolation at 0; fewer reveal nothing about them.
+- `Rebuild` gives `width_secret` from shares of `width` at `Q` distinct
+  indices, and `length_secret` from shares of `length` at `K` distinct
+  indices; fewer shares reveal nothing about them.
 - The pitcher MUST keep each window's `key` and `addresses`.
 - Each `address_key` seals exactly once, so its zero nonce never repeats.
 
@@ -79,8 +79,8 @@ emit(publication, addresses) -> Round
     for each index y in indices:
         pitch[y] = { publication.id, r, witnessed_ms,
                      for each window in windows:
-                         window.width(y + 1),
-                         window.length(r - window.first + 1),
+                         Share(window.width, y + 1),
+                         Share(window.length, r - window.first + 1),
                          window.sealed_addresses }
     check every pitch[y] fits in one pitch, else fail and write nothing
     return Round { r, witnessed_ms, pitch }

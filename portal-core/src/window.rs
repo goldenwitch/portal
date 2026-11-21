@@ -6,12 +6,7 @@ use core::{fmt, net::SocketAddr};
 use curve25519_dalek::Scalar;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{
-    encoding::{self, label},
-    failure::Failure,
-    manifest::Protocol,
-    parameters::Parameters,
-};
+use crate::{encoding, failure::Failure, manifest::Protocol, parameters::Parameters};
 
 pub struct WindowKey(Scalar);
 
@@ -27,9 +22,7 @@ impl WindowKey {
     /// Step 4's `address_key`.
     fn address_key(&self, protocol: &Protocol) -> Zeroizing<[u8; 32]> {
         let scalar = Zeroizing::new(protocol.window_key.field.encode(&self.0));
-        protocol
-            .address_key
-            .mac(&*scalar, label::WINDOW_ADDRESSES, &[])
+        protocol.address_key.mac(&*scalar, &[])
     }
 
     /// Step 4's `sealed_addresses` of `addresses`.

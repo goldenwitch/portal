@@ -15,8 +15,10 @@ the bytes, so a pitch counts only where it was written.
 
 ```math
 \begin{aligned}
-\mathtt{window\_share}_w &= \operatorname{Scalar}(\mathtt{width}_w(y + 1)) \Vert
-  \operatorname{Scalar}(\mathtt{length}_w(r - \mathtt{first}_w + 1)) \Vert
+\mathtt{window\_share}_w &=
+  \operatorname{Scalar}(\operatorname{Share}(\mathtt{width}_w, y + 1)) \Vert
+  \operatorname{Scalar}(\operatorname{Share}(\mathtt{length}_w,
+    r - \mathtt{first}_w + 1)) \Vert
   \operatorname{Prefixed}(\mathtt{sealed\_addresses}_w) \\
 \mathtt{round\_data} &= \mathtt{publication\_id} \Vert \operatorname{U64}(r) \Vert
   \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert

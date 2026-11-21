@@ -98,9 +98,9 @@ fixed_integer_endianness = "big-endian"
 signed_integer_encoding = "i64-twos-complement-big-endian"
 
 [protocol.labels]
-group = "portal.group"
+group_key = "portal.group"
 pitch_key = "portal.pitch.key"
-window_addresses = "portal.window.addresses"
+address_key = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
@@ -174,8 +174,8 @@ composes them:
 | `SHA-256` (FIPS 180-4) | None | `Hash(x)` |
 | `HMAC` (RFC 2104) | `hash`, a part that provides `Hash` | `MAC(key, x)` |
 | `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
-| `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order, and `Scalar(x)` |
-| `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ` and `Scalar` | Random polynomials modulo `ℓ` and their interpolation at 0 |
+| `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order; `Scalar(x)`; and a random scalar, which is 64 bytes of secure entropy reduced modulo `ℓ` |
+| `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ`, `Scalar`, and random scalars | `Split(secret, t)`, a polynomial modulo `ℓ` of degree `t - 1` that is `secret` at 0 and whose other coefficients are random scalars; `Share(sharing, i)`, its value at `i`; and `Rebuild(shares)`, Lagrange interpolation at 0 over `t` shares |
 
 | Role | Needs | Used for |
 | --- | --- | --- |
@@ -185,11 +185,15 @@ composes them:
 | `pitch` | `AEAD` | `pitch` (Steps 5, 8) |
 | `address_key` | `MAC` | `address_key` (Steps 4, 9) |
 | `addresses` | `AEAD` | `sealed_addresses` (Steps 4, 9) |
-| `window_key` | Polynomials | A window's `width`, `length`, and `key` (Steps 4, 9) |
+| `window_key` | `Split`, `Share`, `Rebuild` | A window's `width`, `length`, and `key` (Steps 4, 5, 9) |
 | `knock_key` | `MAC` | `knock_key` (Step 10) |
 | `knock` | `MAC` | `knock` (Step 10) |
 | `knock_reply` | `MAC` | `reply` (Step 10) |
 | `pin` | `Hash` | A tunnel key's pin (Steps 10, 11) |
+
+Each role that needs `MAC` has a label, the entry of its name in
+`[protocol.labels]`. The steps write the label out where the role's `MAC`
+takes it.
 
 ## Constraints
 
@@ -243,5 +247,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-07a213272c2a001023595985086f1d189d2f5af3e6bd72a936454041dc7622b4
+b5d7412035d4c447e46a676a6854c207625d39c84abfade40003e9e738133dc2
 ```

@@ -7,7 +7,7 @@ use curve25519_dalek::Scalar;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    encoding::{self, Reader, label},
+    encoding::{self, Reader},
     failure::Failure,
     parameters::Parameters,
 };
@@ -111,7 +111,7 @@ fn sealing_key(
     parameters
         .protocol
         .pitch_key
-        .mac(group_key, label::PITCH_KEY, &[&y.to_be_bytes(), salt])
+        .mac(group_key, &[&y.to_be_bytes(), salt])
 }
 
 /// Step 5's `pitch`, or `CapacityExceeded` when the round's contents do not fit in one.

@@ -1,7 +1,7 @@
 //! The sharing components a Protocol block composes: Shamir sharing, over the Ed25519 scalar
-//! field. Each is its own type, with the configuration it needs and the operation it provides.
+//! field. Each is its own type, with the configuration it needs and the operations it provides.
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 use curve25519_dalek::Scalar;
 use zeroize::Zeroize;
@@ -42,6 +42,15 @@ impl Ed25519Scalars {
             }
         }
     }
+
+    /// A random scalar: 64 bytes of secure entropy reduced modulo ℓ, which is uniform but for a
+    /// negligible bias.
+    pub fn random(&self, entropy: &mut dyn Entropy) -> Result<Scalar, Failure> {
+        let mut wide = entropy::bytes::<64>(entropy)?;
+        let scalar = Scalar::from_bytes_mod_order_wide(&wide);
+        wide.zeroize();
+        Ok(scalar)
+    }
 }
 
 impl Component for Ed25519Scalars {
@@ -64,40 +73,40 @@ pub struct Shamir {
 }
 
 impl Shamir {
-    /// A random polynomial of `degree`, its coefficients drawn as in Step 4.
-    pub fn polynomial(
+    /// `Split(secret, threshold)`: a polynomial of degree `threshold - 1` that is `secret` at 0
+    /// and whose other coefficients are random scalars. `threshold` is at least 1.
+    pub fn split(
         &self,
-        degree: u64,
+        secret: &Scalar,
+        threshold: u64,
         entropy: &mut dyn Entropy,
-    ) -> Result<Polynomial, Failure> {
-        let mut coefficients = Vec::new();
-        for _ in 0..=degree {
-            // Twice a scalar's width, reduced modulo ℓ: uniform but for a negligible bias, as
-            // Step 4 asks of each coefficient.
-            let mut wide = entropy::bytes::<64>(entropy)?;
-            coefficients.push(Scalar::from_bytes_mod_order_wide(&wide));
-            wide.zeroize();
+    ) -> Result<Sharing, Failure> {
+        let mut sharing = Sharing {
+            coefficients: vec![*secret],
+        };
+        for _ in 1..threshold {
+            sharing.coefficients.push(self.field.random(entropy)?);
         }
-        Ok(Polynomial { coefficients })
+        Ok(sharing)
     }
 
-    /// The value at 0 of the polynomial through `points`, whose `x` values are distinct and
-    /// nonzero.
-    pub fn interpolate_at_zero(&self, points: &[(u64, Scalar)]) -> Scalar {
-        let mut value = Scalar::ZERO;
-        for (i, (xi, yi)) in points.iter().enumerate() {
+    /// `Rebuild(shares)`: the secret, by Lagrange interpolation at 0 over a threshold of shares,
+    /// each with its index. The indices are distinct.
+    pub fn rebuild(&self, shares: &[(u64, Scalar)]) -> Scalar {
+        let mut secret = Scalar::ZERO;
+        for (i, (xi, yi)) in shares.iter().enumerate() {
             let mut numerator = Scalar::ONE;
             let mut denominator = Scalar::ONE;
-            for (j, (xj, _)) in points.iter().enumerate() {
+            for (j, (xj, _)) in shares.iter().enumerate() {
                 if i != j {
                     let xj = Scalar::from(*xj);
                     numerator *= xj;
                     denominator *= xj - Scalar::from(*xi);
                 }
             }
-            value += yi * numerator * denominator.invert();
+            secret += yi * numerator * denominator.invert();
         }
-        value
+        secret
     }
 }
 
@@ -114,16 +123,16 @@ impl Component for Shamir {
     }
 }
 
-/// A polynomial modulo ℓ whose coefficients are secret.
-pub struct Polynomial {
+/// What `Shamir::split` returns: a polynomial modulo ℓ whose coefficients are secret.
+pub struct Sharing {
     /// Lowest degree first, so the constant term is the shared secret.
     coefficients: Vec<Scalar>,
 }
 
-impl Polynomial {
-    /// The value at `x`.
-    pub fn at(&self, x: u64) -> Scalar {
-        let x = Scalar::from(x);
+impl Sharing {
+    /// `Share(sharing, index)`: the polynomial's value at `index`, which is at least 1.
+    pub fn share(&self, index: u64) -> Scalar {
+        let x = Scalar::from(index);
         self.coefficients
             .iter()
             .rev()
@@ -131,7 +140,7 @@ impl Polynomial {
     }
 }
 
-impl Drop for Polynomial {
+impl Drop for Sharing {
     fn drop(&mut self) {
         self.coefficients.zeroize();
     }
@@ -139,8 +148,6 @@ impl Drop for Polynomial {
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
-
     use super::*;
     use crate::entropy::testing::Seeded;
 
@@ -149,36 +156,44 @@ mod tests {
     };
     const SHAMIR: Shamir = Shamir { field: SCALARS };
 
+    /// A random secret and its sharing with `threshold`.
+    fn split(seed: u64, threshold: u64) -> (Scalar, Sharing) {
+        let mut entropy = Seeded(seed);
+        let secret = SCALARS.random(&mut entropy).unwrap();
+        let sharing = SHAMIR.split(&secret, threshold, &mut entropy).unwrap();
+        (secret, sharing)
+    }
+
+    fn shares(sharing: &Sharing, indices: &[u64]) -> Vec<(u64, Scalar)> {
+        indices
+            .iter()
+            .map(|index| (*index, sharing.share(*index)))
+            .collect()
+    }
+
     #[test]
-    fn any_degree_plus_one_points_rebuild_the_constant_term() {
-        let mut entropy = Seeded(3);
-        let polynomial = SHAMIR.polynomial(2, &mut entropy).unwrap();
-        let secret = polynomial.at(0);
-        for xs in [[1, 2, 3], [5, 9, 16], [16, 2, 7]] {
-            let points: Vec<_> = xs.iter().map(|x| (*x, polynomial.at(*x))).collect();
-            assert_eq!(SHAMIR.interpolate_at_zero(&points), secret);
+    fn any_threshold_of_shares_rebuilds_the_secret() {
+        let (secret, sharing) = split(3, 3);
+        for indices in [[1, 2, 3], [5, 9, 16], [16, 2, 7]] {
+            assert_eq!(SHAMIR.rebuild(&shares(&sharing, &indices)), secret);
         }
-        let more: Vec<_> = (1..=6).map(|x| (x, polynomial.at(x))).collect();
-        assert_eq!(SHAMIR.interpolate_at_zero(&more), secret);
-    }
-
-    #[test]
-    fn fewer_points_do_not_rebuild_it() {
-        let mut entropy = Seeded(4);
-        let polynomial = SHAMIR.polynomial(2, &mut entropy).unwrap();
-        let points = vec![(1, polynomial.at(1)), (2, polynomial.at(2))];
-        assert_ne!(SHAMIR.interpolate_at_zero(&points), polynomial.at(0));
-    }
-
-    #[test]
-    fn a_constant_polynomial_is_its_secret_everywhere() {
-        let mut entropy = Seeded(5);
-        let polynomial = SHAMIR.polynomial(0, &mut entropy).unwrap();
-        assert_eq!(polynomial.at(9), polynomial.at(0));
         assert_eq!(
-            SHAMIR.interpolate_at_zero(&[(4, polynomial.at(4))]),
-            polynomial.at(0)
+            SHAMIR.rebuild(&shares(&sharing, &[1, 2, 3, 4, 5, 6])),
+            secret
         );
+    }
+
+    #[test]
+    fn fewer_shares_do_not_rebuild_it() {
+        let (secret, sharing) = split(4, 3);
+        assert_ne!(SHAMIR.rebuild(&shares(&sharing, &[1, 2])), secret);
+    }
+
+    #[test]
+    fn a_threshold_of_one_gives_every_index_the_secret() {
+        let (secret, sharing) = split(5, 1);
+        assert_eq!(sharing.share(9), secret);
+        assert_eq!(SHAMIR.rebuild(&shares(&sharing, &[4])), secret);
     }
 
     #[test]

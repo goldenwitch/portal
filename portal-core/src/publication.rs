@@ -3,6 +3,8 @@
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, net::SocketAddr};
 
+use zeroize::Zeroizing;
+
 use crate::{
     encoding,
     entropy::{self, Entropy},
@@ -10,7 +12,7 @@ use crate::{
     knock::{KnockKey, Pin},
     parameters::Parameters,
     pitch::{self, RoundData, SALT_BYTES, WindowShare},
-    shamir::Polynomial,
+    shamir::Sharing,
     window::WindowKey,
 };
 
@@ -42,8 +44,8 @@ pub struct Publication {
 pub(crate) struct Window {
     w: u64,
     first: u64,
-    width: Polynomial,
-    length: Polynomial,
+    width: Sharing,
+    length: Sharing,
     knock_key: KnockKey,
     sealed_addresses: Vec<u8>,
     /// When the window stops being live; `None` until its last round is emitted.
@@ -185,9 +187,11 @@ impl Window {
         entropy: &mut dyn Entropy,
     ) -> Result<Self, Failure> {
         let shamir = &parameters.protocol.window_key;
-        let width = shamir.polynomial(parameters.quorum_dropspot_count - 1, entropy)?;
-        let length = shamir.polynomial(parameters.round_quorum_count - 1, entropy)?;
-        let key = WindowKey::from_scalar(width.at(0) + length.at(0));
+        let width_secret = Zeroizing::new(shamir.field.random(entropy)?);
+        let width = shamir.split(&width_secret, parameters.quorum_dropspot_count, entropy)?;
+        let length_secret = Zeroizing::new(shamir.field.random(entropy)?);
+        let length = shamir.split(&length_secret, parameters.round_quorum_count, entropy)?;
+        let key = WindowKey::from_scalar(*width_secret + *length_secret);
         let sealed_addresses = key.seal_addresses(addresses, parameters)?;
         Ok(Self {
             w: first + parameters.window_rounds - 1,
@@ -205,8 +209,8 @@ impl Window {
     pub(crate) fn share(&self, y: u16, r: u64) -> WindowShare {
         WindowShare {
             w: self.w,
-            width: self.width.at(u64::from(y) + 1),
-            length: self.length.at(r - self.first + 1),
+            width: self.width.share(u64::from(y) + 1),
+            length: self.length.share(r - self.first + 1),
             sealed_addresses: self.sealed_addresses.clone(),
         }
     }

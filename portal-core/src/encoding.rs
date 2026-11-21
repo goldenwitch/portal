@@ -8,11 +8,12 @@ use zeroize::Zeroizing;
 
 use crate::failure::Failure;
 
-/// The labels of the Protocol block's `[protocol.labels]` table.
+/// The labels of the Protocol block's `[protocol.labels]` table, each named for its role. A
+/// manifest's composition reads only when it holds these (`manifest::Protocol`).
 pub mod label {
-    pub const GROUP: &str = "portal.group";
+    pub const GROUP_KEY: &str = "portal.group";
     pub const PITCH_KEY: &str = "portal.pitch.key";
-    pub const WINDOW_ADDRESSES: &str = "portal.window.addresses";
+    pub const ADDRESS_KEY: &str = "portal.window.addresses";
     pub const KNOCK_KEY: &str = "portal.knock.key";
     pub const KNOCK: &str = "portal.knock";
     pub const KNOCK_REPLY: &str = "portal.knock.reply";

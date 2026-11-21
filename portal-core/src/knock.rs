@@ -4,9 +4,8 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{Hmac, Sha256},
-    encoding::label,
-    manifest::Protocol,
+    crypto::Sha256,
+    manifest::{MacRole, Protocol},
     window::WindowKey,
 };
 
@@ -27,19 +26,19 @@ pub fn pins_match(left: &Pin, right: &Pin) -> bool {
     left.ct_eq(right).into()
 }
 
-/// Step 10's `knock_key`, with the components that fill the `knock` and `knock_reply` roles.
+/// Step 10's `knock_key`, with the `knock` and `knock_reply` roles it keys.
 #[derive(Clone)]
 pub struct KnockKey {
     key: Zeroizing<[u8; 32]>,
-    knock: Hmac,
-    reply: Hmac,
+    knock: MacRole,
+    reply: MacRole,
 }
 
 impl KnockKey {
     pub fn new(key: &WindowKey, protocol: &Protocol) -> Self {
         let scalar = Zeroizing::new(protocol.window_key.field.encode(key.scalar()));
         Self {
-            key: protocol.knock_key.mac(&*scalar, label::KNOCK_KEY, &[]),
+            key: protocol.knock_key.mac(&*scalar, &[]),
             knock: protocol.knock,
             reply: protocol.knock_reply,
         }
@@ -47,32 +46,27 @@ impl KnockKey {
 
     /// Step 10's `knock` for `pin_c`.
     pub fn knock(&self, pin_c: &Pin) -> [u8; KNOCK_BYTES] {
-        concat(pin_c, &self.knock.mac(&*self.key, label::KNOCK, &[pin_c]))
+        concat(pin_c, &self.knock.mac(&*self.key, &[pin_c]))
     }
 
     /// The catcher's pin when `datagram` is a knock under this key.
     pub fn open_knock(&self, datagram: &[u8]) -> Option<Pin> {
         let (pin_c, tag) = split(datagram)?;
         self.knock
-            .matches(&*self.key, label::KNOCK, &[&pin_c], tag)
+            .matches(&*self.key, &[&pin_c], tag)
             .then_some(pin_c)
     }
 
     /// Step 10's `reply` to the knock for `pin_c`, carrying `pin_p`.
     pub fn reply(&self, pin_c: &Pin, pin_p: &Pin) -> [u8; KNOCK_BYTES] {
-        concat(
-            pin_p,
-            &self
-                .reply
-                .mac(&*self.key, label::KNOCK_REPLY, &[pin_c, pin_p]),
-        )
+        concat(pin_p, &self.reply.mac(&*self.key, &[pin_c, pin_p]))
     }
 
     /// The pitcher's pin when `datagram` is a reply under this key to the knock for `pin_c`.
     pub fn open_reply(&self, pin_c: &Pin, datagram: &[u8]) -> Option<Pin> {
         let (pin_p, tag) = split(datagram)?;
         self.reply
-            .matches(&*self.key, label::KNOCK_REPLY, &[pin_c, &pin_p], tag)
+            .matches(&*self.key, &[pin_c, &pin_p], tag)
             .then_some(pin_p)
     }
 }
