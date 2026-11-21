@@ -133,16 +133,17 @@ resumption_disabled = true
 zero_rtt_disabled = true
 ```
 
-Each setting that names an algorithm takes a member of an enum, and the steps
-write the operation it names. This specification defines one member of each:
+Each algorithm is a component that the steps use only through its operation,
+so a better one can replace it without changing a step. The Protocol block
+names the algorithm behind each operation:
 
-| Setting | Member | Written |
+| Operation | Setting | Algorithm |
 | --- | --- | --- |
-| `digest_algorithm` | `"SHA-256"` (FIPS 180-4) | `Hash(x)` |
-| `sealing.key_derivation` | `"HMAC-SHA256"` (RFC 2104) | `MAC(key, x)` |
-| `sealing.aead` | `"ChaCha20Poly1305"` (RFC 8439) | `AEAD(key, nonce, aad, x)` |
-| `tunnel_keys.pin` | `"SHA-256 of SubjectPublicKeyInfo"` | `Pin(tunnel key)` |
-| `knock_material.sharing` | `"Shamir over the Ed25519 scalar field"` (RFC 8032) | `ℓ`, the field's order |
+| `Hash(x)` | `digest_algorithm` | SHA-256 (FIPS 180-4) |
+| `MAC(key, x)` | `sealing.key_derivation` | HMAC-SHA256 (RFC 2104) |
+| `AEAD(key, nonce, aad, x)` | `sealing.aead` | ChaCha20-Poly1305 (RFC 8439) |
+| `Pin(tunnel key)` | `tunnel_keys.pin` | SHA-256 of `SubjectPublicKeyInfo` |
+| `ℓ`, the sharing field's order | `knock_material.sharing` | Shamir over the Ed25519 scalar field (RFC 8032) |
 
 ## Constraints
 
