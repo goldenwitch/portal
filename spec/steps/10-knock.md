@@ -58,8 +58,7 @@ knock(discovery) -> Contact
         send pin_c[a] ‖ MAC(knock_key, Text("portal.knock") ‖ pin_c[a])
             as one UDP datagram from a fresh local socket to a
     on the first datagram from any a that is pin_p ‖ tag, a pin and a tag,
-            where tag = MAC(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
-            compared in constant time:
+            where tag = MAC(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p):
         return Contact { discovery, a, the socket, tunnel_key[a], pin_p }
 ```
 
@@ -86,8 +85,7 @@ answer(datagram, source) -> nothing
     check datagram is pin_c ‖ tag, a pin and a tag
     for each live window of each active publication:
         knock_key = MAC(Scalar(window.key), Text("portal.knock.key"))
-        if tag = MAC(knock_key, Text("portal.knock") ‖ pin_c),
-                compared in constant time:
+        if tag = MAC(knock_key, Text("portal.knock") ‖ pin_c):
             check window has answered no knock
             mark window as having answered a knock
             tunnel_key = a fresh tunnel key, pin_p its pin
