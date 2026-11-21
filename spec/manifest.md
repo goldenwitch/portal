@@ -92,7 +92,6 @@ group_secret_bytes = 32
 address_ipv6_scope_id = 0
 address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
-proof_comparison_constant_time = true
 
 [protocol.encoding]
 variable_length_prefix = "u32-big-endian"
@@ -197,5 +196,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-755cb3d754068bb6986d7e1066505c67acc6b107b937939465b5abe870ac507f
+be7511f92017abaf3f435de5593ad94dd0024f060b90c49b95211a81542ab7fa
 ```

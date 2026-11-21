@@ -33,8 +33,6 @@ with `InvalidMessage`, except where Step 2 names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
 manifest decides every schema.
 
-MACs and pins are compared as fixed-length bytes in constant time.
-
 ## Addresses
 
 ```math

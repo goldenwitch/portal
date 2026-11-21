@@ -195,12 +195,12 @@ mod tests {
         let manifest = manifest();
         assert_eq!(
             manifest.hash_file(),
-            "755cb3d754068bb6986d7e1066505c67acc6b107b937939465b5abe870ac507f"
+            "be7511f92017abaf3f435de5593ad94dd0024f060b90c49b95211a81542ab7fa"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         assert_eq!(
             encoding::hex(key.group_key()),
-            "9d24b45f12b33045f125468fe9d0fa870d807fd99e6afade697b6f8dccc454e2"
+            "5564925c123eb4107d94b04bca567b777c108fec50b8a441f510f32f08fe09d0"
         );
     }
 

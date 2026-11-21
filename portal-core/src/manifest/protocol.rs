@@ -14,7 +14,6 @@ group_secret_bytes = 32
 address_ipv6_scope_id = 0
 address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
-proof_comparison_constant_time = true
 
 [protocol.encoding]
 variable_length_prefix = "u32-big-endian"
