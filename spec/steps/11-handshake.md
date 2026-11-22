@@ -57,8 +57,12 @@ accept(admission) -> Connection                  # the pitcher
   `idle_timeout_seconds`, which also keeps any address translation on the
   path open. A conversation in progress is never cut off by age.
 - When a handshake fails or is abandoned, or a connection closes or times
-  out, each side MUST drop its tunnel key. QUIC connection migration keeps a
-  connection and its keys; a closed connection needs a new knock.
+  out, each side MUST drop its tunnel key. A closed connection needs a new
+  knock.
+- A connection stays with the source its knock admitted. The pitcher MUST
+  send QUIC's `disable_active_migration` transport parameter (RFC 9000), and
+  MUST read a datagram from any other source as Step 10 does, whatever
+  connection it names. A portal whose address changes needs a new knock.
 
 ## Consumes
 
