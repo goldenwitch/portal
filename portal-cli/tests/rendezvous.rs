@@ -223,6 +223,8 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
     let mut reading = reader.connect(reader_finds).unwrap();
     let mut writer_state = dog.show("the writer's pipe", writing.state());
     let mut reader_state = dog.show("the reader's pipe", reading.state());
+    // What a failed write reports: where both pipes stood.
+    let (writer_view, reader_view) = (writing.state(), reading.state());
 
     let sent = pattern(5, 3_000_000);
     let write = async {
@@ -230,7 +232,13 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
         for (index, chunk) in sent.chunks(100_000).enumerate() {
             dog.event("the writer's pipe took a chunk", writing.write_all(chunk))
                 .await
-                .unwrap();
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "chunk {index}: {error}\nthe writer: {:?}\nthe reader: {:?}",
+                        writer_view.now(),
+                        reader_view.now()
+                    )
+                });
             if index == 10 {
                 // The pipe buffers this much before any peer is found, so the severing comes
                 // mid-stream.
