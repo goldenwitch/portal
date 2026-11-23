@@ -827,6 +827,8 @@ enum Event {
     Malformed(u64),
     /// The tunnel failed: its frames stop.
     Down(u64),
+    /// The peer ended its body on the tunnel.
+    BodyEnded(u64),
 }
 
 /// Runs one tunnel: sets up its HTTP/3 request, then carries frames both ways until it closes.
@@ -871,19 +873,30 @@ async fn carry_caught(
         .expect("a request to the pitcher's address");
     let mut sender = tunnel.sender();
     let setup = async move {
-        let (send, mut receive) = sender.send_request(request).await.ok()?.split();
+        let Ok(stream) = sender.send_request(request).await else {
+            return Ok(None);
+        };
+        let (send, mut receive) = stream.split();
         // The pitcher's answer shows its pipe holds the tunnel too.
         match receive.recv_response().await {
-            Ok(response) if response.status() == StatusCode::OK => Some((send, receive)),
-            _ => None,
+            Ok(response) if response.status() == StatusCode::OK => Ok(Some((send, receive))),
+            Ok(_) => Err(()),
+            Err(_) => Ok(None),
         }
     };
     let set_up = tokio::select! {
         set_up = setup => set_up,
-        () = stops_finding(state) => None,
+        () = stops_finding(state) => Ok(None),
     };
-    let Some((send, receive)) = set_up else {
-        return;
+    let (send, receive) = match set_up {
+        Ok(Some(bodies)) => bodies,
+        Ok(None) => return,
+        Err(()) => {
+            // Another answer breaks Step 12's schema.
+            let _ = events.send(Event::Malformed(id)).await;
+            quic.close(SEVERED.into(), b"request");
+            return;
+        }
     };
     let (clean, finished) = tokio::join!(
         read_frames(id, Receiving::Caught(receive), events),
@@ -955,8 +968,14 @@ async fn carry_pitched(
         };
         quic.close(code.into(), b"");
     };
-    // Until it closes, h3 is driven, and a second request on one tunnel is refused.
-    let serving = async { while let Ok(Some(_)) = tunnel.next_request().await {} };
+    // Until it closes, h3 is driven. A second request on one tunnel breaks Step 12's schema.
+    let serving = async {
+        if let Ok(Some(_)) = tunnel.next_request().await {
+            let _ = events.send(Event::Malformed(id)).await;
+            quic.close(SEVERED.into(), b"request");
+        }
+        while let Ok(Some(_)) = tunnel.next_request().await {}
+    };
     tokio::join!(carry, serving);
 }
 
@@ -974,7 +993,7 @@ enum Sending {
 /// that fails is reported at once, so the pipe can move to another.
 async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Event>) -> bool {
     let mut decoder = Decoder::default();
-    let failed = loop {
+    let ended = loop {
         let chunk = match &mut receiving {
             Receiving::Caught(stream) => stream.recv_data().await.map(|chunk| chunk.map(copy)),
             Receiving::Pitched(stream) => stream.recv_data().await.map(|chunk| chunk.map(copy)),
@@ -988,21 +1007,17 @@ async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Ev
                         }
                     }
                 }
-                None => break Some(Event::Malformed(id)),
+                None => break Event::Malformed(id),
             },
-            Ok(None) if decoder.buffer.is_empty() => break None,
+            Ok(None) if decoder.buffer.is_empty() => break Event::BodyEnded(id),
             // The body ended inside a frame.
-            Ok(None) => break Some(Event::Malformed(id)),
-            Err(_) => break Some(Event::Down(id)),
+            Ok(None) => break Event::Malformed(id),
+            Err(_) => break Event::Down(id),
         }
     };
-    match failed {
-        None => true,
-        Some(event) => {
-            let _ = events.send(event).await;
-            false
-        }
-    }
+    let clean = matches!(ended, Event::BodyEnded(_));
+    let _ = events.send(ended).await;
+    clean
 }
 
 fn copy(mut chunk: impl Buf) -> Bytes {
@@ -1451,6 +1466,13 @@ impl Pipe {
             Event::Malformed(id) => {
                 self.state.fail(Failure::InvalidMessage);
                 self.on_down(id);
+            }
+            // Step 12 ends a body only once each side has acknowledged the other's `End`.
+            Event::BodyEnded(id) => {
+                if !(self.progress.end_acked && self.acknowledged_end) {
+                    self.state.fail(Failure::InvalidMessage);
+                    self.close(id, SEVERED, b"session");
+                }
             }
             Event::Frame(id, frame) => match self.on_frame(id, frame) {
                 Ok(bytes) => return bytes,
@@ -2203,15 +2225,20 @@ mod tests {
             );
         }
 
-        // A body that leaves the schema.
-        let (mut pipe, _sent) = pipe(1);
-        let mut state = pipe.state.observe();
-        assert_eq!(pipe.on_event(Event::Malformed(0)), None);
-        assert!(pipe.links.is_empty());
-        assert_eq!(
-            state.wait_for_failure().await.ok(),
-            Some(Failure::InvalidMessage)
-        );
+        // A body that leaves the schema, and one that ends before both `End`s are acknowledged.
+        for event in [Event::Malformed(0), Event::BodyEnded(0)] {
+            let (mut pipe, _sent) = pipe(1);
+            let mut state = pipe.state.observe();
+            for frame in [joined(), ACCEPTED] {
+                assert_eq!(pipe.on_event(Event::Frame(0, frame)), None);
+            }
+            assert_eq!(pipe.on_event(event), None);
+            assert!(pipe.links.is_empty());
+            assert_eq!(
+                state.wait_for_failure().await.ok(),
+                Some(Failure::InvalidMessage)
+            );
+        }
     }
 
     #[test]

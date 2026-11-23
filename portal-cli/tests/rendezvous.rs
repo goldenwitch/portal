@@ -6,7 +6,7 @@ mod support;
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
 use portal::{
-    Connection, ConnectionState, ConnectionStatus, End, Failure, Find, Local, Lost, Portal,
+    Connection, ConnectionState, ConnectionStatus, End, Event, Failure, Find, Local, Lost, Portal,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -86,6 +86,13 @@ fn two_portals_carry_bytes_both_ways() {
                 .await;
             dog.wait_for("a pipe finished", &mut state, ConnectionStatus::Finished)
                 .await;
+            // A conversation that ran its course broke no rule on the way, its end included.
+            let failures: Vec<_> = state
+                .journal()
+                .into_iter()
+                .filter(|event| matches!(event, Event::FailureOccurred(_)))
+                .collect();
+            assert!(failures.is_empty(), "{failures:?}");
         }
     });
 }
