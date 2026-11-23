@@ -48,7 +48,7 @@ pub(crate) fn settings() -> ManifestSettings {
                 denominator: 3,
             },
         },
-        lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 64]),
+        lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
     }
 }
 
@@ -503,6 +503,11 @@ fn constraints_reject_settings_the_grammar_admits() {
         violations(|settings| settings.community.window_rounds = 0)
             .iter()
             .any(|violation| violation.contains("window_rounds"))
+    );
+    assert!(
+        violations(|settings| settings.lifecycle.rejoin_budget_seconds = 0)
+            .iter()
+            .any(|violation| violation.contains("rejoin_budget_seconds"))
     );
 }
 

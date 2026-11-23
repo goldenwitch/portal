@@ -56,6 +56,7 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"publication_lifetime_seconds = " uint LF
                     %s"handshake_budget_seconds = " uint LF
                     %s"idle_timeout_seconds = " uint LF
+                    %s"rejoin_budget_seconds = " uint LF
                     %s"max_active_publications = " uint LF
 
 version           = uint "." uint "." uint
@@ -216,7 +217,8 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `journal_entries`, `opened_journal_entries`, `window_rounds`,
   `round_period_ms`, `knock_lifetime_ms`, and `request_deadline_ms` are
   positive.
-- `dial_address_limit` and `well_known_port` are positive.
+- `dial_address_limit`, `well_known_port`, and `rejoin_budget_seconds` are
+  positive.
 - In each quorum table, `numerator` and `denominator` are positive, and
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
@@ -257,5 +259,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-ff6e537aedaa3696898998471b346f04cb5b6368535c4c29f9a991d2d5ae7567
+cccdd6d6f90dbde0c1457fec5b9b6a8033880e33e1210b7f94feaec3c3e395e3
 ```

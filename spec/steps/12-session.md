@@ -63,6 +63,8 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 `Ack` says the sender holds its peer's stream below `received`, and with
 `ended` 1, all of it.
 
+- The pitcher MUST close a tunnel whose request has not come within
+  `handshake_budget_seconds` of its handshake.
 - A side MUST send an `Ack` when a tunnel comes to carry its session, and
   again whenever what it says changes.
 - A side MUST NOT send `Data` or `End` on a tunnel before an `Ack` arrives
@@ -81,6 +83,8 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
   (Step 4) and MUST poll (Step 7).
 - While a tunnel carries its session, an end MAY retire its publication and
   MAY stop polling.
+- A session that has lost every tunnel MUST end, failing with
+  `DeadlineExceeded`, once none has carried it for `rejoin_budget_seconds`.
 
 ## Consumes
 

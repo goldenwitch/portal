@@ -193,40 +193,45 @@ pub struct Lifecycle {
     pub publication_lifetime_seconds: u64,
     pub handshake_budget_seconds: u64,
     pub idle_timeout_seconds: u64,
+    pub rejoin_budget_seconds: u64,
     pub max_active_publications: u64,
 }
 
 impl Lifecycle {
     /// Lifecycle setting names in manifest order.
-    pub const NAMES: [&'static str; 4] = [
+    pub const NAMES: [&'static str; 5] = [
         "publication_lifetime_seconds",
         "handshake_budget_seconds",
         "idle_timeout_seconds",
+        "rejoin_budget_seconds",
         "max_active_publications",
     ];
 
     /// Each value with its name, in manifest order.
-    pub fn named(&self) -> [(&'static str, u64); 4] {
+    pub fn named(&self) -> [(&'static str, u64); 5] {
         let values = [
             self.publication_lifetime_seconds,
             self.handshake_budget_seconds,
             self.idle_timeout_seconds,
+            self.rejoin_budget_seconds,
             self.max_active_publications,
         ];
         core::array::from_fn(|index| (Self::NAMES[index], values[index]))
     }
 
-    pub fn from_ordered(values: [u64; 4]) -> Self {
+    pub fn from_ordered(values: [u64; 5]) -> Self {
         let [
             publication_lifetime_seconds,
             handshake_budget_seconds,
             idle_timeout_seconds,
+            rejoin_budget_seconds,
             max_active_publications,
         ] = values;
         Self {
             publication_lifetime_seconds,
             handshake_budget_seconds,
             idle_timeout_seconds,
+            rejoin_budget_seconds,
             max_active_publications,
         }
     }

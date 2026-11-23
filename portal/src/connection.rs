@@ -193,7 +193,7 @@ pub enum End {
 /// Why a pipe broke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lost {
-    /// The pair went `idle_timeout_seconds` without an established link.
+    /// The pair went `rejoin_budget_seconds` without an established link.
     Peer,
     /// The Portal retired while no established link was up.
     Retired,
@@ -207,8 +207,7 @@ pub enum ConnectionStatus {
     Unpaired,
     /// Paired, with an established link: nothing is published and no Dropspot is read.
     Linked,
-    /// Paired, and every link lost: finding the peer again, for `idle_timeout_seconds`, or
-    /// without limit when it is 0.
+    /// Paired, and every link lost: finding the peer again, for `rejoin_budget_seconds`.
     Rejoining,
     /// Every byte and the end arrived both ways: no more finding.
     Finished,
@@ -948,9 +947,9 @@ struct Pipe {
     /// This end's session key.
     key: SessionKey,
     state: Arc<Cell<ConnectionState>>,
-    /// How long a pair may go without an established link, and a closed connection lingers
-    /// without progress.
-    patience: Option<Duration>,
+    /// `rejoin_budget_seconds`: how long a pair may go without an established link. A closed
+    /// connection lingers as long without progress.
+    patience: Duration,
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
     /// The session key this end is paired with.
@@ -977,11 +976,10 @@ struct Pipe {
 
 impl Pipe {
     fn new(key: SessionKey, lifecycle: Lifecycle, state: Arc<Cell<ConnectionState>>) -> Self {
-        let idle = lifecycle.idle_timeout_seconds;
         Self {
             key,
             state,
-            patience: (idle > 0).then(|| Duration::from_secs(idle)),
+            patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
             peer: None,
             exchanged: false,
@@ -1064,18 +1062,12 @@ impl Pipe {
             // again with each byte acknowledged or received.
             let moved = (progress.acked, progress.received, progress.end_acked);
             if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
-                linger_until = Some(
-                    self.patience
-                        .map(|patience| later(Instant::now(), patience)),
-                );
+                linger_until = Some(later(Instant::now(), self.patience));
             }
             last_moved = moved;
             if self.exchanged && !self.finished && !has_link {
                 if rejoin_by.is_none() {
-                    rejoin_by = Some(
-                        self.patience
-                            .map(|patience| later(Instant::now(), patience)),
-                    );
+                    rejoin_by = Some(later(Instant::now(), self.patience));
                 }
             } else {
                 rejoin_by = None;
@@ -1088,11 +1080,15 @@ impl Pipe {
             tokio::select! {
                 biased;
                 _ = state.until(|state| state.local > local) => {}
-                () = or_never(linger_until.flatten().map(tokio::time::sleep_until)) => {
+                () = or_never(linger_until.map(tokio::time::sleep_until)) => {
                     break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
-                () = or_never(rejoin_by.flatten().map(tokio::time::sleep_until)) => {
-                    break self.unreachable(local, Lost::Peer);
+                () = or_never(rejoin_by.map(tokio::time::sleep_until)) => {
+                    let end = self.unreachable(local, Lost::Peer);
+                    if end == End::Broken(Lost::Peer) {
+                        self.state.fail(Failure::DeadlineExceeded);
+                    }
+                    break end;
                 }
                 () = &mut retired, if !is_retired => is_retired = true,
                 Some(reply) = severs.recv() => waiting.push(reply),
@@ -1529,7 +1525,7 @@ mod tests {
     /// A pipe handed `tunnels` tunnels, numbered from 0, and what it sends on each.
     fn pipe(tunnels: u64) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
         let state = Arc::new(Cell::new(ConnectionState::default(), None));
-        let mut pipe = Pipe::new(key(), Lifecycle::from_ordered([0; 4]), state);
+        let mut pipe = Pipe::new(key(), Lifecycle::from_ordered([0; 5]), state);
         let sent = (0..tunnels)
             .map(|id| {
                 let (out, sent) = mpsc::unbounded_channel();

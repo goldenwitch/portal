@@ -71,7 +71,7 @@ pub fn settings(dropspots: usize, port: u16) -> ManifestSettings {
                 denominator: 3,
             },
         },
-        lifecycle: Lifecycle::from_ordered([600, 10, 10, 4]),
+        lifecycle: Lifecycle::from_ordered([600, 10, 10, 10, 4]),
     }
 }
 

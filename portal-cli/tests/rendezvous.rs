@@ -5,7 +5,7 @@ mod support;
 
 use std::{io::ErrorKind, sync::Arc};
 
-use portal::{Connection, ConnectionState, ConnectionStatus, End, Local, Lost, Portal};
+use portal::{Connection, ConnectionState, ConnectionStatus, End, Failure, Local, Lost, Portal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
@@ -210,6 +210,11 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let broken = dog.settled("the staying pipe ended", &mut stays).await;
         assert_eq!(broken.ended(), Some(End::Broken(Lost::Peer)), "{broken:?}");
+        // The rejoin budget ran out, which is a failure of its own category.
+        let failure = dog
+            .event("the pipe's failure", stays.wait_for_failure())
+            .await;
+        assert_eq!(failure.ok(), Some(Failure::DeadlineExceeded));
         let write = dog
             .event("a write to the broken pipe", staying.write_all(b"more"))
             .await;
@@ -228,7 +233,7 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
         // end, and a slow rendezvous stalls on the wait for them, not on an early pipe that gave
         // up.
         let community = deploy(4, |settings| {
-            settings.lifecycle.idle_timeout_seconds = 2 * WATCHDOG.as_secs()
+            settings.lifecycle.rejoin_budget_seconds = 2 * WATCHDOG.as_secs()
         });
         let [early, late] = portals(&community.manifest);
         let mut early = early.connect(&[loopback()], vec![]).unwrap();
