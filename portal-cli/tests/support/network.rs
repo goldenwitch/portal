@@ -9,7 +9,7 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, DropspotWriter, GROUP_SECRET_BYTES, Observed, OsEntropy,
+    CatcherTunnel, DropspotReader, DropspotWriter, Find, GROUP_SECRET_BYTES, Observed, OsEntropy,
     Pitcher, PitcherTunnel, Portal, PortalKey, Publication, PublicationState,
     bytes::{BufMut, Bytes},
     core::{
@@ -166,6 +166,11 @@ pub fn publishing(dog: &Dog, portal: &Arc<Portal>) -> (Pitcher, Publication) {
 
 pub fn loopback() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+}
+
+/// How a pipe finds its peer by both roles: found at a loopback address, and looking.
+pub fn both() -> Find {
+    Find::pitch(&[loopback()]).and(Find::catch())
 }
 
 /// A pitcher by hand: writes each round of `rounds`, sealed under `portal`'s group, to its

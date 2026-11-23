@@ -24,7 +24,9 @@ use zeroize::Zeroizing;
 
 pub use bytes;
 pub use catcher::{CatchTelemetry, Catcher, CatcherState, CatcherStatus};
-pub use connection::{Connection, ConnectionState, ConnectionStatus, End, Local, Lost, Progress};
+pub use connection::{
+    Connection, ConnectionState, ConnectionStatus, End, Find, Local, Lost, Progress,
+};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;

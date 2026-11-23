@@ -11,18 +11,30 @@ A portal is a pipe to one other member of its group. A member opens it with
 its group's secret `portal.key`, minted from a community
 ([Step 1](spec/steps/01-mint-community.md),
 [Step 2](spec/steps/02-mint-portal.md)) by
-[`portal-cli`](portal-cli/README.md#workflow), and an address where its peer
-can reach it. The bytes written into one portal come out of the other.
+[`portal-cli`](portal-cli/README.md#workflow), and says how it finds its peer.
+The bytes written into one portal come out of the other.
 
 ```text
 # Alice and Bob each hold a copy of the same portal.key.
+# Alice can be reached at an address. Bob cannot.
 
-# Alice                                    # Bob
-portal = open("portal.key", alice_addr)    portal = open("portal.key", bob_addr)
-portal.write("hello")                      text = portal.read()       # "hello"
-reply = portal.read()    # "hi"            portal.write("hi")
-portal.close()                             portal.close()
+# Alice                                          # Bob
+portal = open("portal.key", pitch(alice_addr))   portal = open("portal.key", catch())
+portal.write("hello")                            text = portal.read()       # "hello"
+reply = portal.read()    # "hi"                  portal.write("hi")
+portal.close()                                   portal.close()
 ```
+
+`open` composes how the portal finds its peer from these parts:
+
+| Part | Meaning |
+| --- | --- |
+| `pitch(address)` | Be found at `address`, a UDP address where the peer can reach the portal, which listens there and publishes it. A portal behind a forwarded port gives two: the address it listens at, and the one its peer reaches. |
+| `catch()` | Look for the peer. It needs no address. |
+| `within(time)` | Give up if no peer is found in that time. |
+
+Two portals meet when one pitches and the other catches. A portal that does
+both meets its peer whichever of the two can be reached.
 
 - `open` and `write` do not wait for the peer: the bytes leave once it is
   found.
@@ -32,14 +44,12 @@ portal.close()                             portal.close()
   it did not.
 - If the path between the two breaks, the portal finds its peer again. That
   shows as a pause, with no byte lost or repeated.
-- The address is a UDP address where the peer can reach the portal, which
-  listens there and publishes it. A portal behind a forwarded port gives two:
-  the address it listens at, and the one its peer reaches.
 
 The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
 
 ```rust
-let mut portal = Portal::open("portal.key", &["192.0.2.10:7000".parse()?], vec![])?;
+let find = Find::pitch(&["192.0.2.10:7000".parse()?]).and(Find::catch());
+let mut portal = Portal::open("portal.key", find)?;
 portal.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 ```
 

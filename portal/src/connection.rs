@@ -12,10 +12,11 @@
 //!   with `Ack`. The writer keeps what is unacknowledged and sends it again on the next tunnel
 //!   if one fails; the reader drops what it already has. `End` gives a stream's length.
 //! - A connection is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
-//!   it publishes and polls until it is `Linked`, then retires its publication and stops
-//!   polling, and starts both again when its last established tunnel is lost. Once a tunnel
-//!   was established the session has started, and from then it publishes and polls under its
-//!   `rejoin_key` in place of the group key, so only its peer finds it.
+//!   it publishes, polls, or both, as its `Find` says, until it is `Linked`, then retires its
+//!   publication and stops polling, and starts again when its last established tunnel is
+//!   lost. Once a tunnel was established the session has started: what it published under the
+//!   group key retires at that moment, and from then it publishes and polls under its
+//!   `rejoin_key`, so only its peer finds it.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
 //!   byte of the peer's, so either side that has read a body's end and ended its own closes
 //!   that tunnel knowing nothing is in flight either way.
@@ -201,7 +202,8 @@ pub enum End {
 /// Why a pipe broke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lost {
-    /// The pair went `rejoin_budget_seconds` without an established link.
+    /// No peer was found within `Find::within`, or the pair went `rejoin_budget_seconds`
+    /// without an established link.
     Peer,
     /// The Portal retired while no established link was up.
     Retired,
@@ -340,82 +342,145 @@ pub struct Connection {
     severs: mpsc::UnboundedSender<oneshot::Sender<u64>>,
 }
 
+/// How a portal finds its peer, composed of its parts: `pitch` to be found, `catch` to look,
+/// `and` for both, and `within` to give up. Two portals meet when one pitches and the other
+/// catches.
+#[derive(Debug, Clone)]
+pub struct Find {
+    /// Where it reads knocks, and what it publishes: the bound addresses when empty.
+    pitch: Option<(Vec<SocketAddr>, Vec<SocketAddr>)>,
+    catch: bool,
+    within: Option<Duration>,
+}
+
+impl Find {
+    /// Be found: read knocks at sockets bound at `listen`, and publish their addresses.
+    pub fn pitch(listen: &[SocketAddr]) -> Self {
+        Self {
+            pitch: Some((listen.to_vec(), Vec::new())),
+            catch: false,
+            within: None,
+        }
+    }
+
+    /// Look for the peer. It needs no address.
+    pub fn catch() -> Self {
+        Self {
+            pitch: None,
+            catch: true,
+            within: None,
+        }
+    }
+
+    /// Every part of this and of `other`; where both have one, `other`'s.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            pitch: other.pitch.or(self.pitch),
+            catch: self.catch || other.catch,
+            within: other.within.or(self.within),
+        }
+    }
+
+    /// Publish `addresses`, where knocks reach a listening address, in place of the listening
+    /// addresses: a portal behind a forwarded port publishes its public one. It changes nothing
+    /// without `pitch`.
+    pub fn advertise(mut self, addresses: Vec<SocketAddr>) -> Self {
+        if let Some((_, advertise)) = &mut self.pitch {
+            *advertise = addresses;
+        }
+        self
+    }
+
+    /// Give up, breaking the pipe with `DeadlineExceeded`, when no peer is found within `time`
+    /// of opening. Without it a portal looks until it is closed.
+    pub fn within(mut self, time: Duration) -> Self {
+        self.within = Some(time);
+        self
+    }
+}
+
 impl Portal {
     /// Turns the `portal.key` at `path` and opens a pipe to another member of its group, as
     /// `turn` and `connect` do.
-    pub fn open(
-        path: impl AsRef<Path>,
-        listen: &[SocketAddr],
-        advertise: Vec<SocketAddr>,
-    ) -> Result<Connection, Error> {
-        Self::turn(path)?.connect(listen, advertise)
+    pub fn open(path: impl AsRef<Path>, find: Find) -> Result<Connection, Error> {
+        Self::turn(path)?.connect(find)
     }
 
-    /// Opens the pipe: pitches from sockets bound at `listen`, publishing `advertise` (the bound
-    /// addresses when empty), and catches at the same time, for as long as no tunnel carries the
+    /// Opens the pipe, finding its peer as `find` says, for as long as no tunnel carries the
     /// pipe. Bytes can be written at once; they leave once a peer is found.
-    pub fn connect(
-        self: &Arc<Self>,
-        listen: &[SocketAddr],
-        advertise: Vec<SocketAddr>,
-    ) -> Result<Connection, Error> {
+    pub fn connect(self: &Arc<Self>, find: Find) -> Result<Connection, Error> {
         let state = Arc::new(Cell::new(ConnectionState::default(), None));
-        let pitcher = Pitcher::bind(
-            self,
-            listen,
-            Some(sink(&state, |connection| &mut connection.pitch)),
-        )?;
-        let addresses = pitcher.local_addresses().to_vec();
-        let advertise = if advertise.is_empty() {
-            addresses.clone()
-        } else {
-            advertise
-        };
-        if advertise
-            .iter()
-            .any(|address| address.ip().is_unspecified())
-        {
-            return Err(Error::new(
-                Failure::InvalidMessage,
-                "an unspecified address cannot be published; advertise where knocks arrive",
-            ));
-        }
         let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
-        let writes = sink(&state, |connection| &mut connection.writes);
-        let publication = pitcher.publish_with(advertise.clone(), Some(writes.clone()), None)?;
-        let catch = sink(&state, |connection| &mut connection.catch);
-        let pitcher = Arc::new(pitcher);
         let lifecycle = self.key.manifest().settings().lifecycle;
-        let (rejoin, keys) = (Rejoin::default(), Keys::group());
+        let (advert, keys) = (Adverts::default(), Keys::group());
         let group_key = Zeroizing::new(*self.key.group_key());
-        let discovery = (rejoin.clone(), keys.clone());
-        let pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
-        let (local, far) = tokio::io::duplex(PIPE_BYTES);
+        let discovery = (advert.clone(), keys.clone());
+        let mut pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
+        pipe.find_within = find.within;
         let (tunnels, found) = mpsc::channel(EVENTS);
-        let (severs, orders) = mpsc::unbounded_channel();
 
-        let finders = (
-            tokio::spawn(publish_while_unlinked(
-                self.clone(),
-                pitcher.clone(),
-                publication,
-                Published {
-                    addresses: advertise,
-                    writes,
-                    rejoin: rejoin.clone(),
-                },
-                state.observe(),
-                tunnels.clone(),
-            )),
+        // The pitching part: sockets, a publication, and the task that keeps one.
+        let mut addresses = Vec::new();
+        let (pitcher, publisher) = match find.pitch {
+            Some((listen, advertise)) => {
+                let pitcher = Pitcher::bind(
+                    self,
+                    &listen,
+                    Some(sink(&state, |connection| &mut connection.pitch)),
+                )?;
+                addresses = pitcher.local_addresses().to_vec();
+                let advertise = if advertise.is_empty() {
+                    addresses.clone()
+                } else {
+                    advertise
+                };
+                if advertise
+                    .iter()
+                    .any(|address| address.ip().is_unspecified())
+                {
+                    return Err(Error::new(
+                        Failure::InvalidMessage,
+                        "an unspecified address cannot be published; advertise where knocks arrive",
+                    ));
+                }
+                let writes = sink(&state, |connection| &mut connection.writes);
+                let publication =
+                    pitcher.publish_with(advertise.clone(), Some(writes.clone()), None)?;
+                advert.lock().expect("advert lock").publication = Some(publication);
+                let pitcher = Arc::new(pitcher);
+                let publisher = tokio::spawn(publish_while_unlinked(
+                    self.clone(),
+                    pitcher.clone(),
+                    Published {
+                        addresses: advertise,
+                        writes,
+                        advert,
+                    },
+                    state.observe(),
+                    tunnels.clone(),
+                ));
+                (Some(pitcher), publisher)
+            }
+            None => (None, tokio::spawn(async { Vec::new() })),
+        };
+        // The catching part: the task that polls.
+        let catching = if find.catch {
+            let catch = sink(&state, |connection| &mut connection.catch);
             tokio::spawn(catch_while_unlinked(
                 self.clone(),
                 catch,
                 keys,
                 state.observe(),
                 tunnels,
-            )),
-        );
+            ))
+        } else {
+            tokio::spawn(async {})
+        };
+
+        let (local, far) = tokio::io::duplex(PIPE_BYTES);
+        let (severs, orders) = mpsc::unbounded_channel();
+        let finders = (publisher, catching);
         tokio::spawn(pipe.run(self.clone(), pitcher, far, found, orders, finders));
         Ok(Connection {
             local: Some(local),
@@ -431,7 +496,7 @@ impl Connection {
         self.state.observe()
     }
 
-    /// The addresses the connection reads knocks at.
+    /// The addresses the connection reads knocks at: none unless it pitches.
     pub fn local_addresses(&self) -> &[SocketAddr] {
         &self.addresses
     }
@@ -572,14 +637,18 @@ impl Tunnel {
     }
 }
 
-/// A session's `rejoin_key`, from when the session starts: what it publishes under in place of
-/// the group key.
-type Rejoin = Arc<Mutex<Option<DiscoveryKey>>>;
-
-/// The key a publication starts under: none until the session has started.
-fn discovery_key(rejoin: &Rejoin) -> Option<DiscoveryKey> {
-    rejoin.lock().expect("rejoin key lock").clone()
+/// What a pipe advertises, shared by the pipe and its publisher under one lock, so a publication
+/// is never made or kept under a key the session has left.
+#[derive(Default)]
+struct Advert {
+    /// The session's `rejoin_key`, from when the session starts: what it publishes under in
+    /// place of the group key.
+    key: Option<DiscoveryKey>,
+    /// The publication kept while no tunnel carries the pipe.
+    publication: Option<Publication>,
 }
+
+type Adverts = Arc<Mutex<Advert>>;
 
 /// Whether no tunnel carries the pipe while it still finds its peer.
 fn is_unlinked(state: &ConnectionState) -> bool {
@@ -589,12 +658,11 @@ fn is_unlinked(state: &ConnectionState) -> bool {
     )
 }
 
-/// What a pipe publishes: its addresses, where its writes are counted, and the key it seals
-/// under once its session has started.
+/// What a pipe publishes: its addresses, where its writes are counted, and its advert.
 struct Published {
     addresses: Vec<SocketAddr>,
     writes: Sink<WriteTelemetry>,
-    rejoin: Rejoin,
+    advert: Adverts,
 }
 
 /// Keeps a publication while no tunnel carries the pipe, renewing it once it ends, and retires
@@ -604,33 +672,36 @@ struct Published {
 async fn publish_while_unlinked(
     portal: Arc<Portal>,
     pitcher: Arc<Pitcher>,
-    publication: Publication,
     published: Published,
     mut state: Observed<ConnectionState>,
     tunnels: mpsc::Sender<Tunnel>,
 ) -> Vec<Observed<PublicationState>> {
     let period = i64::try_from(portal.parameters.round_period_ms).unwrap_or(i64::MAX);
+    let advert = || published.advert.lock().expect("advert lock");
     let mut published_ms = portal.clock.now_ms();
-    let mut publications = vec![publication.state()];
-    let mut publication = Some(publication);
+    let mut publications: Vec<_> = advert()
+        .publication
+        .iter()
+        .map(Publication::state)
+        .collect();
     loop {
         let unlinked = is_unlinked(&state.now());
         if !unlinked {
             // A tunnel carries the pipe: it advertises nothing until none does. A handshake
             // still running for the publication fails with it.
-            drop(publication.take());
+            drop(advert().publication.take());
         }
         // A renewal reads only the publication's status. It waits a round period after the last
         // publish, too, so a publication that ends at once, or a tunnel lost at once, cannot
         // make it spin; that is also how long a failed renewal waits to try again.
         let renew_at = published_ms.saturating_add(period);
+        let current = advert().publication.as_ref().map(Publication::state);
         let due = async {
             if !unlinked {
                 std::future::pending::<()>().await;
             }
-            if let Some(publication) = &publication {
-                let _ = publication
-                    .state()
+            if let Some(mut current) = current {
+                let _ = current
                     .until(|state| state.status != PublicationStatus::Active)
                     .await;
             }
@@ -658,23 +729,28 @@ async fn publish_while_unlinked(
                 if !portal.is_open() {
                     break;
                 }
+                // Made under the advert's lock, with the key read under it: the session cannot
+                // start between the two.
+                let mut advert = advert();
                 // The old publication goes first so the new one is not refused for its place.
-                drop(publication.take());
-                publication = pitcher
+                drop(advert.publication.take());
+                advert.publication = pitcher
                     .publish_with(
                         published.addresses.clone(),
                         Some(published.writes.clone()),
-                        discovery_key(&published.rejoin),
+                        advert.key.clone(),
                     )
                     .ok();
-                if let Some(publication) = &publication {
+                if let Some(publication) = &advert.publication {
                     publications.retain(|published| !published.now().is_settled());
                     publications.push(publication.state());
                 }
+                drop(advert);
                 published_ms = portal.clock.now_ms();
             }
         }
     }
+    drop(advert().publication.take());
     publications
 }
 
@@ -1020,12 +1096,15 @@ struct Pipe {
     patience: Duration,
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
+    /// `Find::within`: how long the pipe may take to find its first peer.
+    find_within: Option<Duration>,
     /// The far end this end is paired with, and the `rejoin_key` the two share.
     peer: Option<(Peer, DiscoveryKey)>,
     /// The group key the `rejoin_key` is derived under.
     group_key: Zeroizing<[u8; 32]>,
-    /// Where the publisher reads the `rejoin_key`, set when the session starts.
-    rejoin: Rejoin,
+    /// What the pipe advertises: its publication, and the `rejoin_key` every publication is
+    /// sealed under from when the session starts.
+    advert: Adverts,
     /// The keys the catcher opens under. Until the session starts: the group key, and the
     /// `rejoin_key` of each peer this end accepted, whose session may have started without
     /// this end knowing. From then: the session's `rejoin_key` alone.
@@ -1054,18 +1133,19 @@ impl Pipe {
     fn new(
         key: SessionKey,
         group_key: Zeroizing<[u8; 32]>,
-        (rejoin, keys): (Rejoin, Arc<Mutex<Keys>>),
+        (advert, keys): (Adverts, Arc<Mutex<Keys>>),
         lifecycle: Lifecycle,
         state: Arc<Cell<ConnectionState>>,
     ) -> Self {
         Self {
             key,
             group_key,
-            rejoin,
+            advert,
             keys,
             state,
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
+            find_within: None,
             peer: None,
             exchanged: false,
             links: HashMap::new(),
@@ -1085,7 +1165,7 @@ impl Pipe {
     async fn run(
         mut self,
         portal: Arc<Portal>,
-        pitcher: Arc<Pitcher>,
+        pitcher: Option<Arc<Pitcher>>,
         far: DuplexStream,
         mut found: mpsc::Receiver<Tunnel>,
         mut severs: mpsc::UnboundedReceiver<oneshot::Sender<u64>>,
@@ -1099,6 +1179,8 @@ impl Pipe {
         let mut linger_until = None;
         let mut last_moved = (0, 0, false);
         let mut rejoin_by = None;
+        // When the pipe gives up on a first peer, if it was given a time to find one in.
+        let find_by = self.find_within.map(|time| later(Instant::now(), time));
         let mut buffer = vec![0; DATA_LIMIT_BYTES];
         // At most one chunk of the peer's bytes waits for the application.
         let mut pending: Option<Bytes> = None;
@@ -1162,13 +1244,15 @@ impl Pipe {
             }
             let room = WINDOW - self.outbound.len();
             let take = room.min(DATA_LIMIT_BYTES);
+            // The time to find a peer in runs out only for a session that has not started.
+            let find_by = find_by.filter(|_| !self.exchanged);
             tokio::select! {
                 biased;
                 _ = state.until(|state| state.local > local) => {}
                 () = or_never(linger_until.map(tokio::time::sleep_until)) => {
                     break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
-                () = or_never(rejoin_by.map(tokio::time::sleep_until)) => {
+                () = or_never(rejoin_by.or(find_by).map(tokio::time::sleep_until)) => {
                     let end = self.unreachable(local, Lost::Peer);
                     if end == End::Broken(Lost::Peer) {
                         self.state.fail(Failure::DeadlineExceeded);
@@ -1269,7 +1353,9 @@ impl Pipe {
         let told = async {
             let telling = async {
                 while tunnels.join_next().await.is_some() {}
-                let _ = tokio::time::timeout(CLOSE_GRACE, pitcher.wait_idle()).await;
+                if let Some(pitcher) = &pitcher {
+                    let _ = tokio::time::timeout(CLOSE_GRACE, pitcher.wait_idle()).await;
+                }
             };
             tokio::select! {
                 () = telling => {}
@@ -1379,28 +1465,27 @@ impl Pipe {
                     .key
                     .open_hello(&link.pins, &hello)
                     .ok_or(UNAUTHORIZED)?;
+                // `join`'s last check, before the peer is compared: the two agreement keys agree.
+                let rejoin_key = self
+                    .key
+                    .rejoin_key(&peer, &self.group_key)
+                    .ok_or(UNAUTHORIZED)?;
                 match &self.peer {
                     Some((paired, _)) if *paired != peer => return Err(Closed::AnotherSession),
                     Some(_) => {}
-                    None => {
-                        let rejoin_key = self
-                            .key
-                            .rejoin_key(&peer, &self.group_key)
-                            .ok_or(UNAUTHORIZED)?;
-                        if !link.pitched {
-                            // This end's `Ack` may start the peer's session before this end
-                            // hears of it, so it looks for the peer under their key from now.
-                            let mut keys = self.keys.lock().expect("catcher key lock");
-                            keys.others.retain(|(key, _)| *key != rejoin_key);
-                            keys.others.push((rejoin_key.clone(), None));
-                        }
-                        self.peer = Some((peer, rejoin_key));
-                    }
+                    None => self.peer = Some((peer, rejoin_key.clone())),
                 }
                 link.peer = Some(peer);
                 link.ours = true;
                 // The catcher answers at once; the pitcher, once the catcher's `Ack` arrives.
                 if !link.pitched {
+                    if !self.exchanged {
+                        // This end's `Ack` may start the peer's session before this end hears
+                        // of it, so it looks for the peer under their key from now.
+                        let mut keys = self.keys.lock().expect("catcher key lock");
+                        keys.others.retain(|(key, _)| *key != rejoin_key);
+                        keys.others.push((rejoin_key, None));
+                    }
                     link.send(Frame::Ack {
                         received: self.progress.received,
                         ended: self.peer_end == Some(self.progress.received),
@@ -1483,7 +1568,12 @@ impl Pipe {
         {
             // The session has started: from here it publishes and catches under its
             // `rejoin_key` alone.
-            *self.rejoin.lock().expect("rejoin key lock") = Some(rejoin_key.clone());
+            let mut advert = self.advert.lock().expect("advert lock");
+            advert.key = Some(rejoin_key.clone());
+            // What it published under the group key retires here, under the lock its publisher
+            // publishes under: no round is sealed under the group key from now.
+            drop(advert.publication.take());
+            drop(advert);
             let mut keys = self.keys.lock().expect("catcher key lock");
             keys.group = false;
             keys.others = vec![(rejoin_key.clone(), None)];
@@ -1670,7 +1760,7 @@ mod tests {
         let mut pipe = Pipe::new(
             key(),
             Zeroizing::new(GROUP_KEY),
-            (Rejoin::default(), Keys::group()),
+            (Adverts::default(), Keys::group()),
             Lifecycle::from_ordered([0; 5]),
             state,
         );
@@ -1753,14 +1843,15 @@ mod tests {
             .unwrap();
         let mut first = publication.state();
         let (tunnels, _found) = mpsc::channel(EVENTS);
+        let advert = Adverts::default();
+        advert.lock().unwrap().publication = Some(publication);
         let publisher = tokio::spawn(publish_while_unlinked(
             portal.clone(),
             pitcher,
-            publication,
             Published {
                 addresses: advertise,
                 writes,
-                rejoin: Rejoin::default(),
+                advert,
             },
             state.observe(),
             tunnels,
@@ -1881,7 +1972,8 @@ mod tests {
             .iter()
             .map(|(key, expires)| (key.clone(), expires.is_some()))
             .collect();
-        (discovery_key(&pipe.rejoin), keys.group, others)
+        let publishes_under = pipe.advert.lock().unwrap().key.clone();
+        (publishes_under, keys.group, others)
     }
 
     #[test]
@@ -1921,6 +2013,62 @@ mod tests {
         pipe.on_event(Event::Down(0));
         assert_eq!(paired(&pipe), None);
         // It is free to pair with anyone, and still catches under that peer's key for a while.
+        assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_retires_what_it_published_under_the_group_key() {
+        let portal = portal();
+        let listen = [SocketAddr::from((Ipv4Addr::LOCALHOST, 0))];
+        let pitcher = Pitcher::bind(&portal, &listen, None).unwrap();
+        let publication = pitcher
+            .publish_with(pitcher.local_addresses().to_vec(), None, None)
+            .unwrap();
+        let published = publication.state();
+        let (mut pipe, _sent) = pipe(1);
+        pipe.advert.lock().unwrap().publication = Some(publication);
+        let peer = key();
+
+        // Joined, with no `Ack` yet: the session has not started, and its publication stands.
+        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert_eq!(published.now().status, PublicationStatus::Active);
+        // The `Ack` starts the session. By the time the pipe has taken it in, with no publisher
+        // running at all, nothing is published under the group key.
+        pipe.on_event(Event::Frame(0, ACCEPTED));
+        assert_eq!(published.now().status, PublicationStatus::Retired);
+        assert!(portal.publications.lock().unwrap().is_empty());
+        let advert = pipe.advert.lock().unwrap();
+        assert!(advert.publication.is_none());
+        assert!(
+            advert.key.is_some(),
+            "the next publication takes the rejoin key"
+        );
+    }
+
+    #[test]
+    fn every_ack_sent_before_the_start_leaves_the_end_looking_for_that_peer() {
+        // The peer is heard first on a tunnel this end pitched, where this end sends no `Ack`
+        // yet, and then on one it caught, where it does.
+        let (mut pipe, mut sent) = pipe(2);
+        pipe.links.get_mut(&0).unwrap().pitched = true;
+        let peer = key();
+        let shared = peer
+            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .unwrap();
+
+        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert!(sent[0].try_recv().is_err());
+        assert_eq!(discovery(&pipe), (None, true, vec![]));
+        pipe.on_event(Event::Frame(1, hello(&peer, 1)));
+        assert_eq!(sent[1].try_recv().ok(), Some(ACCEPTED));
+        assert_eq!(
+            discovery(&pipe),
+            (None, true, vec![(shared.clone(), false)])
+        );
+        // Both tunnels are lost before the peer answers: it may have started on that `Ack`.
+        pipe.on_event(Event::Down(0));
+        pipe.on_event(Event::Down(1));
+        assert_eq!(paired(&pipe), None);
         assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
     }
 

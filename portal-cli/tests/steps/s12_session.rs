@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 use portal::{OsEntropy, core::session::SessionKey, http, quinn};
 
 use crate::support::{
-    network::{deploy, loopback, portals, publishing},
+    network::{both, deploy, portals, publishing},
     watchdog::watched,
 };
 
@@ -75,7 +75,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         });
         let [member, other] = portals(&community.manifest);
         // One end of a session, which finds no peer here: the other member only catches.
-        let session = member.connect(&[loopback()], vec![]).unwrap();
+        let session = member.connect(both()).unwrap();
         dog.show("the session's end", session.state());
         let catcher = other.catcher();
         dog.show("the catcher", catcher.state());

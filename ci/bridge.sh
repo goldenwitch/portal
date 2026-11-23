@@ -66,7 +66,7 @@ open_portal() {
         listen+=" --listen '[fd77:77::$host]:7000'"
     fi
     run --name "$name" "${address[@]}" -v "$work/$key:/key:ro" "$image" sh -c \
-        "echo '$message' | /opt/portal/examples/open /key/portal.key $listen --timeout $timeout"
+        "echo '$message' | /opt/portal/examples/open /key/portal.key $listen --catch --timeout $timeout"
 }
 open_portal first member 100 "hello from the first member" 120
 open_portal second member 101 "hello from the second member" 120
