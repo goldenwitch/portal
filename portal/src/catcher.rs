@@ -564,6 +564,7 @@ async fn dial(
     Ok(CatcherTunnel {
         window: contact.window,
         pins,
+        ready: Instant::now(),
         connection,
         sender,
         driver,

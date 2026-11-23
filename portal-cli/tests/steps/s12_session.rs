@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use portal::{OsEntropy, core::session::SessionKey, http, quinn};
+use portal::{OsEntropy, bytes::Bytes, core::session::SessionKey, http, quinn};
 
 use crate::support::{
     network::{both, deploy, portals, publishing},
@@ -112,6 +112,34 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
             .unwrap();
         closed_by_pitcher(
             dog.event("the tunnel with no request closed", tunnel.quic().closed())
+                .await,
+        );
+
+        // The session's request and a `Hello` that joins the tunnel, and then no `Ack`: the
+        // tunnel never comes to carry the session.
+        let tunnel = dog
+            .event("a third tunnel to the session's pitcher", catcher.catch())
+            .await
+            .unwrap();
+        let request = http::Request::builder()
+            .method("POST")
+            .uri("https://portal/")
+            .body(())
+            .unwrap();
+        let mut stream = tunnel.sender().send_request(request).await.unwrap();
+        let answer = dog
+            .event("the pitcher's answer", stream.recv_response())
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), http::StatusCode::OK);
+        let key = SessionKey::generate(&member.parameters().protocol, &mut OsEntropy).unwrap();
+        let hello = key.hello(tunnel.pins());
+        let mut frame = (1 + hello.len() as u32).to_be_bytes().to_vec();
+        frame.push(0);
+        frame.extend_from_slice(&hello);
+        stream.send_data(Bytes::from(frame)).await.unwrap();
+        closed_by_pitcher(
+            dog.event("the tunnel with no `Ack` closed", tunnel.quic().closed())
                 .await,
         );
     });

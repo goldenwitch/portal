@@ -172,6 +172,8 @@ impl PitcherTunnel {
 pub struct CatcherTunnel {
     pub(crate) window: u64,
     pub(crate) pins: Pins,
+    /// When its handshake completed.
+    pub(crate) ready: tokio::time::Instant,
     pub(crate) connection: quinn::Connection,
     pub(crate) sender: SendRequest,
     pub(crate) driver: JoinHandle<()>,

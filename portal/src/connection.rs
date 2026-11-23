@@ -635,6 +635,14 @@ impl Tunnel {
             Self::Caught(tunnel) => *tunnel.pins(),
         }
     }
+
+    /// When its handshake completed.
+    fn ready(&self) -> Instant {
+        match self {
+            Self::Pitched(tunnel) => tunnel.ready,
+            Self::Caught(tunnel) => tunnel.ready,
+        }
+    }
 }
 
 /// A tunnel on its way to the pipe. A caught one comes with the sender its catcher waits on:
@@ -840,7 +848,6 @@ async fn run_tunnel(
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: mpsc::Sender<Event>,
     mut state: Observed<ConnectionState>,
-    budget: Duration,
 ) -> u64 {
     match tunnel {
         Tunnel::Caught(tunnel) => {
@@ -849,7 +856,7 @@ async fn run_tunnel(
         }
         Tunnel::Pitched(tunnel) => {
             let quic = tunnel.quic().clone();
-            carry_pitched(id, *tunnel, outgoing, &events, &mut state, budget).await;
+            carry_pitched(id, *tunnel, outgoing, &events, &mut state).await;
             quic.closed().await;
         }
     }
@@ -907,19 +914,17 @@ async fn carry_caught(
     }
 }
 
-/// A pitched tunnel's request, which must come within the handshake budget, and its frames
-/// both ways. The connection is closed when it returns.
+/// A pitched tunnel's request and its frames both ways. The pipe closes a tunnel whose request
+/// does not come in time, as any that does not come to carry the session. The connection is
+/// closed when it returns.
 async fn carry_pitched(
     id: u64,
     mut tunnel: PitcherTunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: &mpsc::Sender<Event>,
     state: &mut Observed<ConnectionState>,
-    budget: Duration,
 ) {
     let quic = tunnel.quic().clone();
-    // Step 12 gives the request `handshake_budget_seconds` from the handshake.
-    let deadline = later(tunnel.ready, budget);
     let setup = async {
         let Some((request, stream)) = tunnel.next_request().await.ok().flatten() else {
             return Ok(None);
@@ -940,7 +945,7 @@ async fn carry_pitched(
             .map(|()| (send, receive)))
     };
     let set_up = tokio::select! {
-        set_up = tokio::time::timeout_at(deadline, setup) => set_up.unwrap_or(Ok(None)),
+        set_up = setup => set_up,
         () = stops_finding(state) => Ok(None),
     };
     let (send, receive) = match set_up {
@@ -1064,13 +1069,17 @@ struct Link {
     /// What a caught tunnel's catcher waits on before it knocks again: dropped once the tunnel
     /// is established, or with the link.
     decided: Option<oneshot::Sender<()>>,
+    /// When it is closed unless it has come to carry the session: `handshake_budget_seconds`
+    /// after its handshake.
+    join_by: Instant,
 }
 
 impl Link {
-    fn new(pins: Pins, pitched: bool, out: mpsc::UnboundedSender<Frame>) -> Self {
+    fn new(pins: Pins, pitched: bool, join_by: Instant, out: mpsc::UnboundedSender<Frame>) -> Self {
         Self {
             pins,
             pitched,
+            join_by,
             out: Some(out),
             peer: None,
             ours: false,
@@ -1126,7 +1135,8 @@ struct Pipe {
     /// `rejoin_budget_seconds`: how long a pair may go without an established link. A closed
     /// connection lingers as long without progress.
     patience: Duration,
-    /// How long a pitched tunnel may take to send its request.
+    /// `handshake_budget_seconds`: how long a tunnel may take, from its handshake, to carry the
+    /// session.
     budget: Duration,
     /// `Find::within`: how long the pipe may take to find its first peer.
     find_within: Option<Duration>,
@@ -1276,6 +1286,7 @@ impl Pipe {
             if is_retired && !has_link && !self.finished {
                 break self.unreachable(local, Lost::Retired);
             }
+            let join_by = self.expire(Instant::now());
             let room = WINDOW - self.outbound.len();
             let take = room.min(DATA_LIMIT_BYTES);
             // The time to find a peer in runs out only for a session that has not started.
@@ -1293,6 +1304,7 @@ impl Pipe {
                     }
                     break end;
                 }
+                () = or_never(join_by.map(tokio::time::sleep_until)) => {}
                 () = &mut retired, if !is_retired => is_retired = true,
                 Some(reply) = severs.recv() => waiting.push(reply),
                 delivered = local_write.write(pending.as_deref().unwrap_or_default()),
@@ -1332,7 +1344,8 @@ impl Pipe {
                     self.connections.insert(id, tunnel.quic().clone());
                     let (out, outgoing) = mpsc::unbounded_channel();
                     let pitched = matches!(tunnel, Tunnel::Pitched(_));
-                    let mut link = Link::new(tunnel.pins(), pitched, out);
+                    let join_by = later(tunnel.ready(), self.budget);
+                    let mut link = Link::new(tunnel.pins(), pitched, join_by, out);
                     link.decided = decided;
                     link.send(Frame::Hello(self.key.hello(&link.pins)));
                     self.links.insert(id, link);
@@ -1342,7 +1355,6 @@ impl Pipe {
                         outgoing,
                         events_out.clone(),
                         self.state.observe(),
-                        self.budget,
                     ));
                 }
                 read = local_read.read(&mut buffer[..take]),
@@ -1426,6 +1438,26 @@ impl Pipe {
 
     fn has_link(&self) -> bool {
         self.links.values().any(Link::established)
+    }
+
+    /// Closes every tunnel that has not come to carry the session by its time, and returns
+    /// when the next is due.
+    fn expire(&mut self, now: Instant) -> Option<Instant> {
+        let overdue: Vec<u64> = self
+            .links
+            .iter()
+            .filter(|(_, link)| !link.established() && link.join_by <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in overdue {
+            self.state.fail(Failure::DeadlineExceeded);
+            self.close(id, H3_NO_ERROR, b"");
+        }
+        self.links
+            .values()
+            .filter(|link| !link.established())
+            .map(|link| link.join_by)
+            .min()
     }
 
     /// How a pipe that can no longer reach its peer ends: a closed one whose every byte and end
@@ -1810,7 +1842,9 @@ mod tests {
         let sent = (0..tunnels)
             .map(|id| {
                 let (out, sent) = mpsc::unbounded_channel();
-                pipe.links.insert(id, Link::new(pins(id), pitched, out));
+                let far = later(Instant::now(), Duration::from_secs(3_600));
+                pipe.links
+                    .insert(id, Link::new(pins(id), pitched, far, out));
                 sent
             })
             .collect();
@@ -2113,6 +2147,38 @@ mod tests {
         pipe.on_event(Event::Down(1));
         assert_eq!(paired(&pipe), None);
         assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_that_does_not_come_to_carry_the_session_in_time_is_closed() {
+        let (mut pipe, _sent) = pipe(3);
+        let mut state = pipe.state.observe();
+        let peer = key();
+        let now = Instant::now();
+        let (due, later_on) = (now + Duration::from_secs(1), now + Duration::from_secs(5));
+        // Tunnel 0 carries the session. Tunnel 1 is joined and waits for the peer's `Ack`, and
+        // tunnel 2 has heard nothing.
+        for frame in [hello(&peer, 0), ACCEPTED] {
+            pipe.on_event(Event::Frame(0, frame));
+        }
+        pipe.on_event(Event::Frame(1, hello(&peer, 1)));
+        for (id, join_by) in [(0, due), (1, due), (2, later_on)] {
+            pipe.links.get_mut(&id).unwrap().join_by = join_by;
+        }
+
+        // Before its time nothing closes, and the next time due is named.
+        assert_eq!(pipe.expire(now), Some(due));
+        assert_eq!(pipe.links.len(), 3);
+        // At its time the joined tunnel closes. The one that carries the session stays, and
+        // the other is not yet due.
+        assert_eq!(pipe.expire(due), Some(later_on));
+        assert!(pipe.links.contains_key(&0) && !pipe.links.contains_key(&1));
+        assert_eq!(
+            state.wait_for_failure().await.ok(),
+            Some(Failure::DeadlineExceeded)
+        );
+        assert_eq!(pipe.expire(later_on), None);
+        assert_eq!(pipe.links.len(), 1);
     }
 
     #[test]

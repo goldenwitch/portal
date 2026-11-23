@@ -79,7 +79,7 @@ Each side's half of the conversation is a stream of bytes numbered from 0.
 `Ack` says the sender holds its peer's stream below `received`, and with
 `ended` 1, all of it.
 
-- The pitcher MUST close a tunnel whose request has not come within
+- A side MUST close a tunnel that does not carry its session within
   `handshake_budget_seconds` of its handshake.
 - The catcher MUST send an `Ack` when a tunnel is joined, and the pitcher
   when the tunnel carries its session, before any `Data` or `End`, so a
