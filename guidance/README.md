@@ -12,5 +12,7 @@ against, using the [discovery formalism](../spec/formalism.md) and the
    sets.
 3. [Sizing slots, rounds, and polls](sizing.md): the slot, round, and poll
    settings, and what they cost each party.
-4. [Versions and publishing](versions-and-publishing.md): the community's
+4. [Choosing the lifecycle budgets](lifecycle.md): how long a portal waits,
+   and how the budgets depend on each other.
+5. [Versions and publishing](versions-and-publishing.md): the community's
    identity, its name, and how to publish it.

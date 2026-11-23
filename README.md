@@ -36,14 +36,15 @@ portal.close()                                   portal.close()
 Two portals meet when one pitches and the other catches. A portal that does
 both meets its peer whichever of the two can be reached.
 
-- `open` and `write` do not wait for the peer: the bytes leave once it is
-  found.
+- `open` does not wait for the peer, and `write` waits only once about a
+  megabyte is unsent: the bytes leave when the peer is found.
 - `read` waits for the peer's next bytes. A portal carries a stream, so one
   `write` may arrive across several reads.
 - `close` ends the portal once what was written has arrived, and reports if
   it did not.
 - If the path between the two breaks, the portal finds its peer again. That
-  shows as a pause, with no byte lost or repeated.
+  shows as a pause, with no byte lost or repeated. It gives up after its
+  community's `rejoin_budget_seconds`.
 
 The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
 
