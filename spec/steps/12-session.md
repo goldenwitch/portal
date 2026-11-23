@@ -81,8 +81,10 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 
 - The pitcher MUST close a tunnel whose request has not come within
   `handshake_budget_seconds` of its handshake.
-- A side MUST send an `Ack` when a tunnel is joined, and again whenever what
-  it says changes.
+- The catcher MUST send an `Ack` when a tunnel is joined, and the pitcher
+  when the tunnel carries its session, so a catcher's session never starts
+  before its pitcher's. Each MUST send an `Ack` again whenever what it says
+  changes.
 - A side MUST NOT send `Data` or `End` on a tunnel that does not carry the
   session, and MUST send its stream there in order, from an offset its peer
   has acknowledged.
@@ -96,7 +98,7 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 ## Finding the peer
 
 - While no tunnel carries its session, an end MUST keep a publication active
-  (Step 4) and MUST poll (Step 7).
+  (Step 4), poll (Step 7), or both.
 - While a tunnel carries its session, an end MAY retire its publication and
   MAY stop polling.
 - Once its session has started, an end MUST seal and open pitches under
@@ -112,7 +114,7 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 
 - Each ready tunnel and its two pins, from Step 11.
 - `group_key`, from Step 3.
-- A publication and a poll, from Steps 4 and 7.
+- A publication, a poll, or both, from Steps 4 and 7.
 - Secure entropy and a monotonic clock, from the portal's platform.
 
 ## Produces

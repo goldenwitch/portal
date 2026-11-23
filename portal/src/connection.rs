@@ -3,9 +3,11 @@
 //!
 //! - `Hello` joins a tunnel to the session. One that does not verify, or that names another
 //!   session, closes its tunnel. A connection pairs with the first key that joins and answers
-//!   it with an `Ack` of how much of that peer's stream it has received; the first `Ack` each
-//!   way establishes the tunnel. From then the pair is for life, so bytes never mix between
-//!   members; until then, a pair can be released (`Pipe::release`).
+//!   it with an `Ack` of how much of that peer's stream it has received: the tunnel's catcher
+//!   at once, its pitcher once the catcher's `Ack` has arrived, so a pitcher's session never
+//!   starts after its catcher's. The first `Ack` each way establishes the tunnel. From then the
+//!   pair is for life, so bytes never mix between members; until then, a pair can be released
+//!   (`Pipe::release`).
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
 //!   with `Ack`. The writer keeps what is unacknowledged and sends it again on the next tunnel
 //!   if one fails; the reader drops what it already has. `End` gives a stream's length.
@@ -940,6 +942,9 @@ async fn write_frames(mut sending: Sending, mut outgoing: mpsc::UnboundedReceive
 struct Link {
     /// The tunnel's two pins, which each side's `Hello` on it signs.
     pins: Pins,
+    /// Whether this side is the tunnel's pitcher, which sends its first `Ack` only once the
+    /// catcher's has arrived.
+    pitched: bool,
     /// Where its frames go, sent once its request is set up; `None` once this side's body on
     /// it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
@@ -955,9 +960,10 @@ struct Link {
 }
 
 impl Link {
-    fn new(pins: Pins, out: mpsc::UnboundedSender<Frame>) -> Self {
+    fn new(pins: Pins, pitched: bool, out: mpsc::UnboundedSender<Frame>) -> Self {
         Self {
             pins,
+            pitched,
             out: Some(out),
             peer: None,
             ours: false,
@@ -1207,7 +1213,8 @@ impl Pipe {
                     self.progress.tunnels += 1;
                     self.connections.insert(id, tunnel.quic().clone());
                     let (out, outgoing) = mpsc::unbounded_channel();
-                    let link = Link::new(tunnel.pins(), out);
+                    let pitched = matches!(tunnel, Tunnel::Pitched(_));
+                    let link = Link::new(tunnel.pins(), pitched, out);
                     link.send(Frame::Hello(self.key.hello(&link.pins)));
                     self.links.insert(id, link);
                     tunnels.spawn(run_tunnel(
@@ -1380,21 +1387,25 @@ impl Pipe {
                             .key
                             .rejoin_key(&peer, &self.group_key)
                             .ok_or(UNAUTHORIZED)?;
-                        // This end's `Ack` may start the peer's session before this end
-                        // hears of it, so it looks for the peer under their key from now.
-                        let mut keys = self.keys.lock().expect("catcher key lock");
-                        keys.others.retain(|(key, _)| *key != rejoin_key);
-                        keys.others.push((rejoin_key.clone(), None));
-                        drop(keys);
+                        if !link.pitched {
+                            // This end's `Ack` may start the peer's session before this end
+                            // hears of it, so it looks for the peer under their key from now.
+                            let mut keys = self.keys.lock().expect("catcher key lock");
+                            keys.others.retain(|(key, _)| *key != rejoin_key);
+                            keys.others.push((rejoin_key.clone(), None));
+                        }
                         self.peer = Some((peer, rejoin_key));
                     }
                 }
                 link.peer = Some(peer);
                 link.ours = true;
-                link.send(Frame::Ack {
-                    received: self.progress.received,
-                    ended: self.peer_end == Some(self.progress.received),
-                });
+                // The catcher answers at once; the pitcher, once the catcher's `Ack` arrives.
+                if !link.pitched {
+                    link.send(Frame::Ack {
+                        received: self.progress.received,
+                        ended: self.peer_end == Some(self.progress.received),
+                    });
+                }
                 Ok(None)
             }
             Frame::Data(offset, bytes) => {
@@ -1421,10 +1432,16 @@ impl Pipe {
                 if !link.ours {
                     return Err(BROKEN);
                 }
-                let first = !link.theirs;
+                let (first, pitched) = (!link.theirs, link.pitched);
                 link.theirs = true;
                 self.on_ack(received, ended)?;
                 if first {
+                    if pitched && let Some(link) = self.links.get(&id) {
+                        link.send(Frame::Ack {
+                            received: self.progress.received,
+                            ended: self.peer_end == Some(self.progress.received),
+                        });
+                    }
                     self.establish(id);
                 }
                 Ok(None)
@@ -1642,8 +1659,13 @@ mod tests {
 
     const GROUP_KEY: [u8; 32] = [5; 32];
 
-    /// A pipe handed `tunnels` tunnels, numbered from 0, and what it sends on each.
+    /// A pipe handed `tunnels` tunnels it caught, numbered from 0, and what it sends on each.
     fn pipe(tunnels: u64) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
+        pipe_of(tunnels, false)
+    }
+
+    /// A pipe handed `tunnels` tunnels, all pitched or all caught, and what it sends on each.
+    fn pipe_of(tunnels: u64, pitched: bool) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
         let state = Arc::new(Cell::new(ConnectionState::default(), None));
         let mut pipe = Pipe::new(
             key(),
@@ -1655,7 +1677,7 @@ mod tests {
         let sent = (0..tunnels)
             .map(|id| {
                 let (out, sent) = mpsc::unbounded_channel();
-                pipe.links.insert(id, Link::new(pins(id), out));
+                pipe.links.insert(id, Link::new(pins(id), pitched, out));
                 sent
             })
             .collect();
@@ -1900,6 +1922,39 @@ mod tests {
         assert_eq!(paired(&pipe), None);
         // It is free to pair with anyone, and still catches under that peer's key for a while.
         assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+    }
+
+    #[test]
+    fn a_pitcher_acknowledges_only_once_its_catcher_has() {
+        let peer = key();
+        let shared = |pipe: &Pipe| {
+            peer.rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+                .unwrap()
+        };
+
+        // The catcher answers the pitcher's `Hello` at once, and from then looks for a peer that
+        // may start without it.
+        let (mut caught, mut sent) = pipe_of(1, false);
+        caught.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert_eq!(sent[0].try_recv().ok(), Some(ACCEPTED));
+        let candidate = shared(&caught);
+        assert_eq!(discovery(&caught), (None, true, vec![(candidate, false)]));
+
+        // The pitcher says nothing to the catcher's `Hello`: no `Ack` of its own can start the
+        // catcher's session before its own, so it has no one to look for yet.
+        let (mut pitched, mut sent) = pipe_of(1, true);
+        pitched.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert!(sent[0].try_recv().is_err());
+        assert_eq!(discovery(&pitched), (None, true, vec![]));
+        // The catcher's `Ack` starts the pitcher's session, and only then does it answer.
+        pitched.on_event(Event::Frame(0, ACCEPTED));
+        assert!(pitched.links[&0].established());
+        assert_eq!(sent[0].try_recv().ok(), Some(ACCEPTED));
+        let started = shared(&pitched);
+        assert_eq!(
+            discovery(&pitched),
+            (Some(started.clone()), false, vec![(started, false)])
+        );
     }
 
     #[tokio::test]
