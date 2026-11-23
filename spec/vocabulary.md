@@ -73,7 +73,7 @@ shown here.
 - **Observed window**: a window whose key the catcher has rebuilt from
   correctly opened pitches that meet the quorum.
 - **Knock**: the first packet a catcher sends directly to a pitcher, keyed by
-  an observed window's key. The dial is the knock and the pitcher's reply.
+  an observed window's key.
 - **Session**: one conversation between two portals that outlives the tunnels
   that carry it (Step 12).
 
@@ -88,7 +88,6 @@ shown here.
   answers only a valid knock, at most once per window.
 - **Ready tunnel**: the HTTP/3 connection authenticated by both pinned keys,
   with its two pins (Step 11).
-- **Joined tunnel**: a ready tunnel that carries a session (Step 12).
 
 The publication belongs to the pitcher of a rendezvous and the discovery to
 its catcher; a portal never holds both for the same rendezvous. Each step

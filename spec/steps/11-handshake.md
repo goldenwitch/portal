@@ -11,7 +11,7 @@ client, and the pitcher accepts it, as the TLS server, from the source its
 knock admitted. Each side authenticates with the tunnel key whose pin it sent
 and accepts only the key whose pin it received. The one idea: pinning a key
 the window vouched for is all the authentication the tunnel needs, so
-nothing here names anyone, reads a clock, or adds to TLS.
+nothing here names anyone or adds to TLS.
 
 ## Connection
 
@@ -52,10 +52,10 @@ accept(admission) -> Connection                  # the pitcher
   retired publication never yields a tunnel.
 - Each side MUST set QUIC's `max_idle_timeout` to `idle_timeout_seconds`.
   The connection lives as long as it is not idle that long, and QUIC's own
-  keep-alive is how a side keeps it: while the application holds the tunnel,
-  each side SHOULD send a PING whenever its end has been silent for half of
-  `idle_timeout_seconds`, which also keeps any address translation on the
-  path open. A conversation in progress is never cut off by age.
+  keep-alive is how a side keeps it: each side SHOULD send a PING whenever
+  its end has been silent for half of `idle_timeout_seconds`, which also
+  keeps any address translation on the path open. A conversation in progress
+  is never cut off by age.
 - When a handshake fails or is abandoned, or a connection closes or times
   out, each side MUST drop its tunnel key. A closed connection needs a new
   knock.
@@ -73,5 +73,4 @@ accept(admission) -> Connection                  # the pitcher
 ## Produces
 
 - For each side, a ready tunnel: an HTTP/3 connection authenticated by both
-  pinned keys, which the application uses directly, the window it belongs
-  to, and its two pins.
+  pinned keys, the window it belongs to, and its two pins.

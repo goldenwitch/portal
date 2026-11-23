@@ -8,7 +8,7 @@ hold the tunnel with.
 
 The catcher knocks with each discovery from Step 9: one UDP datagram to each
 of the window's addresses, carrying the pin of a fresh tunnel key and keyed
-by the window's `key`. The pitcher reads every datagram that reaches those
+by the window's `key`. The pitcher reads the datagrams that reach those
 addresses, silently, and replies only to a knock made with the key of one of
 its live windows, with the pin of its own fresh tunnel key. The one idea:
 only the pitcher and a catcher that rebuilt the window hold its key, so the
@@ -97,10 +97,8 @@ answer(datagram, source) -> nothing
     fail KnockRejected
 ```
 
-- The pitcher MUST read every datagram that reaches its addresses from a
-  source it has not admitted with `answer`, and MUST send nothing in response
-  to one that fails: a failed `check` or `KnockRejected` is recorded only
-  locally.
+- The pitcher MUST send nothing in response to a datagram that fails
+  `answer`: a failed `check` or `KnockRejected` is recorded only locally.
 - The pitcher MUST forget a window's `key` once the window is no longer live.
   A publication then has at most
   `window_rounds + floor(knock_lifetime_ms / round_period_ms)` live windows,

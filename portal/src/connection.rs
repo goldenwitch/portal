@@ -226,7 +226,7 @@ pub enum ConnectionStatus {
 }
 
 impl ConnectionStatus {
-    /// Whether the pipe still publishes and catches.
+    /// Whether the pipe still looks for its peer whenever no tunnel carries it.
     fn is_finding(self) -> bool {
         matches!(self, Self::Unpaired | Self::Linked | Self::Rejoining)
     }

@@ -38,8 +38,8 @@ use crate::{
 /// A key that takes the group key's place in discovery.
 pub(crate) type DiscoveryKey = Zeroizing<[u8; 32]>;
 
-/// How many unread datagrams an address queues before it drops more. Step 10 states no such
-/// bound, though no pitcher can read every datagram of an unbounded flood with `answer`.
+/// How many unread datagrams an address queues before it drops more: no pitcher can read every
+/// datagram of an unbounded flood with `answer`.
 const KNOCK_QUEUE: usize = 1024;
 
 /// How long a source stays admitted after its handshake fails or its tunnel closes, so QUIC's

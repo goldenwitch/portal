@@ -60,9 +60,6 @@ open_window(w, addresses) -> Window
 - The two secrets and each `Split` MUST draw from secure entropy.
 - `addresses` MUST be literal IP socket addresses where the pitcher accepts
   knocks, in its order of preference.
-- `Rebuild` gives `width_secret` from shares of `width` at `Q` distinct
-  indices, and `length_secret` from shares of `length` at `K` distinct
-  indices; fewer shares reveal nothing about them.
 - The pitcher MUST keep each window's `key` and `addresses`.
 - Each `address_key` seals exactly once, so its zero nonce never repeats.
 

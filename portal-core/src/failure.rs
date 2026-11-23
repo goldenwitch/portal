@@ -7,7 +7,6 @@ pub enum Failure {
     ClockUnavailable,
     InvalidMessage,
     InvalidState,
-    DiscoveryAuthenticationFailed,
     PeerNotAuthorized,
     PublicationInactive,
     KnockRejected,

@@ -125,11 +125,11 @@ failure.
 ## Error and state contract
 
 Local failure categories are `InvalidPortalKey`, `ClockUnavailable`,
-`InvalidMessage`, `InvalidState`, `DiscoveryAuthenticationFailed`,
-`PeerNotAuthorized`, `PublicationInactive`, `KnockRejected`,
-`CapacityExceeded`, and `DeadlineExceeded`. They describe semantics, not frozen
-Rust names. A pitcher reports a rejected knock only locally. Errors and
-telemetry redact secrets, opened pitches, window keys, and knock MACs.
+`InvalidMessage`, `InvalidState`, `PeerNotAuthorized`, `PublicationInactive`,
+`KnockRejected`, `CapacityExceeded`, and `DeadlineExceeded`. They describe
+semantics, not frozen Rust names. A pitcher reports a rejected knock only
+locally. Errors and telemetry redact secrets, opened pitches, window keys, and
+knock MACs.
 
 ```text
 PortalKeyTurned -> DiscoveryAuthenticated -> KnockAnswered
@@ -139,8 +139,8 @@ PortalKeyTurned -> DiscoveryAuthenticated -> KnockAnswered
 The pitcher uses its registered publication in place of received discovery,
 and a valid knock in place of a received reply. Each peer records only
 transitions justified by evidence it verified; the two views progress
-asynchronously. Discovery handoffs, verified TLS peers, ready tunnels, and
-joined tunnels are distinct types or private construction boundaries. Pending states time out
+asynchronously. Discovery handoffs, verified TLS peers, and ready tunnels are
+distinct types or private construction boundaries. Pending states time out
 under the handshake budget. Admission control comes before expensive issuance
 or decryption where possible, and no transition depends on logging.
 

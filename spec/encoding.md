@@ -29,7 +29,7 @@ Parsers consume the whole input, reject trailing, truncated, or oversized data
 and arithmetic overflow, and enforce canonical representation before any
 cryptographic or state acceptance. They accept only the schemas that the
 encoding, the manifest document, and the steps define. Anything else fails
-with `InvalidMessage`, except where Step 2 names `InvalidPortalKey`. No schema
+with `InvalidMessage`, except where a step names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
 manifest decides every schema.
 
@@ -57,9 +57,3 @@ A scalar is an integer modulo ℓ, the order of the field that the `window_key`
 role's component shares over. `Scalar(x)` is its encoding by that field's
 `encoding`, the one exception to big-endian integers. A parser accepts only
 values below ℓ.
-
-## Tests
-
-Portal's encodings are checked by round-trip, tamper, and rejection tests, not
-by recorded byte vectors. Its cryptographic libraries are checked against
-their published test vectors.

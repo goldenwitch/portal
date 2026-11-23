@@ -178,11 +178,10 @@ composes them:
 
 - A component is a table, `[protocol.components.NAME]`. Its `algorithm` names
   its type, and every line after that is the type's own configuration.
-- A slot holds the name of the component that fills it. Each role in
-  `[protocol.roles]` is a slot, and so is each part a component has, such as
-  HMAC's `hash`.
-- A reader reads each component by its type, then resolves every slot to a
-  component that provides what the slot needs.
+- Each role in `[protocol.roles]` holds the name of the component that fills
+  it, and so does each part a component has, such as HMAC's `hash`.
+- A reader reads each component by its type, then resolves every role and
+  part to a component that provides what it needs.
 
 | Type | Configuration | Provides |
 | --- | --- | --- |
