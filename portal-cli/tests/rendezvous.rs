@@ -308,30 +308,23 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
         let outsider = outsider.connect(both()).unwrap();
         let outside = dog.show("the outsider's pipe", outsider.state());
 
-        // The session loses every tunnel and finds its peer again, under its own key.
-        let established =
-            [&first_state, &second_state].map(|state| state.now().progress.established);
-        let severed = dog
-            .event("every established link severed", first.sever_tunnels())
-            .await;
-        assert!(severed >= 1);
-        for (what, state, before) in [
-            (
-                "the first pipe linked again",
-                &mut first_state,
-                established[0],
-            ),
-            (
-                "the second pipe linked again",
-                &mut second_state,
-                established[1],
-            ),
-        ] {
-            dog.reach(what, state, |state| {
-                state.status == ConnectionStatus::Linked && state.progress.established > before
-            })
-            .await;
-        }
+        // The session loses every tunnel. A tunnel the first pipe had not yet established when
+        // it severed the rest carries the session on, so it severs until the second pipe has
+        // no established link either.
+        dog.event("the second pipe lost every established link", async {
+            let lost = second_state.wait_for(ConnectionStatus::Rejoining);
+            tokio::pin!(lost);
+            loop {
+                tokio::select! {
+                    biased;
+                    lost = &mut lost => break lost.map(drop),
+                    severed = first.sever_tunnels() => assert!(severed >= 1),
+                }
+            }
+        })
+        .await
+        .expect("the second pipe is still finding its peer");
+        // It finds its peer again, under its own key, and carries bytes.
         dog.event("the first pipe took bytes", first.write_all(b"again"))
             .await
             .unwrap();

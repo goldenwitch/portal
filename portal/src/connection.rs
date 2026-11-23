@@ -1214,6 +1214,8 @@ impl Pipe {
             if local == Local::Aborted {
                 break End::Abandoned;
             }
+            // A request whose asker stopped waiting is dropped, not carried out later.
+            waiting.retain(|reply| !reply.is_closed());
             if !waiting.is_empty() && self.has_link() {
                 let severed = self.sever();
                 for reply in waiting.drain(..) {
