@@ -70,29 +70,29 @@ join(session, tunnel, hello) -> nothing
 
 A session's two ends find each other by rendezvous, as any two members do,
 and neither knows which of them will be found. So each end takes both roles
-while no tunnel carries its session, and neither role while one does.
+while no tunnel carries its session, and is free to leave both while one
+does.
 
 - While no tunnel carries its session, an end MUST keep a publication active
   (Step 4), replacing it when it ends, and MUST poll (Step 7), both at once.
   It answers knocks for its own windows, knocks every other window it
   observes, and gives each ready tunnel that either role yields to `join`.
-- Once a tunnel carries the session, the end MUST retire its publication and
-  MUST stop polling. A session with a tunnel writes nothing to the Dropspots
-  and reads nothing from them, so they see it only while it looks for its
-  peer.
-- A handshake still running when the publication retires fails, as Step 11
-  requires. A tunnel whose handshake completed first is kept, and carries the
-  session too once it joins.
+- Once a tunnel carries the session, the end MAY retire its publication and
+  MAY stop polling. An end that does both writes nothing to the Dropspots and
+  reads nothing from them, so they see it only while it looks for its peer.
+  An end that keeps a role can gain another tunnel through it, and that
+  tunnel carries the session too once it joins.
+- A handshake still running when a publication retires fails, as Step 11
+  requires. A tunnel whose handshake completed first is kept.
 - An end learns that a tunnel is lost when its connection closes or times out
   (Step 11). A lost path closes nothing, so `idle_timeout_seconds` sets how
-  soon it is noticed. When no tunnel carries the session any longer, the end
-  starts again, with a new publication.
+  soon it is noticed. When no tunnel carries the session any longer, the
+  first rule holds again.
 
 ## Consumes
 
 - Each ready tunnel and its two pins, from Step 11.
-- A publication of its own and a poll, from Steps 4 and 7, while no tunnel
-  carries the session.
+- A publication of its own and a poll, from Steps 4 and 7.
 - Secure entropy, from the portal's platform.
 
 ## Produces

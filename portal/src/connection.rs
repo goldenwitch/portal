@@ -13,9 +13,9 @@
 //!   with `Ack`. The writer keeps what is unacknowledged and resends it on the next tunnel if
 //!   one fails; the reader drops what it already has.
 //! - `End` carries the total.
-//! - A connection is at the Dropspots only while no tunnel carries it (Step 12): it publishes
-//!   and polls until it is `Linked`, then retires its publication and stops polling, and
-//!   starts both again when its last established tunnel is lost.
+//! - A connection is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
+//!   it publishes and polls until it is `Linked`, then retires its publication and stops
+//!   polling, and starts both again when its last established tunnel is lost.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
 //!   byte of the peer's, so either side that has read a body's end and ended its own closes
 //!   that tunnel knowing nothing is in flight either way.

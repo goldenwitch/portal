@@ -107,8 +107,9 @@ yields a tunnel.
   its session key, and a tunnel carries the session only once the signature
   of the session's peer has verified on it. Only the two portals that started
   a session can continue it, though any member can start one: a group has no
-  member identities. While a tunnel carries a session, its ends write nothing
-  to the Dropspots and read nothing from them.
+  member identities. While a tunnel carries a session, its ends are free to
+  leave the Dropspots, so a session need show them nothing but its search for
+  its peer.
 
 ## Verification transitions
 
