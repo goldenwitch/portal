@@ -93,9 +93,8 @@ yields a tunnel.
   member that rebuilt the window from its pitches holds, so a valid knock
   proves both the preshared trust and that the catcher observed the window. A
   knock that reaches the wrong location reveals only the catcher's own address
-  and one opaque packet. A pitcher silently reads every knock and replies only
-  to a valid one, at most once per window, and a catcher dials only literal
-  addresses taken from a window.
+  and one opaque packet. A pitcher replies only to a valid knock, at most once
+  per window, and a catcher dials only literal addresses taken from a window.
 - The knock and its reply carry the pins of fresh tunnel keys, vouched for by
   the window's key. The tunnel is standard HTTP/3 over QUIC with TLS 1.3, in
   which each side proves live possession of its pinned key, so the trust the

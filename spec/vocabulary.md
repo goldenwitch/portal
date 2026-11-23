@@ -17,8 +17,7 @@ shown here.
 - **PortalKey**: the verified community, `group_label`, and `group_secret`
   stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
   runtime Portal.
-- **Group**: the portals opened from copies of the same `PortalKey`. Every
-  member can find and reach every other member.
+- **Group**: the portals opened from copies of the same `PortalKey`.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
   other.
 - **Community manifest**: the named, versioned setting definition for one community,
@@ -98,8 +97,7 @@ owns one handoff and passes its result to the next.
   launched in parallel.
 - **Fire-and-forget**: runtime-owned execution launched at the dispatch
   boundary, with write outcomes retained as telemetry and no retransmission.
-- **Witnessed time**: the pitcher's own clock when it emits a round. It is
-  compared only with other witnessed times from the same pitcher.
+- **Witnessed time**: the pitcher's own clock when it emits a round.
 - **Handoff**: phase-owned data transferred to the operation that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
