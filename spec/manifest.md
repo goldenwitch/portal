@@ -104,6 +104,7 @@ address_key = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
+session = "portal.session"
 
 [protocol.components.sha256]
 algorithm = "SHA-256"
@@ -124,6 +125,9 @@ encoding = "32-bytes-little-endian"
 algorithm = "Shamir"
 field = "scalars"
 
+[protocol.components.signature]
+algorithm = "Ed25519"
+
 [protocol.roles]
 community_hash = "sha256"
 group_key = "hmac"
@@ -136,6 +140,7 @@ knock_key = "hmac"
 knock = "hmac"
 knock_reply = "hmac"
 pin = "sha256"
+session = "signature"
 
 [protocol.sealing]
 salt_bytes = 32
@@ -176,6 +181,7 @@ composes them:
 | `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
 | `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order; `Scalar(x)`; and a random scalar, which is 64 bytes of secure entropy reduced modulo `ℓ` |
 | `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ`, `Scalar`, and random scalars | `Split(secret, t)`, a polynomial modulo `ℓ` of degree `t - 1` that is `secret` at 0 and whose other coefficients are random scalars; `Share(sharing, i)`, its value at `i`; and `Rebuild(shares)`, Lagrange interpolation at 0 over `t` shares |
+| `Ed25519` (RFC 8032) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; `Sign(private, x)`, a signature of 64 bytes; and `Verify(public, x, signature)`, which holds only for a signature that `Sign` made of `x` with the pair's private key |
 
 | Role | Needs | Used for |
 | --- | --- | --- |
@@ -190,10 +196,11 @@ composes them:
 | `knock` | `MAC` | `knock` (Step 10) |
 | `knock_reply` | `MAC` | `reply` (Step 10) |
 | `pin` | `Hash` | A tunnel key's pin (Steps 10, 11) |
+| `session` | Key pairs, `Sign`, `Verify` | A session key and its `Hello` (Step 12) |
 
-Each role that needs `MAC` has a label, the entry of its name in
-`[protocol.labels]`. The steps write the label out where the role's `MAC`
-takes it.
+Each role that needs `MAC` or `Sign` has a label, the entry of its name in
+`[protocol.labels]`. The steps write the label out where the role's `MAC` or
+`Sign` takes it.
 
 ## Constraints
 
@@ -247,5 +254,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-b5d7412035d4c447e46a676a6854c207625d39c84abfade40003e9e738133dc2
+c82b3e99b95200a0615b7baff433a2d69a2281f83446b153dc480c28d03f1384
 ```

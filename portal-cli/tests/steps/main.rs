@@ -14,3 +14,4 @@ mod s08_open_slots;
 mod s09_observe_and_hand_off;
 mod s10_knock;
 mod s11_handshake;
+mod s12_session;

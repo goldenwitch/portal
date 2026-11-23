@@ -12,6 +12,14 @@ use crate::{
 /// A tunnel key's pin.
 pub type Pin = [u8; 32];
 
+/// A tunnel's two pins: Step 10's `pin_c`, of the catcher's tunnel key, and `pin_p`, of the
+/// pitcher's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pins {
+    pub catcher: Pin,
+    pub pitcher: Pin,
+}
+
 /// The length of a knock and of a reply.
 pub const KNOCK_BYTES: usize = 64;
 

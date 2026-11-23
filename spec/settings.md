@@ -32,8 +32,8 @@ version marker.
 | `write_path`, `read_path` | `/dropspot/write`, `/dropspot/read` | 6, 7 |
 | Round coordinate | `U64` per publication, starting at 0 | 4, 5, 9 |
 | `group_secret_bytes` | 32 | 2 |
-| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*` | 2, 4, 5, 8, 9, 10 |
-| [Components and roles](manifest.md#composition) | SHA-256, HMAC over it, ChaCha20-Poly1305, and Shamir over the Ed25519 scalar field, one for each role | 1, 2, 4, 5, 8, 9, 10, 11 |
+| Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.session` | 2, 4, 5, 8, 9, 10, 12 |
+| [Components and roles](manifest.md#composition) | SHA-256, HMAC over it, ChaCha20-Poly1305, Shamir over the Ed25519 scalar field, and Ed25519, one for each role | 1, 2, 4, 5, 8, 9, 10, 11, 12 |
 | `salt_bytes` | 32 | 5, 8 |
 | Index encoding | `U16` | 5, 8 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10 |

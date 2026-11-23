@@ -14,6 +14,7 @@ pub mod parameters;
 pub mod pitch;
 pub mod portal_key;
 pub mod publication;
+pub mod session;
 pub mod shamir;
 pub mod window;
 

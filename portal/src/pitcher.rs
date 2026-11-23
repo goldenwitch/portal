@@ -14,7 +14,7 @@ use bytes::Bytes;
 use http::StatusCode;
 use portal_core::{
     failure::Failure,
-    knock::{KNOCK_BYTES, Pin},
+    knock::{KNOCK_BYTES, Pin, Pins},
     publication::Publication as Rounds,
 };
 use quinn::{EndpointConfig, Runtime, TokioRuntime};
@@ -942,6 +942,10 @@ async fn handshake(
         .map_err(Error::tunnel)?;
     Ok(PitcherTunnel {
         window: admission.window,
+        pins: Pins {
+            catcher: admission.pin_c,
+            pitcher: *admission.tunnel_key.pin(),
+        },
         connection,
         h3,
     })

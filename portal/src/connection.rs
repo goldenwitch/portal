@@ -2,11 +2,13 @@
 //! request and response bodies are the tunnel's two directions. Over them, two connections run
 //! a small session:
 //!
-//! - Each connection draws a random session id and sends `Hello` on every tunnel. It pairs with
-//!   the first peer session it hears and answers it with an `Ack` of how much of that peer's
-//!   stream it has received; any other session gets `Refuse`. The first `Ack` each way
-//!   establishes the tunnel. From then the pair is for life, so bytes never mix between
-//!   members; until then, a pair can be released (`Pipe::release`).
+//! - Each connection draws a session key and sends its `Hello` on every tunnel (Step 12): its
+//!   public key, and its signature of the tunnel's two pins, which shows that the holder of
+//!   that key is at this tunnel's far end. A `Hello` that does not verify loses the tunnel. A
+//!   connection pairs with the first peer key it hears and answers it with an `Ack` of how
+//!   much of that peer's stream it has received; any other key gets `Refuse`. The first `Ack`
+//!   each way establishes the tunnel. From then the pair is for life, so bytes never mix
+//!   between members; until then, a pair can be released (`Pipe::release`).
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
 //!   with `Ack`. The writer keeps what is unacknowledged and resends it on the next tunnel if
 //!   one fails; the reader drops what it already has.
@@ -29,7 +31,12 @@ use std::{
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use http::{Method, Request, Response, StatusCode};
-use portal_core::{entropy, failure::Failure, manifest::Lifecycle};
+use portal_core::{
+    failure::Failure,
+    knock::Pins,
+    manifest::Lifecycle,
+    session::{HELLO_BYTES, SessionKey, SessionPublic},
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
     sync::{mpsc, oneshot},
@@ -73,8 +80,8 @@ const END: u8 = 4;
 /// One message of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Frame {
-    /// The sender's session id.
-    Hello([u8; 32]),
+    /// Step 12's `Hello`: the sender's session key, and its signature of this tunnel's pins.
+    Hello([u8; HELLO_BYTES]),
     /// The sender is paired with another session.
     Refuse,
     /// Stream bytes at an offset.
@@ -89,9 +96,9 @@ impl Frame {
     fn encode(&self) -> Bytes {
         let mut body = BytesMut::new();
         match self {
-            Self::Hello(session) => {
+            Self::Hello(hello) => {
                 body.put_u8(HELLO);
-                body.put_slice(session);
+                body.put_slice(hello);
             }
             Self::Refuse => body.put_u8(REFUSE),
             Self::Data(offset, bytes) => {
@@ -119,7 +126,7 @@ impl Frame {
     fn decode(mut body: Bytes) -> Option<Self> {
         let kind = body.try_get_u8().ok()?;
         let frame = match (kind, body.len()) {
-            (HELLO, 32) => Self::Hello(body[..].try_into().ok()?),
+            (HELLO, HELLO_BYTES) => Self::Hello(body[..].try_into().ok()?),
             (REFUSE, 0) => Self::Refuse,
             (DATA, length) if length > 8 => Self::Data(body.get_u64(), body),
             (ACK, 9) => {
@@ -366,7 +373,7 @@ impl Portal {
                 "an unspecified address cannot be published; advertise where knocks arrive",
             ));
         }
-        let session = entropy::bytes::<32>(&mut OsEntropy)
+        let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
         let writes = sink(&state, |connection| &mut connection.writes);
         let publication = pitcher.publish_with(advertise.clone(), Some(writes.clone()))?;
@@ -527,7 +534,7 @@ impl AsyncWrite for Connection {
 
 enum Tunnel {
     Pitched(Box<PitcherTunnel>),
-    Caught(CatcherTunnel),
+    Caught(Box<CatcherTunnel>),
 }
 
 impl Tunnel {
@@ -535,6 +542,13 @@ impl Tunnel {
         match self {
             Self::Pitched(tunnel) => tunnel.quic(),
             Self::Caught(tunnel) => tunnel.quic(),
+        }
+    }
+
+    fn pins(&self) -> Pins {
+        match self {
+            Self::Pitched(tunnel) => *tunnel.pins(),
+            Self::Caught(tunnel) => *tunnel.pins(),
         }
     }
 }
@@ -630,7 +644,7 @@ async fn catch_while_unlinked(
             _ = state.until(|state| !unlinked(state)) => {}
             caught = catcher.catch() => match caught {
                 Ok(tunnel) => {
-                    if tunnels.send(Tunnel::Caught(tunnel)).await.is_err() {
+                    if tunnels.send(Tunnel::Caught(Box::new(tunnel))).await.is_err() {
                         return;
                     }
                 }
@@ -822,13 +836,14 @@ async fn write_frames(mut sending: Sending, mut outgoing: mpsc::UnboundedReceive
 }
 
 /// One tunnel as the pipe sees it, from when the tunnel is handed to the pipe.
-#[derive(Default)]
 struct Link {
+    /// The tunnel's two pins, which each side's `Hello` on it signs.
+    pins: Pins,
     /// Where its frames go, sent once its request is set up; `None` once this side's body on
     /// it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
-    /// The session that said hello on it.
-    peer: Option<[u8; 32]>,
+    /// The session key whose `Hello` verified on it.
+    peer: Option<SessionPublic>,
     /// This side accepted the peer.
     ours: bool,
     /// The peer accepted this side.
@@ -840,6 +855,19 @@ struct Link {
 }
 
 impl Link {
+    fn new(pins: Pins, out: mpsc::UnboundedSender<Frame>) -> Self {
+        Self {
+            pins,
+            out: Some(out),
+            peer: None,
+            ours: false,
+            theirs: false,
+            refused: false,
+            sent: 0,
+            end_sent: false,
+        }
+    }
+
     fn established(&self) -> bool {
         self.ours && self.theirs && !self.refused
     }
@@ -879,14 +907,16 @@ fn transition(state: &Cell<ConnectionState>, status: ConnectionStatus) {
 
 /// The session's state, owned by one task.
 struct Pipe {
-    session: [u8; 32],
+    /// This end's session key.
+    key: SessionKey,
     state: Arc<Cell<ConnectionState>>,
     /// How long a pair may go without an established link, and a closed connection lingers
     /// without progress.
     patience: Option<Duration>,
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
-    peer: Option<[u8; 32]>,
+    /// The session key this end is paired with.
+    peer: Option<SessionPublic>,
     /// Whether a tunnel with the peer was ever established.
     exchanged: bool,
     links: HashMap<u64, Link>,
@@ -908,10 +938,10 @@ struct Pipe {
 }
 
 impl Pipe {
-    fn new(session: [u8; 32], lifecycle: Lifecycle, state: Arc<Cell<ConnectionState>>) -> Self {
+    fn new(key: SessionKey, lifecycle: Lifecycle, state: Arc<Cell<ConnectionState>>) -> Self {
         let idle = lifecycle.idle_timeout_seconds;
         Self {
-            session,
+            key,
             state,
             patience: (idle > 0).then(|| Duration::from_secs(idle)),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
@@ -1064,8 +1094,8 @@ impl Pipe {
                     self.progress.tunnels += 1;
                     self.connections.insert(id, tunnel.quic().clone());
                     let (out, outgoing) = mpsc::unbounded_channel();
-                    let link = Link { out: Some(out), ..Link::default() };
-                    link.send(Frame::Hello(self.session));
+                    let link = Link::new(tunnel.pins(), out);
+                    link.send(Frame::Hello(self.key.hello(&link.pins)));
                     self.links.insert(id, link);
                     tunnels.spawn(run_tunnel(
                         id,
@@ -1206,14 +1236,18 @@ impl Pipe {
             return Ok(None);
         };
         match frame {
-            Frame::Hello(session) => {
+            Frame::Hello(hello) => {
                 if link.peer.is_some() {
                     return Err(());
                 }
+                // Only the holder of the key it names, at this tunnel's far end, made one that
+                // opens.
+                let Some(session) = self.key.open_hello(&link.pins, &hello) else {
+                    self.state.fail(Failure::PeerNotAuthorized);
+                    return Err(());
+                };
                 link.peer = Some(session);
-                let acceptable =
-                    session != self.session && self.peer.is_none_or(|peer| peer == session);
-                if acceptable {
+                if self.peer.is_none_or(|peer| peer == session) {
                     self.peer = Some(session);
                     link.ours = true;
                     link.send(Frame::Ack {
@@ -1395,12 +1429,59 @@ impl Pipe {
 
 #[cfg(test)]
 mod tests {
+    use portal_core::manifest::{Manifest, Protocol};
+
     use super::*;
+
+    fn protocol() -> Protocol {
+        *Manifest::from_files(
+            include_bytes!("../../communities/loopback.community"),
+            include_bytes!("../../communities/loopback.hash"),
+        )
+        .unwrap()
+        .protocol()
+    }
+
+    fn key() -> SessionKey {
+        SessionKey::generate(&protocol(), &mut OsEntropy).unwrap()
+    }
+
+    /// The pins of the test's tunnel `id`.
+    fn pins(id: u64) -> Pins {
+        Pins {
+            catcher: [id as u8; 32],
+            pitcher: [!(id as u8); 32],
+        }
+    }
+
+    /// `key`'s `Hello` on tunnel `id`.
+    fn hello(key: &SessionKey, id: u64) -> Frame {
+        Frame::Hello(key.hello(&pins(id)))
+    }
+
+    /// A pipe handed `tunnels` tunnels, numbered from 0, and what it sends on each.
+    fn pipe(tunnels: u64) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
+        let state = Arc::new(Cell::new(ConnectionState::default(), None));
+        let mut pipe = Pipe::new(key(), Lifecycle::from_ordered([0; 4]), state);
+        let sent = (0..tunnels)
+            .map(|id| {
+                let (out, sent) = mpsc::unbounded_channel();
+                pipe.links.insert(id, Link::new(pins(id), out));
+                sent
+            })
+            .collect();
+        (pipe, sent)
+    }
+
+    const ACCEPTED: Frame = Frame::Ack {
+        received: 0,
+        ended: false,
+    };
 
     #[test]
     fn frames_round_trip_across_any_chunking() {
         let frames = vec![
-            Frame::Hello([7; 32]),
+            Frame::Hello([7; HELLO_BYTES]),
             Frame::Refuse,
             Frame::Data(9, Bytes::from_static(b"hello")),
             Frame::Data(0, Bytes::from(vec![3; FRAME_BYTES])),
@@ -1427,14 +1508,16 @@ mod tests {
         let oversized = ((MAX_FRAME + 1) as u32).to_be_bytes();
         let empty = 0u32.to_be_bytes();
         let unknown = [0, 0, 0, 1, 9];
-        let short_hello = [0, 0, 0, 2, HELLO, 1];
+        // A session id alone, as a `Hello` was before it carried a signature.
+        let mut bare_hello = vec![0, 0, 0, 33, HELLO];
+        bare_hello.extend([1; 32]);
         let empty_data = [0, 0, 0, 9, DATA, 0, 0, 0, 0, 0, 0, 0, 0];
         let bad_ack = [0, 0, 0, 10, ACK, 0, 0, 0, 0, 0, 0, 0, 1, 2];
         for body in [
             &oversized[..],
             &empty,
             &unknown,
-            &short_hello,
+            &bare_hello,
             &empty_data,
             &bad_ack,
         ] {
@@ -1442,26 +1525,59 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_tunnel_joins_a_session_only_by_the_peers_signature_of_its_own_pins() {
+        let (mut pipe, mut sent) = pipe(5);
+        let mut state = pipe.state.observe();
+        let (peer, member) = (key(), key());
+        // The session starts with `peer` on tunnel 0.
+        for frame in [hello(&peer, 0), ACCEPTED] {
+            assert_eq!(pipe.on_event(Event::Frame(0, frame)), None);
+        }
+        assert!(pipe.links[&0].established());
+
+        // The peer's `Hello` of tunnel 0, replayed on tunnel 1.
+        let replayed = hello(&peer, 0);
+        // The peer's key over another member's signature of tunnel 2's pins.
+        let Frame::Hello(mut renamed) = hello(&member, 2) else {
+            unreachable!()
+        };
+        renamed[..peer.public().len()].copy_from_slice(peer.public());
+        // This side's own `Hello` of tunnel 3, sent back to it.
+        let returned = Frame::Hello(pipe.key.hello(&pins(3)));
+        for (id, frame) in [(1, replayed), (2, Frame::Hello(renamed)), (3, returned)] {
+            assert_eq!(pipe.on_event(Event::Frame(id, frame)), None);
+            assert!(!pipe.links.contains_key(&id), "tunnel {id} is cut");
+            assert!(sent[id as usize].try_recv().is_err(), "nothing answers it");
+        }
+
+        // The peer's `Hello` of tunnel 4 joins it.
+        for frame in [hello(&peer, 4), ACCEPTED] {
+            assert_eq!(pipe.on_event(Event::Frame(4, frame)), None);
+        }
+        assert!(pipe.links[&4].established());
+        assert_eq!(pipe.peer, Some(*peer.public()));
+        assert_eq!((pipe.progress.established, pipe.progress.refused), (2, 0));
+        assert_eq!(
+            state.wait_for_failure().await.ok(),
+            Some(Failure::PeerNotAuthorized)
+        );
+    }
+
     #[test]
     fn a_late_acceptance_never_establishes_a_second_session() {
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
-        let mut pipe = Pipe::new([0; 32], Lifecycle::from_ordered([0; 4]), state);
-        pipe.links.extend((0..3).map(|id| (id, Link::default())));
-        let (x, y) = ([1; 32], [2; 32]);
-        let accepted = Frame::Ack {
-            received: 0,
-            ended: false,
-        };
+        let (mut pipe, _sent) = pipe(3);
+        let (x, y) = (key(), key());
         // X is heard on tunnels 0 and 1 and refuses this side on 0 before anything was exchanged;
         // Y, heard on 2, accepts this side as this side's refusal crosses; X's answer on 1 comes
         // last.
         for (id, frame) in [
-            (0, Frame::Hello(x)),
-            (1, Frame::Hello(x)),
+            (0, hello(&x, 0)),
+            (1, hello(&x, 1)),
             (0, Frame::Refuse),
-            (2, Frame::Hello(y)),
-            (2, accepted.clone()),
-            (1, accepted),
+            (2, hello(&y, 2)),
+            (2, ACCEPTED),
+            (1, ACCEPTED),
         ] {
             assert_eq!(pipe.on_event(Event::Frame(id, frame)), None);
         }
@@ -1471,35 +1587,27 @@ mod tests {
             .filter(|link| link.established())
             .map(|link| link.peer)
             .collect();
-        assert_eq!(established, [Some(x)]);
-        assert_eq!(pipe.peer, Some(x));
+        assert_eq!(established, [Some(*x.public())]);
+        assert_eq!(pipe.peer, Some(*x.public()));
     }
 
     #[test]
     fn a_pairing_whose_answer_can_no_longer_come_is_freed() {
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
-        let mut pipe = Pipe::new([0; 32], Lifecycle::from_ordered([0; 4]), state);
-        pipe.links.extend((0..3).map(|id| (id, Link::default())));
-        let (x, y) = ([1; 32], [2; 32]);
+        let (mut pipe, _sent) = pipe(3);
+        let (x, y) = (key(), key());
         // X is heard on tunnels 0 and 1 and refuses this side on 0; tunnel 1 goes down before
         // X answers there, so nothing can still establish with X, and Y pairs.
         for event in [
-            Event::Frame(0, Frame::Hello(x)),
-            Event::Frame(1, Frame::Hello(x)),
+            Event::Frame(0, hello(&x, 0)),
+            Event::Frame(1, hello(&x, 1)),
             Event::Frame(0, Frame::Refuse),
             Event::Down(1),
-            Event::Frame(2, Frame::Hello(y)),
-            Event::Frame(
-                2,
-                Frame::Ack {
-                    received: 0,
-                    ended: false,
-                },
-            ),
+            Event::Frame(2, hello(&y, 2)),
+            Event::Frame(2, ACCEPTED),
         ] {
             assert_eq!(pipe.on_event(event), None);
         }
-        assert_eq!(pipe.peer, Some(y));
+        assert_eq!(pipe.peer, Some(*y.public()));
         assert!(pipe.links[&2].established());
     }
 }

@@ -1,13 +1,18 @@
-//! The hash, MAC, and AEAD components a Protocol block composes. Each is its own type, with the
-//! configuration it needs and the operation it provides.
+//! The hash, MAC, AEAD, and signature components a Protocol block composes. Each is its own
+//! type, with the configuration it needs and the operation it provides.
+
+use alloc::vec::Vec;
+use core::fmt;
 
 use chacha20poly1305::{AeadInOut, Key, KeyInit, Tag};
+use ed25519_dalek::Signer;
 use hmac::Mac;
 use sha2::Digest;
 use zeroize::Zeroizing;
 
 use crate::{
     encoding,
+    entropy::{self, Entropy},
     failure::Failure,
     manifest::{Component, Components},
 };
@@ -137,5 +142,153 @@ impl Component for ChaCha20Poly1305 {
             return None;
         };
         Some(Self { nonce: Nonce::Zero })
+    }
+}
+
+/// Ed25519 (RFC 8032), which takes no configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ed25519;
+
+/// The length of an Ed25519 public key.
+pub const PUBLIC_KEY_BYTES: usize = 32;
+/// The length of an Ed25519 signature.
+pub const SIGNATURE_BYTES: usize = 64;
+
+/// An Ed25519 key pair. Its private key is cleared when it drops.
+pub struct KeyPair(ed25519_dalek::SigningKey);
+
+impl KeyPair {
+    pub fn public(&self) -> [u8; PUBLIC_KEY_BYTES] {
+        self.0.verifying_key().to_bytes()
+    }
+}
+
+impl fmt::Debug for KeyPair {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("KeyPair([REDACTED])")
+    }
+}
+
+impl Ed25519 {
+    /// A key pair whose private key is 32 bytes of secure entropy.
+    pub fn key_pair(&self, entropy: &mut dyn Entropy) -> Result<KeyPair, Failure> {
+        let private = Zeroizing::new(entropy::bytes::<32>(entropy)?);
+        Ok(KeyPair(ed25519_dalek::SigningKey::from_bytes(&private)))
+    }
+
+    /// `Sign(private, Text(label) ‖ parts…)`.
+    pub fn sign(&self, key: &KeyPair, label: &str, parts: &[&[u8]]) -> [u8; SIGNATURE_BYTES] {
+        key.0.sign(&signed(label, parts)).to_bytes()
+    }
+
+    /// `Verify(public, Text(label) ‖ parts…, signature)`. It holds a signature to RFC 8032's
+    /// canonical form and refuses a public key of small order, so one signature verifies under
+    /// one key.
+    pub fn verifies(
+        &self,
+        public: &[u8; PUBLIC_KEY_BYTES],
+        label: &str,
+        parts: &[&[u8]],
+        signature: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        let Ok(public) = ed25519_dalek::VerifyingKey::from_bytes(public) else {
+            return false;
+        };
+        let signature = ed25519_dalek::Signature::from_bytes(signature);
+        public
+            .verify_strict(&signed(label, parts), &signature)
+            .is_ok()
+    }
+}
+
+/// `Text(label) ‖ parts…`, whole: Ed25519 reads what it signs twice.
+fn signed(label: &str, parts: &[&[u8]]) -> Vec<u8> {
+    let mut message = Vec::new();
+    encoding::prefixed(&mut message, label.as_bytes()).expect("labels are short");
+    for part in parts {
+        message.extend_from_slice(part);
+    }
+    message
+}
+
+impl Component for Ed25519 {
+    const ALGORITHM: &'static str = "Ed25519";
+
+    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
+        configuration.is_empty().then_some(Self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entropy::testing::Seeded;
+
+    #[test]
+    fn a_signature_verifies_only_under_its_key_label_and_message() {
+        let (mut entropy, ed25519) = (Seeded(1), Ed25519);
+        let key = ed25519.key_pair(&mut entropy).unwrap();
+        let other = ed25519.key_pair(&mut entropy).unwrap();
+        let signature = ed25519.sign(&key, "label", &[b"one", b"two"]);
+        let verifies = |public: &[u8; 32], label, parts: &[&[u8]], signature: &[u8; 64]| {
+            ed25519.verifies(public, label, parts, signature)
+        };
+
+        assert!(verifies(
+            &key.public(),
+            "label",
+            &[b"one", b"two"],
+            &signature
+        ));
+        assert!(!verifies(
+            &other.public(),
+            "label",
+            &[b"one", b"two"],
+            &signature
+        ));
+        assert!(!verifies(
+            &key.public(),
+            "other",
+            &[b"one", b"two"],
+            &signature
+        ));
+        assert!(!verifies(
+            &key.public(),
+            "label",
+            &[b"one", b"twp"],
+            &signature
+        ));
+        let mut tampered = signature;
+        tampered[5] ^= 1;
+        assert!(!verifies(
+            &key.public(),
+            "label",
+            &[b"one", b"two"],
+            &tampered
+        ));
+        // A public key that is no point of the curve.
+        assert!(!verifies(
+            &[0xff; 32],
+            "label",
+            &[b"one", b"two"],
+            &signature
+        ));
+    }
+
+    /// RFC 8032, section 7.1, test 2: a one-byte message.
+    #[test]
+    fn ed25519_matches_its_published_vector() {
+        let hex = |text: &str| encoding::parse_hex(text.as_bytes()).unwrap();
+        let private = hex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
+        let public = hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
+        let signature = hex(concat!(
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da",
+            "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+        ));
+        let key = KeyPair(ed25519_dalek::SigningKey::from_bytes(
+            private[..].try_into().unwrap(),
+        ));
+        assert_eq!(key.public()[..], public[..]);
+        assert_eq!(key.0.sign(&[0x72]).to_bytes()[..], signature[..]);
     }
 }

@@ -103,6 +103,11 @@ yields a tunnel.
 - The two portals' clocks are never compared: every time limit is one side's
   local duration, and the tunnel is generic, so any time agreement belongs to
   a protocol built on top of it.
+- A session outlives its tunnels. Each end signs every tunnel's two pins with
+  its session key, and a tunnel carries the session only once the signature
+  of the session's peer has verified on it. Only the two portals that started
+  a session can continue it, though any member can start one: a group has no
+  member identities.
 
 ## Verification transitions
 
@@ -113,6 +118,7 @@ yields a tunnel.
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and quorum checks | A window's key and addresses from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
+| Join session | [12](steps/12-session.md) | A `Hello` under the session key of the session's peer, signing the tunnel's two pins | Tunnel that carries the session |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -134,8 +140,8 @@ PortalKeyTurned -> DiscoveryAuthenticated -> KnockAnswered
 The pitcher uses its registered publication in place of received discovery,
 and a valid knock in place of a received reply. Each peer records only
 transitions justified by evidence it verified; the two views progress
-asynchronously. Discovery handoffs, verified TLS peers, and ready sessions are
-distinct types or private construction boundaries. Pending states time out
+asynchronously. Discovery handoffs, verified TLS peers, ready tunnels, and
+joined tunnels are distinct types or private construction boundaries. Pending states time out
 under the handshake budget. Admission control comes before expensive issuance
 or decryption where possible, and no transition depends on logging.
 
@@ -173,7 +179,8 @@ claims state their delivery and scheduling assumptions separately.
 | T7 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T6, T8, and T9; rejection and loss of availability remain possible. |
 | T8 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
 | T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
-| T10 Window authorization | Every ready session was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
+| T10 Window authorization | Every ready tunnel was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
+| T11 Session continuity | Every tunnel that carries a session verified, under the session key of the session's peer, a signature of that tunnel's two pins. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence
@@ -204,4 +211,6 @@ artifacts.
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
 | Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
+| A `Hello` made for another tunnel, the peer's key over another key's signature, or a side's own `Hello` returned to it | The tunnel carries nothing of the session | 12 | T11 |
+| A `Hello` of a session key other than the peer's | The tunnel carries nothing of the session | 12 | T11 |
 | Untrusted clock, portal replacement, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

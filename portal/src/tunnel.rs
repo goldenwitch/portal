@@ -11,6 +11,7 @@ use h3::{
     quic::{self, ConnectionErrorIncoming, StreamErrorIncoming},
 };
 use http::Request;
+use portal_core::knock::Pins;
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::Error;
@@ -126,6 +127,7 @@ impl quic::Connection<Bytes> for Watched {
 /// The pitcher's ready tunnel: an HTTP/3 server connection of one window.
 pub struct PitcherTunnel {
     pub(crate) window: u64,
+    pub(crate) pins: Pins,
     pub(crate) connection: quinn::Connection,
     pub(crate) h3: h3::server::Connection<h3_quinn::Connection, Bytes>,
 }
@@ -134,6 +136,11 @@ impl PitcherTunnel {
     /// The window whose knock admitted this tunnel.
     pub fn window(&self) -> u64 {
         self.window
+    }
+
+    /// The pins of the two tunnel keys the handshake held this tunnel to.
+    pub fn pins(&self) -> &Pins {
+        &self.pins
     }
 
     pub fn quic(&self) -> &quinn::Connection {
@@ -162,6 +169,7 @@ impl PitcherTunnel {
 /// The catcher's ready tunnel: an HTTP/3 client connection to the pitcher of one window.
 pub struct CatcherTunnel {
     pub(crate) window: u64,
+    pub(crate) pins: Pins,
     pub(crate) connection: quinn::Connection,
     pub(crate) sender: SendRequest,
     pub(crate) driver: JoinHandle<()>,
@@ -172,6 +180,11 @@ impl CatcherTunnel {
     /// The window this tunnel's knock was keyed by.
     pub fn window(&self) -> u64 {
         self.window
+    }
+
+    /// The pins of the two tunnel keys the handshake held this tunnel to.
+    pub fn pins(&self) -> &Pins {
+        &self.pins
     }
 
     pub fn quic(&self) -> &quinn::Connection {

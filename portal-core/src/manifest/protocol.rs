@@ -6,8 +6,10 @@ use zeroize::Zeroizing;
 
 use super::syntax;
 use crate::{
-    crypto::{ChaCha20Poly1305, Hmac, Sha256},
+    crypto::{ChaCha20Poly1305, Ed25519, Hmac, KeyPair, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, Sha256},
     encoding::label,
+    entropy::Entropy,
+    failure::Failure,
     shamir::Shamir,
 };
 
@@ -37,6 +39,7 @@ address_key = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
+session = "portal.session"
 
 [protocol.components.sha256]
 algorithm = "SHA-256"
@@ -57,6 +60,9 @@ encoding = "32-bytes-little-endian"
 algorithm = "Shamir"
 field = "scalars"
 
+[protocol.components.signature]
+algorithm = "Ed25519"
+
 [protocol.roles]
 community_hash = "sha256"
 group_key = "hmac"
@@ -69,6 +75,7 @@ knock_key = "hmac"
 knock = "hmac"
 knock_reply = "hmac"
 pin = "sha256"
+session = "signature"
 
 [protocol.sealing]
 salt_bytes = 32
@@ -89,7 +96,7 @@ zero_rtt_disabled = true
 "#;
 
 /// A community's composition: the component that fills each role of `[protocol.roles]`, and
-/// with it, for a role that needs `MAC`, the label of its name in `[protocol.labels]`.
+/// with it, for a role that needs `MAC` or `Sign`, the label of its name in `[protocol.labels]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Protocol {
     pub community_hash: Sha256,
@@ -103,14 +110,22 @@ pub struct Protocol {
     pub knock: MacRole,
     pub knock_reply: MacRole,
     pub pin: Sha256,
+    pub session: SignRole,
 }
 
-/// A role that needs `MAC`: the component that fills it, and its label.
+/// A role whose operation takes a label: the component that fills it, and the label of its
+/// name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MacRole {
-    pub component: Hmac,
+pub struct Labeled<C> {
+    pub component: C,
     pub label: &'static str,
 }
+
+/// A role that needs `MAC`.
+pub type MacRole = Labeled<Hmac>;
+
+/// A role that needs `Sign`.
+pub type SignRole = Labeled<Ed25519>;
 
 impl MacRole {
     /// `MAC(key, Text(label) ‖ parts…)`.
@@ -124,10 +139,33 @@ impl MacRole {
     }
 }
 
+impl SignRole {
+    /// A fresh key pair of the role's component.
+    pub fn key_pair(&self, entropy: &mut dyn Entropy) -> Result<KeyPair, Failure> {
+        self.component.key_pair(entropy)
+    }
+
+    /// `Sign(private, Text(label) ‖ parts…)`.
+    pub fn sign(&self, key: &KeyPair, parts: &[&[u8]]) -> [u8; SIGNATURE_BYTES] {
+        self.component.sign(key, self.label, parts)
+    }
+
+    /// `Verify(public, Text(label) ‖ parts…, signature)`.
+    pub fn verifies(
+        &self,
+        public: &[u8; PUBLIC_KEY_BYTES],
+        parts: &[&[u8]],
+        signature: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        self.component
+            .verifies(public, self.label, parts, signature)
+    }
+}
+
 impl Protocol {
     /// Reads the composition a manifest's canonical form holds: each component by its type,
     /// then each role by the component its slot names. `None` unless every slot resolves and
-    /// every role that needs `MAC` has the label this crate writes for it.
+    /// every role that takes a label has the one this crate writes for it.
     pub(super) fn read(canonical: &str) -> Option<Self> {
         let mut components = Components(Vec::new());
         let (mut roles, mut labels) = (Vec::new(), Vec::new());
@@ -162,16 +200,17 @@ impl Protocol {
         };
         let protocol = Self {
             community_hash: slots.fill("community_hash")?,
-            group_key: slots.fill_mac("group_key", label::GROUP_KEY)?,
-            pitch_key: slots.fill_mac("pitch_key", label::PITCH_KEY)?,
+            group_key: slots.fill_labeled("group_key", label::GROUP_KEY)?,
+            pitch_key: slots.fill_labeled("pitch_key", label::PITCH_KEY)?,
             pitch: slots.fill("pitch")?,
-            address_key: slots.fill_mac("address_key", label::ADDRESS_KEY)?,
+            address_key: slots.fill_labeled("address_key", label::ADDRESS_KEY)?,
             addresses: slots.fill("addresses")?,
             window_key: slots.fill("window_key")?,
-            knock_key: slots.fill_mac("knock_key", label::KNOCK_KEY)?,
-            knock: slots.fill_mac("knock", label::KNOCK)?,
-            knock_reply: slots.fill_mac("knock_reply", label::KNOCK_REPLY)?,
+            knock_key: slots.fill_labeled("knock_key", label::KNOCK_KEY)?,
+            knock: slots.fill_labeled("knock", label::KNOCK)?,
+            knock_reply: slots.fill_labeled("knock_reply", label::KNOCK_REPLY)?,
             pin: slots.fill("pin")?,
+            session: slots.fill_labeled("session", label::SESSION)?,
         };
         slots.is_spent().then_some(protocol)
     }
@@ -194,12 +233,16 @@ impl Slots<'_, '_> {
         self.components.resolve(component)
     }
 
-    /// The next role, which is `role` and needs `MAC`, with the next label, which has its name
-    /// and is `label`.
-    fn fill_mac(&mut self, role: &str, label: &'static str) -> Option<MacRole> {
+    /// The next role, which is `role` and takes a label, with the next label, which has its
+    /// name and is `label`.
+    fn fill_labeled<T: Component>(
+        &mut self,
+        role: &str,
+        label: &'static str,
+    ) -> Option<Labeled<T>> {
         let component = self.fill(role)?;
         let (named, written) = self.labels.next()?;
-        (named == role && written == label).then_some(MacRole { component, label })
+        (named == role && written == label).then_some(Labeled { component, label })
     }
 
     /// Whether every role and label was taken.

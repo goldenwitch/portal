@@ -3,7 +3,7 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
 use crate::{
-    crypto::{ChaCha20Poly1305, Hmac, Nonce, Sha256},
+    crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256},
     parameters::Parameters,
     shamir::{Ed25519Scalars, ScalarEncoding, Shamir},
 };
@@ -130,6 +130,10 @@ fn every_role_holds_the_component_its_slot_names() {
             knock: mac("portal.knock"),
             knock_reply: mac("portal.knock.reply"),
             pin: Sha256,
+            session: SignRole {
+                component: Ed25519,
+                label: "portal.session",
+            },
         }
     );
 }
@@ -156,11 +160,17 @@ fn a_composition_reads_only_when_every_slot_resolves() {
         // A label that is not the one its role writes, or is missing.
         ("\"portal.knock.reply\"", "\"portal.knock.answer\""),
         ("address_key = \"portal.window.addresses\"\n", ""),
+        (
+            "session = \"portal.session\"",
+            "session = \"portal.sessions\"",
+        ),
+        // A role that takes a label named for a component of another kind.
+        ("session = \"signature\"", "session = \"hmac\""),
         // A role left out, added, or out of order.
         ("knock = \"hmac\"\n", ""),
         (
-            "pin = \"sha256\"\n",
-            "pin = \"sha256\"\nextra = \"sha256\"\n",
+            "session = \"signature\"\n",
+            "session = \"signature\"\nextra = \"sha256\"\n",
         ),
         (
             "knock = \"hmac\"\nknock_reply = \"hmac\"\n",

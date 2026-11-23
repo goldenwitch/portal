@@ -1,10 +1,10 @@
 # Step 11: Handshake
 
 The handshake turns an answered knock into a tunnel: HTTP/3 over QUIC, with
-TLS 1.3, run as the standards define them. It is the last step: trust was
-proved in the knock, this step only holds each side to the key the knock
-vouched for, and the tunnel it produces is generic, for any protocol built on
-top of it.
+TLS 1.3, run as the standards define them. It is the last step of a
+rendezvous: trust was proved in the knock, this step only holds each side to
+the key the knock vouched for, and the tunnel it produces is generic, for any
+protocol built on top of it. A session (Step 12) is one.
 
 The catcher dials the address that answered its knock from Step 10, as the TLS
 client, and the pitcher accepts it, as the TLS server, from the source its
@@ -21,14 +21,14 @@ dial(contact) -> Connection                      # the catcher
         with TLS 1.3, ALPN h3, and no SNI,
         authenticating with contact.tunnel_key
     check the pitcher's key has pin contact.pin_p
-    return Connection { contact.discovery's window }
+    return Connection { contact.discovery's window, pin_c, pin_p }
 
 accept(admission) -> Connection                  # the pitcher
     accept one QUIC handshake from admission.source,
         with TLS 1.3 and ALPN h3,
         authenticating with admission.tunnel_key and requiring a client key
     check the catcher's key has pin admission.pin_c
-    return Connection { admission.window }
+    return Connection { admission.window, pin_c, pin_p }
 ```
 
 - Both sides MUST present their tunnel keys as RFC 7250 raw public keys and
@@ -75,5 +75,6 @@ accept(admission) -> Connection                  # the pitcher
 ## Produces
 
 - For each side, a ready tunnel: an HTTP/3 connection authenticated by both
-  pinned keys, which the application uses directly, and the window it
-  belongs to.
+  pinned keys, which the application uses directly or a session joins
+  (Step 12), the window it belongs to, and its two pins, $\mathtt{pin}_c$ and
+  $\mathtt{pin}_p$.

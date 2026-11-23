@@ -7,7 +7,7 @@ use bytes::Bytes;
 use portal_core::{
     entropy::{self, Entropy},
     failure::Failure,
-    knock::{KNOCK_BYTES, KnockKey, Pin},
+    knock::{KNOCK_BYTES, KnockKey, Pin, Pins},
     manifest::Protocol,
     observe::{Discovery, Observer},
     pitch,
@@ -486,6 +486,10 @@ async fn dial(
     )
     .map_err(|error| invalid(&error))?;
     let (config, check) = contact.tunnel_key.dial_config(contact.pin_p, idle);
+    let pins = Pins {
+        catcher: *contact.tunnel_key.pin(),
+        pitcher: contact.pin_p,
+    };
     let address = contact.address;
     let handshake = async {
         let connection = endpoint
@@ -508,6 +512,7 @@ async fn dial(
     }
     Ok(CatcherTunnel {
         window: contact.window,
+        pins,
         connection,
         sender,
         driver,
