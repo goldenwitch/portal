@@ -35,8 +35,8 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 - `key` is a window's `key` from Step 4, which the catcher rebuilds in Step 9.
   It is random and shared only through a quorum of the window's pitches, so
-  holding it proves the catcher took in the window, and a pitch sealed under
-  `group_key` is the only way to learn any share of it.
+  holding it proves the catcher took in the window, and a sealed pitch is the
+  only way to learn any share of it.
 - A tunnel key is a fresh key pair of the Protocol block's `tunnel_keys`,
   drawn from secure entropy, and `SubjectPublicKeyInfo` is the DER encoding
   of its public key (RFC 5280).

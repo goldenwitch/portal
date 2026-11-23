@@ -57,7 +57,7 @@ join(session, tunnel, hello) -> nothing
 - A tunnel carries a session once it is joined and an `Ack` has arrived on
   it. A session starts when a tunnel first carries it.
 - Once a session has started, its peer MUST NOT change. Before that, a side
-  MAY forget its peer once no joined tunnel is left.
+  MAY take another peer once no joined tunnel is left.
 
 ## Conversation
 
@@ -82,29 +82,29 @@ Each side's half of the conversation is a stream of bytes numbered from 0.
 - A side MUST close a tunnel that does not carry its session within
   `handshake_budget_seconds` of its handshake.
 - The catcher MUST send an `Ack` when a tunnel is joined, and the pitcher
-  when the tunnel carries its session, before any `Data` or `End`, so a
-  catcher's session never starts before its pitcher's. Each MUST send an
-  `Ack` again whenever what it says changes.
+  when the tunnel carries its session, before any `Data` or `End`, so on each
+  tunnel the pitcher's session starts first. Each MUST send an `Ack` again
+  whenever what it says changes.
 - A side MUST NOT send `Data` or `End` on a tunnel that does not carry the
   session, and MUST send its stream there in order, from an offset its peer
   has acknowledged.
 - A side MUST keep its stream's bytes and its `End` until its peer
   acknowledges them, to send again on a later tunnel.
-- A message outside this schema or these rules MUST fail with
-  `InvalidMessage` and close its tunnel.
+- A message outside this schema MUST fail with `InvalidMessage` and close its
+  tunnel, and one that breaks these rules SHOULD.
 - When each side has acknowledged the other's `End`, each ends its body, and
   the session is over.
 
 ## Finding the peer
 
 - While no tunnel carries its session, a side MUST keep a publication active
-  (Step 4), poll (Step 7), or both.
+  (Step 4), poll (Step 7), or both. Two sides meet when one pitches and the
+  other catches.
 - While a tunnel carries its session, a side MAY retire its publication and
   MAY stop polling.
 - Once its session has started, a side MUST seal and open pitches under
-  `rejoin_key` in place of `group_key` (Steps 5 and 8), so no one outside the
-  session finds it.
-- Before that, a side MUST also open pitches under the `rejoin_key` of each
+  `rejoin_key` in place of `group_key` (Steps 5 and 8).
+- Before that, a side SHOULD also open pitches under the `rejoin_key` of each
   peer it has sent an `Ack`, until `rejoin_budget_seconds` after their last
   joined tunnel closed: that peer's session may have started.
 - A session that has lost every tunnel MUST end once none has carried it for

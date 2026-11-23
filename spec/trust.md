@@ -104,7 +104,7 @@ yields a tunnel.
 - A session outlives its tunnels. Each side signs every tunnel's two pins with
   its session key, so only the two portals that started a session can
   continue it. Any member can start one. Once it has started, its sides find
-  each other under a key only they can derive, so no other member finds them.
+  each other under a key only they can derive.
 
 ## Verification transitions
 
@@ -148,8 +148,8 @@ The Portal protocol requires execution and timers, QUIC, networking, secure
 entropy, and a clock. A hosted implementation obtains these capabilities from
 its runtime and operating system; a bare-metal implementation supplies them
 from its platform. Each implementation owns its adapters and platform
-integration. An operation whose capability fails MUST fail with `InvalidState`,
-or with `ClockUnavailable` when the capability is the clock.
+integration. An operation whose capability fails fails with `InvalidState`, or
+with `ClockUnavailable` when the capability is the clock.
 
 ## Environment
 
