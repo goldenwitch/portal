@@ -180,10 +180,6 @@ impl<'a> Reader<'a> {
         Ok(u64::from_be_bytes(self.array()?))
     }
 
-    pub fn i64(&mut self) -> Result<i64, Failure> {
-        Ok(i64::from_be_bytes(self.array()?))
-    }
-
     /// The bytes of a `Prefixed`.
     pub fn prefixed(&mut self) -> Result<&'a [u8], Failure> {
         let length = usize::try_from(self.u32()?).map_err(|_| Failure::InvalidMessage)?;

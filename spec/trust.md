@@ -35,8 +35,8 @@ key. Dropspot availability remains a delivery assumption.
   another, never both in the same rendezvous.
 - A pitch is sealed under a key derived from the group key and its
   Dropspot index, so only a member of the group can open it. Its encrypted
-  payload carries the publication id, round, witnessed time, and a share of
-  each window that covers its round, as defined in
+  payload carries the publication id, round, and a share of each window that
+  covers its round, as defined in
   [step 5](steps/05-seal-pitches.md).
 - A window's key is rebuildable only from its width shares at
   `quorum_dropspot_count` distinct Dropspot indices and its length shares at
@@ -196,7 +196,7 @@ artifacts.
 | Case | Required result | Step | Obligation |
 | --- | --- | --- | --- |
 | Authority services denied; Dropspot and peer reachable | Discovery, a tunnel, and a request succeed with zero authority-service requests | all | T1 |
-| Tampered publication id, round, witnessed time, share, or sealed addresses; a pitch from another group | No opened pitch, or no observed window | 8, 9 | T3, T6 |
+| Tampered publication id, round, share, or sealed addresses; a pitch from another group | No opened pitch, or no observed window | 8, 9 | T3, T6 |
 | Pitch copied from one Dropspot to another | Fails to open at the second | 8 | T3, T8 |
 | Sealed pitches compared with random slots | Indistinguishable | 5 | T6 |
 | Pitch malformed after opening | Adds nothing | 8 | T6, T7 |

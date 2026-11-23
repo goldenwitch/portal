@@ -32,7 +32,6 @@ pub struct WindowShare {
 pub struct RoundData {
     pub publication_id: [u8; 32],
     pub r: u64,
-    pub witnessed_ms: i64,
     /// One share for each window that covers `r`, in order of `w`.
     pub shares: Vec<WindowShare>,
 }
@@ -56,7 +55,6 @@ impl RoundData {
         let mut out = Zeroizing::new(Vec::new());
         out.extend_from_slice(&self.publication_id);
         out.extend_from_slice(&self.r.to_be_bytes());
-        out.extend_from_slice(&self.witnessed_ms.to_be_bytes());
         for share in &self.shares {
             out.extend_from_slice(&scalars.encode(&share.width));
             out.extend_from_slice(&scalars.encode(&share.length));
@@ -70,7 +68,6 @@ impl RoundData {
         let mut reader = Reader::new(plaintext);
         let publication_id = reader.array()?;
         let r = reader.u64()?;
-        let witnessed_ms = reader.i64()?;
         let windows =
             covering_windows(r, parameters.window_rounds).ok_or(Failure::InvalidMessage)?;
         let scalars = &parameters.protocol.window_key.field;
@@ -98,7 +95,6 @@ impl RoundData {
         Ok(Self {
             publication_id,
             r,
-            witnessed_ms,
             shares,
         })
     }

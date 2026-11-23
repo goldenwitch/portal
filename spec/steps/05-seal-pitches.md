@@ -5,8 +5,8 @@ is exactly one slot of bytes that look like random noise: only a member of
 the group can open it, and it opens only at the Dropspot it was written to.
 
 The pitcher seals each pitch of a round from Step 4 for the Dropspot `y` it
-will be written to. A pitch holds the round's publication id, number, and
-witnessed time, and one window share for each window that covers the round:
+will be written to. A pitch holds the round's publication id and number, and
+one window share for each window that covers the round:
 that window's width share for `y`, its length share for the round, and its
 sealed addresses. The one idea: the Dropspot index is in the key, never in
 the bytes, so a pitch counts only where it was written.
@@ -21,7 +21,6 @@ the bytes, so a pitch counts only where it was written.
     r - \mathtt{first}_w + 1)) \Vert
   \operatorname{Prefixed}(\mathtt{sealed\_addresses}_w) \\
 \mathtt{round\_data} &= \mathtt{publication\_id} \Vert \operatorname{U64}(r) \Vert
-  \operatorname{I64}(\mathtt{witnessed\_ms}) \Vert
   \mathtt{window\_share}_{w_1} \Vert \cdots \Vert \mathtt{window\_share}_{w_n} \\
 \mathtt{salt} &= \mathtt{salt\_bytes}\ \mathrm{bytes\ of\ secure\ entropy} \\
 \mathtt{sealing\_key} &= \operatorname{MAC}(\mathtt{group\_key},

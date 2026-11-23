@@ -194,6 +194,8 @@ pub struct Discoveries {
     reader: DropspotReader,
     group_key: Zeroizing<[u8; 32]>,
     publication: Observed<PublicationState>,
+    /// The id of the publication that drives the sweeps.
+    publication_id: [u8; 32],
     observer: Observer,
     /// Every pitch opened, once each.
     opened: Vec<Pitch>,
@@ -231,6 +233,7 @@ impl Discoveries {
             reader: DropspotReader::new(manifest),
             group_key: Zeroizing::new(*key.group_key()),
             publication: publication.state(),
+            publication_id: *publication.id(),
             observer: Observer::new(parameters),
             opened: Vec::new(),
             known: HashSet::new(),
@@ -255,10 +258,11 @@ impl Discoveries {
             .await
     }
 
-    /// The first window, observed by a sweep that starts after the call, that holds a round
-    /// witnessed after the first round this publication emits after the call. Its publication
-    /// was active after the call and its knock lifetime runs from then, so it is live; and no
-    /// earlier call handed it out, so it has answered no knock from this side.
+    /// The first window of this publication, observed by a sweep that starts after the call,
+    /// whose last round comes after the first round the publication emits after the call. Its
+    /// publication was active after the call and its knock lifetime runs from its last round,
+    /// so it is live; and no earlier call handed it out, so it has answered no knock from this
+    /// side.
     pub async fn fresh(&mut self, dog: &Dog) -> Discovery {
         let called = self.publication.now().writes.rounds;
         let since = dog
@@ -268,13 +272,13 @@ impl Discoveries {
                 |state| state.writes.rounds > called,
             )
             .await
-            .last_witnessed_ms
-            .expect("a round's witnessed time is published with it");
+            .last_round
+            .expect("a round's number is published with it");
         // Windows observed before here are not fresh.
         let from = self.pending.len();
         self.sweep_until(dog, "a fresh window observed", |this| {
             let index = (from..this.pending.len())
-                .find(|&index| this.witnessed_after(&this.pending[index], since))?;
+                .find(|&index| this.ends_after(&this.pending[index], since))?;
             this.pending.remove(index)
         })
         .await
@@ -375,13 +379,9 @@ impl Discoveries {
         }
     }
 
-    /// Whether a pitch opened for `window` was witnessed after `since`.
-    fn witnessed_after(&self, window: &Discovery, since: i64) -> bool {
-        self.opened.iter().any(|pitch| {
-            pitch.data.publication_id == window.publication_id
-                && pitch.data.witnessed_ms > since
-                && pitch.data.shares.iter().any(|share| share.w == window.w)
-        })
+    /// Whether `window` is this publication's and its last round comes after round `since`.
+    fn ends_after(&self, window: &Discovery, since: u64) -> bool {
+        window.publication_id == self.publication_id && window.w > since
     }
 }
 

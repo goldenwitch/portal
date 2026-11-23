@@ -58,10 +58,9 @@ shown here.
   several in parallel, and a restart begins a new one.
 - **Round**: one numbered emission within a publication: one pitch to each of
   `dropspots_written_per_round` Dropspots chosen uniformly at random, each
-  bound to the Dropspot it is written to, sharing one round number and one
-  witnessed time. Each pitch carries a share of every window that covers its
-  round. The round number is the round's coordinate on its publication's
-  axis, starting at 0.
+  bound to the Dropspot it is written to, sharing one round number. Each
+  pitch carries a share of every window that covers its round. The round
+  number is the round's coordinate on its publication's axis, starting at 0.
 - **Window**: `window_rounds` contiguous rounds of one publication, numbered
   by its last round. Its key is shared over the grid of its rounds and
   Dropspots, and seals the addresses where the pitcher accepts knocks.

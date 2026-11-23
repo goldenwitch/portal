@@ -66,8 +66,8 @@ impl Publication {
             + parameters.protocol.addresses.tag_bytes();
         // Step 5's `window_share`: two scalars and `Prefixed(sealed_addresses)`.
         let share = 32 + 32 + 4 + sealed;
-        // `round_data` also leads with the publication id, `U64(r)`, and `I64(witnessed_ms)`.
-        let fits = u128::from(parameters.window_rounds) * share as u128 + 48
+        // `round_data` also leads with the publication id and `U64(r)`.
+        let fits = u128::from(parameters.window_rounds) * share as u128 + 40
             <= parameters.round_data_capacity() as u128;
         if !fits {
             return Err(Failure::CapacityExceeded);
@@ -135,7 +135,6 @@ impl Publication {
             let data = RoundData {
                 publication_id: self.id,
                 r,
-                witnessed_ms,
                 // Every window kept begins by round r, so those ending at or after it cover it.
                 shares: self
                     .windows

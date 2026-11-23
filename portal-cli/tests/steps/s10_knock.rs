@@ -179,8 +179,7 @@ fn a_retired_publications_windows_answer_no_knock() {
 
         let (_, _, datagram) = discoveries.knock(&discovery);
         let socket = send(address, &datagram).await;
-        // A fresh window holds a pitch witnessed after a round of the new publication, so it is
-        // the new publication's: the retired one witnessed its last round before that.
+        // A fresh window is the new publication's, never the retired one's.
         let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
         fence(&dog, &socket, address, &mut discoveries).await;
 

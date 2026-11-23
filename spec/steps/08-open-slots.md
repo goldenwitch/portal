@@ -26,9 +26,9 @@ open(y, slot) -> Pitch
     plaintext = AEAD open of the rest of slot under sealing_key,
                 with a zero nonce and empty aad
     split plaintext as round_data ‖ padding:                           # Step 5
-        publication_id, r, witnessed_ms,
+        publication_id, r,
         then one window share for each window w that covers r, in order of w
-    return Pitch { y, publication_id, r, witnessed_ms,
+    return Pitch { y, publication_id, r,
                    for each w: w, width share, length share, sealed_addresses }
 ```
 
@@ -46,6 +46,6 @@ open(y, slot) -> Pitch
 ## Produces
 
 - The opened journal: for each of the newest `opened_journal_entries` pitches
-  that opened, its index, publication id, round number, witnessed time, and
-  for each window that covers its round, the window number, width share,
-  length share, and sealed addresses.
+  that opened, its index, publication id, round number, and for each window
+  that covers its round, the window number, width share, length share, and
+  sealed addresses.

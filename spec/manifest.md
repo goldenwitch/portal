@@ -96,7 +96,6 @@ reject_ipv4_mapped_ipv6 = true
 [protocol.encoding]
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
-signed_integer_encoding = "i64-twos-complement-big-endian"
 
 [protocol.labels]
 group_key = "portal.group"
@@ -267,5 +266,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-9eb1a45c5db1c51eafbe264f531d2598d2350b9d11a0d0d322d5a6f8914c2e86
+6b68459b08ddd7ff209d5b90a3e9b4a2adc203a4522ef5b54ee8d12f3da3c47b
 ```

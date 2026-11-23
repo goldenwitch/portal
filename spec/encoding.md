@@ -6,9 +6,8 @@ These rules apply to every byte string the steps define.
 
 All cryptographic inputs are octet strings. For octet strings $a$ and $b$,
 $a \Vert b$ denotes their concatenation in that order. `U8`, `U16`, `U32`,
-and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
-fixed-width signed two's-complement big-endian. `Prefixed(bytes)` encodes the
-byte length followed by the bytes:
+and `U64` are fixed-width unsigned big-endian encodings. `Prefixed(bytes)`
+encodes the byte length followed by the bytes:
 
 ```math
 \operatorname{Prefixed}(\texttt{bytes}) =

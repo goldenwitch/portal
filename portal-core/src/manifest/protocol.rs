@@ -32,7 +32,6 @@ reject_ipv4_mapped_ipv6 = true
 [protocol.encoding]
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
-signed_integer_encoding = "i64-twos-complement-big-endian"
 
 [protocol.labels]
 group_key = "portal.group"

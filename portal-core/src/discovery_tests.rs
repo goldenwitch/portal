@@ -142,14 +142,13 @@ fn a_quorum_of_dropspots_and_rounds_rebuilds_the_window() {
 /// Pitches of window 2 at the given (index, round) coordinates, sealed for their index.
 fn grid(coordinates: &[(u16, u64)]) -> (Publication, Vec<Pitch>) {
     let (mut publication, mut entropy) = publication(3);
-    let rounds = rounds(&mut publication, &mut entropy, 3);
+    rounds(&mut publication, &mut entropy, 3);
     let pitches = coordinates
         .iter()
         .map(|(y, r)| {
             let data = RoundData {
                 publication_id: *publication.id(),
                 r: *r,
-                witnessed_ms: rounds[*r as usize].witnessed_ms,
                 shares: pitch::covering_windows(*r, 3)
                     .unwrap()
                     .map(|w| publication.window(w).unwrap().share(*y, *r))
@@ -234,7 +233,6 @@ fn a_pitch_malformed_after_opening_adds_nothing() {
     let well_formed = RoundData {
         publication_id: *publication.id(),
         r: 0,
-        witnessed_ms: 1,
         shares: vec![publication.window(2).unwrap().share(0, 0)],
     };
     let seal_raw = |round_data: &[u8]| {
@@ -334,7 +332,6 @@ fn a_round_that_does_not_fit_writes_nothing() {
     let data = RoundData {
         publication_id: [0; 32],
         r: 0,
-        witnessed_ms: 0,
         shares: (0..60)
             .map(|w| WindowShare {
                 w,

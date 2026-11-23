@@ -74,7 +74,7 @@ emit(publication, addresses) -> Round
     windows = the publication's windows whose first is at most r and w at least r, in order of w
     indices = dropspots_written_per_round distinct Dropspot indices, uniformly at random
     for each index y in indices:
-        pitch[y] = { publication.id, r, witnessed_ms,
+        pitch[y] = { publication.id, r,
                      for each window in windows:
                          Share(window.width, y + 1),
                          Share(window.length, r - window.first + 1),

@@ -79,6 +79,8 @@ pub struct PublicationState {
     /// emitted and no window answers.
     pub status: PublicationStatus,
     pub writes: WriteTelemetry,
+    /// The number of the last round, published with it.
+    pub last_round: Option<u64>,
     /// The witnessed time of the last round, published with it.
     pub last_witnessed_ms: Option<i64>,
     /// When the next round is due on the portal clock; `None` once not `Active`.
@@ -203,6 +205,11 @@ pub struct Publication {
 }
 
 impl Publication {
+    /// The publication id every pitch of it carries.
+    pub fn id(&self) -> &[u8; 32] {
+        &self.shared.id
+    }
+
     pub fn state(&self) -> Observed<PublicationState> {
         self.shared.state.observe()
     }
@@ -570,6 +577,7 @@ impl Pitcher {
                     PublicationState {
                         status: PublicationStatus::Active,
                         writes: WriteTelemetry::default(),
+                        last_round: None,
                         last_witnessed_ms: None,
                         next_due_ms: Some(now),
                     },
@@ -671,6 +679,7 @@ async fn emit_rounds(
                     shared.state.update(|state| {
                         state.writes.rounds += 1;
                         state.writes.launched += round.pitches.len() as u64;
+                        state.last_round = Some(round.r);
                         state.last_witnessed_ms = Some(witnessed);
                         state.next_due_ms = Some(next_due);
                     });
@@ -1016,6 +1025,7 @@ mod tests {
                 PublicationState {
                     status: PublicationStatus::Active,
                     writes: WriteTelemetry::default(),
+                    last_round: None,
                     last_witnessed_ms: None,
                     next_due_ms: None,
                 },
