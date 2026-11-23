@@ -20,6 +20,7 @@ use std::{
     collections::HashMap,
     io,
     net::SocketAddr,
+    path::Path,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -333,6 +334,16 @@ pub struct Connection {
 }
 
 impl Portal {
+    /// Turns the `portal.key` at `path` and opens a pipe to another member of its group, as
+    /// `turn` and `connect` do.
+    pub fn open(
+        path: impl AsRef<Path>,
+        listen: &[SocketAddr],
+        advertise: Vec<SocketAddr>,
+    ) -> Result<Connection, Error> {
+        Self::turn(path)?.connect(listen, advertise)
+    }
+
     /// Opens the pipe: pitches from sockets bound at `listen`, publishing `advertise` (the bound
     /// addresses when empty), and catches at the same time, for as long as no tunnel carries the
     /// pipe. Bytes can be written at once; they leave once a peer is found.

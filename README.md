@@ -7,23 +7,46 @@ but cannot tell a pitch from random bytes
 
 ## Open a portal
 
-A member turns its group's secret `portal.key`, minted from a community
+A portal is a pipe to one other member of its group. A member opens it with
+its group's secret `portal.key`, minted from a community
 ([Step 1](spec/steps/01-mint-community.md),
 [Step 2](spec/steps/02-mint-portal.md)) by
-[`portal-cli`](portal-cli/README.md#workflow), and its portal opens once it
-has found and reached a peer ([Step 3](spec/steps/03-turn-portal-key.md)):
-the bytes written into one portal come out of the other.
-[`Connection`](portal/src/connection.rs) says how a pipe ends, and what each
-end shows.
+[`portal-cli`](portal-cli/README.md#workflow), and an address where its peer
+can reach it. The bytes written into one portal come out of the other.
+
+```text
+# Alice and Bob each hold a copy of the same portal.key.
+
+# Alice                                    # Bob
+portal = open("portal.key", alice_addr)    portal = open("portal.key", bob_addr)
+portal.write("hello")                      text = portal.read()       # "hello"
+reply = portal.read()    # "hi"            portal.write("hi")
+portal.close()                             portal.close()
+```
+
+- `open` and `write` do not wait for the peer: the bytes leave once it is
+  found.
+- `read` waits for the peer's next bytes. A portal carries a stream, so one
+  `write` may arrive across several reads.
+- `close` ends the portal once what was written has arrived, and reports if
+  it did not.
+- If the path between the two breaks, the portal finds its peer again. That
+  shows as a pause, with no byte lost or repeated.
+- The address is a UDP address where the peer can reach the portal, which
+  listens there and publishes it. A portal behind a forwarded port gives two:
+  the address it listens at, and the one its peer reaches.
+
+The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
 
 ```rust
-let portal = Portal::open("portal.key")?;
-let mut pipe = portal.connect(&["192.0.2.10:7000".parse()?], vec![])?;
-pipe.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
+let mut portal = Portal::open("portal.key", &["192.0.2.10:7000".parse()?], vec![])?;
+portal.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 ```
 
 The [`open` example](portal/examples/open.rs) runs a portal as a pipe between
-standard input and standard output.
+standard input and standard output, and
+[`Connection`](portal/src/connection.rs) says how a pipe ends. The
+[specification](spec/index.md) says what happens inside.
 
 ## Repository map
 

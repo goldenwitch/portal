@@ -9,7 +9,8 @@ use portal::{Connection, ConnectionState, ConnectionStatus, End, Failure, Local,
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
-    network::{deploy, loopback, portals, silent},
+    Scratch,
+    network::{deploy, group, loopback, portals, silent},
     watchdog::{Dog, WATCHDOG, watched},
 };
 
@@ -83,6 +84,29 @@ fn two_portals_carry_bytes_both_ways() {
                 .await;
             dog.wait_for("a pipe finished", &mut state, ConnectionStatus::Finished)
                 .await;
+        }
+    });
+}
+
+#[test]
+fn two_portals_opened_from_one_key_file_carry_bytes() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let scratch = Scratch::new("open");
+        let key = scratch.file("portal.key", group(&community.manifest, "open").to_file());
+        // The README's sketch: each member opens the key at an address, then writes and reads.
+        let alice = Portal::open(&key, &[loopback()], vec![]).unwrap();
+        let bob = Portal::open(&key, &[loopback()], vec![]).unwrap();
+        let ((at_bob, bob), (at_alice, alice)) = tokio::join!(
+            exchange(&dog, "Bob's portal", bob, b"hi".to_vec()),
+            exchange(&dog, "Alice's portal", alice, b"hello".to_vec())
+        );
+        assert_eq!(
+            (at_bob.as_slice(), at_alice.as_slice()),
+            (&b"hello"[..], &b"hi"[..])
+        );
+        for state in [alice, bob] {
+            assert_eq!(state.ended(), Some(End::Delivered), "{state:?}");
         }
     });
 }

@@ -52,8 +52,9 @@ use portal_core::parameters::Parameters;
 /// each, so its catcher never knocks one of those while its pitches linger.
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
-/// A member's Portal: `connect` makes it a pipe to another member, or `pitcher` and `catcher`
-/// each play one role of a rendezvous.
+/// A member's Portal. `open` turns a key and opens a pipe to another member in one call. A
+/// turned Portal can also `connect` a pipe, or play one role of a rendezvous with `pitcher` or
+/// `catcher`.
 pub struct Portal {
     key: PortalKey,
     parameters: Parameters,
@@ -65,7 +66,7 @@ pub struct Portal {
 
 impl Portal {
     /// Turns the `portal.key` at `path` (Step 3).
-    pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
+    pub fn turn(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
         let invalid = |detail: String| Error::new(Failure::InvalidPortalKey, detail);
         let file = fs::read(path).map_err(|error| invalid(format!("read portal.key: {error}")))?;
         let key = PortalKey::from_file(&Zeroizing::new(file))

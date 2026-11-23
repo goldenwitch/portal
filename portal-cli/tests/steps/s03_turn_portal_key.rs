@@ -11,7 +11,7 @@ fn turning_yields_the_portal_key() {
     let scratch = Scratch::new("open");
     minted_key(&scratch, "team");
 
-    let portal = Portal::open(scratch.path("portal.key")).unwrap();
+    let portal = Portal::turn(scratch.path("portal.key")).unwrap();
     assert_eq!(portal.key().group_label(), "team");
     assert_eq!(
         portal.key().manifest().hash_file(),
@@ -24,7 +24,7 @@ fn turning_does_not_modify_portal_key() {
     let scratch = Scratch::new("unmodified");
     let key = minted_key(&scratch, "team");
 
-    Portal::open(scratch.path("portal.key")).unwrap();
+    Portal::turn(scratch.path("portal.key")).unwrap();
     assert_eq!(fs::read(scratch.path("portal.key")).unwrap(), key);
 }
 
@@ -45,7 +45,7 @@ fn turning_rejects_anything_but_the_exact_key_file() {
         ("hash", to_hex(&wrong_hash).into_bytes()),
     ] {
         let path = scratch.file(&format!("{name}.key"), variant);
-        let failure = Portal::open(&path).unwrap_err().failure();
+        let failure = Portal::turn(&path).unwrap_err().failure();
         assert_eq!(failure, Failure::InvalidPortalKey, "{name}");
     }
 }

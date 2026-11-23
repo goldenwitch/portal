@@ -45,7 +45,7 @@ pub(super) fn mint(
 }
 
 pub(super) fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
-    let portal = Portal::open(path)?;
+    let portal = Portal::turn(path)?;
     let portal_key = portal.key();
     let manifest = portal_key.manifest();
     println!(

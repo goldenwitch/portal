@@ -58,20 +58,16 @@ async fn open(
     advertise: Vec<SocketAddr>,
     timeout: Duration,
 ) -> Result<(), Box<dyn Error>> {
-    let portal = Portal::open(key)?;
-    let mut connection = portal.connect(listen, advertise)?;
+    let mut connection = Portal::open(key, listen, advertise)?;
     let mut state = connection.state();
     eprintln!(
-        "Listening at {}; reading {} and writing {} of {} Dropspots",
+        "Listening at {}",
         connection
             .local_addresses()
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", "),
-        portal.parameters().dropspots_read_per_poll,
-        portal.parameters().dropspots_written_per_round,
-        portal.parameters().dropspot_count,
     );
 
     // The example's only clock: the user's deadline.
