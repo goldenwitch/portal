@@ -12,8 +12,9 @@ shown here.
 ## Objects
 
 - **Portal**: the runtime object opened from a `portal.key` file. It owns the
-  validated `PortalKey`, sessions, publications, and direct tunnels. It may
-  carry both role capabilities, and acts as exactly one role in a rendezvous.
+  validated `PortalKey`, one session, and that session's publications and
+  tunnels. It may carry both role capabilities, and acts as exactly one role
+  in a rendezvous.
 - **PortalKey**: the verified community, `group_label`, and `group_secret`
   stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
   runtime Portal.

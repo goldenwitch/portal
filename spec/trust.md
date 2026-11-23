@@ -157,12 +157,13 @@ Verification assumes authentic minting, a protected group secret and private
 keys, secure local entropy, the selected cryptographic guarantees, and the
 specified behavior of the local clock and storage. Compromise of any copy of
 a member is modeled explicitly: it exposes every pitch the group has sealed or
-will seal, including pitches recorded before the compromise, and admits the
-holder as a member until every remaining member replaces its `PortalKey` with
-one from a newly minted group and opens a replacement `Portal`. Availability additionally requires
-delivery and direct connectivity: a Dropspot can prevent delivery, and a peer
-can refuse a handshake. Security must hold under those conditions; progress
-claims state their delivery and scheduling assumptions separately.
+will seal under `group_key`, including pitches recorded before the compromise,
+and admits the holder as a member until every remaining member replaces its
+`PortalKey` with one from a newly minted group and opens a replacement
+`Portal`. Availability additionally requires delivery and direct connectivity:
+a Dropspot can prevent delivery, and a peer can refuse a handshake. Security
+must hold under those conditions; progress claims state their delivery and
+scheduling assumptions separately.
 
 ## Proof obligations
 
