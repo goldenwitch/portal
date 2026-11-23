@@ -82,9 +82,9 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 - The pitcher MUST close a tunnel whose request has not come within
   `handshake_budget_seconds` of its handshake.
 - The catcher MUST send an `Ack` when a tunnel is joined, and the pitcher
-  when the tunnel carries its session, so a catcher's session never starts
-  before its pitcher's. Each MUST send an `Ack` again whenever what it says
-  changes.
+  when the tunnel carries its session, before any `Data` or `End`, so a
+  catcher's session never starts before its pitcher's. Each MUST send an
+  `Ack` again whenever what it says changes.
 - A side MUST NOT send `Data` or `End` on a tunnel that does not carry the
   session, and MUST send its stream there in order, from an offset its peer
   has acknowledged.
