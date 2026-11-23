@@ -158,6 +158,9 @@ alpn = "h3"
 mutual_authentication = true
 resumption_disabled = true
 zero_rtt_disabled = true
+
+[protocol.session]
+data_limit_bytes = 16384
 ```
 
 ## Composition
@@ -254,5 +257,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-c82b3e99b95200a0615b7baff433a2d69a2281f83446b153dc480c28d03f1384
+ff6e537aedaa3696898998471b346f04cb5b6368535c4c29f9a991d2d5ae7567
 ```

@@ -93,6 +93,9 @@ alpn = "h3"
 mutual_authentication = true
 resumption_disabled = true
 zero_rtt_disabled = true
+
+[protocol.session]
+data_limit_bytes = 16384
 "#;
 
 /// A community's composition: the component that fills each role of `[protocol.roles]`, and

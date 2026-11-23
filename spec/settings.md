@@ -35,6 +35,7 @@ version marker.
 | Labels | `portal.group`, `portal.pitch.key`, `portal.window.addresses`, `portal.knock.*`, `portal.session` | 2, 4, 5, 8, 9, 10, 12 |
 | [Components and roles](manifest.md#composition) | SHA-256, HMAC over it, ChaCha20-Poly1305, Shamir over the Ed25519 scalar field, and Ed25519, one for each role | 1, 2, 4, 5, 8, 9, 10, 11, 12 |
 | `salt_bytes` | 32 | 5, 8 |
+| `data_limit_bytes`, the most bytes one `Data` carries | 16384 | 12 |
 | Index encoding | `U16` | 5, 8 |
 | Addresses schema and publication id width | Address list, 32-byte id | 4, 5, 8, 9, 10 |
 | Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys | 10, 11 |

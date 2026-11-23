@@ -35,11 +35,45 @@ join(session, tunnel, hello) -> nothing
         tunnel carries session
 ```
 
-- Each side MUST send its `Hello` first on every tunnel, and MUST NOT send or
-  accept any of the conversation on a tunnel until it carries the session.
+- Each side MUST send one `Hello` on every tunnel, before any other message,
+  and MUST NOT send or accept any of the conversation on a tunnel until it
+  carries the session.
 - A failed `check` MUST fail with `PeerNotAuthorized`.
+- A side MUST close a tunnel whose `Hello` does not let it carry the session.
 - Once any of the conversation has passed, the session's peer MUST NOT
   change.
+
+## Conversation
+
+On each tunnel the catcher sends one HTTP/3 request, `POST /`, and the
+pitcher answers `200`. The request body carries the catcher's messages and
+the response body the pitcher's, each
+$\operatorname{Prefixed}(\operatorname{U8}(\mathtt{kind}) \Vert
+\mathtt{payload})$:
+
+| Kind | Message | Payload |
+| --- | --- | --- |
+| 0 | `Hello` | `Hello` |
+| 1 | `Data` | `U64(offset) ‖ bytes`, of 1 to `data_limit_bytes` bytes |
+| 2 | `Ack` | `U64(received) ‖ U8(ended)`, with `ended` 0 or 1 |
+| 3 | `End` | `U64(total)` |
+
+Each end's half of the conversation is a stream of bytes numbered from 0.
+`Data` carries the sender's stream from `offset`, and `End` gives its length.
+`Ack` says the sender holds its peer's stream below `received`, and with
+`ended` 1, all of it.
+
+- A side MUST send an `Ack` when a tunnel comes to carry its session, and
+  again whenever what it says changes.
+- A side MUST NOT send `Data` or `End` on a tunnel before an `Ack` arrives
+  there, and MUST send its stream there in order, from an offset its peer has
+  acknowledged.
+- A side MUST keep its stream's bytes and its `End` until its peer
+  acknowledges them, to send again on a later tunnel.
+- A message outside this schema or these rules MUST fail with
+  `InvalidMessage` and close its tunnel.
+- When each side has acknowledged the other's `End`, each ends its body, and
+  the session is over.
 
 ## Finding the peer
 

@@ -1,26 +1,20 @@
-//! Every tunnel a `Connection`'s pitcher or catcher makes carries one HTTP/3 request whose
-//! request and response bodies are the tunnel's two directions. Over them, two connections run
-//! a small session:
+//! A `Connection` is one end of a session (Step 12). Every tunnel its pitcher or catcher makes
+//! carries the session's one HTTP/3 request, whose two bodies carry each side's messages:
 //!
-//! - Each connection draws a session key and sends its `Hello` on every tunnel (Step 12): its
-//!   public key, and its signature of the tunnel's two pins, which shows that the holder of
-//!   that key is at this tunnel's far end. A `Hello` that does not verify loses the tunnel. A
-//!   connection pairs with the first peer key it hears and answers it with an `Ack` of how
-//!   much of that peer's stream it has received; any other key gets `Refuse`. The first `Ack`
-//!   each way establishes the tunnel. From then the pair is for life, so bytes never mix
-//!   between members; until then, a pair can be released (`Pipe::release`).
+//! - `Hello` joins a tunnel to the session. One that does not verify, or that names another
+//!   session, closes its tunnel. A connection pairs with the first key that joins and answers
+//!   it with an `Ack` of how much of that peer's stream it has received; the first `Ack` each
+//!   way establishes the tunnel. From then the pair is for life, so bytes never mix between
+//!   members; until then, a pair can be released (`Pipe::release`).
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
-//!   with `Ack`. The writer keeps what is unacknowledged and resends it on the next tunnel if
-//!   one fails; the reader drops what it already has.
-//! - `End` carries the total.
+//!   with `Ack`. The writer keeps what is unacknowledged and sends it again on the next tunnel
+//!   if one fails; the reader drops what it already has. `End` gives a stream's length.
 //! - A connection is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
 //!   it publishes and polls until it is `Linked`, then retires its publication and stops
 //!   polling, and starts both again when its last established tunnel is lost.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
 //!   byte of the peer's, so either side that has read a body's end and ended its own closes
 //!   that tunnel knowing nothing is in flight either way.
-//!
-//! A frame is `U32(length) ‖ U8(kind) ‖ payload`.
 
 use std::{
     collections::HashMap,
@@ -38,7 +32,7 @@ use portal_core::{
     failure::Failure,
     knock::Pins,
     manifest::Lifecycle,
-    session::{HELLO_BYTES, SessionKey, SessionPublic},
+    session::{DATA_LIMIT_BYTES, HELLO_BYTES, SessionKey, SessionPublic},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
@@ -57,10 +51,8 @@ use crate::{
 
 /// The most bytes written but not yet acknowledged; past it, writes wait.
 const WINDOW: usize = 1 << 20;
-/// The most bytes one `Data` frame carries.
-const FRAME_BYTES: usize = 16 * 1024;
 /// The longest frame: a kind, an offset, and a full `Data` payload.
-const MAX_FRAME: usize = 1 + 8 + FRAME_BYTES;
+const MAX_FRAME: usize = 1 + 8 + DATA_LIMIT_BYTES;
 /// The bytes the local side's pipe buffers in each direction.
 const PIPE_BYTES: usize = 64 * 1024;
 /// Tunnel events waiting for the pipe; past it, tunnels stop reading and QUIC's flow control
@@ -75,18 +67,15 @@ const SEVERED: u32 = 0x101;
 const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 const HELLO: u8 = 0;
-const REFUSE: u8 = 1;
-const DATA: u8 = 2;
-const ACK: u8 = 3;
-const END: u8 = 4;
+const DATA: u8 = 1;
+const ACK: u8 = 2;
+const END: u8 = 3;
 
-/// One message of the session.
+/// One message of Step 12's conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Frame {
     /// Step 12's `Hello`: the sender's session key, and its signature of this tunnel's pins.
     Hello([u8; HELLO_BYTES]),
-    /// The sender is paired with another session.
-    Refuse,
     /// Stream bytes at an offset.
     Data(u64, Bytes),
     /// The sender has received this much of the peer's stream, and its end when `ended`.
@@ -103,7 +92,6 @@ impl Frame {
                 body.put_u8(HELLO);
                 body.put_slice(hello);
             }
-            Self::Refuse => body.put_u8(REFUSE),
             Self::Data(offset, bytes) => {
                 body.put_u8(DATA);
                 body.put_u64(*offset);
@@ -130,7 +118,6 @@ impl Frame {
         let kind = body.try_get_u8().ok()?;
         let frame = match (kind, body.len()) {
             (HELLO, HELLO_BYTES) => Self::Hello(body[..].try_into().ok()?),
-            (REFUSE, 0) => Self::Refuse,
             (DATA, length) if length > 8 => Self::Data(body.get_u64(), body),
             (ACK, 9) => {
                 let received = body.get_u64();
@@ -285,7 +272,7 @@ pub struct Progress {
     pub tunnels: u64,
     /// Links on which both sides accepted.
     pub established: u64,
-    /// Links on which either side refused the other.
+    /// Tunnels this side closed because their `Hello` named another session.
     pub refused: u64,
     /// Established links that went down before the pipe finished.
     pub lost: u64,
@@ -685,9 +672,23 @@ async fn catch_while_unlinked(
     }
 }
 
+/// Why the pipe closes a tunnel over a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closed {
+    /// Its `Hello` names another session.
+    AnotherSession,
+    /// The message broke Step 12, in this category.
+    Broken(Failure),
+}
+
+/// A message outside Step 12's schema or rules.
+const BROKEN: Closed = Closed::Broken(Failure::InvalidMessage);
+
 /// What one tunnel's task tells the pipe.
 enum Event {
     Frame(u64, Frame),
+    /// The tunnel's body broke the schema: its frames stop.
+    Malformed(u64),
     /// The tunnel failed: its frames stop.
     Down(u64),
 }
@@ -769,7 +770,11 @@ async fn carry_pitched(
 ) {
     let quic = tunnel.quic().clone();
     let setup = async {
-        let (_, stream) = tunnel.next_request().await.ok().flatten()?;
+        let (request, stream) = tunnel.next_request().await.ok().flatten()?;
+        // The session's request, and no other.
+        if request.method() != Method::POST || request.uri().path() != "/" {
+            return None;
+        }
         let (mut send, receive) = stream.split();
         let accepted = Response::builder()
             .status(StatusCode::OK)
@@ -817,7 +822,7 @@ enum Sending {
 /// that fails is reported at once, so the pipe can move to another.
 async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Event>) -> bool {
     let mut decoder = Decoder::default();
-    let clean = loop {
+    let failed = loop {
         let chunk = match &mut receiving {
             Receiving::Caught(stream) => stream.recv_data().await.map(|chunk| chunk.map(copy)),
             Receiving::Pitched(stream) => stream.recv_data().await.map(|chunk| chunk.map(copy)),
@@ -831,16 +836,21 @@ async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Ev
                         }
                     }
                 }
-                None => break false,
+                None => break Some(Event::Malformed(id)),
             },
-            Ok(None) => break decoder.buffer.is_empty(),
-            Err(_) => break false,
+            Ok(None) if decoder.buffer.is_empty() => break None,
+            // The body ended inside a frame.
+            Ok(None) => break Some(Event::Malformed(id)),
+            Err(_) => break Some(Event::Down(id)),
         }
     };
-    if !clean {
-        let _ = events.send(Event::Down(id)).await;
+    match failed {
+        None => true,
+        Some(event) => {
+            let _ = events.send(event).await;
+            false
+        }
     }
-    clean
 }
 
 fn copy(mut chunk: impl Buf) -> Bytes {
@@ -878,7 +888,6 @@ struct Link {
     ours: bool,
     /// The peer accepted this side.
     theirs: bool,
-    refused: bool,
     /// How far this side's stream has been sent on it.
     sent: u64,
     end_sent: bool,
@@ -892,14 +901,13 @@ impl Link {
             peer: None,
             ours: false,
             theirs: false,
-            refused: false,
             sent: 0,
             end_sent: false,
         }
     }
 
     fn established(&self) -> bool {
-        self.ours && self.theirs && !self.refused
+        self.ours && self.theirs
     }
 
     fn send(&self, frame: Frame) {
@@ -1008,7 +1016,7 @@ impl Pipe {
         let mut linger_until = None;
         let mut last_moved = (0, 0, false);
         let mut rejoin_by = None;
-        let mut buffer = vec![0; FRAME_BYTES];
+        let mut buffer = vec![0; DATA_LIMIT_BYTES];
         // At most one chunk of the peer's bytes waits for the application.
         let mut pending: Option<Bytes> = None;
         // Whether the application's half still takes the peer's bytes.
@@ -1076,7 +1084,7 @@ impl Pipe {
                 break self.unreachable(local, Lost::Retired);
             }
             let room = WINDOW - self.outbound.len();
-            let take = room.min(FRAME_BYTES);
+            let take = room.min(DATA_LIMIT_BYTES);
             tokio::select! {
                 biased;
                 _ = state.until(|state| state.local > local) => {}
@@ -1235,15 +1243,15 @@ impl Pipe {
             .map(|(id, _)| *id)
             .collect();
         for id in &severed {
-            self.cut(*id, b"severed");
+            self.close(*id, SEVERED, b"severed");
         }
         severed.len() as u64
     }
 
-    /// Closes a tunnel and drops its link.
-    fn cut(&mut self, id: u64, reason: &[u8]) {
+    /// Closes a tunnel with `code` and drops its link.
+    fn close(&mut self, id: u64, code: u32, reason: &[u8]) {
         if let Some(connection) = self.connections.get(&id) {
-            connection.close(SEVERED.into(), reason);
+            connection.close(code.into(), reason);
         }
         self.on_down(id);
     }
@@ -1252,59 +1260,56 @@ impl Pipe {
     fn on_event(&mut self, event: Event) -> Option<Bytes> {
         match event {
             Event::Down(id) => self.on_down(id),
+            Event::Malformed(id) => {
+                self.state.fail(Failure::InvalidMessage);
+                self.on_down(id);
+            }
             Event::Frame(id, frame) => match self.on_frame(id, frame) {
                 Ok(bytes) => return bytes,
+                // A tunnel that met another session is closed; that is no failure.
+                Err(Closed::AnotherSession) => {
+                    self.progress.refused += 1;
+                    self.close(id, H3_NO_ERROR, b"another session");
+                }
                 // A peer that breaks the session loses the tunnel.
-                Err(()) => self.cut(id, b"session"),
+                Err(Closed::Broken(failure)) => {
+                    self.state.fail(failure);
+                    self.close(id, SEVERED, b"session");
+                }
             },
         }
         None
     }
 
-    fn on_frame(&mut self, id: u64, frame: Frame) -> Result<Option<Bytes>, ()> {
+    fn on_frame(&mut self, id: u64, frame: Frame) -> Result<Option<Bytes>, Closed> {
         let Some(link) = self.links.get_mut(&id) else {
             return Ok(None);
         };
         match frame {
             Frame::Hello(hello) => {
                 if link.peer.is_some() {
-                    return Err(());
+                    return Err(BROKEN);
                 }
                 // Only the holder of the key it names, at this tunnel's far end, made one that
                 // opens.
                 let Some(session) = self.key.open_hello(&link.pins, &hello) else {
-                    self.state.fail(Failure::PeerNotAuthorized);
-                    return Err(());
+                    return Err(Closed::Broken(Failure::PeerNotAuthorized));
                 };
+                if self.peer.is_some_and(|peer| peer != session) {
+                    return Err(Closed::AnotherSession);
+                }
                 link.peer = Some(session);
-                if self.peer.is_none_or(|peer| peer == session) {
-                    self.peer = Some(session);
-                    link.ours = true;
-                    link.send(Frame::Ack {
-                        received: self.progress.received,
-                        ended: self.peer_end == Some(self.progress.received),
-                    });
-                } else {
-                    link.refused = true;
-                    link.send(Frame::Refuse);
-                    link.fin();
-                    self.progress.refused += 1;
-                }
-                Ok(None)
-            }
-            Frame::Refuse => {
-                if link.refused {
-                    return Ok(None);
-                }
-                link.refused = true;
-                link.fin();
-                self.progress.refused += 1;
-                self.release();
+                self.peer = Some(session);
+                link.ours = true;
+                link.send(Frame::Ack {
+                    received: self.progress.received,
+                    ended: self.peer_end == Some(self.progress.received),
+                });
                 Ok(None)
             }
             Frame::Data(offset, bytes) => {
                 if !link.established() || offset > self.progress.received {
-                    return Err(());
+                    return Err(BROKEN);
                 }
                 let skip = (self.progress.received - offset) as usize;
                 if skip >= bytes.len() {
@@ -1316,15 +1321,15 @@ impl Pipe {
                     .peer_end
                     .is_some_and(|end| offset + bytes.len() as u64 > end)
                 {
-                    return Err(());
+                    return Err(BROKEN);
                 }
                 let fresh = bytes.slice(skip..);
                 self.progress.received += fresh.len() as u64;
                 Ok(Some(fresh))
             }
             Frame::Ack { received, ended } => {
-                if !link.ours || link.refused {
-                    return Err(());
+                if !link.ours {
+                    return Err(BROKEN);
                 }
                 let first = !link.theirs;
                 link.theirs = true;
@@ -1339,7 +1344,7 @@ impl Pipe {
                     || total < self.progress.received
                     || self.peer_end.is_some_and(|end| end != total)
                 {
-                    return Err(());
+                    return Err(BROKEN);
                 }
                 self.peer_end = Some(total);
                 self.ack_due = true;
@@ -1348,9 +1353,9 @@ impl Pipe {
         }
     }
 
-    fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), ()> {
+    fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), Closed> {
         if received > self.progress.written {
-            return Err(());
+            return Err(BROKEN);
         }
         if received > self.progress.acked {
             self.outbound
@@ -1386,11 +1391,11 @@ impl Pipe {
     }
 
     /// Frees a pipe paired only by hearing its peer, never exchanging a byte, once no tunnel is
-    /// left where this side's acceptance may still be answered: refused or gone, no late answer
-    /// can establish a second session, so every tunnel this side accepted is with the session
-    /// it pairs with now.
+    /// left where this side's acceptance may still be answered: with each one closed, no late
+    /// answer can establish a second session, so every tunnel this side accepted is with the
+    /// session it pairs with now.
     fn release(&mut self) {
-        if !self.exchanged && !self.links.values().any(|link| link.ours && !link.refused) {
+        if !self.exchanged && !self.links.values().any(|link| link.ours) {
             self.peer = None;
         }
     }
@@ -1418,7 +1423,7 @@ impl Pipe {
             link.sent = link.sent.max(self.progress.acked);
             while link.sent < self.progress.written {
                 let start = (link.sent - self.progress.acked) as usize;
-                let end = (start + FRAME_BYTES).min(self.outbound.len());
+                let end = (start + DATA_LIMIT_BYTES).min(self.outbound.len());
                 let bytes = Bytes::copy_from_slice(&self.outbound[start..end]);
                 link.send(Frame::Data(link.sent, bytes));
                 link.sent += (end - start) as u64;
@@ -1444,8 +1449,7 @@ impl Pipe {
         if self.progress.local_ended && self.progress.end_acked && self.acknowledged_end {
             self.finished = true;
             // Each established tunnel's body ends, the final acknowledgement repeated on it, so a
-            // tunnel that came up late is not left waiting for the other side's end. A refused
-            // tunnel's body ended with the refusal.
+            // tunnel that came up late is not left waiting for the other side's end.
             for link in self.links.values_mut().filter(|link| link.established()) {
                 link.send(Frame::Ack {
                     received: self.progress.received,
@@ -1545,9 +1549,8 @@ mod tests {
     fn frames_round_trip_across_any_chunking() {
         let frames = vec![
             Frame::Hello([7; HELLO_BYTES]),
-            Frame::Refuse,
             Frame::Data(9, Bytes::from_static(b"hello")),
-            Frame::Data(0, Bytes::from(vec![3; FRAME_BYTES])),
+            Frame::Data(0, Bytes::from(vec![3; DATA_LIMIT_BYTES])),
             Frame::Ack {
                 received: 5,
                 ended: true,
@@ -1720,19 +1723,24 @@ mod tests {
     fn a_late_acceptance_never_establishes_a_second_session() {
         let (mut pipe, _sent) = pipe(3);
         let (x, y) = (key(), key());
-        // X is heard on tunnels 0 and 1 and refuses this side on 0 before anything was exchanged;
-        // Y, heard on 2, accepts this side as this side's refusal crosses; X's answer on 1 comes
-        // last.
-        for (id, frame) in [
-            (0, hello(&x, 0)),
-            (1, hello(&x, 1)),
-            (0, Frame::Refuse),
-            (2, hello(&y, 2)),
-            (2, ACCEPTED),
-            (1, ACCEPTED),
+        // X is heard on tunnels 0 and 1 and closes tunnel 0 on this side before anything was
+        // exchanged; Y, heard on 2, is another session, so its tunnel is closed, and its
+        // acceptance, already on its way, lands nowhere; X's answer on 1 comes last.
+        for event in [
+            Event::Frame(0, hello(&x, 0)),
+            Event::Frame(1, hello(&x, 1)),
+            Event::Down(0),
+            Event::Frame(2, hello(&y, 2)),
+            Event::Frame(2, ACCEPTED),
+            Event::Frame(1, ACCEPTED),
         ] {
-            assert_eq!(pipe.on_event(Event::Frame(id, frame)), None);
+            assert_eq!(pipe.on_event(event), None);
         }
+        assert!(
+            !pipe.links.contains_key(&2),
+            "another session's tunnel is closed"
+        );
+        assert_eq!(pipe.progress.refused, 1);
         let established: Vec<_> = pipe
             .links
             .values()
@@ -1747,12 +1755,12 @@ mod tests {
     fn a_pairing_whose_answer_can_no_longer_come_is_freed() {
         let (mut pipe, _sent) = pipe(3);
         let (x, y) = (key(), key());
-        // X is heard on tunnels 0 and 1 and refuses this side on 0; tunnel 1 goes down before
-        // X answers there, so nothing can still establish with X, and Y pairs.
+        // X is heard on tunnels 0 and 1 and closes both before it answers on either, so nothing
+        // can still establish with X, and Y pairs.
         for event in [
             Event::Frame(0, hello(&x, 0)),
             Event::Frame(1, hello(&x, 1)),
-            Event::Frame(0, Frame::Refuse),
+            Event::Down(0),
             Event::Down(1),
             Event::Frame(2, hello(&y, 2)),
             Event::Frame(2, ACCEPTED),

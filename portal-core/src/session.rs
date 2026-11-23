@@ -16,6 +16,9 @@ pub type SessionPublic = [u8; PUBLIC_KEY_BYTES];
 /// The length of a `Hello`.
 pub const HELLO_BYTES: usize = PUBLIC_KEY_BYTES + SIGNATURE_BYTES;
 
+/// The Protocol block's `data_limit_bytes`: the most bytes of a stream one `Data` carries.
+pub const DATA_LIMIT_BYTES: usize = 16_384;
+
 /// One end's session key, with the `session` role it signs by.
 pub struct SessionKey {
     key: KeyPair,
@@ -125,6 +128,13 @@ mod tests {
     fn a_side_never_joins_on_its_own_hello() {
         let here = key(1);
         assert_eq!(here.open_hello(&pins(7), &here.hello(&pins(7))), None);
+    }
+
+    #[test]
+    fn the_data_limit_matches_the_community_protocol() {
+        assert!(crate::manifest::PROTOCOL_BLOCK.contains(&alloc::format!(
+            "\n[protocol.session]\ndata_limit_bytes = {DATA_LIMIT_BYTES}\n"
+        )));
     }
 
     #[test]
