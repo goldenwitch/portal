@@ -105,7 +105,7 @@ impl Portal {
 
     /// A catcher for this Portal's group.
     pub fn catcher(self: &Arc<Self>) -> Catcher {
-        Catcher::new(self, None)
+        Catcher::new(self, None, catcher::Keys::group())
     }
 
     /// The community's core parameters and its composition.

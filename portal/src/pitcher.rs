@@ -23,6 +23,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::Instant,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     Error, OsEntropy, Portal,
@@ -33,6 +34,9 @@ use crate::{
     transport::TunnelKey,
     tunnel::{H3_NO_ERROR, PitcherTunnel},
 };
+
+/// A key that takes the group key's place in discovery.
+pub(crate) type DiscoveryKey = Zeroizing<[u8; 32]>;
 
 /// How many unread datagrams an address queues before it drops more. Step 10 states no such
 /// bound, though no pitcher can read every datagram of an unbounded flood with `answer`.
@@ -141,6 +145,9 @@ impl WriteTelemetry {
 /// A publication's rounds and windows, shared with the knocks that may name them.
 pub(crate) struct PublicationShared {
     pub(crate) id: [u8; 32],
+    /// The key its pitches are sealed under in place of the group key: a session's
+    /// `rejoin_key` (Step 12).
+    key: Option<DiscoveryKey>,
     /// `None` once ended: the windows and their keys are forgotten.
     rounds: Mutex<Option<Rounds>>,
     /// The addresses that admitted a knock for one of its windows, changed only under the
@@ -519,14 +526,16 @@ impl Pitcher {
     /// `publish`: starts a publication whose windows seal `addresses`, the literal addresses
     /// where this pitcher receives inbound UDP, in order of preference.
     pub fn publish(&self, addresses: Vec<SocketAddr>) -> Result<Publication, Error> {
-        self.publish_with(addresses, None)
+        self.publish_with(addresses, None, None)
     }
 
-    /// `publish`, with every counter delta also applied to `sink`.
+    /// `publish`, with every counter delta also applied to `sink`, and its pitches sealed
+    /// under `key` in place of the group key when there is one.
     pub(crate) fn publish_with(
         &self,
         addresses: Vec<SocketAddr>,
         sink: Option<Sink<WriteTelemetry>>,
+        key: Option<DiscoveryKey>,
     ) -> Result<Publication, Error> {
         let portal = &self.portal;
         let lifecycle = portal.key.manifest().settings().lifecycle;
@@ -550,6 +559,7 @@ impl Pitcher {
             let now = portal.clock.now_ms();
             let shared = Arc::new(PublicationShared {
                 id: *rounds.id(),
+                key,
                 rounds: Mutex::new(Some(rounds)),
                 admitting: Mutex::new(Vec::new()),
                 expires_ms: now.saturating_add(
@@ -655,7 +665,8 @@ async fn emit_rounds(
             let Some(active) = rounds.as_mut() else {
                 return;
             };
-            match active.emit(portal.key.group_key(), witnessed, &mut OsEntropy) {
+            let key = shared.key.as_deref().unwrap_or(portal.key.group_key());
+            match active.emit(key, witnessed, &mut OsEntropy) {
                 Ok(round) => {
                     shared.state.update(|state| {
                         state.writes.rounds += 1;
@@ -997,6 +1008,7 @@ mod tests {
         }
         let shared = Arc::new(PublicationShared {
             id: *rounds.id(),
+            key: None,
             rounds: Mutex::new(Some(rounds)),
             admitting: Mutex::new(Vec::new()),
             expires_ms: i64::MAX,

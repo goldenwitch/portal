@@ -11,7 +11,9 @@
 //!   if one fails; the reader drops what it already has. `End` gives a stream's length.
 //! - A connection is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
 //!   it publishes and polls until it is `Linked`, then retires its publication and stops
-//!   polling, and starts both again when its last established tunnel is lost.
+//!   polling, and starts both again when its last established tunnel is lost. Once a tunnel
+//!   was established the session has started, and from then it publishes and polls under its
+//!   `rejoin_key` in place of the group key, so only its peer finds it.
 //! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
 //!   byte of the peer's, so either side that has read a body's end and ended its own closes
 //!   that tunnel knowing nothing is in flight either way.
@@ -22,7 +24,7 @@ use std::{
     net::SocketAddr,
     path::Path,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -33,7 +35,7 @@ use portal_core::{
     failure::Failure,
     knock::Pins,
     manifest::Lifecycle,
-    session::{DATA_LIMIT_BYTES, HELLO_BYTES, SessionKey, SessionPublic},
+    session::{DATA_LIMIT_BYTES, HELLO_BYTES, Peer, SessionKey},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
@@ -41,10 +43,13 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::Instant,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, OsEntropy, PitchTelemetry, Pitcher,
     PitcherTunnel, Portal, Publication, PublicationState, PublicationStatus, WriteTelemetry,
+    catcher::Keys,
+    pitcher::DiscoveryKey,
     platform::{later, or_never},
     state::{Cell, Component, Contract, Counts, Observed, Sink, Status},
     tunnel::H3_NO_ERROR,
@@ -376,11 +381,14 @@ impl Portal {
         let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
         let writes = sink(&state, |connection| &mut connection.writes);
-        let publication = pitcher.publish_with(advertise.clone(), Some(writes.clone()))?;
+        let publication = pitcher.publish_with(advertise.clone(), Some(writes.clone()), None)?;
         let catch = sink(&state, |connection| &mut connection.catch);
         let pitcher = Arc::new(pitcher);
         let lifecycle = self.key.manifest().settings().lifecycle;
-        let pipe = Pipe::new(session, lifecycle, state.clone());
+        let (rejoin, keys) = (Rejoin::default(), Keys::group());
+        let group_key = Zeroizing::new(*self.key.group_key());
+        let discovery = (rejoin.clone(), keys.clone());
+        let pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
         let (local, far) = tokio::io::duplex(PIPE_BYTES);
         let (tunnels, found) = mpsc::channel(EVENTS);
         let (severs, orders) = mpsc::unbounded_channel();
@@ -390,14 +398,18 @@ impl Portal {
                 self.clone(),
                 pitcher.clone(),
                 publication,
-                advertise,
-                writes,
+                Published {
+                    addresses: advertise,
+                    writes,
+                    rejoin: rejoin.clone(),
+                },
                 state.observe(),
                 tunnels.clone(),
             )),
             tokio::spawn(catch_while_unlinked(
                 self.clone(),
                 catch,
+                keys,
                 state.observe(),
                 tunnels,
             )),
@@ -558,12 +570,29 @@ impl Tunnel {
     }
 }
 
+/// A session's `rejoin_key`, from when the session starts: what it publishes under in place of
+/// the group key.
+type Rejoin = Arc<Mutex<Option<DiscoveryKey>>>;
+
+/// The key a publication starts under: none until the session has started.
+fn discovery_key(rejoin: &Rejoin) -> Option<DiscoveryKey> {
+    rejoin.lock().expect("rejoin key lock").clone()
+}
+
 /// Whether no tunnel carries the pipe while it still finds its peer.
 fn is_unlinked(state: &ConnectionState) -> bool {
     matches!(
         state.status,
         ConnectionStatus::Unpaired | ConnectionStatus::Rejoining
     )
+}
+
+/// What a pipe publishes: its addresses, where its writes are counted, and the key it seals
+/// under once its session has started.
+struct Published {
+    addresses: Vec<SocketAddr>,
+    writes: Sink<WriteTelemetry>,
+    rejoin: Rejoin,
 }
 
 /// Keeps a publication while no tunnel carries the pipe, renewing it once it ends, and retires
@@ -574,8 +603,7 @@ async fn publish_while_unlinked(
     portal: Arc<Portal>,
     pitcher: Arc<Pitcher>,
     publication: Publication,
-    advertise: Vec<SocketAddr>,
-    writes: Sink<WriteTelemetry>,
+    published: Published,
     mut state: Observed<ConnectionState>,
     tunnels: mpsc::Sender<Tunnel>,
 ) -> Vec<Observed<PublicationState>> {
@@ -630,7 +658,13 @@ async fn publish_while_unlinked(
                 }
                 // The old publication goes first so the new one is not refused for its place.
                 drop(publication.take());
-                publication = pitcher.publish_with(advertise.clone(), Some(writes.clone())).ok();
+                publication = pitcher
+                    .publish_with(
+                        published.addresses.clone(),
+                        Some(published.writes.clone()),
+                        discovery_key(&published.rejoin),
+                    )
+                    .ok();
                 if let Some(publication) = &publication {
                     publications.retain(|published| !published.now().is_settled());
                     publications.push(publication.state());
@@ -653,6 +687,7 @@ async fn stops_finding(state: &mut Observed<ConnectionState>) {
 async fn catch_while_unlinked(
     portal: Arc<Portal>,
     catch: Sink<CatchTelemetry>,
+    keys: Arc<Mutex<Keys>>,
     mut state: Observed<ConnectionState>,
     tunnels: mpsc::Sender<Tunnel>,
 ) {
@@ -664,7 +699,7 @@ async fn catch_while_unlinked(
             Ok(now) if is_unlinked(&now) => {}
             _ => return,
         }
-        let catcher = Catcher::new(&portal, Some(catch.clone()));
+        let catcher = Catcher::new(&portal, Some(catch.clone()), keys.clone());
         loop {
             tokio::select! {
                 _ = state.until(|state| !is_unlinked(state)) => break,
@@ -908,8 +943,8 @@ struct Link {
     /// Where its frames go, sent once its request is set up; `None` once this side's body on
     /// it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
-    /// The session key whose `Hello` verified on it.
-    peer: Option<SessionPublic>,
+    /// The far end whose `Hello` verified on it.
+    peer: Option<Peer>,
     /// This side accepted the peer.
     ours: bool,
     /// The peer accepted this side.
@@ -979,9 +1014,17 @@ struct Pipe {
     patience: Duration,
     /// How long a pitched tunnel may take to send its request.
     budget: Duration,
-    /// The session key this end is paired with.
-    peer: Option<SessionPublic>,
-    /// Whether a tunnel with the peer was ever established.
+    /// The far end this end is paired with, and the `rejoin_key` the two share.
+    peer: Option<(Peer, DiscoveryKey)>,
+    /// The group key the `rejoin_key` is derived under.
+    group_key: Zeroizing<[u8; 32]>,
+    /// Where the publisher reads the `rejoin_key`, set when the session starts.
+    rejoin: Rejoin,
+    /// The keys the catcher opens under. Until the session starts: the group key, and the
+    /// `rejoin_key` of each peer this end accepted, whose session may have started without
+    /// this end knowing. From then: the session's `rejoin_key` alone.
+    keys: Arc<Mutex<Keys>>,
+    /// Whether a tunnel with the peer was ever established: the session has started.
     exchanged: bool,
     links: HashMap<u64, Link>,
     current: Option<u64>,
@@ -1002,9 +1045,18 @@ struct Pipe {
 }
 
 impl Pipe {
-    fn new(key: SessionKey, lifecycle: Lifecycle, state: Arc<Cell<ConnectionState>>) -> Self {
+    fn new(
+        key: SessionKey,
+        group_key: Zeroizing<[u8; 32]>,
+        (rejoin, keys): (Rejoin, Arc<Mutex<Keys>>),
+        lifecycle: Lifecycle,
+        state: Arc<Cell<ConnectionState>>,
+    ) -> Self {
         Self {
             key,
+            group_key,
+            rejoin,
+            keys,
             state,
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
@@ -1315,14 +1367,29 @@ impl Pipe {
                 }
                 // Only the holder of the key it names, at this tunnel's far end, made one that
                 // opens.
-                let Some(session) = self.key.open_hello(&link.pins, &hello) else {
-                    return Err(Closed::Broken(Failure::PeerNotAuthorized));
-                };
-                if self.peer.is_some_and(|peer| peer != session) {
-                    return Err(Closed::AnotherSession);
+                const UNAUTHORIZED: Closed = Closed::Broken(Failure::PeerNotAuthorized);
+                let peer = self
+                    .key
+                    .open_hello(&link.pins, &hello)
+                    .ok_or(UNAUTHORIZED)?;
+                match &self.peer {
+                    Some((paired, _)) if *paired != peer => return Err(Closed::AnotherSession),
+                    Some(_) => {}
+                    None => {
+                        let rejoin_key = self
+                            .key
+                            .rejoin_key(&peer, &self.group_key)
+                            .ok_or(UNAUTHORIZED)?;
+                        // This end's `Ack` may start the peer's session before this end
+                        // hears of it, so it looks for the peer under their key from now.
+                        let mut keys = self.keys.lock().expect("catcher key lock");
+                        keys.others.retain(|(key, _)| *key != rejoin_key);
+                        keys.others.push((rejoin_key.clone(), None));
+                        drop(keys);
+                        self.peer = Some((peer, rejoin_key));
+                    }
                 }
-                link.peer = Some(session);
-                self.peer = Some(session);
+                link.peer = Some(peer);
                 link.ours = true;
                 link.send(Frame::Ack {
                     received: self.progress.received,
@@ -1394,6 +1461,16 @@ impl Pipe {
     }
 
     fn establish(&mut self, id: u64) {
+        if !self.exchanged
+            && let Some((_, rejoin_key)) = &self.peer
+        {
+            // The session has started: from here it publishes and catches under its
+            // `rejoin_key` alone.
+            *self.rejoin.lock().expect("rejoin key lock") = Some(rejoin_key.clone());
+            let mut keys = self.keys.lock().expect("catcher key lock");
+            keys.group = false;
+            keys.others = vec![(rejoin_key.clone(), None)];
+        }
         self.exchanged = true;
         self.progress.established += 1;
         if let Some(link) = self.links.get_mut(&id) {
@@ -1419,9 +1496,21 @@ impl Pipe {
     /// left where this side's acceptance may still be answered: with each one closed, no late
     /// answer can establish a second session, so every tunnel this side accepted is with the
     /// session it pairs with now.
+    ///
+    /// The peer may still have started the session on this end's `Ack`, so the catcher keeps
+    /// their key for as long as that peer would look for this end.
     fn release(&mut self) {
-        if !self.exchanged && !self.links.values().any(|link| link.ours) {
-            self.peer = None;
+        if self.exchanged || self.links.values().any(|link| link.ours) {
+            return;
+        }
+        if let Some((_, rejoin_key)) = self.peer.take() {
+            let expires = later(Instant::now(), self.patience);
+            let mut keys = self.keys.lock().expect("catcher key lock");
+            for (key, expiry) in &mut keys.others {
+                if *key == rejoin_key {
+                    *expiry = Some(expires);
+                }
+            }
         }
     }
 
@@ -1551,10 +1640,18 @@ mod tests {
         Frame::Hello(key.hello(&pins(id)))
     }
 
+    const GROUP_KEY: [u8; 32] = [5; 32];
+
     /// A pipe handed `tunnels` tunnels, numbered from 0, and what it sends on each.
     fn pipe(tunnels: u64) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
         let state = Arc::new(Cell::new(ConnectionState::default(), None));
-        let mut pipe = Pipe::new(key(), Lifecycle::from_ordered([0; 5]), state);
+        let mut pipe = Pipe::new(
+            key(),
+            Zeroizing::new(GROUP_KEY),
+            (Rejoin::default(), Keys::group()),
+            Lifecycle::from_ordered([0; 5]),
+            state,
+        );
         let sent = (0..tunnels)
             .map(|id| {
                 let (out, sent) = mpsc::unbounded_channel();
@@ -1569,6 +1666,11 @@ mod tests {
         received: 0,
         ended: false,
     };
+
+    /// The session key `pipe` is paired with.
+    fn paired(pipe: &Pipe) -> Option<[u8; 32]> {
+        pipe.peer.as_ref().map(|(peer, _)| peer.session)
+    }
 
     #[test]
     fn frames_round_trip_across_any_chunking() {
@@ -1625,7 +1727,7 @@ mod tests {
         let advertise = pitcher.local_addresses().to_vec();
         let writes = sink(&state, |connection| &mut connection.writes);
         let publication = pitcher
-            .publish_with(advertise.clone(), Some(writes.clone()))
+            .publish_with(advertise.clone(), Some(writes.clone()), None)
             .unwrap();
         let mut first = publication.state();
         let (tunnels, _found) = mpsc::channel(EVENTS);
@@ -1633,8 +1735,11 @@ mod tests {
             portal.clone(),
             pitcher,
             publication,
-            advertise,
-            writes,
+            Published {
+                addresses: advertise,
+                writes,
+                rejoin: Rejoin::default(),
+            },
             state.observe(),
             tunnels,
         ));
@@ -1688,6 +1793,7 @@ mod tests {
         let catching = tokio::spawn(catch_while_unlinked(
             portal.clone(),
             catch,
+            Keys::group(),
             state.observe(),
             tunnels,
         ));
@@ -1736,12 +1842,64 @@ mod tests {
             assert_eq!(pipe.on_event(Event::Frame(4, frame)), None);
         }
         assert!(pipe.links[&4].established());
-        assert_eq!(pipe.peer, Some(*peer.public()));
+        assert_eq!(paired(&pipe), Some(*peer.public()));
         assert_eq!((pipe.progress.established, pipe.progress.refused), (2, 0));
         assert_eq!(
             state.wait_for_failure().await.ok(),
             Some(Failure::PeerNotAuthorized)
         );
+    }
+
+    /// What `pipe` publishes under in place of the group key, and what it catches under:
+    /// whether the group key, and each other key with whether it expires.
+    fn discovery(pipe: &Pipe) -> (Option<DiscoveryKey>, bool, Vec<(DiscoveryKey, bool)>) {
+        let keys = pipe.keys.lock().unwrap();
+        let others = keys
+            .others
+            .iter()
+            .map(|(key, expires)| (key.clone(), expires.is_some()))
+            .collect();
+        (discovery_key(&pipe.rejoin), keys.group, others)
+    }
+
+    #[test]
+    fn a_session_finds_its_peer_under_their_own_key_once_it_starts() {
+        let (mut pipe, _sent) = pipe(2);
+        let (peer, member) = (key(), key());
+        let shared = peer
+            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .unwrap();
+
+        // Paired, with nothing passed: it publishes under the group key, and catches under it
+        // and under the key its peer would start the session with.
+        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert_eq!(
+            discovery(&pipe),
+            (None, true, vec![(shared.clone(), false)])
+        );
+        // A tunnel is established: the session has started, and uses its own key alone.
+        pipe.on_event(Event::Frame(0, ACCEPTED));
+        let started = (Some(shared.clone()), false, vec![(shared, false)]);
+        assert_eq!(discovery(&pipe), started);
+        // Another member's `Hello` changes nothing.
+        pipe.on_event(Event::Frame(1, hello(&member, 1)));
+        assert_eq!(discovery(&pipe), started);
+    }
+
+    #[test]
+    fn an_end_keeps_looking_for_a_peer_that_may_have_started_without_it() {
+        let (mut pipe, _sent) = pipe(1);
+        let peer = key();
+        let shared = peer
+            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .unwrap();
+        // This end accepted the peer, and the tunnel was lost before the peer's answer came.
+        // The peer may hold this end's `Ack`, and so have started.
+        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        pipe.on_event(Event::Down(0));
+        assert_eq!(paired(&pipe), None);
+        // It is free to pair with anyone, and still catches under that peer's key for a while.
+        assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
     }
 
     #[tokio::test]
@@ -1832,10 +1990,10 @@ mod tests {
             .links
             .values()
             .filter(|link| link.established())
-            .map(|link| link.peer)
+            .map(|link| link.peer.map(|peer| peer.session))
             .collect();
         assert_eq!(established, [Some(*x.public())]);
-        assert_eq!(pipe.peer, Some(*x.public()));
+        assert_eq!(paired(&pipe), Some(*x.public()));
     }
 
     #[test]
@@ -1854,7 +2012,7 @@ mod tests {
         ] {
             assert_eq!(pipe.on_event(event), None);
         }
-        assert_eq!(pipe.peer, Some(*y.public()));
+        assert_eq!(paired(&pipe), Some(*y.public()));
         assert!(pipe.links[&2].established());
     }
 }

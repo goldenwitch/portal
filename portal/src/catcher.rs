@@ -1,7 +1,12 @@
 //! The catcher: Step 7's polling, Step 8's opening, Step 9's observing, Step 10's knocks, and
 //! Step 11's dial.
 
-use std::{collections::VecDeque, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use portal_core::{
@@ -18,6 +23,7 @@ use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
 use crate::{
     Error, OsEntropy, Portal,
     dropspot::DropspotReader,
+    pitcher::DiscoveryKey,
     platform::later,
     scrivener::{Scrivener, Tail},
     state::{Cell, Component, Contract, Guard, Observed, Sink, Status, WeakGuard, counts},
@@ -139,6 +145,33 @@ impl Component for CatcherState {
     }
 }
 
+/// The keys a catcher opens pitches under, read anew for every journal entry.
+#[derive(Debug)]
+pub(crate) struct Keys {
+    /// Whether the group key is one of them.
+    pub(crate) group: bool,
+    /// Keys beside the group key or in its place, each until it expires if it does.
+    pub(crate) others: Vec<(DiscoveryKey, Option<Instant>)>,
+}
+
+impl Keys {
+    /// The group key alone.
+    pub(crate) fn group() -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            group: true,
+            others: Vec::new(),
+        }))
+    }
+
+    /// The keys other than the group key that have not expired, dropping those that have.
+    fn current(&mut self) -> Vec<DiscoveryKey> {
+        let now = Instant::now();
+        self.others
+            .retain(|(_, expires)| expires.is_none_or(|expires| now < expires));
+        self.others.iter().map(|(key, _)| key.clone()).collect()
+    }
+}
+
 /// Step 10's contact.
 struct Contact {
     window: u64,
@@ -170,7 +203,11 @@ pub struct Catcher {
 
 impl Catcher {
     /// `Portal::catcher`, with every counter delta also applied to `sink`.
-    pub(crate) fn new(portal: &Arc<Portal>, sink: Option<Sink<CatchTelemetry>>) -> Self {
+    pub(crate) fn new(
+        portal: &Arc<Portal>,
+        sink: Option<Sink<CatchTelemetry>>,
+        keys: Arc<Mutex<Keys>>,
+    ) -> Self {
         let parameters = portal.parameters;
         let settings = portal.key.manifest().settings();
         let cell = Arc::new(Cell::new(CatcherState::default(), sink));
@@ -198,7 +235,7 @@ impl Catcher {
         }
         work.spawn(until_retired(
             portal.clone(),
-            open_and_observe(portal.clone(), journal, discovered, guard.clone()),
+            open_and_observe(portal.clone(), journal, discovered, guard.clone(), keys),
         ));
         let stale_after = (parameters.window_rounds - 1)
             .saturating_mul(parameters.round_period_ms)
@@ -346,12 +383,13 @@ async fn read_loop(
     }
 }
 
-/// Step 8's `open_journal` and Step 9's `observe`, in one task.
+/// Step 8's `open_journal` and Step 9's `observe`, in one task, under each of `keys`.
 async fn open_and_observe(
     portal: Arc<Portal>,
     journal: Arc<Scrivener<(u16, Bytes)>>,
     discovered: Arc<Scrivener<Discovered>>,
     guard: Guard<CatcherState>,
+    keys: Arc<Mutex<Keys>>,
 ) {
     let community = &portal.key.manifest().settings().community;
     let mut opened = VecDeque::new();
@@ -364,12 +402,25 @@ async fn open_and_observe(
         let skipped = position - last - 1;
         last = position;
         let (opener, held) = (portal.clone(), guard.clone());
+        let (group, others) = {
+            let mut keys = keys.lock().expect("catcher key lock");
+            (keys.group, keys.current())
+        };
         let pitches = tokio::task::spawn_blocking(move || {
             let (y, blob) = &*entry;
             let parameters = opener.parameters;
+            let keys: Vec<&[u8; 32]> = group
+                .then(|| opener.key.group_key())
+                .into_iter()
+                .chain(others.iter().map(|key| &**key))
+                .collect();
+            // A pitch opens under one key at most.
             let pitches = blob
                 .chunks(parameters.slot_size_bytes)
-                .filter_map(|slot| pitch::open(opener.key.group_key(), *y, slot, &parameters).ok())
+                .filter_map(|slot| {
+                    keys.iter()
+                        .find_map(|key| pitch::open(key, *y, slot, &parameters).ok())
+                })
                 .collect::<Vec<_>>();
             // An abort cannot stop this task, so the catcher stops only once it is done.
             drop(held);

@@ -16,9 +16,9 @@ byte length followed by the bytes:
 ```
 
 `Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
-their exact ASCII bytes with no terminator. Hashes, MACs, signatures and
-their public keys, salts, and nonces have fixed widths, which the community's
-manifest defines when the community is minted. The schemas fix field order.
+their exact ASCII bytes with no terminator. Hashes, MACs, signatures, public
+keys, salts, and nonces have fixed widths, which the community's manifest
+defines when the community is minted. The schemas fix field order.
 
 Use `Text` for a label or string explicitly wrapped in `Text(...)`.
 

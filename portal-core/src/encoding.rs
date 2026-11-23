@@ -18,6 +18,7 @@ pub mod label {
     pub const KNOCK: &str = "portal.knock";
     pub const KNOCK_REPLY: &str = "portal.knock.reply";
     pub const SESSION: &str = "portal.session";
+    pub const REJOIN_KEY: &str = "portal.session.rejoin";
 }
 
 /// The byte length of one encoded address of each family.

@@ -105,7 +105,8 @@ yields a tunnel.
   a protocol built on top of it.
 - A session outlives its tunnels. Each end signs every tunnel's two pins with
   its session key, so only the two portals that started a session can
-  continue it. Any member can start one.
+  continue it. Any member can start one. Once it has started, its ends find
+  each other under a key only they can derive, so no other member finds them.
 
 ## Verification transitions
 
@@ -179,6 +180,7 @@ claims state their delivery and scheduling assumptions separately.
 | T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
 | T10 Window authorization | Every ready tunnel was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
 | T11 Session continuity | Every tunnel that carries a session verified, under the session key of the session's peer, a signature of that tunnel's two pins. |
+| T12 Session confinement | Every pitch an end seals once its session has started opens only under a key that the session's two ends alone can derive. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence
@@ -210,4 +212,5 @@ artifacts.
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
 | Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
 | A `Hello` made for another tunnel, signed by another key, returned to its sender, or of a key other than the peer's | The tunnel carries nothing of the session | 12 | T11 |
+| A pitch of a started session, read by another member of its group | Fails to open | 12 | T12 |
 | Untrusted clock, portal replacement, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

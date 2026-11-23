@@ -127,6 +127,12 @@ owns one handoff and passes its result to the next.
 - **Session key**: a fresh key pair for one end of one session, whose
   signature of a tunnel's two pins joins that tunnel to the session
   (Step 12). The private key remains portal-local.
+- **Agreement key**: a fresh key pair for one end of one session, from which
+  the two ends derive their rejoin key (Step 12). The private key remains
+  portal-local.
+- **Rejoin key**: the key only a session's two ends can derive, which takes
+  `group_key`'s place in their discovery once the session has started
+  (Step 12).
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
 

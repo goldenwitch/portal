@@ -1,10 +1,11 @@
-//! The hash, MAC, AEAD, and signature components a Protocol block composes. Each is its own
-//! type, with the configuration it needs and the operation it provides.
+//! The hash, MAC, AEAD, signature, and key agreement components a Protocol block composes. Each
+//! is its own type, with the configuration it needs and the operation it provides.
 
 use alloc::vec::Vec;
 use core::fmt;
 
 use chacha20poly1305::{AeadInOut, Key, KeyInit, Tag};
+use curve25519_dalek::MontgomeryPoint;
 use ed25519_dalek::Signer;
 use hmac::Mac;
 use sha2::Digest;
@@ -219,6 +220,66 @@ impl Component for Ed25519 {
     }
 }
 
+/// X25519 (RFC 7748), which takes no configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X25519;
+
+/// An X25519 key pair. Its private key is cleared when it drops.
+pub struct AgreementKey {
+    private: Zeroizing<[u8; 32]>,
+    public: [u8; PUBLIC_KEY_BYTES],
+}
+
+impl AgreementKey {
+    pub fn public(&self) -> &[u8; PUBLIC_KEY_BYTES] {
+        &self.public
+    }
+}
+
+impl fmt::Debug for AgreementKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgreementKey([REDACTED])")
+    }
+}
+
+impl X25519 {
+    /// A key pair whose private key is 32 bytes of secure entropy.
+    pub fn key_pair(&self, entropy: &mut dyn Entropy) -> Result<AgreementKey, Failure> {
+        let private = Zeroizing::new(entropy::bytes::<32>(entropy)?);
+        Ok(self.key_pair_of(private))
+    }
+
+    fn key_pair_of(&self, private: Zeroizing<[u8; 32]>) -> AgreementKey {
+        AgreementKey {
+            public: MontgomeryPoint::mul_base_clamped(*private).to_bytes(),
+            private,
+        }
+    }
+
+    /// `Agree(private, public)`, which fails when the result is all zero: such a `public`
+    /// gives every private key the same result.
+    pub fn agree(
+        &self,
+        key: &AgreementKey,
+        public: &[u8; PUBLIC_KEY_BYTES],
+    ) -> Option<Zeroizing<[u8; 32]>> {
+        let agreed = Zeroizing::new(
+            MontgomeryPoint(*public)
+                .mul_clamped(*key.private)
+                .to_bytes(),
+        );
+        (*agreed != [0; 32]).then_some(agreed)
+    }
+}
+
+impl Component for X25519 {
+    const ALGORITHM: &'static str = "X25519";
+
+    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
+        configuration.is_empty().then_some(Self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +334,32 @@ mod tests {
             &[b"one", b"two"],
             &signature
         ));
+    }
+
+    /// RFC 7748, section 6.1.
+    #[test]
+    fn x25519_matches_its_published_vector() {
+        let hex = |text: &str| -> [u8; 32] {
+            encoding::parse_hex(text.as_bytes()).unwrap()[..]
+                .try_into()
+                .unwrap()
+        };
+        let key = |private: &str| X25519.key_pair_of(Zeroizing::new(hex(private)));
+        let alice = key("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        let bob = key("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        assert_eq!(
+            *alice.public(),
+            hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+        );
+        assert_eq!(
+            *bob.public(),
+            hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+        );
+        let agreed = hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+        assert_eq!(*X25519.agree(&alice, bob.public()).unwrap(), agreed);
+        assert_eq!(*X25519.agree(&bob, alice.public()).unwrap(), agreed);
+        // A public key of small order agrees on nothing.
+        assert!(X25519.agree(&alice, &[0; 32]).is_none());
     }
 
     /// RFC 8032, section 7.1, test 2: a one-byte message.

@@ -205,6 +205,72 @@ fn a_severed_pipe_finds_its_peer_again_and_loses_nothing() {
 }
 
 #[test]
+fn an_outsider_never_finds_a_sessions_rejoin() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [first, second, outsider] = portals(&community.manifest);
+        let mut first = first.connect(&[loopback()], vec![]).unwrap();
+        let mut second = second.connect(&[loopback()], vec![]).unwrap();
+        let mut first_state = dog.show("the first pipe", first.state());
+        let mut second_state = dog.show("the second pipe", second.state());
+        for (what, state) in [
+            ("the first pipe linked", &mut first_state),
+            ("the second pipe linked", &mut second_state),
+        ] {
+            dog.wait_for(what, state, ConnectionStatus::Linked).await;
+        }
+
+        // The session has started. Another member of the group now looks for a peer, and keeps
+        // looking for as long as the test runs.
+        let outsider = outsider.connect(&[loopback()], vec![]).unwrap();
+        let outside = dog.show("the outsider's pipe", outsider.state());
+
+        // The session loses every tunnel and finds its peer again, under its own key.
+        let established =
+            [&first_state, &second_state].map(|state| state.now().progress.established);
+        let severed = dog
+            .event("every established link severed", first.sever_tunnels())
+            .await;
+        assert!(severed >= 1);
+        for (what, state, before) in [
+            (
+                "the first pipe linked again",
+                &mut first_state,
+                established[0],
+            ),
+            (
+                "the second pipe linked again",
+                &mut second_state,
+                established[1],
+            ),
+        ] {
+            dog.reach(what, state, |state| {
+                state.status == ConnectionStatus::Linked && state.progress.established > before
+            })
+            .await;
+        }
+        dog.event("the first pipe took bytes", first.write_all(b"again"))
+            .await
+            .unwrap();
+        let mut buffer = [0; 5];
+        dog.event("the bytes arrived", second.read_exact(&mut buffer))
+            .await
+            .unwrap();
+        assert_eq!(&buffer, b"again");
+
+        // The outsider read the same Dropspots throughout, and met no one: it opened no pitch
+        // of the rejoin, and neither end of the session opened one of its.
+        let outside = outside.now();
+        assert_eq!(outside.progress.tunnels, 0, "{outside:?}");
+        assert_eq!(outside.catch.answered, 0, "{outside:?}");
+        assert_eq!(outside.pitch.answered, 0, "{outside:?}");
+        for state in [first_state.now(), second_state.now()] {
+            assert_eq!(state.progress.refused, 0, "{state:?}");
+        }
+    });
+}
+
+#[test]
 fn a_peer_that_vanishes_breaks_the_pipe() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});

@@ -6,7 +6,9 @@ use zeroize::Zeroizing;
 
 use super::syntax;
 use crate::{
-    crypto::{ChaCha20Poly1305, Ed25519, Hmac, KeyPair, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, Sha256},
+    crypto::{
+        ChaCha20Poly1305, Ed25519, Hmac, KeyPair, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, Sha256, X25519,
+    },
     encoding::label,
     entropy::Entropy,
     failure::Failure,
@@ -40,6 +42,7 @@ knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
 session = "portal.session"
+rejoin_key = "portal.session.rejoin"
 
 [protocol.components.sha256]
 algorithm = "SHA-256"
@@ -63,6 +66,9 @@ field = "scalars"
 [protocol.components.signature]
 algorithm = "Ed25519"
 
+[protocol.components.agreement]
+algorithm = "X25519"
+
 [protocol.roles]
 community_hash = "sha256"
 group_key = "hmac"
@@ -76,6 +82,8 @@ knock = "hmac"
 knock_reply = "hmac"
 pin = "sha256"
 session = "signature"
+session_agreement = "agreement"
+rejoin_key = "hmac"
 
 [protocol.sealing]
 salt_bytes = 32
@@ -114,6 +122,8 @@ pub struct Protocol {
     pub knock_reply: MacRole,
     pub pin: Sha256,
     pub session: SignRole,
+    pub session_agreement: X25519,
+    pub rejoin_key: MacRole,
 }
 
 /// A role whose operation takes a label: the component that fills it, and the label of its
@@ -214,6 +224,8 @@ impl Protocol {
             knock_reply: slots.fill_labeled("knock_reply", label::KNOCK_REPLY)?,
             pin: slots.fill("pin")?,
             session: slots.fill_labeled("session", label::SESSION)?,
+            session_agreement: slots.fill("session_agreement")?,
+            rejoin_key: slots.fill_labeled("rejoin_key", label::REJOIN_KEY)?,
         };
         slots.is_spent().then_some(protocol)
     }

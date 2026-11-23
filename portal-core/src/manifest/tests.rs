@@ -3,7 +3,7 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
 use crate::{
-    crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256},
+    crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256, X25519},
     parameters::Parameters,
     shamir::{Ed25519Scalars, ScalarEncoding, Shamir},
 };
@@ -134,6 +134,8 @@ fn every_role_holds_the_component_its_slot_names() {
                 component: Ed25519,
                 label: "portal.session",
             },
+            session_agreement: X25519,
+            rejoin_key: mac("portal.session.rejoin"),
         }
     );
 }
@@ -169,8 +171,13 @@ fn a_composition_reads_only_when_every_slot_resolves() {
         // A role left out, added, or out of order.
         ("knock = \"hmac\"\n", ""),
         (
-            "session = \"signature\"\n",
-            "session = \"signature\"\nextra = \"sha256\"\n",
+            "rejoin_key = \"hmac\"\n",
+            "rejoin_key = \"hmac\"\nextra = \"sha256\"\n",
+        ),
+        // A role named for a component that agrees on nothing.
+        (
+            "session_agreement = \"agreement\"",
+            "session_agreement = \"signature\"",
         ),
         (
             "knock = \"hmac\"\nknock_reply = \"hmac\"\n",

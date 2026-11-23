@@ -59,7 +59,7 @@ fn a_hello_joins_only_the_tunnel_whose_pins_it_signs() {
         let hello = catching.hello(one.pins());
         assert_eq!(
             pitching.open_hello(pitched_one.pins(), &hello),
-            Some(*catching.public())
+            Some(catching.public_keys())
         );
         assert_eq!(pitching.open_hello(pitched_two.pins(), &hello), None);
         // Sent back to the end that made it, it joins nothing.
