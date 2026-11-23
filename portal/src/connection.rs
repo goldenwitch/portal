@@ -779,27 +779,43 @@ async fn carry_pitched(
     budget: Duration,
 ) {
     let quic = tunnel.quic().clone();
+    // Step 12 gives the request `handshake_budget_seconds` from the handshake.
+    let deadline = later(tunnel.ready, budget);
     let setup = async {
-        let (request, stream) = tunnel.next_request().await.ok().flatten()?;
+        let Some((request, stream)) = tunnel.next_request().await.ok().flatten() else {
+            return Ok(None);
+        };
         // The session's request, and no other.
         if request.method() != Method::POST || request.uri().path() != "/" {
-            return None;
+            return Err(());
         }
         let (mut send, receive) = stream.split();
         let accepted = Response::builder()
             .status(StatusCode::OK)
             .body(())
             .expect("a status alone makes a response");
-        send.send_response(accepted).await.ok()?;
-        Some((send, receive))
+        Ok(send
+            .send_response(accepted)
+            .await
+            .ok()
+            .map(|()| (send, receive)))
     };
     let set_up = tokio::select! {
-        set_up = tokio::time::timeout(budget, setup) => set_up.ok().flatten(),
-        () = stops_finding(state) => None,
+        set_up = tokio::time::timeout_at(deadline, setup) => set_up.unwrap_or(Ok(None)),
+        () = stops_finding(state) => Ok(None),
     };
-    let Some((send, receive)) = set_up else {
-        quic.close(H3_NO_ERROR.into(), b"");
-        return;
+    let (send, receive) = match set_up {
+        Ok(Some(bodies)) => bodies,
+        Ok(None) => {
+            quic.close(H3_NO_ERROR.into(), b"");
+            return;
+        }
+        Err(()) => {
+            // Another request breaks Step 12's schema.
+            let _ = events.send(Event::Malformed(id)).await;
+            quic.close(SEVERED.into(), b"request");
+            return;
+        }
     };
     let carry = async {
         let (clean, finished) = tokio::join!(
@@ -1361,7 +1377,9 @@ impl Pipe {
     }
 
     fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), Closed> {
-        if received > self.progress.written {
+        // `ended` says the peer holds this side's whole stream, which needs its `End`.
+        let whole = self.progress.local_ended && received == self.progress.written;
+        if received > self.progress.written || (ended && !whole) {
             return Err(BROKEN);
         }
         if received > self.progress.acked {
@@ -1369,7 +1387,7 @@ impl Pipe {
                 .advance((received - self.progress.acked) as usize);
             self.progress.acked = received;
         }
-        if ended && self.progress.local_ended && received == self.progress.written {
+        if ended {
             self.progress.end_acked = true;
         }
         Ok(())
@@ -1741,12 +1759,19 @@ mod tests {
             vec![joined(), joined()],
             // `Data` before this side's `Ack` could arrive.
             vec![joined(), data(0)],
-            // An `Ack` of bytes never sent.
+            // An `Ack` of bytes never sent, or of an end never sent.
             vec![
                 joined(),
                 Frame::Ack {
                     received: 1,
                     ended: false,
+                },
+            ],
+            vec![
+                joined(),
+                Frame::Ack {
+                    received: 0,
+                    ended: true,
                 },
             ],
             // `Data` that leaves a gap, or runs past the stream's end.

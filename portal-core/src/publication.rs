@@ -11,7 +11,7 @@ use crate::{
     failure::Failure,
     knock::{KnockKey, Pin},
     parameters::Parameters,
-    pitch::{self, RoundData, SALT_BYTES, WindowShare},
+    pitch::{self, PUBLICATION_ID_BYTES, RoundData, SALT_BYTES, WindowShare},
     shamir::Sharing,
     window::WindowKey,
 };
@@ -31,7 +31,7 @@ pub struct Answer {
 }
 
 pub struct Publication {
-    id: [u8; 32],
+    id: [u8; PUBLICATION_ID_BYTES],
     parameters: Parameters,
     addresses: Vec<SocketAddr>,
     next_round: u64,
@@ -82,7 +82,7 @@ impl Publication {
         })
     }
 
-    pub fn id(&self) -> &[u8; 32] {
+    pub fn id(&self) -> &[u8; PUBLICATION_ID_BYTES] {
         &self.id
     }
 

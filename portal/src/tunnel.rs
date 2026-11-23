@@ -128,6 +128,8 @@ impl quic::Connection<Bytes> for Watched {
 pub struct PitcherTunnel {
     pub(crate) window: u64,
     pub(crate) pins: Pins,
+    /// When its handshake completed.
+    pub(crate) ready: tokio::time::Instant,
     pub(crate) connection: quinn::Connection,
     pub(crate) h3: h3::server::Connection<h3_quinn::Connection, Bytes>,
 }

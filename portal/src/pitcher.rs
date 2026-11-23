@@ -930,6 +930,7 @@ async fn handshake(
             connected.map_err(|error| Error::new(check.failure(), error.to_string()))?
         }
     };
+    let ready = Instant::now();
     // Serialized with retirement: a retired or expired publication never yields a tunnel.
     if !publication.is_active(portal) {
         connection.close(H3_NO_ERROR.into(), b"");
@@ -946,6 +947,7 @@ async fn handshake(
             catcher: admission.pin_c,
             pitcher: *admission.tunnel_key.pin(),
         },
+        ready,
         connection,
         h3,
     })

@@ -15,6 +15,9 @@ use crate::{
 /// The Protocol block's `salt_bytes`: the salt each pitch begins with.
 pub const SALT_BYTES: usize = 32;
 
+/// The Protocol block's `publication_id_bytes`: the id every pitch of a publication carries.
+pub const PUBLICATION_ID_BYTES: usize = 32;
+
 /// Step 5's `window_share` of window `w`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WindowShare {

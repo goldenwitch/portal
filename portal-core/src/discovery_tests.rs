@@ -76,6 +76,21 @@ fn observe(opened: &[Pitch]) -> Vec<Discovery> {
 }
 
 #[test]
+fn the_salt_and_publication_id_widths_match_the_community_protocol() {
+    for line in [
+        alloc::format!("publication_id_bytes = {}", pitch::PUBLICATION_ID_BYTES),
+        alloc::format!("salt_bytes = {}", pitch::SALT_BYTES),
+    ] {
+        assert!(
+            crate::manifest::PROTOCOL_BLOCK
+                .lines()
+                .any(|written| written == line),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn every_pitch_is_one_slot_and_opens_at_its_index() {
     let (mut publication, mut entropy) = publication(1);
     let rounds = rounds(&mut publication, &mut entropy, 5);
