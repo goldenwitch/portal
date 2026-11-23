@@ -43,5 +43,5 @@ version marker.
 | `publication_lifetime_seconds` | 3600 |
 | `handshake_budget_seconds` | 30 |
 | `idle_timeout_seconds`, QUIC's `max_idle_timeout` for a tunnel | 30 |
-| `rejoin_budget_seconds`, how long a session lasts with no tunnel | 120 |
+| `rejoin_budget_seconds`, how long a started session lasts with no tunnel | 120 |
 | `max_active_publications` | 64 |

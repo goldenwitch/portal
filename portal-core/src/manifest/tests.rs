@@ -511,11 +511,6 @@ fn constraints_reject_settings_the_grammar_admits() {
             .iter()
             .any(|violation| violation.contains("window_rounds"))
     );
-    assert!(
-        violations(|settings| settings.lifecycle.rejoin_budget_seconds = 0)
-            .iter()
-            .any(|violation| violation.contains("rejoin_budget_seconds"))
-    );
 }
 
 #[test]

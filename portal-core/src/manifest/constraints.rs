@@ -94,10 +94,6 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         "well_known_port must be positive",
     );
     require(
-        settings.lifecycle.rejoin_budget_seconds > 0,
-        "rejoin_budget_seconds must be positive",
-    );
-    require(
         syntax::dropspot_path(&community.write_path) && syntax::dropspot_path(&community.read_path),
         "write_path and read_path must be Dropspot paths",
     );

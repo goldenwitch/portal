@@ -46,7 +46,6 @@ shown here.
   `group_key`, filled by one component. It is not a rendezvous role.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
-- **Dropspot server target**: one network target mapped to one Dropspot index.
 - **Slot**: one cell of `slot_size_bytes` bytes in a Dropspot.
 - **Dropspot snapshot**: the `slots_per_dropspot` slots returned by one read,
   in slot order.
@@ -89,22 +88,16 @@ shown here.
   with its two pins (Step 11).
 
 The publication belongs to the pitcher of a rendezvous and the discovery to
-its catcher; a portal never holds both for the same rendezvous. Each step
-owns one handoff and passes its result to the next.
+its catcher; a portal never holds both for the same rendezvous.
 
 ## Terms
 
-- **Dispatch boundary**: the point at which all writes of a round have been
-  launched in parallel.
-- **Fire-and-forget**: runtime-owned execution launched at the dispatch
-  boundary, with write outcomes retained as telemetry and no retransmission.
+- **Fire-and-forget**: a write launched with the rest of its round, never
+  awaited and never sent again, whose outcome is kept only as telemetry.
 - **Witnessed time**: the pitcher's own clock when it emits a round.
-- **Handoff**: phase-owned data transferred to the operation that follows it.
+- **Handoff**: what one step produces for the step that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
-- **Test watchdog**: an external failure supervisor around an explicit async
-  state; explicit signals establish success, while the watchdog reports a
-  stalled state.
 
 ## Trust
 
@@ -121,13 +114,13 @@ owns one handoff and passes its result to the next.
   keys and addresses, while it emits rounds and answers knocks.
 - **Pin**: the hash of a tunnel key's `SubjectPublicKeyInfo` that a knock or
   reply carries (Step 10).
-- **Session key**: a fresh key pair for one end of one session, whose
+- **Session key**: a fresh key pair for one side of one session, whose
   signature of a tunnel's two pins joins that tunnel to the session
   (Step 12). The private key remains portal-local.
-- **Agreement key**: a fresh key pair for one end of one session, from which
-  the two ends derive their rejoin key (Step 12). The private key remains
+- **Agreement key**: a fresh key pair for one side of one session, from which
+  the two sides derive their rejoin key (Step 12). The private key remains
   portal-local.
-- **Rejoin key**: the key only a session's two ends can derive, which takes
+- **Rejoin key**: the key only a session's two sides can derive, which takes
   `group_key`'s place in their discovery once the session has started
   (Step 12).
 - **Runtime trust independence**: local verification of discovery, tunnel

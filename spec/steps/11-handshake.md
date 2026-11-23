@@ -2,9 +2,9 @@
 
 The handshake turns an answered knock into a tunnel: HTTP/3 over QUIC, with
 TLS 1.3, run as the standards define them. It is the last step of a
-rendezvous: trust was proved in the knock, this step only holds each side to
-the key the knock vouched for, and the tunnel it produces is generic, for any
-protocol built on top of it. A session (Step 12) is one.
+rendezvous: trust was proved in the knock, and this step only holds each side
+to the key the knock vouched for. A session (Step 12) uses the tunnel it
+produces.
 
 The catcher dials the address that answered its knock from Step 10, as the TLS
 client, and the pitcher accepts it, as the TLS server, from the source its

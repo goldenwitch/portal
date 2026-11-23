@@ -23,7 +23,7 @@ and this index says where each name lives.
 ## Reference
 
 - [Vocabulary](vocabulary.md): roles, objects, terms, and the BCP 14 key words.
-- [Settings](settings.md): every setting and its reference value.
+- [Settings](settings.md): the settings and their reference values.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
   block and its composition, the community hash, a community's files, and the
   test vector.
@@ -31,8 +31,7 @@ and this index says where each name lives.
   the byte formats that more than one document uses.
 - [Discovery formalism](formalism.md): what discovery costs.
 - [Trust contract](trust.md): security that holds across steps, including
-  community separation, secure entropy, and the failure categories such as
-  `InvalidPortalKey`.
+  community separation and the failure categories such as `InvalidPortalKey`.
 
 ## Code
 

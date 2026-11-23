@@ -224,8 +224,7 @@ A manifest that matches the grammar is valid when it also satisfies:
 - `journal_entries`, `opened_journal_entries`, `window_rounds`,
   `round_period_ms`, `knock_lifetime_ms`, and `request_deadline_ms` are
   positive.
-- `dial_address_limit`, `well_known_port`, and `rejoin_budget_seconds` are
-  positive.
+- `dial_address_limit` and `well_known_port` are positive.
 - In each quorum table, `numerator` and `denominator` are positive, and
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in

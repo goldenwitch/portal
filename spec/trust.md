@@ -100,11 +100,10 @@ yields a tunnel.
   which each side proves live possession of its pinned key, so the trust the
   knock proved holds the connection and nothing is added to TLS.
 - The two portals' clocks are never compared: every time limit is one side's
-  local duration, and the tunnel is generic, so any time agreement belongs to
-  a protocol built on top of it.
-- A session outlives its tunnels. Each end signs every tunnel's two pins with
+  local duration.
+- A session outlives its tunnels. Each side signs every tunnel's two pins with
   its session key, so only the two portals that started a session can
-  continue it. Any member can start one. Once it has started, its ends find
+  continue it. Any member can start one. Once it has started, its sides find
   each other under a key only they can derive, so no other member finds them.
 
 ## Verification transitions
@@ -116,7 +115,7 @@ yields a tunnel.
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and quorum checks | A window's key and addresses from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |
 | Authenticate tunnel | [11](steps/11-handshake.md) | An admitted source, and live possession of both pinned keys in a full TLS 1.3 handshake | Authenticated connection of the window |
-| Join session | [12](steps/12-session.md) | A `Hello` under the session key of the session's peer, signing the tunnel's two pins | Tunnel that carries the session |
+| Join session | [12](steps/12-session.md) | A `Hello` under the session key of the session's peer, signing the tunnel's two pins | Tunnel joined to the session |
 
 Failed checks leave the next state unavailable and produce an explicit local
 failure.
@@ -132,10 +131,10 @@ knock MACs.
 
 ```text
 PortalKeyTurned -> DiscoveryAuthenticated -> KnockAnswered
-            -> PeerTlsAuthenticated -> ApplicationReady -> Closed
+            -> PeerTlsAuthenticated -> SessionJoined -> Closed
 ```
 
-The pitcher uses its registered publication in place of received discovery,
+The pitcher uses its active publication in place of received discovery,
 and a valid knock in place of a received reply. Each peer records only
 transitions justified by evidence it verified; the two views progress
 asynchronously. Discovery handoffs, verified TLS peers, and ready tunnels are
@@ -175,12 +174,12 @@ scheduling assumptions separately.
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
 | T6 Material placement | The group secret and private keys remain local; pitches carry only the specified contents and sealing. |
-| T7 Adversarial safety | Each reachable state under adversarial discovery or handshake input preserves T2-T6, T8, and T9; rejection and loss of availability remain possible. |
+| T7 Adversarial safety | Each reachable state under adversarial discovery, handshake, or session input preserves every other obligation; rejection and loss of availability remain possible. |
 | T8 Dropspot binding | Every counted pitch was opened under the index of the Dropspot it was read from; a pitch copied to another Dropspot never opens there. |
 | T9 Pitcher silence | A pitcher replies only to direct contact that proves the preshared trust, and every byte of a knock is indistinguishable from random to anyone without the keys. |
 | T10 Window authorization | Every ready tunnel was admitted by a knock under the key of a window the pitcher emitted, and is held by the key that knock pinned. |
 | T11 Session continuity | Every tunnel that carries a session verified, under the session key of the session's peer, a signature of that tunnel's two pins. |
-| T12 Session confinement | Every pitch an end seals once its session has started opens only under a key that the session's two ends alone can derive. |
+| T12 Session confinement | Every pitch a side seals once its session has started opens only under a key that the session's two sides alone can derive. |
 
 Each proof states its algorithms, encodings, compromise assumptions, clock and
 storage model, and imported TLS/QUIC guarantees. Authentication correspondence

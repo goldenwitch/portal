@@ -1,7 +1,7 @@
 # Step 12: Session
 
 A session is one conversation between two portals that outlives the tunnels
-that carry it. Each end holds a session key and an agreement key, and sends a
+that carry it. Each side holds a session key and an agreement key, and sends a
 `Hello` on every tunnel: its two public keys, and its signature of the
 tunnel's two pins. The one idea: a tunnel's pins belong to that tunnel alone,
 and the two agreement keys give a key no one else holds, so only the two
@@ -33,7 +33,7 @@ portals that started a session can continue it or find it again.
   Step 10.
 - $\mathtt{agreement\_public}'$ is the peer's.
   $\mathtt{session\_public}_{<}$ and $\mathtt{session\_public}_{>}$ are the
-  two ends' `session_public`, the lesser first as byte strings.
+  two sides' `session_public`, the lesser first as byte strings.
 
 ## Joining
 
@@ -70,11 +70,11 @@ $\operatorname{Prefixed}(\operatorname{U8}(\mathtt{kind}) \Vert
 | Kind | Message | Payload |
 | --- | --- | --- |
 | 0 | `Hello` | `Hello` |
-| 1 | `Data` | `U64(offset) ‖ bytes`, of 1 to `data_limit_bytes` bytes |
+| 1 | `Data` | `U64(offset) ‖ bytes`, with 1 to `data_limit_bytes` bytes of `bytes` |
 | 2 | `Ack` | `U64(received) ‖ U8(ended)`, with `ended` 0 or 1 |
 | 3 | `End` | `U64(total)` |
 
-Each end's half of the conversation is a stream of bytes numbered from 0.
+Each side's half of the conversation is a stream of bytes numbered from 0.
 `Data` carries the sender's stream from `offset`, and `End` gives its length.
 `Ack` says the sender holds its peer's stream below `received`, and with
 `ended` 1, all of it.
@@ -97,14 +97,14 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 
 ## Finding the peer
 
-- While no tunnel carries its session, an end MUST keep a publication active
+- While no tunnel carries its session, a side MUST keep a publication active
   (Step 4), poll (Step 7), or both.
-- While a tunnel carries its session, an end MAY retire its publication and
+- While a tunnel carries its session, a side MAY retire its publication and
   MAY stop polling.
-- Once its session has started, an end MUST seal and open pitches under
+- Once its session has started, a side MUST seal and open pitches under
   `rejoin_key` in place of `group_key` (Steps 5 and 8), so no one outside the
   session finds it.
-- Before that, an end MUST also open pitches under the `rejoin_key` of each
+- Before that, a side MUST also open pitches under the `rejoin_key` of each
   peer it has sent an `Ack`, until `rejoin_budget_seconds` after their last
   joined tunnel closed: that peer's session may have started.
 - A session that has lost every tunnel MUST end once none has carried it for
