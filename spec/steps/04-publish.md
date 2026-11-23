@@ -68,8 +68,9 @@ open_window(w, addresses) -> Window
 ```text
 emit(publication, addresses) -> Round
     r = publication.next_round
+    witnessed_ms = the pitcher's clock
+    if witnessed_ms is not later than the previous round's: fail ClockUnavailable
     publication.next_round = r + 1
-    witnessed_ms = the pitcher's clock, later than the previous round's
     add open_window(r + window_rounds - 1, addresses) to publication.windows
     windows = the publication's windows whose first is at most r and w at least r, in order of w
     indices = dropspots_written_per_round distinct Dropspot indices, uniformly at random
@@ -79,7 +80,7 @@ emit(publication, addresses) -> Round
                          Share(window.width, y + 1),
                          Share(window.length, r - window.first + 1),
                          window.sealed_addresses }
-    check every pitch[y] fits in one pitch, else fail and write nothing
+    check every pitch[y] fits in one pitch, else fail CapacityExceeded and write nothing
     return Round { r, witnessed_ms, pitch }
 ```
 

@@ -46,8 +46,8 @@ key. Dropspot availability remains a delivery assumption.
   when read from that index.
 - Every byte of a pitch is indistinguishable from random to anyone without the
   keys, so a Dropspot cannot tell which slots hold pitches.
-- An accepted handoff has passed integrity, group-membership, and replay
-  checks.
+- An accepted handoff has passed integrity, group-membership, binding, and
+  quorum checks.
 
 ## Dropspot threats
 
@@ -148,7 +148,8 @@ The Portal protocol requires execution and timers, QUIC, networking, secure
 entropy, and a clock. A hosted implementation obtains these capabilities from
 its runtime and operating system; a bare-metal implementation supplies them
 from its platform. Each implementation owns its adapters and platform
-integration.
+integration. An operation whose capability fails MUST fail with `InvalidState`,
+or with `ClockUnavailable` when the capability is the clock.
 
 ## Environment
 
@@ -170,7 +171,7 @@ scheduling assumptions separately.
 | --- | --- |
 | T1 Local verification | The `PortalKey`, local environmental inputs, and Dropspot/direct-peer evidence determine verification outcomes independently of authority-service availability. |
 | T2 Trust confinement | Every accepted peer proves membership in the portal's group; received evidence satisfies that proof. |
-| T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, and replay checks. |
+| T3 Discovery authenticity | Every accepted handoff satisfies the integrity, group-membership, binding, and quorum checks. |
 | T4 Tunnel binding | Every authenticated tunnel proves live possession of the two keys whose pins its knock and reply carried under the window's key. |
 | T5 Credential freshness | Distinct new-tunnel issuances use independently generated keys; key access and retirement follow the lifecycle rules. |
 | T6 Material placement | The group secret and private keys remain local; pitches carry only the specified contents and sealing. |
@@ -204,7 +205,7 @@ artifacts.
 | Pitcher restart, which begins a new publication | Discovered again on the new publication's axis | 4, 9 | T3 |
 | Knock with failed authentication, for a window no longer live, or for a window that already answered | Pitcher sends nothing | 10 | T9 |
 | Knock delivered to a location other than the pitcher | Recipient holds only the catcher's address and one opaque packet | 10 | T9 |
-| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 11 | T3, T4 |
+| Pitch replayed after its publication retires or its pitcher restarts | No ready tunnel | 10, 11 | T4, T10 |
 | Copy of a valid knock that arrives first, from another source | Its source fails the handshake without the pinned key; the window is spent | 10, 11 | T4, T10 |
 | Missing client key, a certificate, or a key whose pin differs | Handshake fails | 11 | T2, T4 |
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |

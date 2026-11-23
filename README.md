@@ -64,9 +64,6 @@ standard input and standard output, and
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
 - [Guidance](guidance/README.md) helps a community minter choose safe values.
-- [Proposals](proposals/) hold designs under review that are not part of the
-	specification, such as
-	[dual key regression for group keys](proposals/dual-key-regression.md).
 - [`portal-core`](portal-core/src/lib.rs) holds Portal's own constructions,
 	for any platform that supplies the
 	[platform boundary](spec/trust.md#platform-boundary).

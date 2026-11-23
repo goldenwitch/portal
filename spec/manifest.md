@@ -189,7 +189,7 @@ composes them:
 | `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
 | `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order; `Scalar(x)`; and a random scalar, which is 64 bytes of secure entropy reduced modulo `ℓ` |
 | `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ`, `Scalar`, and random scalars | `Split(secret, t)`, a polynomial modulo `ℓ` of degree `t - 1` that is `secret` at 0 and whose other coefficients are random scalars; `Share(sharing, i)`, its value at `i`; and `Rebuild(shares)`, Lagrange interpolation at 0 over `t` shares |
-| `Ed25519` (RFC 8032) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; `Sign(private, x)`, 64 bytes; and `Verify(public, x, signature)` |
+| `Ed25519` (RFC 8032) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; `Sign(private, x)`, 64 bytes; and `Verify(public, x, signature)`, which fails when `public` or the signature's `R` has small order |
 | `X25519` (RFC 7748) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; and `Agree(private, public)`, 32 bytes, which fails when they are all zero |
 
 | Role | Needs | Used for |
