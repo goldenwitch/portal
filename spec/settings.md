@@ -41,5 +41,5 @@ version marker.
 | TLS | TLS 1.3, AES-128-GCM or ChaCha20-Poly1305, ALPN `h3` | 6, 7, 11 |
 | `publication_lifetime_seconds` | 3600 | 4 |
 | `handshake_budget_seconds` | 30 | 11 |
-| `idle_timeout_seconds`, QUIC's `max_idle_timeout` for a tunnel | 30 | 11, 12 |
+| `idle_timeout_seconds`, QUIC's `max_idle_timeout` for a tunnel | 30 | 11 |
 | `max_active_publications` | 64 | 4, 10 |

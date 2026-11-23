@@ -59,10 +59,8 @@ accept(admission) -> Connection                  # the pitcher
 - When a handshake fails or is abandoned, or a connection closes or times
   out, each side MUST drop its tunnel key. A closed connection needs a new
   knock.
-- A connection stays with the source its knock admitted. The pitcher MUST
-  send QUIC's `disable_active_migration` transport parameter (RFC 9000), and
-  MUST read a datagram from any other source as Step 10 does, whatever
-  connection it names. A portal whose address changes needs a new knock.
+- A connection stays with the source its knock admitted: the pitcher MUST
+  send QUIC's `disable_active_migration` transport parameter (RFC 9000).
 
 ## Consumes
 
@@ -75,6 +73,5 @@ accept(admission) -> Connection                  # the pitcher
 ## Produces
 
 - For each side, a ready tunnel: an HTTP/3 connection authenticated by both
-  pinned keys, which the application uses directly or a session joins
-  (Step 12), the window it belongs to, and its two pins, $\mathtt{pin}_c$ and
-  $\mathtt{pin}_p$.
+  pinned keys, which the application uses directly, the window it belongs
+  to, and its two pins.

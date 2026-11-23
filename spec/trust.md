@@ -104,12 +104,8 @@ yields a tunnel.
   local duration, and the tunnel is generic, so any time agreement belongs to
   a protocol built on top of it.
 - A session outlives its tunnels. Each end signs every tunnel's two pins with
-  its session key, and a tunnel carries the session only once the signature
-  of the session's peer has verified on it. Only the two portals that started
-  a session can continue it, though any member can start one: a group has no
-  member identities. While a tunnel carries a session, its ends are free to
-  leave the Dropspots, so a session need show them nothing but its search for
-  its peer.
+  its session key, so only the two portals that started a session can
+  continue it. Any member can start one.
 
 ## Verification transitions
 
@@ -213,6 +209,5 @@ artifacts.
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
 | Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
-| A `Hello` made for another tunnel, the peer's key over another key's signature, or a side's own `Hello` returned to it | The tunnel carries nothing of the session | 12 | T11 |
-| A `Hello` of a session key other than the peer's | The tunnel carries nothing of the session | 12 | T11 |
+| A `Hello` made for another tunnel, signed by another key, returned to its sender, or of a key other than the peer's | The tunnel carries nothing of the session | 12 | T11 |
 | Untrusted clock, portal replacement, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

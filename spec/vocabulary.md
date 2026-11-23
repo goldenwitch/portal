@@ -75,8 +75,7 @@ shown here.
 - **Knock**: the first packet a catcher sends directly to a pitcher, keyed by
   an observed window's key. The dial is the knock and the pitcher's reply.
 - **Session**: one conversation between two portals that outlives the tunnels
-  that carry it. A tunnel carries a session only once the `Hello` of the
-  session's peer has verified on it (Step 12).
+  that carry it (Step 12).
 
 ## Handoffs
 
@@ -125,10 +124,9 @@ owns one handoff and passes its result to the next.
   keys and addresses, while it emits rounds and answers knocks.
 - **Pin**: the hash of a tunnel key's `SubjectPublicKeyInfo` that a knock or
   reply carries (Step 10).
-- **Session key**: a fresh key pair for one end of one session. Its public
-  key names that end, and its signature of a tunnel's two pins is the `Hello`
-  that joins the tunnel to the session (Step 12). The private key remains
-  portal-local.
+- **Session key**: a fresh key pair for one end of one session, whose
+  signature of a tunnel's two pins joins that tunnel to the session
+  (Step 12). The private key remains portal-local.
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
 
