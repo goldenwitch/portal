@@ -66,9 +66,33 @@ join(session, tunnel, hello) -> nothing
   session with any other. Joining proves which session a tunnel continues,
   not which member its peer is.
 
+## Finding the peer
+
+A session's two ends find each other by rendezvous, as any two members do,
+and neither knows which of them will be found. So each end takes both roles
+while no tunnel carries its session, and neither role while one does.
+
+- While no tunnel carries its session, an end MUST keep a publication active
+  (Step 4), replacing it when it ends, and MUST poll (Step 7), both at once.
+  It answers knocks for its own windows, knocks every other window it
+  observes, and gives each ready tunnel that either role yields to `join`.
+- Once a tunnel carries the session, the end MUST retire its publication and
+  MUST stop polling. A session with a tunnel writes nothing to the Dropspots
+  and reads nothing from them, so they see it only while it looks for its
+  peer.
+- A handshake still running when the publication retires fails, as Step 11
+  requires. A tunnel whose handshake completed first is kept, and carries the
+  session too once it joins.
+- An end learns that a tunnel is lost when its connection closes or times out
+  (Step 11). A lost path closes nothing, so `idle_timeout_seconds` sets how
+  soon it is noticed. When no tunnel carries the session any longer, the end
+  starts again, with a new publication.
+
 ## Consumes
 
 - Each ready tunnel and its two pins, from Step 11.
+- A publication of its own and a poll, from Steps 4 and 7, while no tunnel
+  carries the session.
 - Secure entropy, from the portal's platform.
 
 ## Produces
