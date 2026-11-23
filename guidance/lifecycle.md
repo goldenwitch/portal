@@ -34,6 +34,6 @@ never noticed and its session waits forever.
 ## `handshake_budget_seconds`
 
 It bounds the handshake ([step 11](../spec/steps/11-handshake.md#connection))
-and how long a pitcher waits for a session's request
+and how long a tunnel may take, from its handshake, to carry its session
 ([step 12](../spec/steps/12-session.md#conversation)). It should cover a few
 round trips between the slowest pair of members.

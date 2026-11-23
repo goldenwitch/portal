@@ -793,7 +793,11 @@ fn answer(
                     address.admit(source, admission);
                     return Some((reply, replied));
                 }
-                Err(_) => verdict(|pitch| pitch.no_tunnel_key += 1),
+                Err(_) => {
+                    // The platform drew no tunnel key: the window is spent for nothing.
+                    verdict(|pitch| pitch.no_tunnel_key += 1);
+                    state.fail(Failure::InvalidState);
+                }
             },
         }
         return None;
@@ -844,7 +848,14 @@ async fn answer_knocks(
         next_admission = next_admission.wrapping_add(1);
         // A reply that cannot leave from the knocked address is not sent, and its admission
         // fails at its deadline.
-        let _ = address.gate.send(destination, source, &reply).await;
+        if address
+            .gate
+            .send(destination, source, &reply)
+            .await
+            .is_err()
+        {
+            guard.fail(Failure::InvalidState);
+        }
         expiries.push_back((later(replied, budget), source, id));
     }
 }

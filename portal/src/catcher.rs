@@ -146,7 +146,6 @@ impl Component for CatcherState {
 }
 
 /// The keys a catcher opens pitches under, read anew for every journal entry.
-#[derive(Debug)]
 pub(crate) struct Keys {
     /// Whether the group key is one of them.
     pub(crate) group: bool,

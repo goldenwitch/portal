@@ -37,7 +37,7 @@ Two portals meet when one pitches and the other catches. A portal that does
 both meets its peer whichever of the two can be reached.
 
 - `open` does not wait for the peer, and `write` waits only once about a
-  megabyte is unsent: the bytes leave when the peer is found.
+  megabyte is unacknowledged: the bytes leave when the peer is found.
 - `read` waits for the peer's next bytes. A portal carries a stream, so one
   `write` may arrive across several reads.
 - `close` ends the portal once what was written has arrived, and reports if

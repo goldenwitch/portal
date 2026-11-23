@@ -450,6 +450,7 @@ impl Member {
                         addresses: advertise,
                         writes,
                         advert,
+                        state: state.clone(),
                     },
                     state.observe(),
                     tunnels.clone(),
@@ -670,11 +671,13 @@ fn is_unlinked(state: &PortalState) -> bool {
     )
 }
 
-/// What a pipe publishes: its addresses, where its writes are counted, and its advert.
+/// What a pipe publishes: its addresses, where its writes are counted, its advert, and the
+/// state a failed publish is reported to.
 struct Published {
     addresses: Vec<SocketAddr>,
     writes: Sink<WriteTelemetry>,
     advert: Adverts,
+    state: Arc<Cell<PortalState>>,
 }
 
 /// Keeps a publication while no tunnel carries the pipe, renewing it once it ends, and retires
@@ -691,6 +694,8 @@ async fn publish_while_unlinked(
     let period = i64::try_from(member.parameters.round_period_ms).unwrap_or(i64::MAX);
     let advert = || published.advert.lock().expect("advert lock");
     let mut published_ms = member.clock.now_ms();
+    // Whether the last publish made a publication.
+    let mut published_ok = true;
     let mut publications: Vec<_> = advert()
         .publication
         .iter()
@@ -703,21 +708,26 @@ async fn publish_while_unlinked(
             // still running for the publication fails with it.
             drop(advert().publication.take());
         }
-        // A renewal reads only the publication's status. It waits a round period after the last
-        // publish, too, so a publication that ends at once, or a tunnel lost at once, cannot
-        // make it spin; that is also how long a failed renewal waits to try again.
+        // A renewal reads only the publication's status. One that follows a publication which
+        // ended by itself, or a publish that failed, waits a round period after the last
+        // publish, so neither can make it spin. A publication retired for a tunnel is replaced
+        // at once when the tunnel is lost: Step 12 has one active whenever none carries.
         let renew_at = published_ms.saturating_add(period);
         let current = advert().publication.as_ref().map(Publication::state);
         let due = async {
             if !unlinked {
                 std::future::pending::<()>().await;
             }
-            if let Some(mut current) = current {
-                let _ = current
-                    .until(|state| state.status != PublicationStatus::Active)
-                    .await;
+            match current {
+                Some(mut current) => {
+                    let _ = current
+                        .until(|state| state.status != PublicationStatus::Active)
+                        .await;
+                    member.clock.sleep_until_ms(renew_at).await;
+                }
+                None if !published_ok => member.clock.sleep_until_ms(renew_at).await,
+                None => {}
             }
-            member.clock.sleep_until_ms(renew_at).await;
         };
         tokio::select! {
             biased;
@@ -746,16 +756,20 @@ async fn publish_while_unlinked(
                 let mut advert = advert();
                 // The old publication goes first so the new one is not refused for its place.
                 drop(advert.publication.take());
-                advert.publication = pitcher
-                    .publish_with(
-                        published.addresses.clone(),
-                        Some(published.writes.clone()),
-                        advert.key.clone(),
-                    )
-                    .ok();
-                if let Some(publication) = &advert.publication {
-                    publications.retain(|published| !published.now().is_settled());
-                    publications.push(publication.state());
+                let renewed = pitcher.publish_with(
+                    published.addresses.clone(),
+                    Some(published.writes.clone()),
+                    advert.key.clone(),
+                );
+                published_ok = renewed.is_ok();
+                match renewed {
+                    Ok(publication) => {
+                        publications.retain(|published| !published.now().is_settled());
+                        publications.push(publication.state());
+                        advert.publication = Some(publication);
+                    }
+                    // The platform could not publish: the portal reports it and tries again.
+                    Err(error) => published.state.fail(error.failure()),
                 }
                 drop(advert);
                 published_ms = member.clock.now_ms();
@@ -793,9 +807,16 @@ async fn catch_while_unlinked(
             _ => return,
         }
         let catcher = Catcher::new(&member, Some(catch.clone()), keys.clone());
+        // A catcher made before the session started holds what it found under the group key.
+        // It goes when the session starts, so none of that is knocked afterwards.
+        let started = state.now().progress.established > 0;
+        let moved_on = |state: &PortalState| {
+            !is_unlinked(state) || (state.progress.established > 0) != started
+        };
         loop {
             tokio::select! {
-                _ = state.until(|state| !is_unlinked(state)) => break,
+                biased;
+                _ = state.until(moved_on) => break,
                 caught = catcher.catch() => match caught {
                     Ok(tunnel) => {
                         let (decided, settled) = oneshot::channel();
@@ -804,8 +825,9 @@ async fn catch_while_unlinked(
                             return;
                         }
                         tokio::select! {
+                            biased;
+                            _ = state.until(moved_on) => break,
                             _ = settled => {}
-                            _ = state.until(|state| !is_unlinked(state)) => break,
                         }
                     }
                     // The member retired.
@@ -930,7 +952,8 @@ async fn carry_pitched(
             return Ok(None);
         };
         // The session's request, and no other.
-        if request.method() != Method::POST || request.uri().path() != "/" {
+        let uri = request.uri();
+        if request.method() != Method::POST || uri.path() != "/" || uri.query().is_some() {
             return Err(());
         }
         let (mut send, receive) = stream.split();
@@ -1057,7 +1080,7 @@ struct Link {
     /// Where its frames go, sent once its request is set up; `None` once this side's body on
     /// it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
-    /// The far end whose `Hello` verified on it.
+    /// The far side whose `Hello` verified on it.
     peer: Option<Peer>,
     /// This side accepted the peer.
     ours: bool,
@@ -1140,7 +1163,9 @@ struct Pipe {
     budget: Duration,
     /// `Find::within`: how long the pipe may take to find its first peer.
     find_within: Option<Duration>,
-    /// The far end this end is paired with, and the `rejoin_key` the two share.
+    /// Whether this side's `End` has been sent on any tunnel.
+    end_sent: bool,
+    /// The far side this side is paired with, and the `rejoin_key` the two share.
     peer: Option<(Peer, DiscoveryKey)>,
     /// The group key the `rejoin_key` is derived under.
     group_key: Zeroizing<[u8; 32]>,
@@ -1148,8 +1173,8 @@ struct Pipe {
     /// sealed under from when the session starts.
     advert: Adverts,
     /// The keys the catcher opens under. Until the session starts: the group key, and the
-    /// `rejoin_key` of each peer this end accepted, whose session may have started without
-    /// this end knowing. From then: the session's `rejoin_key` alone.
+    /// `rejoin_key` of each peer this side accepted, whose session may have started without
+    /// this side knowing. From then: the session's `rejoin_key` alone.
     keys: Arc<Mutex<Keys>>,
     /// Whether a tunnel with the peer was ever established: the session has started.
     exchanged: bool,
@@ -1188,6 +1213,7 @@ impl Pipe {
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
             find_within: None,
+            end_sent: false,
             peer: None,
             exchanged: false,
             links: HashMap::new(),
@@ -1499,11 +1525,13 @@ impl Pipe {
                 self.state.fail(Failure::InvalidMessage);
                 self.on_down(id);
             }
-            // Step 12 ends a body only once each side has acknowledged the other's `End`.
+            // Step 12 ends a body only once each side has acknowledged the other's `End`. One
+            // that ends before this side has seen that carries nothing more, so its tunnel
+            // closes; the peer's last `Ack` may still be on its way on another tunnel, so it is
+            // no failure.
             Event::BodyEnded(id) => {
                 if !(self.progress.end_acked && self.acknowledged_end) {
-                    self.state.fail(Failure::InvalidMessage);
-                    self.close(id, SEVERED, b"session");
+                    self.close(id, SEVERED, b"ended");
                 }
             }
             Event::Frame(id, frame) => match self.on_frame(id, frame) {
@@ -1532,7 +1560,7 @@ impl Pipe {
                 if link.peer.is_some() {
                     return Err(BROKEN);
                 }
-                // Only the holder of the key it names, at this tunnel's far end, made one that
+                // Only the holder of the key it names, at this tunnel's far side, made one that
                 // opens.
                 const UNAUTHORIZED: Closed = Closed::Broken(Failure::PeerNotAuthorized);
                 let peer = self
@@ -1552,14 +1580,24 @@ impl Pipe {
                 link.peer = Some(peer);
                 link.ours = true;
                 // The catcher answers at once; the pitcher, once the catcher's `Ack` arrives.
-                if !link.pitched {
-                    if !self.exchanged {
-                        // This end's `Ack` may start the peer's session before this end hears
-                        // of it, so it looks for the peer under their key from now.
-                        let mut keys = self.keys.lock().expect("catcher key lock");
+                if !self.exchanged {
+                    let mut keys = self.keys.lock().expect("catcher key lock");
+                    if link.pitched {
+                        // A peer this side already looks for stays looked for while this
+                        // tunnel is joined: the wait runs from when the last one closes.
+                        for (key, expires) in &mut keys.others {
+                            if *key == rejoin_key {
+                                *expires = None;
+                            }
+                        }
+                    } else {
+                        // This side's `Ack` may start the peer's session before this side
+                        // hears of it, so it looks for the peer under their key from now.
                         keys.others.retain(|(key, _)| *key != rejoin_key);
                         keys.others.push((rejoin_key, None));
                     }
+                }
+                if !link.pitched {
                     link.send(Frame::Ack {
                         received: self.progress.received,
                         ended: self.peer_end == Some(self.progress.received),
@@ -1621,7 +1659,7 @@ impl Pipe {
 
     fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), Closed> {
         // `ended` says the peer holds this side's whole stream, which needs its `End`.
-        let whole = self.progress.local_ended && received == self.progress.written;
+        let whole = self.end_sent && received == self.progress.written;
         if received > self.progress.written || (ended && !whole) {
             return Err(BROKEN);
         }
@@ -1679,8 +1717,8 @@ impl Pipe {
     /// answer can establish a second session, so every tunnel this side accepted is with the
     /// session it pairs with now.
     ///
-    /// The peer may still have started the session on this end's `Ack`, so the catcher keeps
-    /// their key for as long as that peer would look for this end.
+    /// The peer may still have started the session on this side's `Ack`, so the catcher keeps
+    /// their key for as long as that peer would look for this side.
     fn release(&mut self) {
         if self.exchanged || self.links.values().any(|link| link.ours) {
             return;
@@ -1727,6 +1765,7 @@ impl Pipe {
             if self.progress.local_ended && !link.end_sent {
                 link.send(Frame::End(self.progress.written));
                 link.end_sent = true;
+                self.end_sent = true;
             }
             let ended = self.peer_end == Some(self.progress.received);
             if self.ack_due
@@ -1929,6 +1968,7 @@ mod tests {
                 addresses: advertise,
                 writes,
                 advert,
+                state: state.clone(),
             },
             state.observe(),
             tunnels,
@@ -2085,7 +2125,7 @@ mod tests {
             .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
             .unwrap();
         // This end accepted the peer, and the tunnel was lost before the peer's answer came.
-        // The peer may hold this end's `Ack`, and so have started.
+        // The peer may hold this side's `Ack`, and so have started.
         pipe.on_event(Event::Frame(0, hello(&peer, 0)));
         pipe.on_event(Event::Down(0));
         assert_eq!(paired(&pipe), None);
@@ -2124,7 +2164,7 @@ mod tests {
 
     #[test]
     fn every_ack_sent_before_the_start_leaves_the_end_looking_for_that_peer() {
-        // The peer is heard first on a tunnel this end pitched, where this end sends no `Ack`
+        // The peer is heard first on a tunnel this side pitched, where this side sends no `Ack`
         // yet, and then on one it caught, where it does.
         let (mut pipe, mut sent) = pipe(2);
         pipe.links.get_mut(&0).unwrap().pitched = true;
@@ -2291,19 +2331,24 @@ mod tests {
             );
         }
 
-        // A body that leaves the schema, and one that ends before both `End`s are acknowledged.
-        for event in [Event::Malformed(0), Event::BodyEnded(0)] {
+        // A body that leaves the schema fails. One that ends before both `End`s are
+        // acknowledged closes its tunnel with no failure: the peer's last `Ack` may be on
+        // another tunnel.
+        for (event, fails) in [(Event::Malformed(0), true), (Event::BodyEnded(0), false)] {
             let (mut pipe, _sent) = pipe(1);
-            let mut state = pipe.state.observe();
+            let state = pipe.state.observe();
             for frame in [joined(), ACCEPTED] {
                 assert_eq!(pipe.on_event(Event::Frame(0, frame)), None);
             }
             assert_eq!(pipe.on_event(event), None);
             assert!(pipe.links.is_empty());
-            assert_eq!(
-                state.wait_for_failure().await.ok(),
-                Some(Failure::InvalidMessage)
-            );
+            let failures: Vec<_> = state
+                .journal()
+                .into_iter()
+                .filter(|event| matches!(event, crate::Event::FailureOccurred(_)))
+                .collect();
+            let expected = fails.then_some(crate::Event::FailureOccurred(Failure::InvalidMessage));
+            assert_eq!(failures, Vec::from_iter(expected));
         }
     }
 

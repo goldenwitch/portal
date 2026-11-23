@@ -12,7 +12,7 @@ use crate::{
     manifest::{MacRole, Protocol, SignRole},
 };
 
-/// A session key's public key, which names one end of a session.
+/// A session key's public key, which names one side of a session.
 pub type SessionPublic = [u8; PUBLIC_KEY_BYTES];
 
 /// The length of a `Hello`: two public keys and a signature.
@@ -21,7 +21,7 @@ pub const HELLO_BYTES: usize = 2 * PUBLIC_KEY_BYTES + SIGNATURE_BYTES;
 /// The Protocol block's `data_limit_bytes`: the most bytes of a stream one `Data` carries.
 pub const DATA_LIMIT_BYTES: usize = 16_384;
 
-/// The two public keys a `Hello` carries: the far end of a session.
+/// The two public keys a `Hello` carries: the far side of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peer {
     /// `session_public`.
@@ -30,7 +30,7 @@ pub struct Peer {
     pub agreement: [u8; PUBLIC_KEY_BYTES],
 }
 
-/// One end's session key and agreement key, with the roles they serve.
+/// One side's session key and agreement key, with the roles they serve.
 pub struct SessionKey {
     key: KeyPair,
     public: SessionPublic,
@@ -59,7 +59,7 @@ impl SessionKey {
         &self.public
     }
 
-    /// The two public keys this end's `Hello` carries: what it is to its peer.
+    /// The two public keys this side's `Hello` carries: what it is to its peer.
     pub fn public_keys(&self) -> Peer {
         Peer {
             session: self.public,
@@ -82,7 +82,7 @@ impl SessionKey {
         hello
     }
 
-    /// The far end `hello` names, when it is a `Hello` of another session key that verifies on
+    /// The far side `hello` names, when it is a `Hello` of another session key that verifies on
     /// the tunnel with `pins`: `join`, up to the session's peer.
     pub fn open_hello(&self, pins: &Pins, hello: &[u8]) -> Option<Peer> {
         let (session, rest) = hello.split_at_checked(PUBLIC_KEY_BYTES)?;
@@ -112,7 +112,7 @@ impl SessionKey {
         let agreed = self
             .session_agreement
             .agree(&self.agreement, &peer.agreement)?;
-        // Both ends write the two session keys in one order.
+        // Both sides write the two session keys in one order.
         let (lesser, greater) = if self.public <= peer.session {
             (&self.public, &peer.session)
         } else {
@@ -203,7 +203,7 @@ mod tests {
             Some(shared.clone())
         );
 
-        // Another member, which holds the group key and has heard both ends' `Hello`s.
+        // Another member, which holds the group key and has heard both sides' `Hello`s.
         assert_ne!(
             other.rejoin_key(&peer(&here), &GROUP_KEY),
             Some(shared.clone())
@@ -212,7 +212,7 @@ mod tests {
             other.rejoin_key(&peer(&there), &GROUP_KEY),
             Some(shared.clone())
         );
-        // The same two ends in another group.
+        // The same two sides in another group.
         assert_ne!(
             here.rejoin_key(&peer(&there), &[6; 32]),
             Some(shared.clone())
