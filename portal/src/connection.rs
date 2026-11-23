@@ -1726,6 +1726,61 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_message_outside_the_rules_closes_its_tunnel() {
+        let peer = key();
+        let joined = || hello(&peer, 0);
+        let data = |offset| Frame::Data(offset, Bytes::from_static(b"x"));
+        // What reaches one tunnel, the last message breaking a rule of Step 12.
+        let cases = [
+            // The conversation, or its acknowledgement, before any `Hello`.
+            vec![data(0)],
+            vec![Frame::End(0)],
+            vec![ACCEPTED],
+            // A second `Hello`.
+            vec![joined(), joined()],
+            // `Data` before this side's `Ack` could arrive.
+            vec![joined(), data(0)],
+            // An `Ack` of bytes never sent.
+            vec![
+                joined(),
+                Frame::Ack {
+                    received: 1,
+                    ended: false,
+                },
+            ],
+            // `Data` that leaves a gap, or runs past the stream's end.
+            vec![joined(), ACCEPTED, data(1)],
+            vec![joined(), ACCEPTED, Frame::End(0), data(0)],
+            // A stream whose length changes.
+            vec![joined(), ACCEPTED, Frame::End(1), Frame::End(2)],
+        ];
+        for frames in cases {
+            let (mut pipe, _sent) = pipe(1);
+            let mut state = pipe.state.observe();
+            let shown = format!("{frames:?}");
+            for frame in frames {
+                assert_eq!(pipe.on_event(Event::Frame(0, frame)), None, "{shown}");
+            }
+            assert!(pipe.links.is_empty(), "the tunnel is closed: {shown}");
+            assert_eq!(
+                state.wait_for_failure().await.ok(),
+                Some(Failure::InvalidMessage),
+                "{shown}"
+            );
+        }
+
+        // A body that leaves the schema.
+        let (mut pipe, _sent) = pipe(1);
+        let mut state = pipe.state.observe();
+        assert_eq!(pipe.on_event(Event::Malformed(0)), None);
+        assert!(pipe.links.is_empty());
+        assert_eq!(
+            state.wait_for_failure().await.ok(),
+            Some(Failure::InvalidMessage)
+        );
+    }
+
     #[test]
     fn a_late_acceptance_never_establishes_a_second_session() {
         let (mut pipe, _sent) = pipe(3);

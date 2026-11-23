@@ -2,10 +2,10 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use portal::{OsEntropy, core::session::SessionKey};
+use portal::{OsEntropy, core::session::SessionKey, http, quinn};
 
 use crate::support::{
-    network::{deploy, portals, publishing},
+    network::{deploy, loopback, portals, publishing},
     watchdog::watched,
 };
 
@@ -64,5 +64,55 @@ fn a_hello_joins_only_the_tunnel_whose_pins_it_signs() {
         assert_eq!(pitching.open_hello(pitched_two.pins(), &hello), None);
         // Sent back to the end that made it, it joins nothing.
         assert_eq!(catching.open_hello(one.pins(), &hello), None);
+    });
+}
+
+#[test]
+fn a_tunnel_without_the_sessions_request_is_closed() {
+    watched(|dog| async move {
+        let community = deploy(4, |settings| {
+            settings.lifecycle.handshake_budget_seconds = 2
+        });
+        let [member, other] = portals(&community.manifest);
+        // One end of a session, which finds no peer here: the other member only catches.
+        let session = member.connect(&[loopback()], vec![]).unwrap();
+        dog.show("the session's end", session.state());
+        let catcher = other.catcher();
+        dog.show("the catcher", catcher.state());
+        let closed_by_pitcher = |closed: quinn::ConnectionError| {
+            assert!(
+                matches!(closed, quinn::ConnectionError::ApplicationClosed(_)),
+                "{closed:?}"
+            );
+        };
+
+        // A request other than the session's.
+        let tunnel = dog
+            .event("a tunnel to the session's pitcher", catcher.catch())
+            .await
+            .unwrap();
+        let request = http::Request::builder()
+            .method("GET")
+            .uri("https://portal/")
+            .body(())
+            .unwrap();
+        let _ = tunnel.sender().send_request(request).await;
+        closed_by_pitcher(
+            dog.event(
+                "the tunnel with another request closed",
+                tunnel.quic().closed(),
+            )
+            .await,
+        );
+
+        // No request within the handshake budget.
+        let tunnel = dog
+            .event("a second tunnel to the session's pitcher", catcher.catch())
+            .await
+            .unwrap();
+        closed_by_pitcher(
+            dog.event("the tunnel with no request closed", tunnel.quic().closed())
+                .await,
+        );
     });
 }
