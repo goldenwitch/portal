@@ -637,6 +637,10 @@ impl Tunnel {
     }
 }
 
+/// A tunnel on its way to the pipe. A caught one comes with the sender its catcher waits on:
+/// the pipe drops it once the tunnel carries the session or is gone.
+type Found = (Tunnel, Option<oneshot::Sender<()>>);
+
 /// What a pipe advertises, shared by the pipe and its publisher under one lock, so a publication
 /// is never made or kept under a key the session has left.
 #[derive(Default)]
@@ -674,7 +678,7 @@ async fn publish_while_unlinked(
     pitcher: Arc<Pitcher>,
     published: Published,
     mut state: Observed<ConnectionState>,
-    tunnels: mpsc::Sender<Tunnel>,
+    tunnels: mpsc::Sender<Found>,
 ) -> Vec<Observed<PublicationState>> {
     let period = i64::try_from(portal.parameters.round_period_ms).unwrap_or(i64::MAX);
     let advert = || published.advert.lock().expect("advert lock");
@@ -721,7 +725,7 @@ async fn publish_while_unlinked(
                     stops_finding(&mut state).await;
                     break;
                 };
-                if tunnels.send(Tunnel::Pitched(Box::new(tunnel))).await.is_err() {
+                if tunnels.send((Tunnel::Pitched(Box::new(tunnel)), None)).await.is_err() {
                     break;
                 }
             }
@@ -761,13 +765,16 @@ async fn stops_finding(state: &mut Observed<ConnectionState>) {
 
 /// Catches while no tunnel carries the pipe, and hands each tunnel to the pipe. A catcher polls
 /// from when it is made until it drops, so one lives only that long: a `Linked` pipe reads no
-/// Dropspot. Returns once the pipe stops finding.
+/// Dropspot. It knocks for one tunnel at a time: while a caught tunnel may still come to carry
+/// the session, another knock would spend a window on a handshake the session's start ends,
+/// which its pitcher never answers and this catcher would wait out. Returns once the pipe stops
+/// finding.
 async fn catch_while_unlinked(
     portal: Arc<Portal>,
     catch: Sink<CatchTelemetry>,
     keys: Arc<Mutex<Keys>>,
     mut state: Observed<ConnectionState>,
-    tunnels: mpsc::Sender<Tunnel>,
+    tunnels: mpsc::Sender<Found>,
 ) {
     loop {
         match state
@@ -783,8 +790,14 @@ async fn catch_while_unlinked(
                 _ = state.until(|state| !is_unlinked(state)) => break,
                 caught = catcher.catch() => match caught {
                     Ok(tunnel) => {
-                        if tunnels.send(Tunnel::Caught(Box::new(tunnel))).await.is_err() {
+                        let (decided, settled) = oneshot::channel();
+                        let found = (Tunnel::Caught(Box::new(tunnel)), Some(decided));
+                        if tunnels.send(found).await.is_err() {
                             return;
+                        }
+                        tokio::select! {
+                            _ = settled => {}
+                            _ = state.until(|state| !is_unlinked(state)) => break,
                         }
                     }
                     // The Portal retired.
@@ -1033,6 +1046,9 @@ struct Link {
     /// How far this side's stream has been sent on it.
     sent: u64,
     end_sent: bool,
+    /// What a caught tunnel's catcher waits on before it knocks again: dropped once the tunnel
+    /// is established, or with the link.
+    decided: Option<oneshot::Sender<()>>,
 }
 
 impl Link {
@@ -1046,6 +1062,7 @@ impl Link {
             theirs: false,
             sent: 0,
             end_sent: false,
+            decided: None,
         }
     }
 
@@ -1167,7 +1184,7 @@ impl Pipe {
         portal: Arc<Portal>,
         pitcher: Option<Arc<Pitcher>>,
         far: DuplexStream,
-        mut found: mpsc::Receiver<Tunnel>,
+        mut found: mpsc::Receiver<Found>,
         mut severs: mpsc::UnboundedReceiver<oneshot::Sender<u64>>,
         (publisher, catching): (JoinHandle<Vec<Observed<PublicationState>>>, JoinHandle<()>),
     ) {
@@ -1292,13 +1309,14 @@ impl Pipe {
                         self.on_down(id);
                     }
                 }
-                Some(tunnel) = found.recv() => {
+                Some((tunnel, decided)) = found.recv() => {
                     let id = self.progress.tunnels;
                     self.progress.tunnels += 1;
                     self.connections.insert(id, tunnel.quic().clone());
                     let (out, outgoing) = mpsc::unbounded_channel();
                     let pitched = matches!(tunnel, Tunnel::Pitched(_));
-                    let link = Link::new(tunnel.pins(), pitched, out);
+                    let mut link = Link::new(tunnel.pins(), pitched, out);
+                    link.decided = decided;
                     link.send(Frame::Hello(self.key.hello(&link.pins)));
                     self.links.insert(id, link);
                     tunnels.spawn(run_tunnel(
@@ -1582,6 +1600,7 @@ impl Pipe {
         self.progress.established += 1;
         if let Some(link) = self.links.get_mut(&id) {
             link.sent = self.progress.acked;
+            link.decided = None;
         }
         if self.current.is_none() {
             self.current = Some(id);
@@ -2070,6 +2089,32 @@ mod tests {
         pipe.on_event(Event::Down(1));
         assert_eq!(paired(&pipe), None);
         assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+    }
+
+    #[test]
+    fn a_caught_tunnels_catcher_hears_once_it_is_established_or_gone() {
+        use oneshot::error::TryRecvError;
+
+        let (mut pipe, _sent) = pipe(2);
+        let peer = key();
+        let mut settled: Vec<_> = (0..2)
+            .map(|id| {
+                let (decided, settled) = oneshot::channel();
+                pipe.links.get_mut(&id).unwrap().decided = Some(decided);
+                settled
+            })
+            .collect();
+
+        // Joined, with the peer's `Ack` still to come: its catcher still waits.
+        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        assert_eq!(settled[0].try_recv(), Err(TryRecvError::Empty));
+        // Established: the catcher may knock again once the pipe has no tunnel.
+        pipe.on_event(Event::Frame(0, ACCEPTED));
+        assert_eq!(settled[0].try_recv(), Err(TryRecvError::Closed));
+        // Gone before it was established: the catcher knocks again.
+        assert_eq!(settled[1].try_recv(), Err(TryRecvError::Empty));
+        pipe.on_event(Event::Down(1));
+        assert_eq!(settled[1].try_recv(), Err(TryRecvError::Closed));
     }
 
     #[test]
