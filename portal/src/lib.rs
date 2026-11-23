@@ -108,7 +108,7 @@ impl Portal {
         Catcher::new(self, None)
     }
 
-    /// The community's discovery parameters.
+    /// The community's core parameters and its composition.
     pub fn parameters(&self) -> &Parameters {
         &self.parameters
     }

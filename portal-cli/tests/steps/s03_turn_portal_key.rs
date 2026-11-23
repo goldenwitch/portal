@@ -8,7 +8,7 @@ use crate::support::{Scratch, from_hex, minted_key, to_hex};
 
 #[test]
 fn turning_yields_the_portal_key() {
-    let scratch = Scratch::new("open");
+    let scratch = Scratch::new("turn");
     minted_key(&scratch, "team");
 
     let portal = Portal::turn(scratch.path("portal.key")).unwrap();

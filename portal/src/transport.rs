@@ -118,6 +118,8 @@ fn finish_server(
         QuicServerConfig::try_from(tls).expect("the provider has TLS13_AES_128_GCM_SHA256");
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport);
+    // Step 11: a connection stays with the source its knock admitted, so the pitcher sends
+    // `disable_active_migration`.
     config.migration(false);
     config
 }

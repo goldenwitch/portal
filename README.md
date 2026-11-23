@@ -60,8 +60,8 @@ standard input and standard output, and
 	for any platform that supplies the
 	[platform boundary](spec/trust.md#platform-boundary).
 - [`portal`](portal/Cargo.toml) is the core Rust library: the pitcher and
-	catcher runtimes, the Dropspot caller, the knock, and the HTTP/3 tunnel, on
-	tokio, quinn, and rustls.
+	catcher runtimes, the Dropspot caller, the knock, the HTTP/3 tunnel, and
+	the session, on tokio, quinn, and rustls.
 - [`portal-dropspot`](portal-dropspot/README.md) serves a Dropspot.
 - [`portal-cli`](portal-cli/README.md) is the provisioning command line.
 - [`communities`](communities/README.md) holds the reference communities, and
