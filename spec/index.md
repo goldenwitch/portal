@@ -23,8 +23,7 @@ and this index says where each name lives.
 ## Reference
 
 - [Vocabulary](vocabulary.md): roles, objects, terms, and the BCP 14 key words.
-- [Settings](settings.md): every setting, its reference value, and the steps
-  that use it.
+- [Settings](settings.md): every setting and its reference value.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
   block and its composition, the community hash, a community's files, and the
   test vector.

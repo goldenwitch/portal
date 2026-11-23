@@ -105,8 +105,8 @@ Each end's half of the conversation is a stream of bytes numbered from 0.
 - Before that, an end MUST also open pitches under the `rejoin_key` of each
   peer it has sent an `Ack`, until `rejoin_budget_seconds` after their last
   joined tunnel closed: that peer's session may have started.
-- A session that has lost every tunnel MUST end, failing with
-  `DeadlineExceeded`, once none has carried it for `rejoin_budget_seconds`.
+- A session that has lost every tunnel MUST end once none has carried it for
+  `rejoin_budget_seconds`.
 
 ## Consumes
 
