@@ -6,7 +6,7 @@ use portal::{
 };
 
 use crate::support::{
-    network::{deploy, group, portals, publishing},
+    network::{deploy, group, members, publishing},
     watchdog::watched,
 };
 
@@ -16,9 +16,9 @@ fn a_pitch_opens_only_for_its_group_and_at_the_dropspot_it_was_written_to() {
         let community = deploy(4, |settings| {
             settings.community.dropspots_written_per_round = 2
         });
-        let [portal] = portals(&community.manifest);
+        let [member] = members(&community.manifest);
         let outsider = group(&community.manifest, "outsiders");
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        let (_pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         // Only this publication writes, so a slot that holds one of its pitches holds one of its
         // pitches from then on: the reads below find each stored pitch or a later one.
@@ -39,7 +39,7 @@ fn a_pitch_opens_only_for_its_group_and_at_the_dropspot_it_was_written_to() {
                 assert_eq!(slot.len(), 4096);
                 let opens_at: Vec<u16> = (0..4)
                     .filter(|index| {
-                        pitch::open(portal.key().group_key(), *index, slot, &parameters).is_ok()
+                        pitch::open(member.key().group_key(), *index, slot, &parameters).is_ok()
                     })
                     .collect();
                 assert!(

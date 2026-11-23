@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use portal::{Failure, Portal};
+use portal::{Failure, Member};
 
 use crate::support::{Scratch, from_hex, minted_key, to_hex};
 
@@ -11,10 +11,10 @@ fn turning_yields_the_portal_key() {
     let scratch = Scratch::new("turn");
     minted_key(&scratch, "team");
 
-    let portal = Portal::turn(scratch.path("portal.key")).unwrap();
-    assert_eq!(portal.key().group_label(), "team");
+    let member = Member::turn(scratch.path("portal.key")).unwrap();
+    assert_eq!(member.key().group_label(), "team");
     assert_eq!(
-        portal.key().manifest().hash_file(),
+        member.key().manifest().hash_file(),
         fs::read_to_string(scratch.path("manifest.hash")).unwrap()
     );
 }
@@ -24,7 +24,7 @@ fn turning_does_not_modify_portal_key() {
     let scratch = Scratch::new("unmodified");
     let key = minted_key(&scratch, "team");
 
-    Portal::turn(scratch.path("portal.key")).unwrap();
+    Member::turn(scratch.path("portal.key")).unwrap();
     assert_eq!(fs::read(scratch.path("portal.key")).unwrap(), key);
 }
 
@@ -45,7 +45,7 @@ fn turning_rejects_anything_but_the_exact_key_file() {
         ("hash", to_hex(&wrong_hash).into_bytes()),
     ] {
         let path = scratch.file(&format!("{name}.key"), variant);
-        let failure = Portal::turn(&path).unwrap_err().failure();
+        let failure = Member::turn(&path).unwrap_err().failure();
         assert_eq!(failure, Failure::InvalidPortalKey, "{name}");
     }
 }

@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 
 use portal::{
-    CatchTelemetry, CatcherState, ConnectionState, PitchTelemetry, PitcherState, PublicationState,
+    CatchTelemetry, CatcherState, PitchTelemetry, PitcherState, PortalState, PublicationState,
     PublicationStatus, WriteTelemetry,
 };
 
@@ -106,7 +106,7 @@ impl Invariants for CatcherState {
 
 /// The connection's own relations, and its components': each component transition reaches the
 /// connection whole, in order, so its sums keep every relation the components keep.
-impl Invariants for ConnectionState {
+impl Invariants for PortalState {
     fn broken(&self) -> Vec<&'static str> {
         let progress = &self.progress;
         let mut checks = vec![

@@ -1,13 +1,13 @@
 //! Step 8: Open slots
 
 use portal::{
-    DropspotReader, DropspotWriter, Portal,
+    DropspotReader, DropspotWriter, Member,
     bytes::Bytes,
     core::{parameters::Parameters, pitch},
 };
 
 use crate::support::{
-    network::{Discoveries, deploy, group, portals, publishing},
+    network::{Discoveries, deploy, group, members, publishing},
     watchdog::watched,
 };
 
@@ -15,9 +15,9 @@ use crate::support::{
 fn a_pitch_copied_to_another_dropspot_never_opens_there() {
     watched(|dog| async move {
         let community = deploy(2, |_| {});
-        let [portal] = portals(&community.manifest);
-        let group_key = portal.key().group_key();
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let group_key = member.key().group_key();
+        let (_pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         dog.reach("a pitch stored", &mut state, |state| {
             state.writes.stored >= 1
@@ -69,7 +69,7 @@ fn a_pitch_copied_to_another_dropspot_never_opens_there() {
 fn another_groups_catcher_opens_nothing() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal] = portals(&community.manifest);
+        let [pitcher_portal] = members(&community.manifest);
         let (pitcher, publication) = publishing(&dog, &pitcher_portal);
         let mut state = publication.state();
 
@@ -86,7 +86,7 @@ fn another_groups_catcher_opens_nothing() {
         dog.settled("the retired publication's writes", &mut state)
             .await;
 
-        let outsider = Portal::from_key(group(&community.manifest, "other"))
+        let outsider = Member::from_key(group(&community.manifest, "other"))
             .unwrap()
             .catcher();
         let mut outside = dog.show("the outsider's catcher", outsider.state());

@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod catcher;
-mod connection;
 mod dropspot;
 mod gate;
+mod pipe;
 mod pitcher;
 mod platform;
 mod scrivener;
@@ -24,13 +24,11 @@ use zeroize::Zeroizing;
 
 pub use bytes;
 pub use catcher::{CatchTelemetry, Catcher, CatcherState, CatcherStatus};
-pub use connection::{
-    Connection, ConnectionState, ConnectionStatus, End, Find, Local, Lost, Progress,
-};
 pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
 pub use http;
+pub use pipe::{End, Find, Local, Lost, Portal, PortalState, PortalStatus, Progress};
 pub use pitcher::{
     PitchTelemetry, Pitcher, PitcherState, PitcherStatus, Publication, PublicationState,
     PublicationStatus, WriteTelemetry,
@@ -50,14 +48,14 @@ pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;
 
-/// How many of its own most recent publication ids a Portal remembers, from when it publishes
+/// How many of its own most recent publication ids a member remembers, from when it publishes
 /// each, so its catcher never knocks one of those while its pitches linger.
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
-/// A member's Portal. `open` turns a key and opens a pipe to another member in one call. A
-/// turned Portal can also `connect` a pipe, or play one role of a rendezvous with `pitcher` or
-/// `catcher`.
-pub struct Portal {
+/// A member of a group: one turned `portal.key`. `connect` opens a portal to another member,
+/// which `Portal::open` does from the key file in one call, and `pitcher` and `catcher` play
+/// one role of a rendezvous.
+pub struct Member {
     key: PortalKey,
     parameters: Parameters,
     clock: Clock,
@@ -66,7 +64,7 @@ pub struct Portal {
     published: Mutex<VecDeque<[u8; 32]>>,
 }
 
-impl Portal {
+impl Member {
     /// Turns the `portal.key` at `path` (Step 3).
     pub fn turn(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
         let invalid = |detail: String| Error::new(Failure::InvalidPortalKey, detail);
@@ -76,13 +74,13 @@ impl Portal {
         Self::from_key(key)
     }
 
-    /// A runtime Portal for a turned `PortalKey`.
+    /// A member for a turned `PortalKey`.
     pub fn from_key(key: PortalKey) -> Result<Arc<Self>, Error> {
         let clock = Clock::new().map_err(|failure| Error::new(failure, "the system clock"))?;
         Ok(Self::from_key_with(key, clock))
     }
 
-    /// A runtime Portal whose portal clock is `clock`. Hidden: outside this crate, only the
+    /// A member whose clock is `clock`. Hidden: outside this crate, only the
     /// tests' `Clock::manual` makes a clock to pass.
     #[doc(hidden)]
     pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
@@ -105,7 +103,7 @@ impl Portal {
         Pitcher::bind(self, addresses, None)
     }
 
-    /// A catcher for this Portal's group.
+    /// A catcher for this member's group.
     pub fn catcher(self: &Arc<Self>) -> Catcher {
         Catcher::new(self, None, catcher::Keys::group())
     }
@@ -115,18 +113,18 @@ impl Portal {
         &self.parameters
     }
 
-    /// Whether the Portal has not been retired.
+    /// Whether the member has not been retired.
     pub fn is_open(&self) -> bool {
         *self.open.borrow()
     }
 
-    /// Resolves once the Portal is retired.
+    /// Resolves once the member is retired.
     pub(crate) async fn retired(&self) {
         let mut open = self.open.subscribe();
         let _ = open.wait_for(|open| !open).await;
     }
 
-    /// Retires the Portal: every publication it holds, its catchers, and every handshake not
+    /// Retires the member: every publication it holds, its catchers, and every handshake not
     /// yet complete. Completed tunnels keep working.
     pub fn retire(&self) {
         let publications = {
@@ -141,7 +139,7 @@ impl Portal {
         }
     }
 
-    /// Records one of this Portal's publication ids.
+    /// Records one of this member's publication ids.
     pub(crate) fn record_publication(&self, id: [u8; 32]) {
         let mut published = self.published.lock().expect("publication lock");
         if published.len() == REMEMBERED_PUBLICATIONS {
@@ -150,7 +148,7 @@ impl Portal {
         published.push_back(id);
     }
 
-    /// Whether `id` is one of this Portal's own publications, active or remembered.
+    /// Whether `id` is one of this member's own publications, active or remembered.
     pub(crate) fn published(&self, id: &[u8; 32]) -> bool {
         let active = self.publications.lock().expect("publication lock");
         active.iter().any(|publication| &publication.id == id)
@@ -162,10 +160,10 @@ impl Portal {
     }
 }
 
-impl fmt::Debug for Portal {
+impl fmt::Debug for Member {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("Portal")
+            .debug_struct("Member")
             .field("key", &self.key)
             .field("open", &self.is_open())
             .finish_non_exhaustive()

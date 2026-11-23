@@ -1,8 +1,8 @@
-//! A `Connection` is one end of a session (Step 12). Every tunnel its pitcher or catcher makes
+//! A `Portal` is one side of a session (Step 12). Every tunnel its pitcher or catcher makes
 //! carries the session's one HTTP/3 request, whose two bodies carry each side's messages:
 //!
 //! - `Hello` joins a tunnel to the session. One that does not verify, or that names another
-//!   session, closes its tunnel. A connection pairs with the first key that joins and answers
+//!   session, closes its tunnel. A portal pairs with the first key that joins and answers
 //!   it with an `Ack` of how much of that peer's stream it has received: the tunnel's catcher
 //!   at once, its pitcher once the catcher's `Ack` has arrived, so a pitcher's session never
 //!   starts after its catcher's. The first `Ack` each way establishes the tunnel. From then the
@@ -11,7 +11,7 @@
 //! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
 //!   with `Ack`. The writer keeps what is unacknowledged and sends it again on the next tunnel
 //!   if one fails; the reader drops what it already has. `End` gives a stream's length.
-//! - A connection is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
+//! - A portal is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
 //!   it publishes, polls, or both, as its `Find` says, until it is `Linked`, then retires its
 //!   publication and stops polling, and starts again when its last established tunnel is
 //!   lost. Once a tunnel was established the session has started: what it published under the
@@ -49,8 +49,8 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CatchTelemetry, Catcher, CatcherTunnel, Error, OsEntropy, PitchTelemetry, Pitcher,
-    PitcherTunnel, Portal, Publication, PublicationState, PublicationStatus, WriteTelemetry,
+    CatchTelemetry, Catcher, CatcherTunnel, Error, Member, OsEntropy, PitchTelemetry, Pitcher,
+    PitcherTunnel, Publication, PublicationState, PublicationStatus, WriteTelemetry,
     catcher::Keys,
     pitcher::DiscoveryKey,
     platform::{later, or_never},
@@ -205,13 +205,13 @@ pub enum Lost {
     /// No peer was found within `Find::within`, or the pair went `rejoin_budget_seconds`
     /// without an established link.
     Peer,
-    /// The Portal retired while no established link was up.
+    /// The member retired while no established link was up.
     Retired,
 }
 
 /// Where a pipe is, from its own evidence.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectionStatus {
+pub enum PortalStatus {
     /// No link was ever established: finding its peer.
     #[default]
     Unpaired,
@@ -229,14 +229,14 @@ pub enum ConnectionStatus {
     Ended(End),
 }
 
-impl ConnectionStatus {
+impl PortalStatus {
     /// Whether the pipe still looks for its peer whenever no tunnel carries it.
     fn is_finding(self) -> bool {
         matches!(self, Self::Unpaired | Self::Linked | Self::Rejoining)
     }
 }
 
-impl Status for ConnectionStatus {
+impl Status for PortalStatus {
     fn is_valid(self, to: Self) -> bool {
         match (self, to) {
             (Self::Unpaired | Self::Rejoining, Self::Linked)
@@ -250,11 +250,11 @@ impl Status for ConnectionStatus {
     }
 }
 
-/// A connection's state: its status, its own verbs, the pipe's progress, and the counters of
+/// A portal's state: its status, its own verbs, the pipe's progress, and the counters of
 /// everything that finds its peer. It settles once `Ended`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ConnectionState {
-    pub status: ConnectionStatus,
+pub struct PortalState {
+    pub status: PortalStatus,
     /// The handle's `close` or `abort`, published before the pipe can act on it.
     pub local: Local,
     pub progress: Progress,
@@ -264,17 +264,17 @@ pub struct ConnectionState {
     pub catch: CatchTelemetry,
 }
 
-impl ConnectionState {
+impl PortalState {
     /// How the pipe ended, once it has.
     pub fn ended(&self) -> Option<End> {
         match self.status {
-            ConnectionStatus::Ended(end) => Some(end),
+            PortalStatus::Ended(end) => Some(end),
             _ => None,
         }
     }
 }
 
-/// The pipe's own fields of a connection's state.
+/// The pipe's own fields of a portal's state.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
     /// Tunnels handed to the pipe, in either role.
@@ -299,23 +299,23 @@ pub struct Progress {
     pub peer_ended: bool,
 }
 
-impl Contract for ConnectionState {
-    type Status = ConnectionStatus;
+impl Contract for PortalState {
+    type Status = PortalStatus;
 
-    fn status(&self) -> ConnectionStatus {
+    fn status(&self) -> PortalStatus {
         self.status
     }
 
-    fn set_status(&mut self, status: ConnectionStatus) {
+    fn set_status(&mut self, status: PortalStatus) {
         self.status = status;
     }
 
     fn is_settled(&self) -> bool {
-        matches!(self.status, ConnectionStatus::Ended(_))
+        matches!(self.status, PortalStatus::Ended(_))
     }
 }
 
-impl Component for ConnectionState {
+impl Component for PortalState {
     type Counts = ();
 
     fn counts(&self) -> &() {
@@ -323,21 +323,21 @@ impl Component for ConnectionState {
     }
 }
 
-/// A `Sink` into one field of a connection's state.
+/// A `Sink` into one field of a portal's state.
 fn sink<C: Counts>(
-    state: &Arc<Cell<ConnectionState>>,
-    field: fn(&mut ConnectionState) -> &mut C,
+    state: &Arc<Cell<PortalState>>,
+    field: fn(&mut PortalState) -> &mut C,
 ) -> Sink<C> {
     let state = state.clone();
     Arc::new(move |delta: &C| state.update(|connection| field(connection).add(delta)))
 }
 
-/// A byte pipe to one other member of the group, whichever tunnels carry its bytes. `close`,
-/// `abort`, and dropping it are synchronous; `state` shows how the pipe ends.
-pub struct Connection {
+/// A portal: a byte pipe to one other member of the group, whichever tunnels carry its bytes.
+/// `close`, `abort`, and dropping it are synchronous; `state` shows how the pipe ends.
+pub struct Portal {
     /// The application's half of the pipe, until it closes or aborts.
     local: Option<DuplexStream>,
-    state: Arc<Cell<ConnectionState>>,
+    state: Arc<Cell<PortalState>>,
     addresses: Vec<SocketAddr>,
     severs: mpsc::UnboundedSender<oneshot::Sender<u64>>,
 }
@@ -399,17 +399,11 @@ impl Find {
     }
 }
 
-impl Portal {
-    /// Turns the `portal.key` at `path` and opens a pipe to another member of its group, as
-    /// `turn` and `connect` do.
-    pub fn open(path: impl AsRef<Path>, find: Find) -> Result<Connection, Error> {
-        Self::turn(path)?.connect(find)
-    }
-
+impl Member {
     /// Opens the pipe, finding its peer as `find` says, for as long as no tunnel carries the
     /// pipe. Bytes can be written at once; they leave once a peer is found.
-    pub fn connect(self: &Arc<Self>, find: Find) -> Result<Connection, Error> {
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
+    pub fn connect(self: &Arc<Self>, find: Find) -> Result<Portal, Error> {
+        let state = Arc::new(Cell::new(PortalState::default(), None));
         let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
         let lifecycle = self.key.manifest().settings().lifecycle;
@@ -482,7 +476,7 @@ impl Portal {
         let (severs, orders) = mpsc::unbounded_channel();
         let finders = (publisher, catching);
         tokio::spawn(pipe.run(self.clone(), pitcher, far, found, orders, finders));
-        Ok(Connection {
+        Ok(Portal {
             local: Some(local),
             state,
             addresses,
@@ -491,12 +485,18 @@ impl Portal {
     }
 }
 
-impl Connection {
-    pub fn state(&self) -> Observed<ConnectionState> {
+impl Portal {
+    /// Turns the `portal.key` at `path` and opens a portal to another member of its group, as
+    /// `Member::turn` and `Member::connect` do.
+    pub fn open(path: impl AsRef<Path>, find: Find) -> Result<Self, Error> {
+        Member::turn(path)?.connect(find)
+    }
+
+    pub fn state(&self) -> Observed<PortalState> {
         self.state.observe()
     }
 
-    /// The addresses the connection reads knocks at: none unless it pitches.
+    /// The addresses the portal reads knocks at: none unless it pitches.
     pub fn local_addresses(&self) -> &[SocketAddr] {
         &self.addresses
     }
@@ -538,7 +538,7 @@ impl Connection {
     fn is_broken(&self) -> bool {
         matches!(
             self.state.now().status,
-            ConnectionStatus::Stopping(End::Broken(_)) | ConnectionStatus::Ended(End::Broken(_))
+            PortalStatus::Stopping(End::Broken(_)) | PortalStatus::Ended(End::Broken(_))
         )
     }
 }
@@ -550,17 +550,17 @@ fn not_connected() -> io::Error {
 fn broken() -> io::Error {
     io::Error::new(
         io::ErrorKind::ConnectionAborted,
-        "the pipe broke: its peer was lost, or the Portal retired",
+        "the pipe broke: its peer was lost, or its member retired",
     )
 }
 
-impl Drop for Connection {
+impl Drop for Portal {
     fn drop(&mut self) {
         self.close();
     }
 }
 
-impl AsyncRead for Connection {
+impl AsyncRead for Portal {
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -584,7 +584,7 @@ impl AsyncRead for Connection {
     }
 }
 
-impl AsyncWrite for Connection {
+impl AsyncWrite for Portal {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -663,10 +663,10 @@ struct Advert {
 type Adverts = Arc<Mutex<Advert>>;
 
 /// Whether no tunnel carries the pipe while it still finds its peer.
-fn is_unlinked(state: &ConnectionState) -> bool {
+fn is_unlinked(state: &PortalState) -> bool {
     matches!(
         state.status,
-        ConnectionStatus::Unpaired | ConnectionStatus::Rejoining
+        PortalStatus::Unpaired | PortalStatus::Rejoining
     )
 }
 
@@ -682,15 +682,15 @@ struct Published {
 /// pipe stops finding. Returns the state of every publication it made that had not settled,
 /// for teardown to wait on.
 async fn publish_while_unlinked(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     pitcher: Arc<Pitcher>,
     published: Published,
-    mut state: Observed<ConnectionState>,
+    mut state: Observed<PortalState>,
     tunnels: mpsc::Sender<Found>,
 ) -> Vec<Observed<PublicationState>> {
-    let period = i64::try_from(portal.parameters.round_period_ms).unwrap_or(i64::MAX);
+    let period = i64::try_from(member.parameters.round_period_ms).unwrap_or(i64::MAX);
     let advert = || published.advert.lock().expect("advert lock");
-    let mut published_ms = portal.clock.now_ms();
+    let mut published_ms = member.clock.now_ms();
     let mut publications: Vec<_> = advert()
         .publication
         .iter()
@@ -717,7 +717,7 @@ async fn publish_while_unlinked(
                     .until(|state| state.status != PublicationStatus::Active)
                     .await;
             }
-            portal.clock.sleep_until_ms(renew_at).await;
+            member.clock.sleep_until_ms(renew_at).await;
         };
         tokio::select! {
             biased;
@@ -738,7 +738,7 @@ async fn publish_while_unlinked(
                 }
             }
             () = due => {
-                if !portal.is_open() {
+                if !member.is_open() {
                     break;
                 }
                 // Made under the advert's lock, with the key read under it: the session cannot
@@ -758,7 +758,7 @@ async fn publish_while_unlinked(
                     publications.push(publication.state());
                 }
                 drop(advert);
-                published_ms = portal.clock.now_ms();
+                published_ms = member.clock.now_ms();
             }
         }
     }
@@ -767,7 +767,7 @@ async fn publish_while_unlinked(
 }
 
 /// Resolves once the pipe stops finding its peer.
-async fn stops_finding(state: &mut Observed<ConnectionState>) {
+async fn stops_finding(state: &mut Observed<PortalState>) {
     let _ = state.until(|state| !state.status.is_finding()).await;
 }
 
@@ -778,10 +778,10 @@ async fn stops_finding(state: &mut Observed<ConnectionState>) {
 /// which its pitcher never answers and this catcher would wait out. Returns once the pipe stops
 /// finding.
 async fn catch_while_unlinked(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     catch: Sink<CatchTelemetry>,
     keys: Arc<Mutex<Keys>>,
-    mut state: Observed<ConnectionState>,
+    mut state: Observed<PortalState>,
     tunnels: mpsc::Sender<Found>,
 ) {
     loop {
@@ -792,7 +792,7 @@ async fn catch_while_unlinked(
             Ok(now) if is_unlinked(&now) => {}
             _ => return,
         }
-        let catcher = Catcher::new(&portal, Some(catch.clone()), keys.clone());
+        let catcher = Catcher::new(&member, Some(catch.clone()), keys.clone());
         loop {
             tokio::select! {
                 _ = state.until(|state| !is_unlinked(state)) => break,
@@ -808,7 +808,7 @@ async fn catch_while_unlinked(
                             _ = state.until(|state| !is_unlinked(state)) => break,
                         }
                     }
-                    // The Portal retired.
+                    // The member retired.
                     Err(_) => return,
                 },
             }
@@ -847,7 +847,7 @@ async fn run_tunnel(
     tunnel: Tunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: mpsc::Sender<Event>,
-    mut state: Observed<ConnectionState>,
+    mut state: Observed<PortalState>,
 ) -> u64 {
     match tunnel {
         Tunnel::Caught(tunnel) => {
@@ -870,7 +870,7 @@ async fn carry_caught(
     tunnel: &CatcherTunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: &mpsc::Sender<Event>,
-    state: &mut Observed<ConnectionState>,
+    state: &mut Observed<PortalState>,
 ) {
     let quic = tunnel.quic();
     let request = Request::builder()
@@ -922,7 +922,7 @@ async fn carry_pitched(
     mut tunnel: PitcherTunnel,
     outgoing: mpsc::UnboundedReceiver<Frame>,
     events: &mpsc::Sender<Event>,
-    state: &mut Observed<ConnectionState>,
+    state: &mut Observed<PortalState>,
 ) {
     let quic = tunnel.quic().clone();
     let setup = async {
@@ -1106,23 +1106,23 @@ impl Link {
     }
 }
 
-/// Moves the connection to `Ended` when the pipe's task ends, however it ends: with the outcome
+/// Moves the portal to `Ended` when the pipe's task ends, however it ends: with the outcome
 /// it decided, or `Abandoned` if it was dropped first.
-struct Ending(Arc<Cell<ConnectionState>>);
+struct Ending(Arc<Cell<PortalState>>);
 
 impl Drop for Ending {
     fn drop(&mut self) {
         let end = match self.0.now().status {
-            ConnectionStatus::Stopping(end) => end,
+            PortalStatus::Stopping(end) => end,
             _ => End::Abandoned,
         };
-        transition(&self.0, ConnectionStatus::Stopping(end));
-        transition(&self.0, ConnectionStatus::Ended(end));
+        transition(&self.0, PortalStatus::Stopping(end));
+        transition(&self.0, PortalStatus::Ended(end));
     }
 }
 
 /// One task makes every transition of the pipe, so each is valid.
-fn transition(state: &Cell<ConnectionState>, status: ConnectionStatus) {
+fn transition(state: &Cell<PortalState>, status: PortalStatus) {
     let changed = state.transition(status, |_| {});
     debug_assert!(changed.is_ok(), "{changed:?}");
 }
@@ -1131,9 +1131,9 @@ fn transition(state: &Cell<ConnectionState>, status: ConnectionStatus) {
 struct Pipe {
     /// This end's session key.
     key: SessionKey,
-    state: Arc<Cell<ConnectionState>>,
+    state: Arc<Cell<PortalState>>,
     /// `rejoin_budget_seconds`: how long a pair may go without an established link. A closed
-    /// connection lingers as long without progress.
+    /// portal lingers as long without progress.
     patience: Duration,
     /// `handshake_budget_seconds`: how long a tunnel may take, from its handshake, to carry the
     /// session.
@@ -1177,7 +1177,7 @@ impl Pipe {
         group_key: Zeroizing<[u8; 32]>,
         (advert, keys): (Adverts, Arc<Mutex<Keys>>),
         lifecycle: Lifecycle,
-        state: Arc<Cell<ConnectionState>>,
+        state: Arc<Cell<PortalState>>,
     ) -> Self {
         Self {
             key,
@@ -1206,7 +1206,7 @@ impl Pipe {
 
     async fn run(
         mut self,
-        portal: Arc<Portal>,
+        member: Arc<Member>,
         pitcher: Option<Arc<Pitcher>>,
         far: DuplexStream,
         mut found: mpsc::Receiver<Found>,
@@ -1229,7 +1229,7 @@ impl Pipe {
         // Whether the application's half still takes the peer's bytes.
         let mut delivering = true;
         let mut waiting: Vec<oneshot::Sender<u64>> = Vec::new();
-        let mut retired = std::pin::pin!(portal.retired());
+        let mut retired = std::pin::pin!(member.retired());
         let mut is_retired = false;
 
         let end = loop {
@@ -1374,7 +1374,7 @@ impl Pipe {
         // 1. The outcome, before the halves drop, so a broken pipe never reads as an end; with
         // it, finding stops.
         self.publish();
-        transition(&self.state, ConnectionStatus::Stopping(end));
+        transition(&self.state, PortalStatus::Stopping(end));
         // 2. Every tunnel still open closes, linked or not.
         for connection in self.connections.values() {
             connection.close(SEVERED.into(), b"ended");
@@ -1422,16 +1422,16 @@ impl Pipe {
         let progress = self.progress;
         self.state.update(|state| state.progress = progress);
         let status = if self.finished {
-            ConnectionStatus::Finished
+            PortalStatus::Finished
         } else if !self.exchanged {
-            ConnectionStatus::Unpaired
+            PortalStatus::Unpaired
         } else if self.has_link() {
-            ConnectionStatus::Linked
+            PortalStatus::Linked
         } else {
-            ConnectionStatus::Rejoining
+            PortalStatus::Rejoining
         };
-        if self.exchanged && self.state.now().status == ConnectionStatus::Unpaired {
-            transition(&self.state, ConnectionStatus::Linked);
+        if self.exchanged && self.state.now().status == PortalStatus::Unpaired {
+            transition(&self.state, PortalStatus::Linked);
         }
         transition(&self.state, status);
     }
@@ -1781,11 +1781,11 @@ mod tests {
         *manifest().protocol()
     }
 
-    /// A member's Portal. Nothing serves its community's Dropspots: its writes and reads fail.
-    fn portal() -> Arc<Portal> {
+    /// A member. Nothing serves its community's Dropspots: its writes and reads fail.
+    fn member() -> Arc<Member> {
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest(), "test".to_owned(), &mut secret).unwrap();
-        Portal::from_key(key).unwrap()
+        Member::from_key(key).unwrap()
     }
 
     /// `reached`'s output, or a failure that names `what` never came.
@@ -1831,7 +1831,7 @@ mod tests {
 
     /// A pipe handed `tunnels` tunnels, all pitched or all caught, and what it sends on each.
     fn pipe_of(tunnels: u64, pitched: bool) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
+        let state = Arc::new(Cell::new(PortalState::default(), None));
         let mut pipe = Pipe::new(
             key(),
             Zeroizing::new(GROUP_KEY),
@@ -1909,10 +1909,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_pipe_publishes_only_while_no_tunnel_carries_it() {
-        let portal = portal();
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
+        let member = member();
+        let state = Arc::new(Cell::new(PortalState::default(), None));
         let listen = [SocketAddr::from((Ipv4Addr::LOCALHOST, 0))];
-        let pitcher = Arc::new(Pitcher::bind(&portal, &listen, None).unwrap());
+        let pitcher = Arc::new(Pitcher::bind(&member, &listen, None).unwrap());
         let advertise = pitcher.local_addresses().to_vec();
         let writes = sink(&state, |connection| &mut connection.writes);
         let publication = pitcher
@@ -1923,7 +1923,7 @@ mod tests {
         let advert = Adverts::default();
         advert.lock().unwrap().publication = Some(publication);
         let publisher = tokio::spawn(publish_while_unlinked(
-            portal.clone(),
+            member.clone(),
             pitcher,
             Published {
                 addresses: advertise,
@@ -1933,11 +1933,11 @@ mod tests {
             state.observe(),
             tunnels,
         ));
-        let active = || portal.publications.lock().unwrap().len();
+        let active = || member.publications.lock().unwrap().len();
         assert_eq!(active(), 1);
 
         // A tunnel carries the pipe: its publication retires.
-        transition(&state, ConnectionStatus::Linked);
+        transition(&state, PortalStatus::Linked);
         let ended = within(
             "the first publication ended",
             first.until(|publication| publication.status != PublicationStatus::Active),
@@ -1950,7 +1950,7 @@ mod tests {
         // The tunnel is lost: a new publication emits its first round.
         let mut connection = state.observe();
         let rounds = connection.now().writes.rounds;
-        transition(&state, ConnectionStatus::Rejoining);
+        transition(&state, PortalStatus::Rejoining);
         within(
             "a round of a new publication",
             connection.until(|connection| connection.writes.rounds > rounds),
@@ -1960,9 +1960,9 @@ mod tests {
         assert_eq!(active(), 1);
 
         // Linked again, then finished: nothing is left published.
-        transition(&state, ConnectionStatus::Linked);
+        transition(&state, PortalStatus::Linked);
         eventually("the second publication retired", || active() == 0).await;
-        transition(&state, ConnectionStatus::Stopping(End::Abandoned));
+        transition(&state, PortalStatus::Stopping(End::Abandoned));
         let publications = within("the publisher returned", publisher).await.unwrap();
         assert!(
             publications
@@ -1973,28 +1973,28 @@ mod tests {
 
     #[tokio::test]
     async fn a_pipe_polls_only_while_no_tunnel_carries_it() {
-        let portal = portal();
-        let state = Arc::new(Cell::new(ConnectionState::default(), None));
+        let member = member();
+        let state = Arc::new(Cell::new(PortalState::default(), None));
         let catch = sink(&state, |connection| &mut connection.catch);
         let (tunnels, _found) = mpsc::channel(EVENTS);
-        // A catcher and every task it runs hold the Portal, from when it is made until it has
-        // stopped, so the Portal's holders show whether one is polling.
-        let idle = Arc::strong_count(&portal) + 1;
+        // A catcher and every task it runs hold the member, from when it is made until it has
+        // stopped, so the member's holders show whether one is polling.
+        let idle = Arc::strong_count(&member) + 1;
         let catching = tokio::spawn(catch_while_unlinked(
-            portal.clone(),
+            member.clone(),
             catch,
             Keys::group(),
             state.observe(),
             tunnels,
         ));
-        let holders = || Arc::strong_count(&portal);
+        let holders = || Arc::strong_count(&member);
 
         eventually("an unpaired pipe polls", || holders() > idle).await;
-        transition(&state, ConnectionStatus::Linked);
+        transition(&state, PortalStatus::Linked);
         eventually("a linked pipe has stopped polling", || holders() == idle).await;
-        transition(&state, ConnectionStatus::Rejoining);
+        transition(&state, PortalStatus::Rejoining);
         eventually("a rejoining pipe polls again", || holders() > idle).await;
-        transition(&state, ConnectionStatus::Stopping(End::Abandoned));
+        transition(&state, PortalStatus::Stopping(End::Abandoned));
         within("the catching task returned", catching)
             .await
             .unwrap();
@@ -2095,9 +2095,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_that_starts_retires_what_it_published_under_the_group_key() {
-        let portal = portal();
+        let member = member();
         let listen = [SocketAddr::from((Ipv4Addr::LOCALHOST, 0))];
-        let pitcher = Pitcher::bind(&portal, &listen, None).unwrap();
+        let pitcher = Pitcher::bind(&member, &listen, None).unwrap();
         let publication = pitcher
             .publish_with(pitcher.local_addresses().to_vec(), None, None)
             .unwrap();
@@ -2113,7 +2113,7 @@ mod tests {
         // running at all, nothing is published under the group key.
         pipe.on_event(Event::Frame(0, ACCEPTED));
         assert_eq!(published.now().status, PublicationStatus::Retired);
-        assert!(portal.publications.lock().unwrap().is_empty());
+        assert!(member.publications.lock().unwrap().is_empty());
         let advert = pipe.advert.lock().unwrap();
         assert!(advert.publication.is_none());
         assert!(

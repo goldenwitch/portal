@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use portal::Portal;
+use portal::Member;
 
 use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, stderr, to_hex};
 
@@ -89,7 +89,7 @@ fn a_portal_key_redacts_its_diagnostics() {
     let key = from_hex(&minted_key(&scratch, LABEL));
     let secret = &key[key.len() - group_secret_bytes()..];
 
-    let shown = format!("{:?}", Portal::turn(scratch.path("portal.key")).unwrap());
+    let shown = format!("{:?}", Member::turn(scratch.path("portal.key")).unwrap());
     let listed = format!("{secret:?}");
     assert!(!shown.contains(&to_hex(secret)));
     assert!(!shown.contains(&listed[1..listed.len() - 1]));

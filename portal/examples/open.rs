@@ -70,12 +70,12 @@ fn main() -> ExitCode {
 
 /// Carries both directions until each has ended and the pipe has.
 async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn Error>> {
-    let mut connection = Portal::open(key, find)?;
-    let mut state = connection.state();
-    if !connection.local_addresses().is_empty() {
+    let mut portal = Portal::open(key, find)?;
+    let mut state = portal.state();
+    if !portal.local_addresses().is_empty() {
         eprintln!(
             "Listening at {}",
-            connection
+            portal
                 .local_addresses()
                 .iter()
                 .map(ToString::to_string)
@@ -88,7 +88,7 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
     let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let carried = {
-        let (mut from_portal, mut into_portal) = tokio::io::split(&mut connection);
+        let (mut from_portal, mut into_portal) = tokio::io::split(&mut portal);
         let input = async {
             tokio::io::copy(&mut tokio::io::stdin(), &mut into_portal).await?;
             into_portal.shutdown().await
@@ -105,8 +105,8 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
     };
     let mut timed_out = carried.is_none();
     match carried {
-        Some(Ok(_)) => connection.close(),
-        _ => connection.abort(),
+        Some(Ok(_)) => portal.close(),
+        _ => portal.abort(),
     }
     // Once aborted, the pipe settles by the time the writes still in flight pass their request
     // deadline.
@@ -114,7 +114,7 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
         report = state.settled() => report,
         () = &mut deadline => {
             timed_out = true;
-            connection.abort();
+            portal.abort();
             state.settled().await
         }
     };

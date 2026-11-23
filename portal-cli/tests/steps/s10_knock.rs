@@ -11,7 +11,7 @@ use portal::{
 };
 
 use crate::support::{
-    network::{Discoveries, deploy, emitting, fence, portals, publishing, reply, send},
+    network::{Discoveries, deploy, emitting, fence, members, publishing, reply, send},
     watchdog::watched,
 };
 
@@ -19,10 +19,10 @@ use crate::support::{
 fn the_pitcher_answers_nothing_but_a_valid_knock() {
     watched(|dog| async move {
         let community = deploy(2, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         // A window's key is made with its first round, so the knock-sized datagram below is
         // checked against a live window's key, not judged for want of any window.
         dog.reach("a window open", &mut publication.state(), |state| {
@@ -57,10 +57,10 @@ fn the_pitcher_answers_nothing_but_a_valid_knock() {
 fn a_window_answers_one_knock() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let discovery = discoveries.next(&dog).await;
 
         let (tunnel_key, knock_key, datagram) = discoveries.knock(&discovery);
@@ -94,10 +94,10 @@ fn a_window_answers_one_knock() {
 fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let discovery = discoveries.next(&dog).await;
         let (catcher_key, knock_key, datagram) = discoveries.knock(&discovery);
 
@@ -168,10 +168,10 @@ fn a_copied_knock_that_arrives_first_spends_the_window_and_gains_nothing() {
 fn a_retired_publications_windows_answer_no_knock() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, retired) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, retired) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &retired);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &retired);
         let discovery = discoveries.next(&dog).await;
         retired.retire();
         let publication = pitcher.publish(vec![address]).unwrap();
@@ -180,7 +180,7 @@ fn a_retired_publications_windows_answer_no_knock() {
         let (_, _, datagram) = discoveries.knock(&discovery);
         let socket = send(address, &datagram).await;
         // A fresh window is the new publication's, never the retired one's.
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         fence(&dog, &socket, address, &mut discoveries).await;
 
         let pitch = dog
@@ -204,16 +204,16 @@ fn a_retired_publications_windows_answer_no_knock() {
 fn the_reply_leaves_from_the_knocked_address() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
+        let [member] = members(&community.manifest);
         // Bound to every local address, published at one of them that is not the default
         // source.
-        let pitcher = portal.pitcher(&["0.0.0.0:0".parse().unwrap()]).unwrap();
+        let pitcher = member.pitcher(&["0.0.0.0:0".parse().unwrap()]).unwrap();
         let port = pitcher.local_addresses()[0].port();
         let knocked = std::net::SocketAddr::from(([127, 0, 0, 77], port));
         let publication = pitcher.publish(vec![knocked]).unwrap();
         dog.show("the pitcher", pitcher.state());
         dog.show("the publication", publication.state());
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let discovery = discoveries.next(&dog).await;
 
         let (tunnel_key, knock_key, datagram) = discoveries.knock(&discovery);
@@ -228,13 +228,13 @@ fn the_reply_leaves_from_the_knocked_address() {
 fn a_knock_that_cannot_be_sent_is_counted_and_fails() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
+        let [member] = members(&community.manifest);
         // A pitcher by hand whose one address is the limited broadcast address, to which a socket
         // that may not broadcast cannot send.
         let address = SocketAddr::from((Ipv4Addr::BROADCAST, 9));
-        let rounds = Rounds::new(*portal.parameters(), vec![address], &mut OsEntropy).unwrap();
-        let emitting = emitting(&portal, Arc::new(Mutex::new(rounds)));
-        let catcher = portal.catcher();
+        let rounds = Rounds::new(*member.parameters(), vec![address], &mut OsEntropy).unwrap();
+        let emitting = emitting(&member, Arc::new(Mutex::new(rounds)));
+        let catcher = member.catcher();
         let mut state = dog.show("the catcher", catcher.state());
 
         let failed = tokio::select! {

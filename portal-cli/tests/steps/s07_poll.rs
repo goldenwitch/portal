@@ -3,7 +3,7 @@
 use portal::{DropspotReader, RequestError, manifest::Manifest};
 
 use crate::support::{
-    network::{deploy, echo, exchange, portals, publishing},
+    network::{deploy, echo, exchange, members, publishing},
     watchdog::watched,
 };
 
@@ -39,7 +39,7 @@ fn a_read_of_any_other_length_fails() {
 fn polling_does_not_depend_on_finding_anyone() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let [pitcher_portal, catcher_portal] = members(&community.manifest);
         let (pitcher, _publication) = publishing(&dog, &pitcher_portal);
         let catcher = catcher_portal.catcher();
         let mut state = dog.show("the catcher", catcher.state());

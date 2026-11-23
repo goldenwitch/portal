@@ -5,14 +5,12 @@ mod support;
 
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
-use portal::{
-    Connection, ConnectionState, ConnectionStatus, End, Event, Failure, Find, Local, Lost, Portal,
-};
+use portal::{End, Event, Failure, Find, Local, Lost, Member, Portal, PortalState, PortalStatus};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
     Scratch,
-    network::{both, deploy, group, loopback, portals, silent},
+    network::{both, deploy, group, loopback, members, silent},
     watchdog::{Dog, WATCHDOG, watched},
 };
 
@@ -22,9 +20,9 @@ use support::{
 async fn exchange(
     dog: &Dog,
     pipe: &str,
-    mut connection: Connection,
+    mut connection: Portal,
     message: Vec<u8>,
-) -> (Vec<u8>, ConnectionState) {
+) -> (Vec<u8>, PortalState) {
     let mut state = dog.show(pipe, connection.state());
     let received = {
         let (mut reader, mut writer) = tokio::io::split(&mut connection);
@@ -60,7 +58,7 @@ fn pattern(seed: u8, length: usize) -> Vec<u8> {
 fn two_portals_carry_bytes_both_ways() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [first, second] = portals(&community.manifest);
+        let [first, second] = members(&community.manifest);
         let first = first.connect(both()).unwrap();
         let second = second.connect(both()).unwrap();
         let observed = [first.state(), second.state()];
@@ -82,9 +80,9 @@ fn two_portals_carry_bytes_both_ways() {
             assert_eq!(state.progress.lost, 0, "{state:?}");
         }
         for mut state in observed {
-            dog.wait_for("a pipe linked", &mut state, ConnectionStatus::Linked)
+            dog.wait_for("a pipe linked", &mut state, PortalStatus::Linked)
                 .await;
-            dog.wait_for("a pipe finished", &mut state, ConnectionStatus::Finished)
+            dog.wait_for("a pipe finished", &mut state, PortalStatus::Finished)
                 .await;
             // A conversation that ran its course broke no rule on the way, its end included.
             let failures: Vec<_> = state
@@ -101,7 +99,7 @@ fn two_portals_carry_bytes_both_ways() {
 fn a_portal_that_only_pitches_and_one_that_only_catches_carry_bytes() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitching, catching] = portals(&community.manifest);
+        let [pitching, catching] = members(&community.manifest);
         let pitching = pitching.connect(Find::pitch(&[loopback()])).unwrap();
         let catching = catching.connect(Find::catch()).unwrap();
         // Only a portal that pitches reads knocks anywhere.
@@ -135,8 +133,8 @@ fn a_portal_that_only_pitches_and_one_that_only_catches_carry_bytes() {
 fn a_portal_gives_up_when_it_finds_no_peer_in_time() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let mut lone = portal
+        let [member] = members(&community.manifest);
+        let mut lone = member
             .connect(Find::catch().within(Duration::from_secs(1)))
             .unwrap();
         let mut state = dog.show("the lone pipe", lone.state());
@@ -181,8 +179,8 @@ fn two_portals_opened_from_one_key_file_carry_bytes() {
 fn a_lone_portal_never_knocks_itself() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let mut connection = portal.connect(both()).unwrap();
+        let [member] = members(&community.manifest);
+        let mut connection = member.connect(both()).unwrap();
         let mut state = dog.show("the lone pipe", connection.state());
         // A discovery is counted before it is handed off to be knocked, so a knock of the
         // portal's own window would come only after it. The pipe runs on past several of them,
@@ -225,7 +223,7 @@ fn a_severed_pipe_rejoins_when_the_writer_only_catches_and_the_reader_only_pitch
 /// stream whose every established link the writer severs mid-stream.
 async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) {
     let community = deploy(4, |_| {});
-    let [writer, reader] = portals(&community.manifest);
+    let [writer, reader] = members(&community.manifest);
     let mut writing = writer.connect(writer_finds).unwrap();
     let mut reading = reader.connect(reader_finds).unwrap();
     let mut writer_state = dog.show("the writer's pipe", writing.state());
@@ -298,7 +296,7 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
 fn an_outsider_never_finds_a_sessions_rejoin() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [first, second, outsider] = portals(&community.manifest);
+        let [first, second, outsider] = members(&community.manifest);
         let mut first = first.connect(both()).unwrap();
         let mut second = second.connect(both()).unwrap();
         let mut first_state = dog.show("the first pipe", first.state());
@@ -307,7 +305,7 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
             ("the first pipe linked", &mut first_state),
             ("the second pipe linked", &mut second_state),
         ] {
-            dog.wait_for(what, state, ConnectionStatus::Linked).await;
+            dog.wait_for(what, state, PortalStatus::Linked).await;
         }
 
         // The session has started. Another member of the group now looks for a peer, and keeps
@@ -319,7 +317,7 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
         // it severed the rest carries the session on, so it severs until the second pipe has
         // no established link either.
         dog.event("the second pipe lost every established link", async {
-            let lost = second_state.wait_for(ConnectionStatus::Rejoining);
+            let lost = second_state.wait_for(PortalStatus::Rejoining);
             tokio::pin!(lost);
             loop {
                 tokio::select! {
@@ -357,7 +355,7 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
 fn a_peer_that_vanishes_breaks_the_pipe() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [staying, leaving] = portals(&community.manifest);
+        let [staying, leaving] = members(&community.manifest);
         let mut staying = staying.connect(both()).unwrap();
         let mut gone = leaving.connect(both()).unwrap();
         let mut stays = dog.show("the staying pipe", staying.state());
@@ -408,7 +406,7 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
         let community = deploy(4, |settings| {
             settings.lifecycle.rejoin_budget_seconds = 2 * WATCHDOG.as_secs()
         });
-        let [early, late] = portals(&community.manifest);
+        let [early, late] = members(&community.manifest);
         let mut early = early.connect(both()).unwrap();
         let mut closing = dog.show("the early pipe", early.state());
         dog.event("the early pipe took its bytes", early.write_all(EARLY))
@@ -452,7 +450,7 @@ fn three_members_pair_two_and_never_mix_bytes() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let connections =
-            portals::<3>(&community.manifest).map(|portal| portal.connect(both()).unwrap());
+            members::<3>(&community.manifest).map(|member| member.connect(both()).unwrap());
         let mut exchanges = tokio::task::JoinSet::new();
         for (index, connection) in connections.into_iter().enumerate() {
             let dog = dog.clone();
@@ -485,10 +483,10 @@ fn three_members_pair_two_and_never_mix_bytes() {
 fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
     watched(|dog| async move {
         let community = deploy(2, |_| {});
-        let [portal] = portals(&community.manifest);
-        let mut connection = portal.connect(both()).unwrap();
+        let [member] = members(&community.manifest);
+        let mut connection = member.connect(both()).unwrap();
         let mut state = dog.show("the pipe", connection.state());
-        portal.retire();
+        member.retire();
         let mut received = Vec::new();
         let read = dog
             .event("the pipe broke", connection.read_to_end(&mut received))
@@ -509,8 +507,8 @@ fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
     watched(|dog| async move {
         // Its Dropspots never answer, so every write is in flight until its request deadline.
         let manifest = silent(4, |_| {});
-        let [portal] = portals(&manifest);
-        let mut connection = portal.connect(both()).unwrap();
+        let [member] = members(&manifest);
+        let mut connection = member.connect(both()).unwrap();
         let mut state = dog.show("the pipe", connection.state());
         let launched = dog
             .reach("the first round's writes launched", &mut state, |state| {
@@ -533,10 +531,10 @@ fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
 /// read it and acknowledged its end. The watchdog shows both pipes.
 async fn delivered_one_way(
     dog: &Dog,
-    writer: &Arc<Portal>,
-    reader: &Arc<Portal>,
+    writer: &Arc<Member>,
+    reader: &Arc<Member>,
     close: bool,
-) -> (Connection, Connection) {
+) -> (Portal, Portal) {
     let mut writing = writer.connect(both()).unwrap();
     let mut reading = reader.connect(both()).unwrap();
     let mut written = dog.show("the writer's pipe", writing.state());
@@ -570,10 +568,10 @@ async fn delivered_one_way(
 fn a_closed_pipe_whose_end_arrived_is_delivered_when_its_portal_retires() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [writer, reader] = portals(&community.manifest);
+        let [writer, reader] = members(&community.manifest);
         let (writing, mut reading) = delivered_one_way(&dog, &writer, &reader, true).await;
         let mut written = writing.state();
-        // The peer vanishes without ending its side, after this side's Portal retired.
+        // The peer vanishes without ending its side, after this side's member retired.
         writer.retire();
         reading.abort();
         let settled = dog.settled("the closed pipe ended", &mut written).await;
@@ -585,10 +583,10 @@ fn a_closed_pipe_whose_end_arrived_is_delivered_when_its_portal_retires() {
 fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [writer, reader] = portals(&community.manifest);
+        let [writer, reader] = members(&community.manifest);
         let (mut writing, mut reading) = delivered_one_way(&dog, &writer, &reader, false).await;
         let (mut written, mut read) = (writing.state(), reading.state());
-        // The peer vanishes without ending its side. Its Portal retires first, so it neither
+        // The peer vanishes without ending its side. Its member retires first, so it neither
         // catches nor answers a knock again. This side then loses every established link, and its
         // patience to find the peer again runs from the loss. Last, the peer's pipe aborts, so a
         // tunnel still being set up cannot link the two again.
@@ -617,7 +615,7 @@ fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
 fn bytes_written_before_a_drop_are_still_delivered() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [writer, reader] = portals(&community.manifest);
+        let [writer, reader] = members(&community.manifest);
         let mut writing = writer.connect(both()).unwrap();
         let mut reading = reader.connect(both()).unwrap();
         // Taken first: it outlives the handle.

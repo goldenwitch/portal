@@ -56,7 +56,7 @@ portal.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 
 The [`open` example](portal/examples/open.rs) runs a portal as a pipe between
 standard input and standard output, and
-[`Connection`](portal/src/connection.rs) says how a pipe ends. The
+[`Portal`](portal/src/pipe.rs) says how a portal ends. The
 [specification](spec/index.md) says what happens inside.
 
 ## Repository map

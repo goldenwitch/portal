@@ -21,7 +21,7 @@ use quinn::{EndpointConfig, TokioRuntime};
 use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
 
 use crate::{
-    Error, OsEntropy, Portal,
+    Error, Member, OsEntropy,
     dropspot::DropspotReader,
     pitcher::DiscoveryKey,
     platform::later,
@@ -53,7 +53,7 @@ pub struct CatchTelemetry {
     pub opened: u64,
     /// Windows observed, published before they are handed off.
     pub discoveries: u64,
-    /// Discoveries of this Portal's own publications, active or remembered.
+    /// Discoveries of this member's own publications, active or remembered.
     pub own: u64,
     /// Discoveries that waited to be knocked longer than a window is live, if its rounds come
     /// every `round_period_ms`.
@@ -94,7 +94,7 @@ pub enum CatcherStatus {
     Knocking,
     /// A knock was answered: the `catch` is dialing the address that replied.
     Dialing,
-    /// The catcher was dropped or its Portal retired, and every task it ran has ended.
+    /// The catcher was dropped or its member retired, and every task it ran has ended.
     Stopped,
 }
 
@@ -185,11 +185,11 @@ struct Contact {
 /// A handed-off window and when it was handed off, on the portal clock.
 type Discovered = (i64, Discovery);
 
-/// The catcher of a Portal. From creation until it is dropped or the Portal retires, it polls,
+/// The catcher of a member. From creation until it is dropped or the member retires, it polls,
 /// opens, and observes in the background, whatever it has found; `catch` knocks what it
 /// observes.
 pub struct Catcher {
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     /// The background's guard, while any of it runs.
     guard: WeakGuard<CatcherState>,
     state: Observed<CatcherState>,
@@ -202,14 +202,14 @@ pub struct Catcher {
 }
 
 impl Catcher {
-    /// `Portal::catcher`, with every counter delta also applied to `sink`.
+    /// `Member::catcher`, with every counter delta also applied to `sink`.
     pub(crate) fn new(
-        portal: &Arc<Portal>,
+        member: &Arc<Member>,
         sink: Option<Sink<CatchTelemetry>>,
         keys: Arc<Mutex<Keys>>,
     ) -> Self {
-        let parameters = portal.parameters;
-        let settings = portal.key.manifest().settings();
+        let parameters = member.parameters;
+        let settings = member.key.manifest().settings();
         let cell = Arc::new(Cell::new(CatcherState::default(), sink));
         let state = cell.observe();
         let guard = Guard::new(cell, CatcherStatus::Stopped);
@@ -220,12 +220,12 @@ impl Catcher {
         let discoveries = discovered.tail(0);
 
         let mut work = JoinSet::new();
-        let reader = DropspotReader::new(portal.key.manifest());
+        let reader = DropspotReader::new(member.key.manifest());
         for _ in 0..parameters.dropspots_read_per_poll {
             work.spawn(until_retired(
-                portal.clone(),
+                member.clone(),
                 read_loop(
-                    portal.clone(),
+                    member.clone(),
                     reader.clone(),
                     journal.clone(),
                     guard.clone(),
@@ -234,14 +234,14 @@ impl Catcher {
             ));
         }
         work.spawn(until_retired(
-            portal.clone(),
-            open_and_observe(portal.clone(), journal, discovered, guard.clone(), keys),
+            member.clone(),
+            open_and_observe(member.clone(), journal, discovered, guard.clone(), keys),
         ));
         let stale_after = (parameters.window_rounds - 1)
             .saturating_mul(parameters.round_period_ms)
             .saturating_add(parameters.knock_lifetime_ms);
         Self {
-            portal: portal.clone(),
+            member: member.clone(),
             guard: guard.downgrade(),
             state,
             discoveries: tokio::sync::Mutex::new(discoveries),
@@ -256,12 +256,12 @@ impl Catcher {
         self.state.clone()
     }
 
-    /// Knocks each discovery as it is handed off, never one of the Portal's own publications,
+    /// Knocks each discovery as it is handed off, never one of the member's own publications,
     /// active or remembered, until one knock is answered and its handshake yields a ready tunnel.
-    /// Fails at once once the Portal is retired.
+    /// Fails at once once the member is retired.
     pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
-        let retired = || Error::new(Failure::InvalidState, "the Portal is retired");
-        if !self.portal.is_open() {
+        let retired = || Error::new(Failure::InvalidState, "the member is retired");
+        if !self.member.is_open() {
             return Err(retired());
         }
         let Some(guard) = self.guard.upgrade() else {
@@ -275,7 +275,7 @@ impl Catcher {
             tokio::select! {
                 // Retirement first: a buffered discovery is never knocked after it.
                 biased;
-                () = self.portal.retired() => return Err(retired()),
+                () = self.member.retired() => return Err(retired()),
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
                     transition(guard, CatcherStatus::Dialing, |state| {
@@ -285,8 +285,8 @@ impl Catcher {
                     knocks.abort_all();
                     let dialed = tokio::select! {
                         biased;
-                        () = self.portal.retired() => return Err(retired()),
-                        dialed = dial(&self.portal, contact, self.budget, self.idle) => dialed,
+                        () = self.member.retired() => return Err(retired()),
+                        dialed = dial(&self.member, contact, self.budget, self.idle) => dialed,
                     };
                     match dialed {
                         Ok(tunnel) => return Ok(tunnel),
@@ -299,13 +299,13 @@ impl Catcher {
                     }
                 }
                 (_, discovered) = discoveries.next() => {
-                    let waited = self.portal.clock.now_ms().saturating_sub(discovered.0);
+                    let waited = self.member.clock.now_ms().saturating_sub(discovered.0);
                     if waited > self.stale_after_ms {
                         guard.update(|state| state.catch.stale += 1);
                     } else {
                         knocks.spawn(knock(
                             discovered.clone(),
-                            self.portal.parameters.protocol,
+                            self.member.parameters.protocol,
                             self.budget,
                             guard.clone(),
                         ));
@@ -342,25 +342,25 @@ fn transition(
     debug_assert!(matches!(changed, Ok(true)), "{changed:?}");
 }
 
-/// Runs `work` until the Portal retires.
-async fn until_retired(portal: Arc<Portal>, work: impl Future<Output = ()>) {
+/// Runs `work` until the member retires.
+async fn until_retired(member: Arc<Member>, work: impl Future<Output = ()>) {
     tokio::select! {
         biased;
-        () = portal.retired() => {}
+        () = member.retired() => {}
         () = work => {}
     }
 }
 
 /// Step 7's `read_loop`, drawing each index from `entropy`.
 async fn read_loop(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     reader: DropspotReader,
     journal: Arc<Scrivener<(u16, Bytes)>>,
     guard: Guard<CatcherState>,
     mut entropy: impl Entropy,
 ) {
-    while portal.is_open() {
-        let index = match entropy::below(&mut entropy, portal.parameters.dropspot_count) {
+    while member.is_open() {
+        let index = match entropy::below(&mut entropy, member.parameters.dropspot_count) {
             Ok(index) => index,
             Err(failure) => {
                 guard.update(|state| state.catch.failed_reads += 1);
@@ -385,15 +385,15 @@ async fn read_loop(
 
 /// Step 8's `open_journal` and Step 9's `observe`, in one task, under each of `keys`.
 async fn open_and_observe(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     journal: Arc<Scrivener<(u16, Bytes)>>,
     discovered: Arc<Scrivener<Discovered>>,
     guard: Guard<CatcherState>,
     keys: Arc<Mutex<Keys>>,
 ) {
-    let community = &portal.key.manifest().settings().community;
+    let community = &member.key.manifest().settings().community;
     let mut opened = VecDeque::new();
-    let mut observer = Observer::new(portal.parameters);
+    let mut observer = Observer::new(member.parameters);
     // From the journal's start, however late this task first runs.
     let mut entries = journal.tail(0);
     let mut last = 0;
@@ -401,7 +401,7 @@ async fn open_and_observe(
         let (position, entry) = entries.next().await;
         let skipped = position - last - 1;
         last = position;
-        let (opener, held) = (portal.clone(), guard.clone());
+        let (opener, held) = (member.clone(), guard.clone());
         let (group, others) = {
             let mut keys = keys.lock().expect("catcher key lock");
             (keys.group, keys.current())
@@ -440,10 +440,10 @@ async fn open_and_observe(
             opened.push_back(pitch);
             let entry = opened.back().expect("just appended");
             for discovery in observer.observe(entry, &opened) {
-                // The Portal's own windows, active or remembered, are not kept for `catch`: a
+                // The member's own windows, active or remembered, are not kept for `catch`: a
                 // portal never holds both the publication and the discovery of one rendezvous
                 // (`spec/vocabulary.md`, handoffs).
-                let own = portal.published(&discovery.publication_id);
+                let own = member.published(&discovery.publication_id);
                 guard.update(|state| {
                     state.catch.discoveries += 1;
                     if own {
@@ -451,7 +451,7 @@ async fn open_and_observe(
                     }
                 });
                 if !own {
-                    discovered.write((portal.clock.now_ms(), discovery));
+                    discovered.write((member.clock.now_ms(), discovery));
                 }
             }
         }
@@ -521,7 +521,7 @@ async fn knock(
 
 /// Step 11's `dial(contact)`.
 async fn dial(
-    portal: &Portal,
+    member: &Member,
     contact: Contact,
     budget: Duration,
     idle: Duration,
@@ -556,10 +556,10 @@ async fn dial(
     drop(contact.tunnel_key);
     let (connection, sender, driver) =
         outcome.map_err(|_| Error::new(Failure::DeadlineExceeded, "handshake"))??;
-    if !portal.is_open() {
+    if !member.is_open() {
         connection.close(H3_NO_ERROR.into(), b"");
         driver.abort();
-        return Err(Error::new(Failure::InvalidState, "the Portal is retired"));
+        return Err(Error::new(Failure::InvalidState, "the member is retired"));
     }
     Ok(CatcherTunnel {
         window: contact.window,
@@ -597,20 +597,20 @@ mod tests {
         .unwrap();
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
-        let portal = Portal::from_key(key).unwrap();
+        let member = Member::from_key(key).unwrap();
         let cell = Arc::new(Cell::new(CatcherState::default(), None));
         let mut state = cell.observe();
         let journal = Arc::new(Scrivener::bounded(1));
         tokio::spawn(read_loop(
-            portal.clone(),
-            DropspotReader::new(portal.key.manifest()),
+            member.clone(),
+            DropspotReader::new(member.key.manifest()),
             journal.clone(),
             Guard::new(cell, CatcherStatus::Stopped),
             Unavailable,
         ));
 
         assert_eq!(state.wait_for_failure().await, Ok(Failure::InvalidState));
-        portal.retire();
+        member.retire();
         let catch = state.settled().await.catch;
         assert!(catch.failed_reads >= 1, "{catch:?}");
         assert_eq!(catch.reads, 0, "{catch:?}");

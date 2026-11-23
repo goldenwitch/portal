@@ -18,7 +18,7 @@ use tokio::{
 
 use crate::support::{
     network::{
-        Discoveries, deploy, echo, emitting, exchange, fence, loopback, portals, publishing, send,
+        Discoveries, deploy, echo, emitting, exchange, fence, loopback, members, publishing, send,
     },
     watchdog::{WATCHDOG, watched},
 };
@@ -35,7 +35,7 @@ fn peer_key(connection: &quinn::Connection) -> Vec<u8> {
 fn concurrent_tunnels_hold_distinct_keys_each_from_its_own_knock() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, first_portal, second_portal] = portals(&community.manifest);
+        let [pitcher_portal, first_portal, second_portal] = members(&community.manifest);
         let (pitcher, _publication) = publishing(&dog, &pitcher_portal);
         let pitcher = Arc::new(pitcher);
 
@@ -84,7 +84,7 @@ fn concurrent_tunnels_hold_distinct_keys_each_from_its_own_knock() {
 fn quic_from_a_source_no_knock_admitted_gets_no_packet() {
     watched(|dog| async move {
         let community = deploy(2, |_| {});
-        let [pitcher_portal] = portals(&community.manifest);
+        let [pitcher_portal] = members(&community.manifest);
         let (pitcher, publication) = publishing(&dog, &pitcher_portal);
         let address = pitcher.local_addresses()[0];
 
@@ -153,10 +153,10 @@ fn quic_from_a_source_no_knock_admitted_gets_no_packet() {
 fn one_admission_admits_one_handshake_under_the_pinned_keys() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         // The fence's knock is the only datagram reaching the pitcher, and its verdict is
         // published before its reply leaves.
         let socket = UdpSocket::bind(loopback()).await.unwrap();
@@ -232,10 +232,10 @@ fn an_admission_whose_handshake_never_comes_fails_at_its_deadline() {
         let community = deploy(4, |settings| {
             settings.lifecycle.handshake_budget_seconds = 0
         });
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let socket = UdpSocket::bind(loopback()).await.unwrap();
         fence(&dog, &socket, address, &mut discoveries).await;
 
@@ -341,7 +341,7 @@ impl Relay {
 fn a_handshake_that_comes_after_its_publication_retired_gets_no_packet() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let [pitcher_portal, catcher_portal] = members(&community.manifest);
         let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
         // The relay holds the whole dial.
         let mut relay = Relay::new(pitcher.local_addresses()[0], 0).await;
@@ -418,7 +418,7 @@ fn a_handshake_that_comes_after_its_publication_retired_gets_no_packet() {
 fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let [pitcher_portal, catcher_portal] = members(&community.manifest);
         let pitcher = pitcher_portal.pitcher(&[loopback()]).unwrap();
         // The relay passes on the dial's first datagram, and holds the rest of the catcher's side
         // of the handshake, so the pitcher's side cannot complete.
@@ -480,7 +480,7 @@ fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
 fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal, late_portal] = portals(&community.manifest);
+        let [pitcher_portal, catcher_portal, late_portal] = members(&community.manifest);
         let (pitcher, publication) = publishing(&dog, &pitcher_portal);
         let pitcher = Arc::new(pitcher);
         let catcher = catcher_portal.catcher();
@@ -518,7 +518,7 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         pitcher_portal.retire();
         assert_eq!(publication.state().now().status, PublicationStatus::Retired);
         dog.wait_for(
-            "the pitcher retired with its Portal",
+            "the pitcher retired with its member",
             &mut pitcher.state(),
             PitcherStatus::Retired,
         )
@@ -585,15 +585,15 @@ fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
             settings.lifecycle.handshake_budget_seconds = past_the_watchdog;
             settings.lifecycle.idle_timeout_seconds = past_the_watchdog;
         });
-        let [portal] = portals(&community.manifest);
+        let [member] = members(&community.manifest);
         // A pitcher by hand: it publishes the address of a socket that answers a knock and
         // never answers the handshake that follows.
         let pitcher = UdpSocket::bind(loopback()).await.unwrap();
         let address = pitcher.local_addr().unwrap();
-        let rounds = Rounds::new(*portal.parameters(), vec![address], &mut OsEntropy).unwrap();
+        let rounds = Rounds::new(*member.parameters(), vec![address], &mut OsEntropy).unwrap();
         let rounds = Arc::new(Mutex::new(rounds));
-        let emitting = emitting(&portal, rounds.clone());
-        let catcher = portal.catcher();
+        let emitting = emitting(&member, rounds.clone());
+        let catcher = member.catcher();
         let mut state = dog.show("the catcher", catcher.state());
         let catching =
             tokio::spawn(async move { catcher.catch().await.err().map(|error| error.failure()) });
@@ -614,9 +614,9 @@ fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
 
         dog.wait_for("the catch dialing", &mut state, CatcherStatus::Dialing)
             .await;
-        portal.retire();
+        member.retire();
         let failure = dog
-            .event("the catch ending with its Portal", catching)
+            .event("the catch ending with its member", catching)
             .await
             .unwrap();
         assert_eq!(failure, Some(Failure::InvalidState));
@@ -627,13 +627,13 @@ fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
 fn a_retired_portal_never_answers_a_knock() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let address = pitcher.local_addresses()[0];
         // A fresh window, so retirement, not its knock lifetime, is what ends it.
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let discovery = discoveries.fresh(&dog).await;
-        portal.retire();
+        member.retire();
 
         // No live window is left to fence with, but a knock's verdict is published before any
         // reply could be sent.

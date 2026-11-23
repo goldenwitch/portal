@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 use portal::{OsEntropy, bytes::Bytes, core::session::SessionKey, http, quinn};
 
 use crate::support::{
-    network::{both, deploy, portals, publishing},
+    network::{both, deploy, members, publishing},
     watchdog::watched,
 };
 
@@ -13,7 +13,7 @@ use crate::support::{
 fn a_hello_joins_only_the_tunnel_whose_pins_it_signs() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, first_portal, second_portal] = portals(&community.manifest);
+        let [pitcher_portal, first_portal, second_portal] = members(&community.manifest);
         let (pitcher, _publication) = publishing(&dog, &pitcher_portal);
         let pitcher = Arc::new(pitcher);
 
@@ -73,7 +73,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         let community = deploy(4, |settings| {
             settings.lifecycle.handshake_budget_seconds = 2
         });
-        let [member, other] = portals(&community.manifest);
+        let [member, other] = members(&community.manifest);
         // One end of a session, which finds no peer here: the other member only catches.
         let session = member.connect(both()).unwrap();
         dog.show("the session's end", session.state());

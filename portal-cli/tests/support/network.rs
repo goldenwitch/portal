@@ -9,8 +9,8 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, DropspotWriter, Find, GROUP_SECRET_BYTES, Observed, OsEntropy,
-    Pitcher, PitcherTunnel, Portal, PortalKey, Publication, PublicationState,
+    CatcherTunnel, DropspotReader, DropspotWriter, Find, GROUP_SECRET_BYTES, Member, Observed,
+    OsEntropy, Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState,
     bytes::{BufMut, Bytes},
     core::{
         knock::{KnockKey, Pin},
@@ -150,14 +150,14 @@ pub fn group(manifest: &Manifest, label: &str) -> PortalKey {
 }
 
 /// `N` runtime Portals of one group, each turned from a copy of one key file.
-pub fn portals<const N: usize>(manifest: &Manifest) -> [Arc<Portal>; N] {
+pub fn members<const N: usize>(manifest: &Manifest) -> [Arc<Member>; N] {
     let file = group(manifest, "test-group").to_file();
-    std::array::from_fn(|_| Portal::from_key(PortalKey::from_file(&file).unwrap()).unwrap())
+    std::array::from_fn(|_| Member::from_key(PortalKey::from_file(&file).unwrap()).unwrap())
 }
 
 /// A pitcher of `portal` bound to loopback and publishing its address, both shown.
-pub fn publishing(dog: &Dog, portal: &Arc<Portal>) -> (Pitcher, Publication) {
-    let pitcher = portal.pitcher(&[loopback()]).unwrap();
+pub fn publishing(dog: &Dog, member: &Arc<Member>) -> (Pitcher, Publication) {
+    let pitcher = member.pitcher(&[loopback()]).unwrap();
     let publication = pitcher.publish(pitcher.local_addresses().to_vec()).unwrap();
     dog.show("the pitcher", pitcher.state());
     dog.show("the publication", publication.state());
@@ -177,9 +177,9 @@ pub fn both() -> Find {
 /// community's Dropspots, one round after another, until the task is aborted. It yields after
 /// each round, so the abort, or the runtime's shutdown, ends it even when every write fails
 /// without waiting.
-pub fn emitting(portal: &Portal, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
-    let group_key = Zeroizing::new(*portal.key().group_key());
-    let writer = DropspotWriter::new(portal.key().manifest());
+pub fn emitting(member: &Member, rounds: Arc<Mutex<Rounds>>) -> JoinHandle<()> {
+    let group_key = Zeroizing::new(*member.key().group_key());
+    let writer = DropspotWriter::new(member.key().manifest());
     tokio::spawn(async move {
         for witnessed in 1..=i64::MAX {
             let round = lock(&rounds).emit(&group_key, witnessed, &mut OsEntropy);

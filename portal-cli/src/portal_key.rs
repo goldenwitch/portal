@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use portal::{Failure, GROUP_SECRET_BYTES, Portal, PortalKey, manifest::Manifest};
+use portal::{Failure, GROUP_SECRET_BYTES, Member, PortalKey, manifest::Manifest};
 use zeroize::Zeroizing;
 
 pub(super) fn mint(
@@ -45,15 +45,15 @@ pub(super) fn mint(
 }
 
 pub(super) fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
-    let portal = Portal::turn(path)?;
-    let portal_key = portal.key();
+    let member = Member::turn(path)?;
+    let portal_key = member.key();
     let manifest = portal_key.manifest();
     println!(
         "Validated PortalKey for group {:?} in {} v{}: {} Dropspots, community hash {}",
         portal_key.group_label(),
         manifest.settings().name,
         manifest.settings().version,
-        portal.parameters().dropspot_count,
+        member.parameters().dropspot_count,
         manifest.hash_file()
     );
     Ok(())

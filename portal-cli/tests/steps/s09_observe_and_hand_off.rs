@@ -1,7 +1,7 @@
 //! Step 9: Observe and hand off
 
 use crate::support::{
-    network::{Discoveries, deploy, echo, exchange, portals, publishing, reply, send},
+    network::{Discoveries, deploy, echo, exchange, members, publishing, reply, send},
     watchdog::watched,
 };
 
@@ -9,11 +9,11 @@ use crate::support::{
 fn a_discovery_carries_the_pitchers_addresses_and_its_window_key() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let addresses = pitcher.local_addresses();
 
-        let mut discoveries = Discoveries::new(&community.manifest, portal.key(), &publication);
+        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
         let discovery = discoveries.next(&dog).await;
         assert_eq!(discovery.addresses, addresses);
         // Only the window's key makes a knock the pitcher answers.
@@ -28,7 +28,7 @@ fn a_discovery_carries_the_pitchers_addresses_and_its_window_key() {
 fn a_restarted_pitcher_is_discovered_again_on_its_new_axis() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
-        let [pitcher_portal, catcher_portal] = portals(&community.manifest);
+        let [pitcher_portal, catcher_portal] = members(&community.manifest);
 
         // The first publication leaves its pitches in the Dropspots, then ends for good.
         let (pitcher, first) = publishing(&dog, &pitcher_portal);

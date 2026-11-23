@@ -16,7 +16,7 @@ use portal::{
 use portal_dropspot::{Dropspot, Settings};
 
 use crate::support::{
-    network::{loopback, portals, publishing, request, settings, silent},
+    network::{loopback, members, publishing, request, settings, silent},
     watchdog::{WATCHDOG, watched},
 };
 
@@ -197,8 +197,8 @@ fn nothing_waits_for_a_dropspot_to_accept_a_pitch() {
         let manifest = silent(2, |settings| {
             settings.community.request_deadline_ms = past_the_watchdog
         });
-        let [portal] = portals(&manifest);
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&manifest);
+        let (_pitcher, publication) = publishing(&dog, &member);
         let writes = dog
             .reach("six rounds emitted", &mut publication.state(), |state| {
                 state.writes.rounds >= 6
@@ -219,8 +219,8 @@ fn each_pitch_is_written_once_with_exactly_one_outcome() {
         // Neither Dropspot ever answers, so every write fails at its deadline, three round
         // periods after it is launched.
         let manifest = silent(2, |settings| settings.community.request_deadline_ms = 300);
-        let [portal] = portals(&manifest);
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&manifest);
+        let (_pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         let first = dog
             .reach("two rounds emitted", &mut state, |state| {

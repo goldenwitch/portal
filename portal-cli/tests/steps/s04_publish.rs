@@ -3,11 +3,11 @@
 use std::net::SocketAddr;
 
 use portal::{
-    Clock, DropspotReader, Failure, Portal, PublicationStatus, RequestError, Unreachable,
+    Clock, DropspotReader, Failure, Member, PublicationStatus, RequestError, Unreachable,
 };
 
 use crate::support::{
-    network::{deploy, group, loopback, portals, publishing, silent},
+    network::{deploy, group, loopback, members, publishing, silent},
     watchdog::watched,
 };
 
@@ -21,9 +21,9 @@ fn a_publication_emits_one_round_every_round_period() {
         });
         // The portal clock moves only when the test moves it, so each round's time is exact.
         let (clock, time) = Clock::manual(START_MS);
-        let portal = Portal::from_key_with(group(&community.manifest, "test-group"), clock);
-        let period = portal.parameters().round_period_ms;
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        let member = Member::from_key_with(group(&community.manifest, "test-group"), clock);
+        let period = member.parameters().round_period_ms;
+        let (_pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         let at = |round: u64| START_MS + i64::try_from(round * period).unwrap();
 
@@ -81,9 +81,9 @@ fn a_read_ends_at_its_deadline_as_system_clock_rounds_come_one_period_apart() {
         let manifest = silent(1, |settings| {
             settings.community.request_deadline_ms = PERIODS * settings.community.round_period_ms
         });
-        // A Portal on the system clock, as every application's runs.
-        let [portal] = portals(&manifest);
-        let (_pitcher, publication) = publishing(&dog, &portal);
+        // A member on the system clock, as every application's runs.
+        let [member] = members(&manifest);
+        let (_pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         let before = dog
             .reach("the first round", &mut state, |state| {
@@ -113,8 +113,8 @@ fn a_read_ends_at_its_deadline_as_system_clock_rounds_come_one_period_apart() {
 fn at_most_max_active_publications_are_active() {
     watched(|_| async {
         let community = deploy(2, |settings| settings.lifecycle.max_active_publications = 2);
-        let [portal] = portals(&community.manifest);
-        let pitcher = portal.pitcher(&[loopback()]).unwrap();
+        let [member] = members(&community.manifest);
+        let pitcher = member.pitcher(&[loopback()]).unwrap();
         let addresses = pitcher.local_addresses().to_vec();
 
         let first = pitcher.publish(addresses.clone()).unwrap();
@@ -132,8 +132,8 @@ fn at_most_max_active_publications_are_active() {
 fn a_publication_ends_with_its_pitcher() {
     watched(|dog| async move {
         let community = deploy(2, |settings| settings.lifecycle.max_active_publications = 1);
-        let [portal] = portals(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &portal);
+        let [member] = members(&community.manifest);
+        let (pitcher, publication) = publishing(&dog, &member);
         let mut state = publication.state();
         dog.reach("the first round", &mut state, |state| {
             state.writes.rounds >= 1
@@ -150,7 +150,7 @@ fn a_publication_ends_with_its_pitcher() {
         assert_eq!(retired.next_due_ms, None, "{retired:?}");
 
         // Its place is free while its holder still holds it.
-        let _next = publishing(&dog, &portal);
+        let _next = publishing(&dog, &member);
         drop(publication);
     });
 }
@@ -159,8 +159,8 @@ fn a_publication_ends_with_its_pitcher() {
 fn a_publication_seals_only_literal_addresses_that_fit() {
     watched(|_| async {
         let community = deploy(2, |settings| settings.community.window_rounds = 40);
-        let [portal] = portals(&community.manifest);
-        let pitcher = portal.pitcher(&[loopback()]).unwrap();
+        let [member] = members(&community.manifest);
+        let pitcher = member.pitcher(&[loopback()]).unwrap();
 
         // Forty windows of four IPv6 addresses each do not fit in a 4096-byte slot.
         let wide: Vec<SocketAddr> = (1..=4)

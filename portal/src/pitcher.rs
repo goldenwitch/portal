@@ -26,7 +26,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    Error, OsEntropy, Portal,
+    Error, Member, OsEntropy,
     dropspot::DropspotWriter,
     gate::{Datagram, Gate},
     platform::{later, or_never},
@@ -51,7 +51,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(3);
 pub enum PublicationStatus {
     /// Emitting rounds; its live windows answer knocks.
     Active,
-    /// Retired by its holder, or with its pitcher or its Portal.
+    /// Retired by its holder, or with its pitcher or its member.
     Retired,
     /// `publication_lifetime_seconds` passed on the portal clock.
     Expired,
@@ -164,8 +164,8 @@ impl PublicationShared {
     /// Ends the publication, unless it already ended: `portal` no longer holds it, so its place
     /// is free, and every admission to it whose handshake has not begun has failed, by the time
     /// its status shows the end.
-    pub(crate) fn end(self: &Arc<Self>, portal: &Portal, end: PublicationStatus) {
-        portal
+    pub(crate) fn end(self: &Arc<Self>, member: &Member, end: PublicationStatus) {
+        member
             .publications
             .lock()
             .expect("publication lock")
@@ -180,11 +180,11 @@ impl PublicationShared {
         let _ = self.state.transition(end, |state| state.next_due_ms = None);
     }
 
-    /// Whether the publication, and its Portal, are still active: checked under the rounds
+    /// Whether the publication, and its member, are still active: checked under the rounds
     /// lock, so serialized with its end.
-    fn is_active(&self, portal: &Portal) -> bool {
+    fn is_active(&self, member: &Member) -> bool {
         let rounds = self.rounds.lock().expect("publication lock");
-        rounds.is_some() && portal.clock.now_ms() < self.expires_ms && portal.is_open()
+        rounds.is_some() && member.clock.now_ms() < self.expires_ms && member.is_open()
     }
 
     /// Resolves once the publication has ended.
@@ -199,7 +199,7 @@ impl PublicationShared {
 
 /// A publication the pitcher keeps active; dropping it, or its pitcher, retires it.
 pub struct Publication {
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     shared: Arc<PublicationShared>,
     task: JoinHandle<()>,
 }
@@ -216,7 +216,7 @@ impl Publication {
 
     /// Ends the publication as `Retired`. Idempotent.
     pub fn retire(&self) {
-        self.shared.end(&self.portal, PublicationStatus::Retired);
+        self.shared.end(&self.member, PublicationStatus::Retired);
         self.task.abort();
     }
 }
@@ -292,7 +292,7 @@ pub enum PitcherStatus {
     /// admit.
     #[default]
     Answering,
-    /// The Portal retired: every knock is unkeyed.
+    /// The member retired: every knock is unkeyed.
     Retired,
     /// Dropped: its publications are retired, its tasks aborted, and its endpoints closed.
     Stopping,
@@ -420,9 +420,9 @@ impl Address {
     }
 }
 
-/// The pitcher of a Portal: its addresses, and the publications that advertise them.
+/// The pitcher of a member: its addresses, and the publications that advertise them.
 pub struct Pitcher {
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     local: Vec<SocketAddr>,
     endpoints: Vec<quinn::Endpoint>,
     tunnels: tokio::sync::Mutex<mpsc::UnboundedReceiver<PitcherTunnel>>,
@@ -433,13 +433,13 @@ pub struct Pitcher {
 }
 
 impl Pitcher {
-    /// `Portal::pitcher`, with every counter delta also applied to `sink`.
+    /// `Member::pitcher`, with every counter delta also applied to `sink`.
     pub(crate) fn bind(
-        portal: &Arc<Portal>,
+        member: &Arc<Member>,
         addresses: &[SocketAddr],
         sink: Option<Sink<PitchTelemetry>>,
     ) -> Result<Self, Error> {
-        let lifecycle = portal.key.manifest().settings().lifecycle;
+        let lifecycle = member.key.manifest().settings().lifecycle;
         let budget = Duration::from_secs(lifecycle.handshake_budget_seconds);
         let idle = Duration::from_secs(lifecycle.idle_timeout_seconds);
         let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
@@ -447,7 +447,7 @@ impl Pitcher {
         let guard = Guard::new(cell.clone(), PitcherStatus::Stopped);
         let (tunnel_sender, tunnels) = mpsc::unbounded_channel();
         let mut pitcher = Self {
-            portal: portal.clone(),
+            member: member.clone(),
             local: Vec::new(),
             endpoints: Vec::new(),
             tunnels: tokio::sync::Mutex::new(tunnels),
@@ -469,7 +469,7 @@ impl Pitcher {
             ));
             // QUIC needs a server configuration to see a handshake at all; each admitted
             // handshake replaces it with one for its own keys, so this one never completes.
-            let unreachable = TunnelKey::generate(portal.parameters.protocol.pin)
+            let unreachable = TunnelKey::generate(member.parameters.protocol.pin)
                 .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?
                 .accept_config([0; 32], idle)
                 .0;
@@ -486,14 +486,14 @@ impl Pitcher {
                 state: cell.clone(),
             });
             pitcher.tasks.push(tokio::spawn(answer_knocks(
-                portal.clone(),
+                member.clone(),
                 address.clone(),
                 knocks,
                 guard.clone(),
                 budget,
             )));
             pitcher.tasks.push(tokio::spawn(accept_handshakes(
-                portal.clone(),
+                member.clone(),
                 endpoint.clone(),
                 address,
                 tunnel_sender.clone(),
@@ -504,9 +504,9 @@ impl Pitcher {
             pitcher.local.push(local);
             pitcher.endpoints.push(endpoint);
         }
-        let (portal, retired) = (portal.clone(), guard);
+        let (member, retired) = (member.clone(), guard);
         pitcher.tasks.push(tokio::spawn(async move {
-            portal.retired().await;
+            member.retired().await;
             // For a pitcher dropped first, this is an invalid transition.
             let _ = retired.transition(PitcherStatus::Retired, |_| {});
         }));
@@ -544,14 +544,14 @@ impl Pitcher {
         sink: Option<Sink<WriteTelemetry>>,
         key: Option<DiscoveryKey>,
     ) -> Result<Publication, Error> {
-        let portal = &self.portal;
-        let lifecycle = portal.key.manifest().settings().lifecycle;
+        let member = &self.member;
+        let lifecycle = member.key.manifest().settings().lifecycle;
         let (shared, first_due) = {
-            let mut publications = portal.publications.lock().expect("publication lock");
-            if !portal.is_open() {
+            let mut publications = member.publications.lock().expect("publication lock");
+            if !member.is_open() {
                 return Err(Error::new(
                     Failure::PublicationInactive,
-                    "the Portal is retired",
+                    "the member is retired",
                 ));
             }
             if publications.len() as u64 >= lifecycle.max_active_publications {
@@ -560,10 +560,10 @@ impl Pitcher {
                     "max_active_publications publications are active",
                 ));
             }
-            let rounds = Rounds::new(portal.parameters, addresses, &mut OsEntropy)
+            let rounds = Rounds::new(member.parameters, addresses, &mut OsEntropy)
                 .map_err(|failure| Error::new(failure, "publish"))?;
-            portal.record_publication(*rounds.id());
-            let now = portal.clock.now_ms();
+            member.record_publication(*rounds.id());
+            let now = member.clock.now_ms();
             let shared = Arc::new(PublicationShared {
                 id: *rounds.id(),
                 key,
@@ -592,13 +592,13 @@ impl Pitcher {
         made.push(Arc::downgrade(&shared));
         drop(made);
         let task = tokio::spawn(emit_rounds(
-            portal.clone(),
+            member.clone(),
             shared.clone(),
-            DropspotWriter::new(portal.key.manifest()),
+            DropspotWriter::new(member.key.manifest()),
             first_due,
         ));
         Ok(Publication {
-            portal: portal.clone(),
+            member: member.clone(),
             shared,
             task,
         })
@@ -614,7 +614,7 @@ impl Drop for Pitcher {
     fn drop(&mut self) {
         let made = self.publications.get_mut().expect("publication lock");
         for publication in made.iter().filter_map(Weak::upgrade) {
-            publication.end(&self.portal, PublicationStatus::Retired);
+            publication.end(&self.member, PublicationStatus::Retired);
         }
         let stopping = self.guard.transition(PitcherStatus::Stopping, |_| {});
         debug_assert!(stopping.is_ok(), "{stopping:?}");
@@ -633,13 +633,13 @@ impl Drop for Pitcher {
 /// forgets each window's key as the window stops being live (Step 10), and the publication's at
 /// expiry.
 async fn emit_rounds(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     shared: Arc<PublicationShared>,
     writer: DropspotWriter,
     first_due: i64,
 ) {
-    let clock = &portal.clock;
-    let period = i64::try_from(portal.parameters.round_period_ms)
+    let clock = &member.clock;
+    let period = i64::try_from(member.parameters.round_period_ms)
         .unwrap_or(i64::MAX)
         .max(1);
     let mut due = first_due;
@@ -654,7 +654,7 @@ async fn emit_rounds(
             // Expiry first: a round that falls on it is not emitted.
             biased;
             () = clock.sleep_until_ms(shared.expires_ms) => {
-                shared.end(&portal, PublicationStatus::Expired);
+                shared.end(&member, PublicationStatus::Expired);
                 return;
             }
             () = clock.sleep_until_ms(due) => {}
@@ -673,7 +673,7 @@ async fn emit_rounds(
             let Some(active) = rounds.as_mut() else {
                 return;
             };
-            let key = shared.key.as_deref().unwrap_or(portal.key.group_key());
+            let key = shared.key.as_deref().unwrap_or(member.key.group_key());
             match active.emit(key, witnessed, &mut OsEntropy) {
                 Ok(round) => {
                     shared.state.update(|state| {
@@ -688,7 +688,7 @@ async fn emit_rounds(
                 Err(Failure::PublicationInactive) => {
                     // `end` takes the rounds lock itself.
                     drop(rounds);
-                    shared.end(&portal, PublicationStatus::Exhausted);
+                    shared.end(&member, PublicationStatus::Exhausted);
                     return;
                 }
                 Err(failure) => {
@@ -743,7 +743,7 @@ impl Drop for Write {
 /// publication ends no knock is answered or admitted for it. Returns the reply, and when it was
 /// made.
 fn answer(
-    portal: &Portal,
+    member: &Member,
     address: &Arc<Address>,
     datagram: &[u8],
     source: SocketAddr,
@@ -760,8 +760,8 @@ fn answer(
         verdict(|pitch| pitch.malformed += 1);
         return None;
     }
-    let now = portal.clock.now_ms();
-    let publications = portal
+    let now = member.clock.now_ms();
+    let publications = member
         .publications
         .lock()
         .expect("publication lock")
@@ -777,7 +777,7 @@ fn answer(
         match rounds.answer(datagram, now) {
             None => continue,
             Some(Err(_)) => verdict(|pitch| pitch.spent += 1),
-            Some(Ok(answered)) => match TunnelKey::generate(portal.parameters.protocol.pin) {
+            Some(Ok(answered)) => match TunnelKey::generate(member.parameters.protocol.pin) {
                 Ok(tunnel_key) => {
                     verdict(|pitch| pitch.answered += 1);
                     let reply = answered.knock_key.reply(&answered.pin_c, tunnel_key.pin());
@@ -806,7 +806,7 @@ fn answer(
 /// Answers the datagrams the gate queues at one address, and fails each admission whose
 /// handshake has not begun once the handshake budget runs out.
 async fn answer_knocks(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     address: Arc<Address>,
     mut knocks: mpsc::Receiver<Datagram>,
     guard: Guard<PitcherState>,
@@ -838,7 +838,7 @@ async fn answer_knocks(
             break;
         };
         let id = next_admission;
-        let Some((reply, replied)) = answer(&portal, &address, &bytes, source, id) else {
+        let Some((reply, replied)) = answer(&member, &address, &bytes, source, id) else {
             continue;
         };
         next_admission = next_admission.wrapping_add(1);
@@ -851,7 +851,7 @@ async fn answer_knocks(
 
 /// Accepts one handshake per admission, from its source, and nothing else.
 async fn accept_handshakes(
-    portal: Arc<Portal>,
+    member: Arc<Member>,
     endpoint: quinn::Endpoint,
     address: Arc<Address>,
     tunnels: mpsc::UnboundedSender<PitcherTunnel>,
@@ -880,8 +880,8 @@ async fn accept_handshakes(
             incoming.ignore();
             continue;
         };
-        let (portal, address, tunnels, guard) = (
-            portal.clone(),
+        let (member, address, tunnels, guard) = (
+            member.clone(),
             address.clone(),
             tunnels.clone(),
             guard.clone(),
@@ -889,7 +889,7 @@ async fn accept_handshakes(
         handshakes.spawn(async move {
             let deadline = later(admission.replied, budget);
             let outcome =
-                tokio::time::timeout_at(deadline, handshake(&portal, incoming, &admission, idle))
+                tokio::time::timeout_at(deadline, handshake(&member, incoming, &admission, idle))
                     .await
                     .unwrap_or_else(|_| Err(Error::new(Failure::DeadlineExceeded, "handshake")));
             // The tunnel key leaves with the admission once the handshake ends either way.
@@ -919,9 +919,9 @@ async fn accept_handshakes(
     while handshakes.join_next().await.is_some() {}
 }
 
-/// Step 11's `accept(admission)`, while the admission's publication and its Portal are active.
+/// Step 11's `accept(admission)`, while the admission's publication and its member are active.
 async fn handshake(
-    portal: &Portal,
+    member: &Member,
     incoming: quinn::Incoming,
     admission: &Admission,
     idle: Duration,
@@ -934,7 +934,7 @@ async fn handshake(
         )
     };
     // Before TLS uses the tunnel key: an ended publication's handshake gets no packet.
-    if !publication.is_active(portal) {
+    if !publication.is_active(member) {
         incoming.ignore();
         return Err(inactive("before the handshake began"));
     }
@@ -952,7 +952,7 @@ async fn handshake(
     };
     let ready = Instant::now();
     // Serialized with retirement: a retired or expired publication never yields a tunnel.
-    if !publication.is_active(portal) {
+    if !publication.is_active(member) {
         connection.close(H3_NO_ERROR.into(), b"");
         return Err(inactive("as the handshake completed"));
     }
@@ -994,18 +994,18 @@ mod tests {
         .unwrap();
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
-        let portal = Portal::from_key(key).unwrap();
-        let pitcher = portal
+        let member = Member::from_key(key).unwrap();
+        let pitcher = member
             .pitcher(&[SocketAddr::from((Ipv4Addr::LOCALHOST, 0))])
             .unwrap();
         let address = pitcher.local_addresses()[0];
 
         // A publication whose rounds the test emits and opens itself, so it holds a live
         // window's key.
-        let parameters = portal.parameters;
-        let group_key = portal.key.group_key();
+        let parameters = member.parameters;
+        let group_key = member.key.group_key();
         let mut rounds = Rounds::new(parameters, vec![address], &mut OsEntropy).unwrap();
-        let now = portal.clock.now_ms();
+        let now = member.clock.now_ms();
         let (mut opened, mut discoveries) = (Vec::new(), Vec::new());
         let mut observer = Observer::new(parameters);
         for witnessed in now..now + parameters.window_rounds as i64 {
@@ -1032,7 +1032,7 @@ mod tests {
                 None,
             ),
         });
-        portal.publications.lock().unwrap().push(shared.clone());
+        member.publications.lock().unwrap().push(shared.clone());
 
         let tunnel_key = TunnelKey::generate(parameters.protocol.pin).unwrap();
         let knock =
@@ -1046,7 +1046,7 @@ mod tests {
             .until(|state| state.pitch.answered >= 1)
             .await
             .unwrap();
-        // The test, the Portal, and the admission, whose handshake budget has far to run.
+        // The test, the member, and the admission, whose handshake budget has far to run.
         let held = Arc::strong_count(&shared);
 
         drop(pitcher);
