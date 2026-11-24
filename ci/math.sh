@@ -4,6 +4,8 @@
 # It needs python3, node and npm, and fetches the parser and MathJax into target/math.
 #
 # Usage: ci/math.sh [FILE...]; with no files, every tracked Markdown file.
+#        ci/math.sh --preview FILE writes that file as GitHub draws it and prints where,
+#        to open in a browser.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

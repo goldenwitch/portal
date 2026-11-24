@@ -32,9 +32,9 @@ its copy, each member derives `group_key`, the group's preshared trust.
 
 ```math
 \mathtt{portal\_key} =
-  \mathrm{Prefixed}(\mathtt{manifest}) \Vert
-  \mathtt{community\_hash} \Vert
-  \mathrm{Text}(\mathtt{group\_label}) \Vert
+  \mathrm{Prefixed}(\mathtt{manifest}) \parallel
+  \mathtt{community\_hash} \parallel
+  \mathrm{Text}(\mathtt{group\_label}) \parallel
   \mathtt{group\_secret}
 ```
 
@@ -49,8 +49,8 @@ its copy, each member derives `group_key`, the group's preshared trust.
 ```math
 \mathtt{group\_key} =
   \mathrm{MAC}(\mathtt{group\_secret},
-    \mathrm{Text}(\mathtt{"portal.group"}) \Vert
-    \mathtt{community\_hash} \Vert
+    \mathrm{Text}(\texttt{"portal.group"}) \parallel
+    \mathtt{community\_hash} \parallel
     \mathrm{Text}(\mathtt{group\_label}))
 ```
 

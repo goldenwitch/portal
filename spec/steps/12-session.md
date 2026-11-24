@@ -11,17 +11,17 @@ portals that started a session can continue it or find it again.
 
 ```math
 \begin{aligned}
-\mathtt{Hello} &= \mathtt{session\_public} \Vert
-  \mathtt{agreement\_public} \Vert
-  \mathrm{Sign}(\mathtt{session\_private},
-    \mathrm{Text}(\mathtt{"portal.session"}) \Vert
-    \mathtt{pin}_c \Vert \mathtt{pin}_p \Vert
+\mathtt{Hello} &= \mathtt{session\_public} \parallel
+  \mathtt{agreement\_public} \parallel {} \\
+  &\qquad \mathrm{Sign}(\mathtt{session\_private},
+    \mathrm{Text}(\texttt{"portal.session"}) \parallel
+    \mathtt{pin}_c \parallel \mathtt{pin}_p \parallel
     \mathtt{agreement\_public}) \\
 \mathtt{rejoin\_key} &= \mathrm{MAC}(\mathtt{group\_key},
-  \mathrm{Text}(\mathtt{"portal.session.rejoin"}) \Vert \\
+  \mathrm{Text}(\texttt{"portal.session.rejoin"}) \parallel {} \\
   &\qquad \mathrm{Agree}(\mathtt{agreement\_private},
-    \mathtt{agreement\_public}') \Vert
-  \mathtt{session\_public}_{<} \Vert \mathtt{session\_public}_{>})
+    \mathtt{agreement\_public}') \parallel
+  \mathtt{session\_public}_{<} \parallel \mathtt{session\_public}_{>})
 \end{aligned}
 ```
 
@@ -59,7 +59,7 @@ join(session, tunnel, hello) -> nothing
 On each tunnel the catcher sends one HTTP/3 request, `POST /`, and the
 pitcher answers `200` at once. The request body carries the catcher's
 messages and the response body the pitcher's, each
-$\mathrm{Prefixed}(\mathrm{U8}(\mathtt{kind}) \Vert
+$\mathrm{Prefixed}(\mathrm{U8}(\mathtt{kind}) \parallel
 \mathtt{payload})$:
 
 | Kind | Message | Payload |

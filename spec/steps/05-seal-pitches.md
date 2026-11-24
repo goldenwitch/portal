@@ -16,20 +16,20 @@ the bytes, so a pitch counts only where it was written.
 ```math
 \begin{aligned}
 \mathtt{window\_share}_w &=
-  \mathrm{Scalar}(\mathrm{Share}(\mathtt{width}_w, y + 1)) \Vert
-  \mathrm{Scalar}(\mathrm{Share}(\mathtt{length}_w,
-    r - \mathtt{first}_w + 1)) \Vert
+  \mathrm{Scalar}(\mathrm{Share}(\mathtt{width}_w, y + 1)) \parallel {} \\
+  &\qquad \mathrm{Scalar}(\mathrm{Share}(\mathtt{length}_w,
+    r - \mathtt{first}_w + 1)) \parallel
   \mathrm{Prefixed}(\mathtt{sealed\_addresses}_w) \\
-\mathtt{round\_data} &= \mathtt{publication\_id} \Vert \mathrm{U64}(r) \Vert
-  \mathtt{window\_share}_{w_1} \Vert \cdots \Vert \mathtt{window\_share}_{w_n} \\
+\mathtt{round\_data} &= \mathtt{publication\_id} \parallel \mathrm{U64}(r) \parallel
+  \mathtt{window\_share}_{w_1} \parallel \cdots \parallel \mathtt{window\_share}_{w_n} \\
 \mathtt{salt} &= \mathtt{salt\_bytes}\ \mathrm{bytes\ of\ secure\ entropy} \\
 \mathtt{sealing\_key} &= \mathrm{MAC}(\mathtt{group\_key},
-  \mathrm{Text}(\mathtt{"portal.pitch.key"}) \Vert
-  \mathrm{U16}(y) \Vert \mathtt{salt}) \\
-\mathtt{pitch} &= \mathtt{salt} \Vert
+  \mathrm{Text}(\texttt{"portal.pitch.key"}) \parallel
+  \mathrm{U16}(y) \parallel \mathtt{salt}) \\
+\mathtt{pitch} &= \mathtt{salt} \parallel
   \mathrm{AEAD}(\mathtt{sealing\_key},
     \mathtt{nonce} = \mathrm{zero},
-    \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \Vert \mathtt{padding})
+    \mathtt{aad} = \mathrm{empty}, \mathtt{round\_data} \parallel \mathtt{padding})
 \end{aligned}
 ```
 

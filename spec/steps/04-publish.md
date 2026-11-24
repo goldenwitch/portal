@@ -50,7 +50,7 @@ open_window(w, addresses) -> Window
 \begin{aligned}
 \mathtt{address\_key} &= \mathrm{MAC}(
   \mathrm{Scalar}(\mathtt{key}),
-  \mathrm{Text}(\mathtt{"portal.window.addresses"})) \\
+  \mathrm{Text}(\texttt{"portal.window.addresses"})) \\
 \mathtt{sealed\_addresses} &= \mathrm{AEAD}(
   \mathtt{address\_key}, \mathtt{nonce} = \mathrm{zero},
   \mathtt{aad} = \mathrm{empty}, \mathrm{Addresses}(\mathtt{addresses}))

@@ -20,16 +20,16 @@ two pins the key vouches for are all the trust the tunnel needs.
 \begin{aligned}
 \mathtt{knock\_key} &= \mathrm{MAC}(
   \mathrm{Scalar}(\mathtt{key}),
-  \mathrm{Text}(\mathtt{"portal.knock.key"})) \\
+  \mathrm{Text}(\texttt{"portal.knock.key"})) \\
 \mathtt{pin} &= \mathrm{Hash}(\mathtt{SubjectPublicKeyInfo})
   \text{ of a tunnel key} \\
-\mathtt{knock} &= \mathtt{pin}_c \Vert
+\mathtt{knock} &= \mathtt{pin}_c \parallel
   \mathrm{MAC}(\mathtt{knock\_key},
-    \mathrm{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\
-\mathtt{reply} &= \mathtt{pin}_p \Vert
+    \mathrm{Text}(\texttt{"portal.knock"}) \parallel \mathtt{pin}_c) \\
+\mathtt{reply} &= \mathtt{pin}_p \parallel
   \mathrm{MAC}(\mathtt{knock\_key},
-    \mathrm{Text}(\mathtt{"portal.knock.reply"}) \Vert
-    \mathtt{pin}_c \Vert \mathtt{pin}_p)
+    \mathrm{Text}(\texttt{"portal.knock.reply"}) \parallel
+    \mathtt{pin}_c \parallel \mathtt{pin}_p)
 \end{aligned}
 ```
 
