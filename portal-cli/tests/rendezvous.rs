@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::{io::ErrorKind, sync::Arc, time::Duration};
+use std::{io::ErrorKind, sync::Arc};
 
 use portal::{End, Event, Failure, Find, Local, Member, Portal, PortalState, PortalStatus};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -222,29 +222,6 @@ fn a_portal_that_only_pitches_and_one_that_only_catches_carry_bytes() {
             "{caught:?}"
         );
         assert!(caught.catch.reads > 0, "{caught:?}");
-    });
-}
-
-#[test]
-fn a_portal_gives_up_when_it_finds_no_peer_in_time() {
-    watched(|dog| async move {
-        let community = deploy(4, |_| {});
-        let [member] = members(&community.manifest);
-        let mut lone = member
-            .connect(Find::catch().within(Duration::from_secs(1)))
-            .unwrap();
-        let mut state = dog.show("the lone pipe", lone.state());
-        let mut rest = Vec::new();
-        let read = dog
-            .event("the lone pipe gave up", lone.read_to_end(&mut rest))
-            .await;
-        assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
-        let ended = dog.settled("the lone pipe ended", &mut state).await;
-        assert_eq!(ended.ended(), Some(End::Broken), "{ended:?}");
-        let failure = dog
-            .event("the pipe's failure", state.wait_for_failure())
-            .await;
-        assert_eq!(failure.ok(), Some(Failure::DeadlineExceeded));
     });
 }
 

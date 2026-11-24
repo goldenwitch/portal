@@ -31,9 +31,6 @@ struct Arguments {
     /// Look for the peer.
     #[arg(long)]
     catch: bool,
-    /// Give up when no peer is found within this many seconds.
-    #[arg(long, value_name = "SECONDS")]
-    within: Option<u64>,
     /// Give up when the pipe has not ended after this many seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 600)]
     timeout: u64,
@@ -42,16 +39,13 @@ struct Arguments {
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime builds");
-    let mut find = match (arguments.listen.is_empty(), arguments.catch) {
+    let find = match (arguments.listen.is_empty(), arguments.catch) {
         (true, _) => Find::catch(),
         (false, false) => Find::pitch(&arguments.listen).advertise(arguments.advertise),
         (false, true) => Find::pitch(&arguments.listen)
             .advertise(arguments.advertise)
             .and(Find::catch()),
     };
-    if let Some(seconds) = arguments.within {
-        find = find.within(Duration::from_secs(seconds));
-    }
     let opened = runtime.block_on(open(
         &arguments.key,
         find,

@@ -195,8 +195,8 @@ pub enum End {
     /// Aborted, closed with its end unacknowledged when patience ran out, or undecided when the
     /// pipe's task was dropped.
     Abandoned,
-    /// The pipe broke before it finished: no peer was found within `Find::within`, or the pair
-    /// went `rejoin_budget_seconds` without an established link. Reads and writes fail.
+    /// The pipe broke before it finished: the pair went `rejoin_budget_seconds` without an
+    /// established link. Reads and writes fail.
     Broken,
 }
 
@@ -270,7 +270,7 @@ impl PortalState {
 pub struct Progress {
     /// Tunnels handed to the pipe, in either role.
     pub tunnels: u64,
-    /// Links on which both sides accepted.
+    /// Tunnels that came to carry the session. The session has started once there is one.
     pub established: u64,
     /// Tunnels this side closed because their `Hello` named another session.
     pub refused: u64,
@@ -288,6 +288,13 @@ pub struct Progress {
     pub end_acked: bool,
     /// The peer's end, and every byte before it, arrived.
     pub peer_ended: bool,
+}
+
+impl Progress {
+    /// Whether the session has started: a tunnel with the peer came to carry it.
+    fn started(&self) -> bool {
+        self.established > 0
+    }
 }
 
 impl Contract for PortalState {
@@ -334,14 +341,13 @@ pub struct Portal {
 }
 
 /// How a portal finds its peer, composed of its parts: `pitch` to be found, `catch` to look,
-/// `and` for both, and `within` to give up. Two portals meet when one pitches and the other
-/// catches.
+/// and `and` for both. Two portals meet when one pitches and the other catches. A portal looks
+/// for its first peer until it is closed.
 #[derive(Debug, Clone)]
 pub struct Find {
     /// Where it reads knocks, and what it publishes: the bound addresses when empty.
     pitch: Option<(Vec<SocketAddr>, Vec<SocketAddr>)>,
     catch: bool,
-    within: Option<Duration>,
 }
 
 impl Find {
@@ -350,7 +356,6 @@ impl Find {
         Self {
             pitch: Some((listen.to_vec(), Vec::new())),
             catch: false,
-            within: None,
         }
     }
 
@@ -359,7 +364,6 @@ impl Find {
         Self {
             pitch: None,
             catch: true,
-            within: None,
         }
     }
 
@@ -368,7 +372,6 @@ impl Find {
         Self {
             pitch: other.pitch.or(self.pitch),
             catch: self.catch || other.catch,
-            within: other.within.or(self.within),
         }
     }
 
@@ -379,13 +382,6 @@ impl Find {
         if let Some((_, advertise)) = &mut self.pitch {
             *advertise = addresses;
         }
-        self
-    }
-
-    /// Give up, breaking the pipe with `DeadlineExceeded`, when no peer is found within `time`
-    /// of opening. Without it a portal looks until it is closed.
-    pub fn within(mut self, time: Duration) -> Self {
-        self.within = Some(time);
         self
     }
 }
@@ -401,8 +397,7 @@ impl Member {
         let (advert, keys) = (Adverts::default(), Keys::group());
         let group_key = Zeroizing::new(*self.key.group_key());
         let discovery = (advert.clone(), keys.clone());
-        let mut pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
-        pipe.find_within = find.within;
+        let pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
         let (tunnels, found) = mpsc::channel(EVENTS);
 
         // The pitching part: sockets, a publication, and the task that keeps one.
@@ -1054,6 +1049,17 @@ async fn write_frames(mut sending: Sending, mut outgoing: mpsc::UnboundedReceive
     }
 }
 
+/// Where a tunnel is in Step 12's table, short of closed: a closed tunnel has no `Link`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carriage {
+    /// Its handshake completed, and the session's peer has not said `Hello` on it.
+    Ready,
+    /// `join` joined it: the peer's `Hello` on it verified.
+    Joined,
+    /// The peer's `Ack` arrived on it: it carries the session.
+    Carrying,
+}
+
 /// One tunnel as the pipe sees it, from when the tunnel is handed to the pipe.
 struct Link {
     /// The tunnel's two pins, which each side's `Hello` on it signs.
@@ -1064,12 +1070,9 @@ struct Link {
     /// Where its frames go, sent once its request is set up; `None` once this side's body on
     /// it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
-    /// The far side whose `Hello` verified on it.
-    peer: Option<Peer>,
-    /// This side accepted the peer.
-    ours: bool,
-    /// The peer accepted this side.
-    theirs: bool,
+    /// Every tunnel past `Ready` is with the session's one peer: a pair is released only once
+    /// none is.
+    state: Carriage,
     /// How far this side's stream has been sent on it.
     sent: u64,
     end_sent: bool,
@@ -1088,9 +1091,7 @@ impl Link {
             pitched,
             join_by,
             out: Some(out),
-            peer: None,
-            ours: false,
-            theirs: false,
+            state: Carriage::Ready,
             sent: 0,
             end_sent: false,
             decided: None,
@@ -1098,7 +1099,7 @@ impl Link {
     }
 
     fn established(&self) -> bool {
-        self.ours && self.theirs
+        self.state == Carriage::Carrying
     }
 
     fn send(&self, frame: Frame) {
@@ -1145,8 +1146,6 @@ struct Pipe {
     /// `handshake_budget_seconds`: how long a tunnel may take, from its handshake, to carry the
     /// session.
     budget: Duration,
-    /// `Find::within`: how long the pipe may take to find its first peer.
-    find_within: Option<Duration>,
     /// Whether this side's `End` has been sent on any tunnel.
     end_sent: bool,
     /// The far side this side is paired with, and the `rejoin_key` the two share.
@@ -1160,8 +1159,6 @@ struct Pipe {
     /// `rejoin_key` of each peer this side accepted, whose session may have started without
     /// this side knowing. From then: the session's `rejoin_key` alone.
     keys: Arc<Mutex<Keys>>,
-    /// Whether a tunnel with the peer was ever established: the session has started.
-    exchanged: bool,
     links: HashMap<u64, Link>,
     current: Option<u64>,
     /// The connection of every tunnel whose task runs, set up or not.
@@ -1196,10 +1193,8 @@ impl Pipe {
             state,
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
-            find_within: None,
             end_sent: false,
             peer: None,
-            exchanged: false,
             links: HashMap::new(),
             current: None,
             connections: HashMap::new(),
@@ -1230,8 +1225,6 @@ impl Pipe {
         let mut linger_until = None;
         let mut last_moved = (0, 0, false);
         let mut rejoin_by = None;
-        // When the pipe gives up on a first peer, if it was given a time to find one in.
-        let find_by = self.find_within.map(|time| later(Instant::now(), time));
         let mut buffer = vec![0; DATA_LIMIT_BYTES];
         // At most one chunk of the peer's bytes waits for the application.
         let mut pending: Option<Bytes> = None;
@@ -1271,7 +1264,7 @@ impl Pipe {
             if local >= Local::Closed
                 && progress.local_ended
                 && progress.written == 0
-                && !self.exchanged
+                && !progress.started()
             {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
@@ -1283,7 +1276,7 @@ impl Pipe {
                 linger_until = Some(later(Instant::now(), self.patience));
             }
             last_moved = moved;
-            if self.exchanged && !self.finished && !has_link {
+            if progress.started() && !self.finished && !has_link {
                 if rejoin_by.is_none() {
                     rejoin_by = Some(later(Instant::now(), self.patience));
                 }
@@ -1293,15 +1286,13 @@ impl Pipe {
             let join_by = self.expire(Instant::now());
             let room = WINDOW - self.outbound.len();
             let take = room.min(DATA_LIMIT_BYTES);
-            // The time to find a peer in runs out only for a session that has not started.
-            let find_by = find_by.filter(|_| !self.exchanged);
             tokio::select! {
                 biased;
                 _ = state.until(|state| state.local > local) => {}
                 () = or_never(linger_until.map(tokio::time::sleep_until)) => {
                     break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
-                () = or_never(rejoin_by.or(find_by).map(tokio::time::sleep_until)) => {
+                () = or_never(rejoin_by.map(tokio::time::sleep_until)) => {
                     // A closed pipe whose every byte and end were acknowledged owed nothing
                     // more, as when its linger runs out; any other breaks.
                     if local >= Local::Closed && progress.end_acked {
@@ -1420,22 +1411,22 @@ impl Pipe {
         drop(ending);
     }
 
-    /// Publishes the pipe's progress, then its status, each only if it changed. A pipe that
-    /// exchanged was linked, however briefly, so it leaves `Unpaired` only for `Linked`.
+    /// Publishes the pipe's progress, then its status, each only if it changed. A session that
+    /// started was linked, however briefly, so it leaves `Unpaired` only for `Linked`.
     fn publish(&mut self) {
         self.progress.peer_ended = self.peer_end == Some(self.progress.received);
         let progress = self.progress;
         self.state.update(|state| state.progress = progress);
         let status = if self.finished {
             PortalStatus::Finished
-        } else if !self.exchanged {
+        } else if !progress.started() {
             PortalStatus::Unpaired
         } else if self.has_link() {
             PortalStatus::Linked
         } else {
             PortalStatus::Rejoining
         };
-        if self.exchanged && self.state.now().status == PortalStatus::Unpaired {
+        if progress.started() && self.state.now().status == PortalStatus::Unpaired {
             transition(&self.state, PortalStatus::Linked);
         }
         transition(&self.state, status);
@@ -1526,7 +1517,7 @@ impl Pipe {
         };
         match frame {
             Frame::Hello(hello) => {
-                if link.peer.is_some() {
+                if link.state != Carriage::Ready {
                     return Err(BROKEN);
                 }
                 // Only the holder of the key it names, at this tunnel's far side, made one that
@@ -1546,10 +1537,9 @@ impl Pipe {
                     Some(_) => {}
                     None => self.peer = Some((peer, rejoin_key.clone())),
                 }
-                link.peer = Some(peer);
-                link.ours = true;
+                link.state = Carriage::Joined;
                 // The catcher answers at once; the pitcher, once the catcher's `Ack` arrives.
-                if !self.exchanged {
+                if !self.progress.started() {
                     let mut keys = self.keys.lock().expect("catcher key lock");
                     if link.pitched {
                         // A peer this side already looks for stays looked for while this
@@ -1595,11 +1585,11 @@ impl Pipe {
                 Ok(Some(fresh))
             }
             Frame::Ack { received, ended } => {
-                if !link.ours {
+                if link.state == Carriage::Ready {
                     return Err(BROKEN);
                 }
-                let (first, pitched) = (!link.theirs, link.pitched);
-                link.theirs = true;
+                let (first, pitched) = (link.state == Carriage::Joined, link.pitched);
+                link.state = Carriage::Carrying;
                 self.on_ack(received, ended)?;
                 if first {
                     if pitched && let Some(link) = self.links.get(&id) {
@@ -1644,7 +1634,7 @@ impl Pipe {
     }
 
     fn establish(&mut self, id: u64) {
-        if !self.exchanged
+        if !self.progress.started()
             && let Some((_, rejoin_key)) = &self.peer
         {
             // The session has started: from here it publishes and catches under its
@@ -1659,7 +1649,6 @@ impl Pipe {
             keys.group = false;
             keys.others = vec![(rejoin_key.clone(), None)];
         }
-        self.exchanged = true;
         self.progress.established += 1;
         if let Some(link) = self.links.get_mut(&id) {
             link.sent = self.progress.acked;
@@ -1689,7 +1678,12 @@ impl Pipe {
     /// The peer may still have started the session on this side's `Ack`, so the catcher keeps
     /// their key for as long as that peer would look for this side.
     fn release(&mut self) {
-        if self.exchanged || self.links.values().any(|link| link.ours) {
+        if self.progress.started()
+            || self
+                .links
+                .values()
+                .any(|link| link.state != Carriage::Ready)
+        {
             return;
         }
         if let Some((_, rejoin_key)) = self.peer.take() {
@@ -2343,13 +2337,14 @@ mod tests {
             "another session's tunnel is closed"
         );
         assert_eq!(pipe.progress.refused, 1);
-        let established: Vec<_> = pipe
+        // One tunnel carries the session: the second with X.
+        let carrying: Vec<_> = pipe
             .links
-            .values()
-            .filter(|link| link.established())
-            .map(|link| link.peer.map(|peer| peer.session))
+            .iter()
+            .filter(|(_, link)| link.established())
+            .map(|(id, _)| *id)
             .collect();
-        assert_eq!(established, [Some(*x.public())]);
+        assert_eq!(carrying, [1]);
         assert_eq!(paired(&pipe), Some(*x.public()));
     }
 

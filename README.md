@@ -31,7 +31,6 @@ portal.close()                                   portal.close()
 | --- | --- |
 | `pitch(address)` | Be found at `address`, a UDP address where the peer can reach the portal, which listens there and publishes it. A portal behind a forwarded port gives two: the address it listens at, and the one its peer reaches. |
 | `catch()` | Look for the peer. It needs no address. |
-| `within(time)` | Give up if no peer is found in that time. |
 
 Two portals meet when one pitches and the other catches. A portal that does
 both meets its peer whichever of the two can be reached.
