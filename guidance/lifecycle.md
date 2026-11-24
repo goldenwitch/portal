@@ -8,7 +8,7 @@ keeping them in proportion is the minter's part.
 
 A session that has lost every tunnel ends once none has carried it for
 `rejoin_budget_seconds`
-([step 12](../spec/steps/12-session.md#finding-the-peer)). In that time its
+([step 12](../spec/steps/12-session.md#a-session)). In that time its
 two sides have to notice the loss, find each other, and build a tunnel, so the
 budget should exceed the sum of:
 
@@ -35,5 +35,5 @@ never noticed and its session waits forever.
 
 It bounds the handshake ([step 11](../spec/steps/11-handshake.md#connection))
 and how long a tunnel may take, from its handshake, to carry its session
-([step 12](../spec/steps/12-session.md#conversation)). It should cover a few
+([step 12](../spec/steps/12-session.md#a-tunnel)). It should cover a few
 round trips between the slowest pair of members.
