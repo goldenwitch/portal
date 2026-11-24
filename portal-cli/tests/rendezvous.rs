@@ -6,7 +6,7 @@ mod support;
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
 use portal::{End, Event, Failure, Find, Local, Lost, Member, Portal, PortalState, PortalStatus};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use support::{
     Scratch,
@@ -92,6 +92,89 @@ fn two_portals_carry_bytes_both_ways() {
                 .collect();
             assert!(failures.is_empty(), "{failures:?}");
         }
+    });
+}
+
+/// A toy protocol, spoken as an application would speak one over a portal: the client asks
+/// for one sum on a line and waits for its answer before it asks for the next, and the server
+/// answers each line as it comes. Halfway through, the client's tunnels are cut.
+#[test]
+fn a_request_and_reply_protocol_runs_over_a_portal_and_through_a_lost_tunnel() {
+    const ROUNDS: u64 = 200;
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [server, client] = members(&community.manifest);
+        let serving = server.connect(both()).unwrap();
+        let asking = client.connect(both()).unwrap();
+        let mut served = dog.show("the server's portal", serving.state());
+        let mut asked = dog.show("the client's portal", asking.state());
+
+        let serve = async {
+            let mut portal = BufReader::new(serving);
+            let (mut line, mut answered) = (String::new(), 0);
+            // Each request is two numbers, and its answer their sum.
+            while portal.read_line(&mut line).await.unwrap() > 0 {
+                let sum: u64 = line
+                    .split_whitespace()
+                    .map(|n| n.parse::<u64>().unwrap())
+                    .sum();
+                let answer = format!("{sum}\n");
+                portal.get_mut().write_all(answer.as_bytes()).await.unwrap();
+                answered += 1;
+                line.clear();
+            }
+            // The client's stream ended: the server ends its own.
+            portal.get_mut().shutdown().await.unwrap();
+            let mut portal = portal.into_inner();
+            portal.close();
+            answered
+        };
+        let ask = async {
+            let mut portal = BufReader::new(asking);
+            let (mut line, mut severed) = (String::new(), 0);
+            for round in 0..ROUNDS {
+                if round == ROUNDS / 2 {
+                    severed = dog
+                        .event(
+                            "every established link severed",
+                            portal.get_ref().sever_tunnels(),
+                        )
+                        .await;
+                    assert!(severed >= 1);
+                }
+                let request = format!("{round} {}\n", 2 * round);
+                portal
+                    .get_mut()
+                    .write_all(request.as_bytes())
+                    .await
+                    .unwrap();
+                line.clear();
+                dog.event("the answer to a request", portal.read_line(&mut line))
+                    .await
+                    .unwrap();
+                // Every answer is its own request's: none lost, repeated, or out of turn.
+                assert_eq!(line, format!("{}\n", 3 * round), "round {round}");
+            }
+            portal.get_mut().shutdown().await.unwrap();
+            line.clear();
+            let rest = dog
+                .event("the server's end", portal.read_line(&mut line))
+                .await;
+            assert_eq!(rest.unwrap(), 0, "{line:?}");
+            let mut portal = portal.into_inner();
+            portal.close();
+            severed
+        };
+        let (answered, severed) = tokio::join!(serve, ask);
+        assert_eq!(answered, ROUNDS);
+
+        let served = dog.settled("the server's portal ended", &mut served).await;
+        let asked = dog.settled("the client's portal ended", &mut asked).await;
+        for state in [&served, &asked] {
+            assert_eq!(state.ended(), Some(End::Delivered), "{state:?}");
+        }
+        // The conversation went on over a tunnel made after the cut.
+        assert!(asked.progress.established > severed, "{asked:?}");
     });
 }
 
