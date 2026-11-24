@@ -1,0 +1,19 @@
+[package]
+name = "portal-dropspot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytes.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
+http.workspace = true
+portal = { path = "../portal" }
+quinn.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+
+[lints]
+workspace = true

@@ -5,7 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use super::{MAX_DROPSPOTS, ManifestSettings, syntax};
 
-/// The bound on every `uint`, 2^63 - 1.
+/// The bound on every `uint`.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
 
 pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
@@ -19,7 +19,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
 
     require(
         syntax::uri(&settings.name),
-        "manifest.name must be an RFC 3986 URI",
+        "manifest.name must be an RFC 3986 URI, with IPv6 in its RFC 5952 form",
     );
     require(
         (1..=MAX_DROPSPOTS).contains(&settings.dropspots.len()),

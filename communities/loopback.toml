@@ -1,0 +1,62 @@
+# The loopback reference community: any Linux host routes its Dropspots' addresses to
+# itself, so one machine can serve them all without privileges. Its shape is small and
+# fast, with full coverage.
+
+[manifest]
+name = "https://github.com/goldenwitch/portal/communities/loopback"
+version = "1.0.0"
+
+[[dropspots]]
+host = "127.0.1.1"
+
+[[dropspots]]
+host = "127.0.1.2"
+
+[[dropspots]]
+host = "127.0.1.3"
+
+[[dropspots]]
+host = "127.0.1.4"
+
+[[dropspots]]
+host = "127.0.1.5"
+
+[[dropspots]]
+host = "127.0.1.6"
+
+[[dropspots]]
+host = "127.0.1.7"
+
+[[dropspots]]
+host = "127.0.1.8"
+
+[community]
+slots_per_dropspot = 8
+slot_size_bytes = 4096
+dropspots_written_per_round = 8
+dropspots_read_per_poll = 2
+journal_entries = 64
+opened_journal_entries = 512
+window_rounds = 3
+round_period_ms = 250
+knock_lifetime_ms = 5000
+dial_address_limit = 8
+request_deadline_ms = 5000
+well_known_port = 4433
+write_path = "/dropspot/write"
+read_path = "/dropspot/read"
+
+[community.quorum]
+numerator = 1
+denominator = 2
+
+[community.round_quorum]
+numerator = 2
+denominator = 3
+
+[lifecycle]
+publication_lifetime_seconds = 3600
+handshake_budget_seconds = 30
+idle_timeout_seconds = 30
+rejoin_budget_seconds = 120
+max_active_publications = 64

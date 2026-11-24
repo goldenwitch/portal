@@ -8,7 +8,7 @@ hold the tunnel with.
 
 The catcher knocks with each discovery from Step 9: one UDP datagram to each
 of the window's addresses, carrying the pin of a fresh tunnel key and keyed
-by the window's `key`. The pitcher reads every datagram that reaches those
+by the window's `key`. The pitcher reads the datagrams that reach those
 addresses, silently, and replies only to a knock made with the key of one of
 its live windows, with the pin of its own fresh tunnel key. The one idea:
 only the pitcher and a catcher that rebuilt the window hold its key, so the
@@ -18,33 +18,34 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 ```math
 \begin{aligned}
-\mathtt{knock\_key} &= \operatorname{HMAC\text{-}SHA256}(
-  \operatorname{Scalar}(\mathtt{key}),
-  \operatorname{Text}(\mathtt{"portal.knock.key"})) \\
-\mathtt{pin} &= \operatorname{SHA256}(\mathtt{SubjectPublicKeyInfo})
+\mathtt{knock\_key} &= \mathrm{MAC}(
+  \mathrm{Scalar}(\mathtt{key}),
+  \mathrm{Text}(\texttt{"portal.knock.key"})) \\
+\mathtt{pin} &= \mathrm{Hash}(\mathtt{SubjectPublicKeyInfo})
   \text{ of a tunnel key} \\
-\mathtt{knock} &= \mathtt{pin}_c \Vert
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
-    \operatorname{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\
-\mathtt{reply} &= \mathtt{pin}_p \Vert
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{knock\_key},
-    \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert
-    \mathtt{pin}_c \Vert \mathtt{pin}_p)
+\mathtt{knock} &= \mathtt{pin}_c \parallel
+  \mathrm{MAC}(\mathtt{knock\_key},
+    \mathrm{Text}(\texttt{"portal.knock"}) \parallel \mathtt{pin}_c) \\
+\mathtt{reply} &= \mathtt{pin}_p \parallel
+  \mathrm{MAC}(\mathtt{knock\_key},
+    \mathrm{Text}(\texttt{"portal.knock.reply"}) \parallel
+    \mathtt{pin}_c \parallel \mathtt{pin}_p)
 \end{aligned}
 ```
 
 - `key` is a window's `key` from Step 4, which the catcher rebuilds in Step 9.
   It is random and shared only through a quorum of the window's pitches, so
-  holding it proves the catcher took in the window, and a pitch sealed under
-  `group_key` is the only way to learn any share of it.
-- A tunnel key is a fresh P-256 key pair drawn from secure entropy, and
-  `SubjectPublicKeyInfo` is the DER encoding of its public key (RFC 5280).
+  holding it proves the catcher took in the window, and a sealed pitch is the
+  only way to learn any share of it.
+- A tunnel key is a fresh key pair of the Protocol block's `tunnel_keys`,
+  drawn from secure entropy, and `SubjectPublicKeyInfo` is the DER encoding
+  of its public key (RFC 5280).
   $\mathtt{pin}_c$ is the catcher's and $\mathtt{pin}_p$ the pitcher's. A
   private key MUST stay with the portal that drew it and MUST serve only the
   one connection its pin was sent for.
 - Every byte of a knock and a reply is indistinguishable from random to
-  anyone without `knock_key`: a pin hashes a fresh key, and the rest is an
-  HMAC output.
+  anyone without `knock_key`: a pin hashes a fresh key, and the rest is a
+  MAC output.
 - The knock binds no address: `knock_key` belongs to one window of one
   pitcher, so a knock verifies only at that pitcher, wherever it is sent.
 
@@ -52,14 +53,13 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 ```text
 knock(discovery) -> Contact
-    knock_key = HMAC-SHA256(Scalar(discovery.key), Text("portal.knock.key"))
+    knock_key = MAC(Scalar(discovery.key), Text("portal.knock.key"))
     for each address a in discovery.addresses, all launched at once:
         tunnel_key[a] = a fresh tunnel key, pin_c[a] its pin
-        send pin_c[a] ‖ HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c[a])
+        send pin_c[a] ‖ MAC(knock_key, Text("portal.knock") ‖ pin_c[a])
             as one UDP datagram from a fresh local socket to a
-    on the first datagram from any a whose last 32 bytes equal
-            HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p),
-            compared in constant time, where pin_p is its first 32 bytes:
+    on the first datagram from any a that is pin_p ‖ tag, a pin and a tag,
+            where tag = MAC(knock_key, Text("portal.knock.reply") ‖ pin_c[a] ‖ pin_p):
         return Contact { discovery, a, the socket, tunnel_key[a], pin_p }
 ```
 
@@ -83,31 +83,27 @@ pitcher's own clock, while its publication is active.
 
 ```text
 answer(datagram, source) -> nothing
-    check |datagram| = 64
-    pin_c, tag = datagram split after 32 bytes
+    check datagram is pin_c ‖ tag, a pin and a tag
     for each live window of each active publication:
-        knock_key = HMAC-SHA256(Scalar(window.key), Text("portal.knock.key"))
-        if tag = HMAC-SHA256(knock_key, Text("portal.knock") ‖ pin_c),
-                compared in constant time:
+        knock_key = MAC(Scalar(window.key), Text("portal.knock.key"))
+        if tag = MAC(knock_key, Text("portal.knock") ‖ pin_c):
             check window has answered no knock
             mark window as having answered a knock
             tunnel_key = a fresh tunnel key, pin_p its pin
             admit { source, window, tunnel_key, pin_c }
-            send pin_p ‖ HMAC-SHA256(knock_key, Text("portal.knock.reply") ‖ pin_c ‖ pin_p)
+            send pin_p ‖ MAC(knock_key, Text("portal.knock.reply") ‖ pin_c ‖ pin_p)
                 as one UDP datagram from the knocked address to source
             return
     fail KnockRejected
 ```
 
-- The pitcher MUST read every datagram that reaches its addresses from a
-  source it has not admitted with `answer`, and MUST send nothing in response
-  to one that fails: a failed `check` or `KnockRejected` is recorded only
-  locally.
+- The pitcher MUST send nothing in response to a datagram that fails
+  `answer`: a failed `check` or `KnockRejected` is recorded only locally.
 - The pitcher MUST forget a window's `key` once the window is no longer live.
   A publication then has at most
   `window_rounds + floor(knock_lifetime_ms / round_period_ms)` live windows,
   so `answer` computes at most `max_active_publications` times that many
-  HMACs for one datagram, and draws a tunnel key only for a knock that
+  MACs for one datagram, and draws a tunnel key only for a knock that
   verifies.
 - Each window MUST answer at most one knock, so a recorded knock replayed
   later gets nothing. A copy of a knock that arrives first admits only a

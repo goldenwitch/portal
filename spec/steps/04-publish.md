@@ -39,32 +39,28 @@ through `w`. Let `Q` be `quorum_dropspot_count` and `K` be
 
 ```text
 open_window(w, addresses) -> Window
-    width  = polynomial mod ℓ of degree Q - 1, every coefficient random
-    length = polynomial mod ℓ of degree K - 1, every coefficient random
-    key = width(0) + length(0) mod ℓ
+    width_secret, length_secret = two random scalars
+    width  = Split(width_secret, Q)
+    length = Split(length_secret, K)
+    key = width_secret + length_secret mod ℓ
     return Window { w, first, width, length, key, addresses, sealed_addresses }
 ```
 
 ```math
 \begin{aligned}
-\mathtt{address\_key} &= \operatorname{HMAC\text{-}SHA256}(
-  \operatorname{Scalar}(\mathtt{key}),
-  \operatorname{Text}(\mathtt{"portal.window.addresses"})) \\
-\mathtt{sealed\_addresses} &= \operatorname{ChaCha20\text{-}Poly1305}(
-  \mathtt{address\_key}, \mathtt{nonce} = 12\,\mathrm{zero\ bytes},
-  \mathtt{aad} = \mathrm{empty}, \operatorname{Addresses}(\mathtt{addresses}))
+\mathtt{address\_key} &= \mathrm{MAC}(
+  \mathrm{Scalar}(\mathtt{key}),
+  \mathrm{Text}(\texttt{"portal.window.addresses"})) \\
+\mathtt{sealed\_addresses} &= \mathrm{AEAD}(
+  \mathtt{address\_key}, \mathtt{nonce} = \mathrm{zero},
+  \mathtt{aad} = \mathrm{empty}, \mathrm{Addresses}(\mathtt{addresses}))
 \end{aligned}
 ```
 
-- Each random coefficient MUST be 64 bytes of secure entropy reduced modulo ℓ.
+- The two secrets and each `Split` MUST draw from secure entropy.
 - `addresses` MUST be literal IP socket addresses where the pitcher accepts
   knocks, in its order of preference.
-- Values of `width` at `Q` distinct points rebuild `width(0)`, and values of
-  `length` at `K` distinct points rebuild `length(0)`, by Lagrange
-  interpolation at 0; fewer reveal nothing about them (Shamir, "How to Share
-  a Secret", CACM 1979).
-- A window's `key` is its `knock_material`. The pitcher MUST keep each
-  window's `key` and `addresses`.
+- The pitcher MUST keep each window's `key` and `addresses`.
 - Each `address_key` seals exactly once, so its zero nonce never repeats.
 
 ## Round
@@ -72,18 +68,19 @@ open_window(w, addresses) -> Window
 ```text
 emit(publication, addresses) -> Round
     r = publication.next_round
+    witnessed_ms = the pitcher's clock
+    if witnessed_ms is not later than the previous round's: fail ClockUnavailable
     publication.next_round = r + 1
-    witnessed_ms = the pitcher's clock, later than the previous round's
     add open_window(r + window_rounds - 1, addresses) to publication.windows
     windows = the publication's windows whose first is at most r and w at least r, in order of w
     indices = dropspots_written_per_round distinct Dropspot indices, uniformly at random
     for each index y in indices:
-        pitch[y] = { publication.id, r, witnessed_ms,
+        pitch[y] = { publication.id, r,
                      for each window in windows:
-                         window.width(y + 1),
-                         window.length(r - window.first + 1),
+                         Share(window.width, y + 1),
+                         Share(window.length, r - window.first + 1),
                          window.sealed_addresses }
-    check every pitch[y] fits in one pitch, else fail and write nothing
+    check every pitch[y] fits in one pitch, else fail CapacityExceeded and write nothing
     return Round { r, witnessed_ms, pitch }
 ```
 

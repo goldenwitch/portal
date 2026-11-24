@@ -1,7 +1,7 @@
 # Portal Vocabulary
 
-This is the canonical vocabulary for the Portal contracts. The roles are
-pitcher and catcher; no other role names are used.
+This is the canonical vocabulary for the Portal contracts. A rendezvous has
+two roles, pitcher and catcher; no other names are used for them.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
 "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in the
@@ -12,13 +12,13 @@ shown here.
 ## Objects
 
 - **Portal**: the runtime object opened from a `portal.key` file. It owns the
-  validated `PortalKey`, sessions, publications, and direct tunnels. It may
-  carry both role capabilities, and acts as exactly one role in a rendezvous.
+  validated `PortalKey`, one session, and that session's publications and
+  tunnels. It may carry both role capabilities, and acts as exactly one role
+  in a rendezvous.
 - **PortalKey**: the verified community, `group_label`, and `group_secret`
   stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
   runtime Portal.
-- **Group**: the portals opened from copies of the same `PortalKey`. Every
-  member can find and reach every other member.
+- **Group**: the portals opened from copies of the same `PortalKey`.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
   other.
 - **Community manifest**: the named, versioned setting definition for one community,
@@ -38,9 +38,14 @@ shown here.
 - **Community parameters**: the settings in the
   [Settings table](settings.md). The core parameters are the settings the
   [discovery formalism](formalism.md#symbols) names; discovery uses them.
+- **Composition**: the components a community's Protocol block declares and
+  the composition role each one fills ([manifest](manifest.md#composition)).
+- **Component**: one algorithm of a composition: a type and its own
+  configuration, declared once.
+- **Composition role**: one use of an algorithm in the steps, such as
+  `group_key`, filled by one component. It is not a rendezvous role.
 - **Dropspot index**: a Dropspot's position in the community's list. Requests
   are addressed to an index, and pitches are bound to one.
-- **Dropspot server target**: one network target mapped to one Dropspot index.
 - **Slot**: one cell of `slot_size_bytes` bytes in a Dropspot.
 - **Dropspot snapshot**: the `slots_per_dropspot` slots returned by one read,
   in slot order.
@@ -52,10 +57,9 @@ shown here.
   several in parallel, and a restart begins a new one.
 - **Round**: one numbered emission within a publication: one pitch to each of
   `dropspots_written_per_round` Dropspots chosen uniformly at random, each
-  bound to the Dropspot it is written to, sharing one round number and one
-  witnessed time. Each pitch carries a share of every window that covers its
-  round. The round number is the round's coordinate on its publication's
-  axis, starting at 0.
+  bound to the Dropspot it is written to, sharing one round number. Each
+  pitch carries a share of every window that covers its round. The round
+  number is the round's coordinate on its publication's axis, starting at 0.
 - **Window**: `window_rounds` contiguous rounds of one publication, numbered
   by its last round. Its key is shared over the grid of its rounds and
   Dropspots, and seals the addresses where the pitcher accepts knocks.
@@ -67,7 +71,9 @@ shown here.
 - **Observed window**: a window whose key the catcher has rebuilt from
   correctly opened pitches that meet the quorum.
 - **Knock**: the first packet a catcher sends directly to a pitcher, keyed by
-  an observed window's key. The dial is the knock and the pitcher's reply.
+  an observed window's key.
+- **Session**: one conversation between two portals that outlives the tunnels
+  that carry it (Step 12).
 
 ## Handoffs
 
@@ -78,27 +84,20 @@ shown here.
 - **Direct contact**: the catcher knocks each address of an observed window
   and begins the tunnel handshake only after a valid reply. The pitcher
   answers only a valid knock, at most once per window.
-- **Ready tunnel**: the HTTP/3 connection authenticated by both pinned keys
-  (Step 11).
+- **Ready tunnel**: the HTTP/3 connection authenticated by both pinned keys,
+  with its two pins (Step 11).
 
 The publication belongs to the pitcher of a rendezvous and the discovery to
-its catcher; a portal never holds both for the same rendezvous. Each step
-owns one handoff and passes its result to the next.
+its catcher; a portal never holds both for the same rendezvous.
 
 ## Terms
 
-- **Dispatch boundary**: the point at which all writes of a round have been
-  launched in parallel.
-- **Fire-and-forget**: runtime-owned execution launched at the dispatch
-  boundary, with write outcomes retained as telemetry and no retransmission.
-- **Witnessed time**: the pitcher's own clock when it emits a round. It is
-  compared only with other witnessed times from the same pitcher.
-- **Handoff**: phase-owned data transferred to the operation that follows it.
+- **Fire-and-forget**: a write launched with the rest of its round, never
+  awaited and never sent again, whose outcome is kept only as telemetry.
+- **Witnessed time**: the pitcher's own clock when it emits a round.
+- **Handoff**: what one step produces for the step that follows it.
 - **Telemetry**: per-write or per-attempt outcome data that supports
   observation and diagnosis.
-- **Test watchdog**: an external failure supervisor around an explicit async
-  state; explicit signals establish success, while the watchdog reports a
-  stalled state.
 
 ## Trust
 
@@ -113,7 +112,17 @@ owns one handoff and passes its result to the next.
   remains portal-local.
 - **Active publication**: a publication the pitcher keeps, with its windows'
   keys and addresses, while it emits rounds and answers knocks.
-- **Pin**: the SHA-256 of a tunnel key's `SubjectPublicKeyInfo`.
+- **Pin**: the hash of a tunnel key's `SubjectPublicKeyInfo` that a knock or
+  reply carries (Step 10).
+- **Session key**: a fresh key pair for one side of one session, whose
+  signature of a tunnel's two pins joins that tunnel to the session
+  (Step 12). The private key remains portal-local.
+- **Agreement key**: a fresh key pair for one side of one session, from which
+  the two sides derive their rejoin key (Step 12). The private key remains
+  portal-local.
+- **Rejoin key**: the key only a session's two sides can derive, which takes
+  `group_key`'s place in their discovery once the session has started
+  (Step 12).
 - **Runtime trust independence**: local verification of discovery, tunnel
   establishment, and tunnel use from the `PortalKey` and peer evidence.
 

@@ -19,6 +19,7 @@ changing anything, even the name, makes a different community.
   interpreting a manifest MUST be the same for every community.
 - The Dropspot list MUST name the Dropspots the community uses, by `host`, and
   a Dropspot's index MUST be its zero-based position in the list.
+- A community MUST list only Dropspots whose settings equal its own.
 - The manifest MUST stay fixed once the community is minted; any change MUST
   be minted as a new community.
 - The community hash MUST identify the community: communities whose manifests

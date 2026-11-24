@@ -56,6 +56,7 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"publication_lifetime_seconds = " uint LF
                     %s"handshake_budget_seconds = " uint LF
                     %s"idle_timeout_seconds = " uint LF
+                    %s"rejoin_budget_seconds = " uint LF
                     %s"max_active_publications = " uint LF
 
 version           = uint "." uint "." uint
@@ -87,42 +88,73 @@ address_port_encoding = "u16-big-endian"
 publication_id_bytes = 32
 cleartext_version_marker = false
 reserves_extension_space = false
-digest_algorithm = "SHA-256"
 group_secret_bytes = 32
 address_ipv6_scope_id = 0
 address_families = [4, 6]
 reject_ipv4_mapped_ipv6 = true
-proof_comparison_constant_time = true
 
 [protocol.encoding]
 variable_length_prefix = "u32-big-endian"
 fixed_integer_endianness = "big-endian"
-signed_integer_encoding = "i64-twos-complement-big-endian"
-scalar_encoding = "ed25519-scalar-32-bytes-little-endian"
 
 [protocol.labels]
-group = "portal.group"
+group_key = "portal.group"
 pitch_key = "portal.pitch.key"
-window_addresses = "portal.window.addresses"
+address_key = "portal.window.addresses"
 knock_key = "portal.knock.key"
 knock = "portal.knock"
 knock_reply = "portal.knock.reply"
+session = "portal.session"
+rejoin_key = "portal.session.rejoin"
 
-[protocol.sealing]
-key_derivation = "HMAC-SHA256"
-aead = "ChaCha20Poly1305"
-salt_bytes = 32
+[protocol.components.sha256]
+algorithm = "SHA-256"
+
+[protocol.components.hmac]
+algorithm = "HMAC"
+hash = "sha256"
+
+[protocol.components.aead]
+algorithm = "ChaCha20Poly1305"
 nonce = "zero"
 
-[protocol.knock_material]
-sharing = "Shamir over the Ed25519 scalar field"
-share_bytes = 32
+[protocol.components.scalars]
+algorithm = "Ed25519 scalar field"
+encoding = "32-bytes-little-endian"
+
+[protocol.components.shamir]
+algorithm = "Shamir"
+field = "scalars"
+
+[protocol.components.signature]
+algorithm = "Ed25519"
+
+[protocol.components.agreement]
+algorithm = "X25519"
+
+[protocol.roles]
+community_hash = "sha256"
+group_key = "hmac"
+pitch_key = "hmac"
+pitch = "aead"
+address_key = "hmac"
+addresses = "aead"
+window_key = "shamir"
+knock_key = "hmac"
+knock = "hmac"
+knock_reply = "hmac"
+pin = "sha256"
+session = "signature"
+session_agreement = "agreement"
+rejoin_key = "hmac"
+
+[protocol.sealing]
+salt_bytes = 32
 
 [protocol.tunnel_keys]
 key = "P-256"
 signature = "ECDSA-SHA256"
 presentation = "RFC 7250 raw public key"
-pin = "SHA-256 of SubjectPublicKeyInfo"
 
 [protocol.tls]
 version = "1.3"
@@ -132,7 +164,54 @@ alpn = "h3"
 mutual_authentication = true
 resumption_disabled = true
 zero_rtt_disabled = true
+
+[protocol.session]
+data_limit_bytes = 16384
 ```
+
+## Composition
+
+Each algorithm is a component that the steps use only through its operation,
+so a better one can replace it without changing a step. The Protocol block
+composes them:
+
+- A component is a table, `[protocol.components.NAME]`. Its `algorithm` names
+  its type, and every line after that is the type's own configuration.
+- Each role in `[protocol.roles]` holds the name of the component that fills
+  it, and so does each part a component has, such as HMAC's `hash`.
+- A reader reads each component by its type, then resolves every role and
+  part to a component that provides what it needs.
+
+| Type | Configuration | Provides |
+| --- | --- | --- |
+| `SHA-256` (FIPS 180-4) | None | `Hash(x)` |
+| `HMAC` (RFC 2104) | `hash`, a part that provides `Hash` | `MAC(key, x)` |
+| `ChaCha20Poly1305` (RFC 8439) | `nonce`, where `"zero"` is the all-zero nonce | `AEAD(key, nonce, aad, x)` |
+| `Ed25519 scalar field` (RFC 8032) | `encoding`, where `"32-bytes-little-endian"` is 32 bytes, least significant first | `ℓ`, its order; `Scalar(x)`; and a random scalar, which is 64 bytes of secure entropy reduced modulo `ℓ` |
+| `Shamir` ("How to Share a Secret", CACM 1979) | `field`, a part that provides `ℓ`, `Scalar`, and random scalars | `Split(secret, t)`, a polynomial modulo `ℓ` of degree `t - 1` that is `secret` at 0 and whose other coefficients are random scalars; `Share(sharing, i)`, its value at `i`; and `Rebuild(shares)`, Lagrange interpolation at 0 over `t` shares |
+| `Ed25519` (RFC 8032) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; `Sign(private, x)`, 64 bytes; and `Verify(public, x, signature)`, which fails when `public` or the signature's `R` has small order |
+| `X25519` (RFC 7748) | None | A key pair, whose private key is 32 bytes of secure entropy and whose public key is 32 bytes; and `Agree(private, public)`, 32 bytes, which fails when they are all zero |
+
+| Role | Needs | Used for |
+| --- | --- | --- |
+| `community_hash` | `Hash` | The [community hash](#community-hash) |
+| `group_key` | `MAC` | `group_key` (Step 2) |
+| `pitch_key` | `MAC` | `sealing_key` (Steps 5, 8) |
+| `pitch` | `AEAD` | `pitch` (Steps 5, 8) |
+| `address_key` | `MAC` | `address_key` (Steps 4, 9) |
+| `addresses` | `AEAD` | `sealed_addresses` (Steps 4, 9) |
+| `window_key` | `Split`, `Share`, `Rebuild` | A window's `width`, `length`, and `key` (Steps 4, 5, 9) |
+| `knock_key` | `MAC` | `knock_key` (Step 10) |
+| `knock` | `MAC` | `knock` (Step 10) |
+| `knock_reply` | `MAC` | `reply` (Step 10) |
+| `pin` | `Hash` | A tunnel key's pin (Steps 10, 11) |
+| `session` | Key pairs, `Sign`, `Verify` | A session key and its `Hello` (Step 12) |
+| `session_agreement` | Key pairs, `Agree` | An agreement key (Step 12) |
+| `rejoin_key` | `MAC` | `rejoin_key` (Step 12) |
+
+Each role that needs `MAC` or `Sign` has a label, the entry of its name in
+`[protocol.labels]`. The steps write the label out where the role's `MAC` or
+`Sign` takes it.
 
 ## Constraints
 
@@ -164,8 +243,8 @@ Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 
 ```math
 \mathtt{community\_hash} =
-  \operatorname{SHA256}(\operatorname{U32}(|L|) \Vert L \Vert
-    \operatorname{U64}(|M|) \Vert M)
+  \mathrm{Hash}(\mathrm{U32}(|L|) \parallel L \parallel
+    \mathrm{U64}(|M|) \parallel M)
 ```
 
 The hash is the community's identity and is not stored in the manifest.
@@ -176,7 +255,7 @@ A minted community is two files with one name, each in the encoding's
 lowercase hexadecimal, `Hex`:
 
 - `NAME.community` holds `Hex` of the canonical form.
-- `NAME.hash` holds `Hex` of its community hash, 64 digits.
+- `NAME.hash` holds `Hex` of its community hash.
 
 A reader decodes the `.community` file, applies the grammar to the bytes it
 holds, and accepts a `.hash` file only when it matches.
@@ -186,5 +265,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-755cb3d754068bb6986d7e1066505c67acc6b107b937939465b5abe870ac507f
+6b68459b08ddd7ff209d5b90a3e9b4a2adc203a4522ef5b54ee8d12f3da3c47b
 ```

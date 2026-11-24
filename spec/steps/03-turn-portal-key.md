@@ -3,8 +3,7 @@
 Turning the key is the first thing a member does at runtime: it checks the
 member's copy of `portal.key` and readies the `PortalKey` that discovery runs
 on. Turning trusts nothing in the file until all of it checks out, so a
-damaged or forged key fails here, before anything touches the network. The
-portal is not open yet; it opens once its member has found and reached a peer.
+damaged or forged key fails here, before anything touches the network.
 
 A member turns the `portal.key` that Step 2 minted. Turning decodes it, checks
 every field, and yields the `PortalKey` the file holds.

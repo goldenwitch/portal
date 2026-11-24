@@ -18,20 +18,20 @@ and this index says where each name lives.
 9. [Observe and hand off](steps/09-observe-and-hand-off.md)
 10. [Knock](steps/10-knock.md)
 11. [Handshake](steps/11-handshake.md)
+12. [Session](steps/12-session.md)
 
 ## Reference
 
 - [Vocabulary](vocabulary.md): roles, objects, terms, and the BCP 14 key words.
-- [Settings](settings.md): every setting, its reference value, and the steps
-  that use it.
+- [Settings](settings.md): the settings and their reference values.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
-  block, the community hash, a community's files, and the test vector.
+  block and its composition, the community hash, a community's files, and the
+  test vector.
 - [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, `Addresses`, `Scalar`, and
   the byte formats that more than one document uses.
 - [Discovery formalism](formalism.md): what discovery costs.
 - [Trust contract](trust.md): security that holds across steps, including
-  community separation, secure entropy, and the failure categories such as
-  `InvalidPortalKey`.
+  community separation and the failure categories such as `InvalidPortalKey`.
 
 ## Code
 

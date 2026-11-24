@@ -1,4 +1,5 @@
 //! Helpers the `portal-cli` integration tests share.
+// Each test crate compiles this module and uses only some of it.
 #![allow(dead_code)]
 
 use std::{
@@ -9,6 +10,10 @@ use std::{
 };
 
 use portal_cli::EXAMPLE_SOURCE;
+
+pub mod invariants;
+pub mod network;
+pub mod watchdog;
 
 pub fn portal_cli(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
     Command::new(env!("CARGO_BIN_EXE_portal-cli"))
@@ -27,26 +32,14 @@ pub fn stderr(output: &Output) -> String {
 
 /// `Hex(bytes)`.
 pub fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    portal::core::encoding::hex(bytes)
 }
 
 /// The bytes whose `Hex` is `text`.
 pub fn from_hex(text: &[u8]) -> Vec<u8> {
-    let (pairs, []) = text.as_chunks::<2>() else {
-        panic!("odd-length hex");
-    };
-    pairs
-        .iter()
-        .map(|pair| {
-            let digits = std::str::from_utf8(pair).unwrap();
-            assert!(
-                digits
-                    .bytes()
-                    .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
-            );
-            u8::from_str_radix(digits, 16).unwrap()
-        })
-        .collect()
+    portal::core::encoding::parse_hex(text)
+        .expect("lowercase hex")
+        .to_vec()
 }
 
 pub struct Scratch(pub PathBuf);

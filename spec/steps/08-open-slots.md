@@ -21,14 +21,14 @@ open_journal(journal, opened) -> never returns
             unless open failed: append pitch to opened
 
 open(y, slot) -> Pitch
-    salt = the first 32 bytes of slot
-    sealing_key = HMAC-SHA256(group_key, Text("portal.pitch.key") ‖ U16(y) ‖ salt)   # Step 5
-    plaintext = ChaCha20-Poly1305 open of the rest of slot under sealing_key,
+    salt = the first salt_bytes bytes of slot
+    sealing_key = MAC(group_key, Text("portal.pitch.key") ‖ U16(y) ‖ salt)   # Step 5
+    plaintext = AEAD open of the rest of slot under sealing_key,
                 with a zero nonce and empty aad
-    split plaintext as round_data ‖ zero bytes:                        # Step 5
-        publication_id, r, witnessed_ms,
+    split plaintext as round_data ‖ padding:                           # Step 5
+        publication_id, r,
         then one window share for each window w that covers r, in order of w
-    return Pitch { y, publication_id, r, witnessed_ms,
+    return Pitch { y, publication_id, r,
                    for each w: w, width share, length share, sealed_addresses }
 ```
 
@@ -46,6 +46,6 @@ open(y, slot) -> Pitch
 ## Produces
 
 - The opened journal: for each of the newest `opened_journal_entries` pitches
-  that opened, its index, publication id, round number, witnessed time, and
-  for each window that covers its round, the window number, width share,
-  length share, and sealed addresses.
+  that opened, its index, publication id, round number, and for each window
+  that covers its round, the window number, width share, length share, and
+  sealed addresses.

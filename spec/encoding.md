@@ -5,19 +5,19 @@ These rules apply to every byte string the steps define.
 ## Canonical encoding
 
 All cryptographic inputs are octet strings. For octet strings $a$ and $b$,
-$a \Vert b$ denotes their concatenation in that order. `U8`, `U16`, `U32`,
-and `U64` are fixed-width unsigned big-endian encodings, and `I64` is
-fixed-width signed two's-complement big-endian. `Prefixed(bytes)` encodes the
-byte length followed by the bytes:
+$a \parallel b$ denotes their concatenation in that order. `U8`, `U16`, `U32`,
+and `U64` are fixed-width unsigned big-endian encodings. `Prefixed(bytes)`
+encodes the byte length followed by the bytes:
 
 ```math
-\operatorname{Prefixed}(\texttt{bytes}) =
-  \operatorname{U32}(|\texttt{bytes}|) \Vert \texttt{bytes}
+\mathrm{Prefixed}(\mathtt{bytes}) =
+  \mathrm{U32}(|\mathtt{bytes}|) \parallel \mathtt{bytes}
 ```
 
 `Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
-their exact ASCII bytes with no terminator. Hashes and nonces are 32 bytes.
-The schemas fix field order.
+their exact ASCII bytes with no terminator. Hashes, MACs, signatures, public
+keys, salts, and nonces have fixed widths, which the community's manifest
+defines when the community is minted. The schemas fix field order.
 
 Use `Text` for a label or string explicitly wrapped in `Text(...)`.
 
@@ -28,21 +28,19 @@ Parsers consume the whole input, reject trailing, truncated, or oversized data
 and arithmetic overflow, and enforce canonical representation before any
 cryptographic or state acceptance. They accept only the schemas that the
 encoding, the manifest document, and the steps define. Anything else fails
-with `InvalidMessage`, except where Step 2 names `InvalidPortalKey`. No schema
+with `InvalidMessage`, except where a step names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
 manifest decides every schema.
-
-MACs and pins are compared as fixed-length bytes in constant time.
 
 ## Addresses
 
 ```math
 \begin{aligned}
-\mathtt{address} &= \operatorname{U8}(\mathtt{address\_family})
-  \Vert \texttt{address\_octets} \Vert \operatorname{U16}(\texttt{port}) \\
-\operatorname{Addresses}(\texttt{addresses}) &= \operatorname{U8}(\mathtt{address\_count}) \Vert
-  \underbrace{\texttt{address} \Vert \cdots \Vert \texttt{address}}
-    _{\texttt{address\_count}\ \text{copies}}
+\mathtt{address} &= \mathrm{U8}(\mathtt{address\_family})
+  \parallel \mathtt{address\_octets} \parallel \mathrm{U16}(\mathtt{port}) \\
+\mathrm{Addresses}(\mathtt{addresses}) &= \mathrm{U8}(\mathtt{address\_count}) \parallel
+  \underbrace{\mathtt{address} \parallel \cdots \parallel \mathtt{address}}
+    _{\mathtt{address\_count}\ \text{copies}}
 \end{aligned}
 ```
 
@@ -54,12 +52,7 @@ MACs and pins are compared as fixed-length bytes in constant time.
 
 ## Scalars
 
-A scalar is an integer modulo the Ed25519 group order ℓ (RFC 8032).
-`Scalar(x)` is its 32-byte little-endian encoding, the one exception to
-big-endian integers. A parser accepts only values below ℓ.
-
-## Tests
-
-Portal's encodings are checked by round-trip, tamper, and rejection tests, not
-by recorded byte vectors. Its cryptographic libraries are checked against
-their published test vectors.
+A scalar is an integer modulo ℓ, the order of the field that the `window_key`
+role's component shares over. `Scalar(x)` is its encoding by that field's
+`encoding`, the one exception to big-endian integers. A parser accepts only
+values below ℓ.

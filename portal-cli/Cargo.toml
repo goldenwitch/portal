@@ -4,10 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[[bin]]
-name = "portal-cli"
-path = "src/main.rs"
-
 [dependencies]
 clap.workspace = true
 getrandom.workspace = true
@@ -17,3 +13,8 @@ zeroize.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+portal = { path = "../portal", features = ["manual-clock"] }
+portal-dropspot = { path = "../portal-dropspot" }
+tokio.workspace = true

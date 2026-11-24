@@ -32,13 +32,13 @@ its copy, each member derives `group_key`, the group's preshared trust.
 
 ```math
 \mathtt{portal\_key} =
-  \operatorname{Prefixed}(\mathtt{manifest}) \Vert
-  \mathtt{community\_hash} \Vert
-  \operatorname{Text}(\mathtt{group\_label}) \Vert
+  \mathrm{Prefixed}(\mathtt{manifest}) \parallel
+  \mathtt{community\_hash} \parallel
+  \mathrm{Text}(\mathtt{group\_label}) \parallel
   \mathtt{group\_secret}
 ```
 
-- `portal.key` holds $\operatorname{Hex}(\mathtt{portal\_key})$ and never
+- `portal.key` holds $`\mathrm{Hex}(\mathtt{portal\_key})`$ and never
   changes after minting.
 - A `PortalKey` MUST redact its diagnostics and MUST expose `group_secret` and
   `group_key` only to consumers with the necessary scope.
@@ -48,10 +48,10 @@ its copy, each member derives `group_key`, the group's preshared trust.
 
 ```math
 \mathtt{group\_key} =
-  \operatorname{HMAC\text{-}SHA256}(\mathtt{group\_secret},
-    \operatorname{Text}(\mathtt{"portal.group"}) \Vert
-    \mathtt{community\_hash} \Vert
-    \operatorname{Text}(\mathtt{group\_label}))
+  \mathrm{MAC}(\mathtt{group\_secret},
+    \mathrm{Text}(\texttt{"portal.group"}) \parallel
+    \mathtt{community\_hash} \parallel
+    \mathrm{Text}(\mathtt{group\_label}))
 ```
 
 - Discovery MUST seal and open pitches under keys derived from `group_key`

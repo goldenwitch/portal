@@ -40,8 +40,6 @@ read_loop(journal) -> never returns
         unless the read failed: append (y, blob) to journal
 ```
 
-- Polling MUST NOT depend on the journal or on whether the catcher has found
-  anything, because every Dropspot sees when each catcher reads it.
 - Each journal entry MUST hold the index the catcher chose to read, never one
   taken from a response, because a pitch opens only under the index it was
   sealed for.

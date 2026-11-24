@@ -6,7 +6,7 @@ mod protocol;
 mod render;
 mod syntax;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::{string::String, vec::Vec};
 use core::{
@@ -14,12 +14,13 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-use sha2::{Digest, Sha256};
+use crate::{crypto::Sha256, encoding};
 
-pub use protocol::PROTOCOL_BLOCK;
+pub use protocol::{Labeled, MacRole, PROTOCOL_BLOCK, Protocol, SignRole};
 
+/// `L` of the community hash.
 const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
-pub const MAX_DROPSPOTS: usize = 65_536;
+pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 
 /// A valid manifest in its canonical form, with the community hash of that form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +37,7 @@ impl Manifest {
             return Err(ManifestError::Constraints(violations));
         }
         let bytes = render::render(&settings);
-        let community_hash = community_hash(&bytes);
+        let community_hash = community_hash(&Protocol::COMPOSITION.community_hash, &bytes);
         Ok(Self {
             settings,
             bytes,
@@ -44,10 +45,11 @@ impl Manifest {
         })
     }
 
-    /// Parses the canonical form; see `spec/manifest.md`.
+    /// Parses the canonical form.
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
         let manifest = Self::new(parse::parse(bytes)?)?;
-        // The grammar admits one canonical form, so rendering reproduces any accepted input.
+        // The grammar admits only the rendering of the settings it holds, so this rejects
+        // whatever else the parser let through.
         if manifest.bytes != bytes {
             return Err(ManifestError::Syntax {
                 line: first_differing_line(&manifest.bytes, bytes),
@@ -57,9 +59,9 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Reads a `.community` file: the canonical form in lowercase hexadecimal.
-    pub fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
-        Self::parse(&from_hex(file).ok_or(ManifestError::Encoding)?)
+    /// Reads a `.community` file.
+    pub(crate) fn from_community_file(file: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse(&encoding::parse_hex(file).ok_or(ManifestError::Encoding)?)
     }
 
     /// Reads a minted community: its `.community` file and the `.hash` file that matches it.
@@ -71,18 +73,24 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// The `.community` file: the canonical form in lowercase hexadecimal.
+    /// The `.community` file.
     pub fn community_file(&self) -> String {
-        to_hex(&self.bytes)
+        encoding::hex(&self.bytes)
     }
 
-    /// The `.hash` file: the community hash in lowercase hexadecimal.
+    /// The `.hash` file.
     pub fn hash_file(&self) -> String {
-        to_hex(&self.community_hash)
+        encoding::hex(&self.community_hash)
     }
 
     pub fn settings(&self) -> &ManifestSettings {
         &self.settings
+    }
+
+    /// The composition: the component that fills each role. Every manifest holds the one
+    /// Protocol block, and so the one composition.
+    pub fn protocol(&self) -> &Protocol {
+        &Protocol::COMPOSITION
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -91,22 +99,6 @@ impl Manifest {
 
     pub const fn community_hash(&self) -> &[u8; 32] {
         &self.community_hash
-    }
-
-    /// The number of Dropspots.
-    pub fn dropspot_count(&self) -> usize {
-        self.settings.dropspots.len()
-    }
-
-    /// `ceil(quorum x dropspot_count)`: the distinct Dropspots a window needs.
-    pub fn quorum_dropspot_count(&self) -> u64 {
-        quorum_count(self.settings.community.quorum, self.dropspot_count() as u64)
-    }
-
-    /// `ceil(round_quorum x window_rounds)`: the distinct rounds a window needs.
-    pub fn round_quorum_count(&self) -> u64 {
-        let community = &self.settings.community;
-        quorum_count(community.round_quorum, community.window_rounds)
     }
 }
 
@@ -139,7 +131,7 @@ impl fmt::Display for Version {
     }
 }
 
-/// One entry of the ordered Dropspot list; its position is its index.
+/// One entry of the Dropspot list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropspot {
     pub host: Host,
@@ -197,40 +189,45 @@ pub struct Lifecycle {
     pub publication_lifetime_seconds: u64,
     pub handshake_budget_seconds: u64,
     pub idle_timeout_seconds: u64,
+    pub rejoin_budget_seconds: u64,
     pub max_active_publications: u64,
 }
 
 impl Lifecycle {
     /// Lifecycle setting names in manifest order.
-    pub const NAMES: [&'static str; 4] = [
+    pub const NAMES: [&'static str; 5] = [
         "publication_lifetime_seconds",
         "handshake_budget_seconds",
         "idle_timeout_seconds",
+        "rejoin_budget_seconds",
         "max_active_publications",
     ];
 
     /// Each value with its name, in manifest order.
-    pub fn named(&self) -> [(&'static str, u64); 4] {
+    pub fn named(&self) -> [(&'static str, u64); 5] {
         let values = [
             self.publication_lifetime_seconds,
             self.handshake_budget_seconds,
             self.idle_timeout_seconds,
+            self.rejoin_budget_seconds,
             self.max_active_publications,
         ];
         core::array::from_fn(|index| (Self::NAMES[index], values[index]))
     }
 
-    pub fn from_ordered(values: [u64; 4]) -> Self {
+    pub fn from_ordered(values: [u64; 5]) -> Self {
         let [
             publication_lifetime_seconds,
             handshake_budget_seconds,
             idle_timeout_seconds,
+            rejoin_budget_seconds,
             max_active_publications,
         ] = values;
         Self {
             publication_lifetime_seconds,
             handshake_budget_seconds,
             idle_timeout_seconds,
+            rejoin_budget_seconds,
             max_active_publications,
         }
     }
@@ -238,7 +235,7 @@ impl Lifecycle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
-    /// A `.community` file holds something other than pairs of lowercase hex digits.
+    /// A `.community` file holds something other than `Hex`.
     Encoding,
     /// The bytes leave the grammar at this 1-based line.
     Syntax { line: usize, expected: String },
@@ -265,46 +262,14 @@ impl fmt::Display for ManifestError {
     }
 }
 
-/// `ceil(numerator x total / denominator)` for `0 < numerator <= denominator`.
-fn quorum_count(quorum: Quorum, total: u64) -> u64 {
-    let scaled = u128::from(quorum.numerator) * u128::from(total);
-    u64::try_from(scaled.div_ceil(u128::from(quorum.denominator)))
-        .expect("a quorum count is at most its total")
-}
-
-/// `SHA256(U32(|L|) || L || U64(|M|) || M)` with `L` the hash domain and `M` the canonical form.
-fn community_hash(canonical: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update((HASH_DOMAIN.len() as u32).to_be_bytes());
-    hasher.update(HASH_DOMAIN);
-    hasher.update((canonical.len() as u64).to_be_bytes());
-    hasher.update(canonical);
-    hasher.finalize().into()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    hex
-}
-
-fn from_hex(hex: &[u8]) -> Option<Vec<u8>> {
-    let digit = |digit: u8| match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
-    };
-    let (pairs, []) = hex.as_chunks::<2>() else {
-        return None;
-    };
-    pairs
-        .iter()
-        .map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
-        .collect()
+/// The community hash of the canonical form, by the hash that fills the `community_hash` role.
+fn community_hash(hash: &Sha256, canonical: &[u8]) -> [u8; 32] {
+    hash.hash(&[
+        &(HASH_DOMAIN.len() as u32).to_be_bytes(),
+        HASH_DOMAIN,
+        &(canonical.len() as u64).to_be_bytes(),
+        canonical,
+    ])
 }
 
 fn first_differing_line(expected: &[u8], actual: &[u8]) -> usize {

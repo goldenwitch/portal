@@ -2,8 +2,14 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
+use crate::{
+    crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256, X25519},
+    parameters::Parameters,
+    shamir::{Ed25519Scalars, ScalarEncoding, Shamir},
+};
 
-fn settings() -> ManifestSettings {
+/// The example source's settings, whose community is `spec/manifest.md`'s test vector.
+pub(crate) fn settings() -> ManifestSettings {
     let dropspot = |host: Host| Dropspot { host };
     ManifestSettings {
         name: String::from("https://example.com/portal/example-community"),
@@ -42,8 +48,17 @@ fn settings() -> ManifestSettings {
                 denominator: 3,
             },
         },
-        lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 64]),
+        lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
     }
+}
+
+/// The example community's composition.
+pub(crate) fn protocol() -> Protocol {
+    *Manifest::new(settings()).unwrap().protocol()
+}
+
+fn parameters(settings: ManifestSettings) -> Parameters {
+    Parameters::of(&Manifest::new(settings).unwrap())
 }
 
 fn manifest_text() -> String {
@@ -87,6 +102,194 @@ fn specification_block(fence: &str) -> String {
 fn the_protocol_block_matches_the_specification() {
     let block = specification_block("```toml\n");
     assert_eq!(block, PROTOCOL_BLOCK);
+}
+
+/// One table of the Protocol block: its `key = "value"` lines, in the block's order.
+fn table(name: &str) -> Vec<(&'static str, &'static str)> {
+    let header = alloc::format!("[{name}]");
+    PROTOCOL_BLOCK
+        .split("\n\n")
+        .find(|table| table.lines().next() == Some(header.as_str()))
+        .unwrap_or_else(|| panic!("the block has no {header}"))
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let (key, value) = line.split_once(" = ").expect("key = value");
+            (key, value.trim_matches('"'))
+        })
+        .collect()
+}
+
+/// What the block declares for the component `name`: its `algorithm`, then its configuration.
+fn declared(name: &str) -> Vec<(&'static str, &'static str)> {
+    table(&alloc::format!("protocol.components.{name}"))
+}
+
+// Whether the block's component `name` is the one given: its type by `algorithm`, its
+// configuration line for line, and each part the component its line names.
+
+fn is_hash(name: &str, Sha256: Sha256) -> bool {
+    declared(name) == [("algorithm", "SHA-256")]
+}
+
+fn is_mac(name: &str, mac: Hmac) -> bool {
+    matches!(
+        declared(name)[..],
+        [("algorithm", "HMAC"), ("hash", hash)] if is_hash(hash, mac.hash)
+    )
+}
+
+fn is_aead(name: &str, aead: ChaCha20Poly1305) -> bool {
+    let Nonce::Zero = aead.nonce;
+    declared(name) == [("algorithm", "ChaCha20Poly1305"), ("nonce", "zero")]
+}
+
+fn is_scalars(name: &str, scalars: Ed25519Scalars) -> bool {
+    let ScalarEncoding::LittleEndian32 = scalars.encoding;
+    declared(name)
+        == [
+            ("algorithm", "Ed25519 scalar field"),
+            ("encoding", "32-bytes-little-endian"),
+        ]
+}
+
+fn is_sharing(name: &str, shamir: Shamir) -> bool {
+    matches!(
+        declared(name)[..],
+        [("algorithm", "Shamir"), ("field", field)] if is_scalars(field, shamir.field)
+    )
+}
+
+fn is_signature(name: &str, Ed25519: Ed25519) -> bool {
+    declared(name) == [("algorithm", "Ed25519")]
+}
+
+fn is_agreement(name: &str, X25519: X25519) -> bool {
+    declared(name) == [("algorithm", "X25519")]
+}
+
+/// The composition is written out in code, and the block is fixed in the specification. This
+/// reads the block as `spec/manifest.md` says a reader does, each component by its type and
+/// each role by the component it names, and holds the two together: a change to either alone
+/// fails here.
+#[test]
+fn the_composition_is_the_one_the_block_declares() {
+    // Named field by field, so a role added to the composition is added here too.
+    let Protocol {
+        community_hash,
+        group_key,
+        pitch_key,
+        pitch,
+        address_key,
+        addresses,
+        window_key,
+        knock_key,
+        knock,
+        knock_reply,
+        pin,
+        session,
+        session_agreement,
+        rejoin_key,
+    } = Protocol::COMPOSITION;
+    let roles = table("protocol.roles");
+    let named = |role: &str| {
+        roles
+            .iter()
+            .find(|(name, _)| *name == role)
+            .unwrap_or_else(|| panic!("the block has no role {role}"))
+            .1
+    };
+    let mac = |role: &'static str, held: MacRole| {
+        (role, is_mac(named(role), held.component), Some(held.label))
+    };
+    // Each role, whether the block names its component for it, and its label if it takes one.
+    let composed = [
+        (
+            "community_hash",
+            is_hash(named("community_hash"), community_hash),
+            None,
+        ),
+        mac("group_key", group_key),
+        mac("pitch_key", pitch_key),
+        ("pitch", is_aead(named("pitch"), pitch), None),
+        mac("address_key", address_key),
+        ("addresses", is_aead(named("addresses"), addresses), None),
+        (
+            "window_key",
+            is_sharing(named("window_key"), window_key),
+            None,
+        ),
+        mac("knock_key", knock_key),
+        mac("knock", knock),
+        mac("knock_reply", knock_reply),
+        ("pin", is_hash(named("pin"), pin), None),
+        (
+            "session",
+            is_signature(named("session"), session.component),
+            Some(session.label),
+        ),
+        (
+            "session_agreement",
+            is_agreement(named("session_agreement"), session_agreement),
+            None,
+        ),
+        mac("rejoin_key", rejoin_key),
+    ];
+
+    // The block lists these roles and no other, in this order.
+    let listed: Vec<_> = roles.iter().map(|(role, _)| *role).collect();
+    let held: Vec<_> = composed.iter().map(|(role, _, _)| *role).collect();
+    assert_eq!(listed, held);
+    for (role, is_the_blocks, _) in composed {
+        assert!(is_the_blocks, "{role}");
+    }
+    // Each role that takes a label has the block's label of its name, and the block labels no
+    // other role.
+    let labeled: Vec<_> = composed
+        .iter()
+        .filter_map(|(role, _, label)| label.map(|label| (*role, label)))
+        .collect();
+    assert_eq!(table("protocol.labels"), labeled);
+}
+
+#[test]
+fn a_manifest_holds_the_protocol_block_and_no_other() {
+    let text = manifest_text();
+    for (from, to) in [
+        // A role named for another component, or for none.
+        ("group_key = \"hmac\"", "group_key = \"sha256\""),
+        ("pin = \"sha256\"", "pin = \"missing\""),
+        ("session = \"signature\"", "session = \"hmac\""),
+        (
+            "session_agreement = \"agreement\"",
+            "session_agreement = \"signature\"",
+        ),
+        // A component of another type, or with other configuration.
+        ("\nhash = \"sha256\"", "\nhash = \"aead\""),
+        ("algorithm = \"HMAC\"", "algorithm = \"HMAC-2\""),
+        ("nonce = \"zero\"", "nonce = \"counter\""),
+        (
+            "algorithm = \"SHA-256\"\n",
+            "algorithm = \"SHA-256\"\nrounds = \"64\"\n",
+        ),
+        // A label changed or missing.
+        ("\"portal.knock.reply\"", "\"portal.knock.answer\""),
+        ("address_key = \"portal.window.addresses\"\n", ""),
+        // A role left out, added, or out of order.
+        ("knock = \"hmac\"\n", ""),
+        (
+            "rejoin_key = \"hmac\"\n",
+            "rejoin_key = \"hmac\"\nextra = \"sha256\"\n",
+        ),
+        (
+            "knock = \"hmac\"\nknock_reply = \"hmac\"\n",
+            "knock_reply = \"hmac\"\nknock = \"hmac\"\n",
+        ),
+    ] {
+        let changed = text.replace(from, to);
+        assert_ne!(changed, text, "{from}");
+        assert!(parse_text(&changed).is_err(), "{to}");
+    }
 }
 
 #[test]
@@ -308,6 +511,8 @@ fn names_are_uris() {
         "1https://example.com",
         "https://example.com:80a/",
         "https://[2001:db8::g]/",
+        "https://[2001:DB8::1]/",
+        "https://[2001:db8:0:0:0:0:0:1]/",
         "https://[2001:db8::1/",
         "https://[2001:db8::1]x/",
         "https://a@b@example.com/",
@@ -317,6 +522,19 @@ fn names_are_uris() {
         let mut named = settings();
         named.name = String::from(name);
         assert!(Manifest::new(named).is_err(), "{name}");
+    }
+
+    // RFC 5952 holds for an IPv6 address in a name as in a host.
+    let mut named = settings();
+    named.name = String::from("https://[2001:db8::1]/x");
+    let text = String::from_utf8(Manifest::new(named).unwrap().as_bytes().to_vec()).unwrap();
+    assert!(parse_text(&text).is_ok());
+    for variant in ["[2001:DB8::1]/x", "[2001:db8:0:0:0:0:0:1]/x"] {
+        assert_eq!(
+            syntax_line(parse_text(&text.replace("[2001:db8::1]/x", variant))),
+            line_of(&text, "name = "),
+            "{variant}"
+        );
     }
 }
 
@@ -402,14 +620,14 @@ fn quorum_count_is_the_exact_ceiling() {
         numerator: 1,
         denominator: 3,
     };
-    assert_eq!(Manifest::new(third).unwrap().quorum_dropspot_count(), 2);
+    assert_eq!(parameters(third).quorum_dropspot_count, 2);
 
     let mut whole = settings();
     whole.community.quorum = Quorum {
         numerator: constraints::MAX_UINT,
         denominator: constraints::MAX_UINT,
     };
-    assert_eq!(Manifest::new(whole).unwrap().quorum_dropspot_count(), 4);
+    assert_eq!(parameters(whole).quorum_dropspot_count, 4);
 }
 
 #[test]
@@ -422,7 +640,7 @@ fn a_window_can_need_more_dropspots_than_a_round_touches_and_fewer_rounds_than_i
     narrow.community.dropspots_written_per_round = 1;
     narrow.community.dropspots_read_per_poll = 1;
     narrow.community.window_rounds = 7;
-    let manifest = Manifest::new(narrow).unwrap();
-    assert_eq!(manifest.quorum_dropspot_count(), 3);
-    assert_eq!(manifest.round_quorum_count(), 5);
+    let parameters = parameters(narrow);
+    assert_eq!(parameters.quorum_dropspot_count, 3);
+    assert_eq!(parameters.round_quorum_count, 5);
 }
