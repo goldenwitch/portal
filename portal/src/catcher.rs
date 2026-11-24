@@ -84,33 +84,19 @@ counts!(CatchTelemetry {
     failed_dials
 });
 
-/// What a catcher is doing.
+/// Where a catcher is in its life.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum CatcherStatus {
-    /// No `catch` is running.
+    /// Polling, opening, and observing; a `catch` knocks what it observes.
     #[default]
     Polling,
-    /// A `catch` is knocking.
-    Knocking,
-    /// A knock was answered: the `catch` is dialing the address that replied.
-    Dialing,
     /// The catcher was dropped, and every task it ran has ended.
     Stopped,
 }
 
 impl Status for CatcherStatus {
     fn is_valid(self, to: Self) -> bool {
-        matches!(
-            (self, to),
-            (Self::Polling, Self::Knocking)
-                | (Self::Knocking, Self::Dialing)
-                | (Self::Dialing, Self::Knocking)
-                | (Self::Knocking | Self::Dialing, Self::Polling)
-                | (
-                    Self::Polling | Self::Knocking | Self::Dialing,
-                    Self::Stopped
-                )
-        )
+        matches!((self, to), (Self::Polling, Self::Stopped))
     }
 }
 
@@ -215,7 +201,7 @@ impl Catcher {
             settings.community.journal_entries as usize,
         ));
         let discovered = Arc::new(Scrivener::bounded(DISCOVERY_QUEUE));
-        let discoveries = discovered.tail(0);
+        let discoveries = discovered.tail();
 
         let mut work = JoinSet::new();
         let reader = DropspotReader::new(member.key.manifest());
@@ -258,8 +244,7 @@ impl Catcher {
     /// active or remembered, until one knock is answered and its handshake yields a ready tunnel.
     pub async fn catch(&self) -> CatcherTunnel {
         let mut discoveries = self.discoveries.lock().await;
-        let catch = Catch::begin(self.guard.clone());
-        let guard = &catch.0;
+        let guard = &self.guard;
         let mut knocks = JoinSet::new();
         loop {
             tokio::select! {
@@ -267,17 +252,13 @@ impl Catcher {
                 biased;
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
-                    transition(guard, CatcherStatus::Dialing, |state| {
-                        state.catch.answered += 1;
-                    });
+                    guard.update(|state| state.catch.answered += 1);
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
                     match dial(contact, self.budget, self.idle).await {
                         Ok(tunnel) => return tunnel,
                         Err(error) => {
-                            transition(guard, CatcherStatus::Knocking, |state| {
-                                state.catch.failed_dials += 1;
-                            });
+                            guard.update(|state| state.catch.failed_dials += 1);
                             guard.fail(error.failure());
                         }
                     }
@@ -298,32 +279,6 @@ impl Catcher {
             }
         }
     }
-}
-
-/// A running `catch`: the catcher is `Knocking` or `Dialing` until it returns or is dropped.
-struct Catch(Guard<CatcherState>);
-
-impl Catch {
-    fn begin(guard: Guard<CatcherState>) -> Self {
-        transition(&guard, CatcherStatus::Knocking, |_| {});
-        Self(guard)
-    }
-}
-
-impl Drop for Catch {
-    fn drop(&mut self) {
-        transition(&self.0, CatcherStatus::Polling, |_| {});
-    }
-}
-
-/// One `catch` runs at a time, so each of its transitions is valid.
-fn transition(
-    state: &Cell<CatcherState>,
-    to: CatcherStatus,
-    change: impl FnOnce(&mut CatcherState),
-) {
-    let changed = state.transition(to, change);
-    debug_assert!(matches!(changed, Ok(true)), "{changed:?}");
 }
 
 /// Step 7's `read_loop`, drawing each index from `entropy`.
@@ -370,7 +325,7 @@ async fn open_and_observe(
     let mut opened = VecDeque::new();
     let mut observer = Observer::new(member.parameters);
     // From the journal's start, however late this task first runs.
-    let mut entries = journal.tail(0);
+    let mut entries = journal.tail();
     let mut last = 0;
     loop {
         let (position, entry) = entries.next().await;
@@ -562,7 +517,7 @@ mod tests {
         .unwrap();
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
-        let member = Member::from_key(key).unwrap();
+        let member = Member::from_key(key);
         let cell = Arc::new(Cell::new(CatcherState::default(), None));
         let mut state = cell.observe();
         let journal = Arc::new(Scrivener::bounded(1));

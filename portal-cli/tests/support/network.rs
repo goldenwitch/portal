@@ -152,7 +152,7 @@ pub fn group(manifest: &Manifest, label: &str) -> PortalKey {
 /// `N` runtime Portals of one group, each turned from a copy of one key file.
 pub fn members<const N: usize>(manifest: &Manifest) -> [Arc<Member>; N] {
     let file = group(manifest, "test-group").to_file();
-    std::array::from_fn(|_| Member::from_key(PortalKey::from_file(&file).unwrap()).unwrap())
+    std::array::from_fn(|_| Member::from_key(PortalKey::from_file(&file).unwrap()))
 }
 
 /// A pitcher of `portal` bound to loopback and publishing its address, both shown.

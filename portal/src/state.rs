@@ -140,7 +140,7 @@ impl<C: Contract> Observed<C> {
         let state = &mut self.state;
         let found = tokio::select! {
             biased;
-            (_, event) = journal.wait_for(0, &matches) => Some(*event),
+            (_, event) = journal.wait_for(&matches) => Some(*event),
             _ = state.wait_for(C::is_settled) => journal
                 .read_all()
                 .into_iter()

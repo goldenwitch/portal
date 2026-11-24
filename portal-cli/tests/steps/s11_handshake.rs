@@ -3,8 +3,8 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use portal::{
-    CatcherStatus, Failure, PitchTelemetry, PublicationStatus, quinn,
-    quinn::rustls::pki_types::CertificateDer, transport::TunnelKey,
+    Failure, PitchTelemetry, PublicationStatus, quinn, quinn::rustls::pki_types::CertificateDer,
+    transport::TunnelKey,
 };
 use tokio::{
     net::UdpSocket,
@@ -498,8 +498,6 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             .await
             .catch
             .knocks;
-        dog.wait_for("the first catch dialed", &mut first, CatcherStatus::Dialing)
-            .await;
         dog.reach(
             "every knock of the first catcher judged",
             &mut pitcher.state(),

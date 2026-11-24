@@ -1787,7 +1787,7 @@ mod tests {
     fn member() -> Arc<Member> {
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest(), "test".to_owned(), &mut secret).unwrap();
-        Member::from_key(key).unwrap()
+        Member::from_key(key)
     }
 
     /// `reached`'s output, or a failure that names `what` never came.

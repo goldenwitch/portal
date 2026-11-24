@@ -284,18 +284,14 @@ pub enum PitcherStatus {
     /// admit.
     #[default]
     Answering,
-    /// Dropped: its publications are retired, its tasks aborted, and its endpoints closed.
-    Stopping,
-    /// Every task it ran has ended.
+    /// Dropped: its publications are retired and its endpoints closed, and every task it ran
+    /// has ended.
     Stopped,
 }
 
 impl Status for PitcherStatus {
     fn is_valid(self, to: Self) -> bool {
-        matches!(
-            (self, to),
-            (Self::Answering, Self::Stopping) | (Self::Stopping, Self::Stopped)
-        )
+        matches!((self, to), (Self::Answering, Self::Stopped))
     }
 }
 
@@ -592,8 +588,6 @@ impl Drop for Pitcher {
         for publication in made.iter().filter_map(Weak::upgrade) {
             publication.end(&self.member, PublicationStatus::Retired);
         }
-        let stopping = self.guard.transition(PitcherStatus::Stopping, |_| {});
-        debug_assert!(stopping.is_ok(), "{stopping:?}");
         for task in &self.tasks {
             task.abort();
         }
@@ -977,7 +971,7 @@ mod tests {
         .unwrap();
         let mut secret = [7; GROUP_SECRET_BYTES];
         let key = PortalKey::from_secret(manifest, "test".to_owned(), &mut secret).unwrap();
-        let member = Member::from_key(key).unwrap();
+        let member = Member::from_key(key);
         let pitcher = member
             .pitcher(&[SocketAddr::from((Ipv4Addr::LOCALHOST, 0))])
             .unwrap();

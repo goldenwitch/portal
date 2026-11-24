@@ -86,9 +86,7 @@ fn another_groups_catcher_opens_nothing() {
         dog.settled("the retired publication's writes", &mut state)
             .await;
 
-        let outsider = Member::from_key(group(&community.manifest, "other"))
-            .unwrap()
-            .catcher();
+        let outsider = Member::from_key(group(&community.manifest, "other")).catcher();
         let mut outside = dog.show("the outsider's catcher", outsider.state());
         let catch = dog
             .reach("four reads examined", &mut outside, |state| {

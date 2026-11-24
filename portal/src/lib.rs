@@ -69,13 +69,12 @@ impl Member {
         let file = fs::read(path).map_err(|error| invalid(format!("read portal.key: {error}")))?;
         let key = PortalKey::from_file(&Zeroizing::new(file))
             .map_err(|error| invalid(error.to_string()))?;
-        Self::from_key(key)
+        Ok(Self::from_key(key))
     }
 
     /// A member for a turned `PortalKey`.
-    pub fn from_key(key: PortalKey) -> Result<Arc<Self>, Error> {
-        let clock = Clock::new().map_err(|failure| Error::new(failure, "the system clock"))?;
-        Ok(Self::from_key_with(key, clock))
+    pub fn from_key(key: PortalKey) -> Arc<Self> {
+        Self::from_key_with(key, Clock::new())
     }
 
     /// A member whose clock is `clock`. Hidden: outside this crate, only the

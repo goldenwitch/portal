@@ -55,22 +55,18 @@ impl<T> Scrivener<T> {
         position
     }
 
-    /// A `Tail` from after position `after`.
-    pub(crate) fn tail(self: &Arc<Self>, after: u64) -> Tail<T> {
+    /// A `Tail` from the earliest entry held.
+    pub(crate) fn tail(self: &Arc<Self>) -> Tail<T> {
         Tail {
             written: self.written.subscribe(),
             scrivener: self.clone(),
-            after,
+            after: 0,
         }
     }
 
-    /// The first entry after position `after` that `matches`, now or once it is written.
-    pub(crate) async fn wait_for(
-        self: &Arc<Self>,
-        after: u64,
-        matches: impl Fn(&T) -> bool,
-    ) -> (u64, Arc<T>) {
-        let mut tail = self.tail(after);
+    /// The first entry that `matches`, now or once it is written.
+    pub(crate) async fn wait_for(self: &Arc<Self>, matches: impl Fn(&T) -> bool) -> (u64, Arc<T>) {
+        let mut tail = self.tail();
         loop {
             let (position, entry) = tail.next().await;
             if matches(&entry) {
@@ -122,7 +118,7 @@ mod tests {
     #[tokio::test]
     async fn a_bounded_scrivener_drops_its_oldest_entry_and_tails_skip_it() {
         let scrivener = Arc::new(Scrivener::bounded(2));
-        let mut tail = scrivener.tail(0);
+        let mut tail = scrivener.tail();
         assert_eq!(scrivener.write(1), 1);
         scrivener.write(2);
         scrivener.write(3);
@@ -132,14 +128,14 @@ mod tests {
         assert_eq!(scrivener.read_all(), [(2, Arc::new(2)), (3, Arc::new(3))]);
 
         // A tail made late still starts at the earliest entry held.
-        assert_eq!(scrivener.tail(0).next().await, (2, Arc::new(2)));
+        assert_eq!(scrivener.tail().next().await, (2, Arc::new(2)));
 
         // A tail that has caught up, and a wait, follow the next write.
         let writer = scrivener.clone();
         tokio::spawn(async move { writer.write(4) });
         assert_eq!(tail.next().await, (4, Arc::new(4)));
         assert_eq!(
-            scrivener.wait_for(0, |entry| *entry > 3).await,
+            scrivener.wait_for(|entry| *entry > 3).await,
             (4, Arc::new(4))
         );
     }

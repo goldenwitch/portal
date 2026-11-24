@@ -1,6 +1,6 @@
 //! The platform adapters a hosted Portal draws on.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use portal_core::{entropy::Entropy, failure::Failure};
 #[cfg(feature = "manual-clock")]
@@ -18,31 +18,22 @@ impl Entropy for OsEntropy {
 
 /// Milliseconds on the portal's own clock, which round ticks, publication expiry, window
 /// liveness, and catcher staleness run on; budgets, deadlines, and patience run on the
-/// runtime's timer. The system clock when the portal opened, advanced by the monotonic clock
-/// since, so it never moves backward.
+/// runtime's timer. It counts from when the portal opened, on the monotonic clock, so it never
+/// moves backward. No value of it leaves the process, so it needs no other origin.
 #[derive(Debug, Clone)]
 pub struct Clock(Source);
 
 #[derive(Debug, Clone)]
 enum Source {
-    System {
-        origin_ms: i64,
-        origin: Instant,
-    },
+    /// Since this instant.
+    Monotonic(Instant),
     #[cfg(feature = "manual-clock")]
     Manual(watch::Receiver<i64>),
 }
 
 impl Clock {
-    pub(crate) fn new() -> Result<Self, Failure> {
-        let since_epoch = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| Failure::ClockUnavailable)?;
-        Ok(Self(Source::System {
-            origin_ms: i64::try_from(since_epoch.as_millis())
-                .map_err(|_| Failure::ClockUnavailable)?,
-            origin: Instant::now(),
-        }))
+    pub(crate) fn new() -> Self {
+        Self(Source::Monotonic(Instant::now()))
     }
 
     /// A clock that moves only when its `ManualTime` advances it.
@@ -55,9 +46,8 @@ impl Clock {
 
     pub(crate) fn now_ms(&self) -> i64 {
         match &self.0 {
-            Source::System { origin_ms, origin } => {
-                let elapsed = i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX);
-                origin_ms.saturating_add(elapsed)
+            Source::Monotonic(origin) => {
+                i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX)
             }
             #[cfg(feature = "manual-clock")]
             Source::Manual(now) => *now.borrow(),
@@ -68,7 +58,7 @@ impl Clock {
     pub(crate) async fn sleep_until_ms(&self, ms: i64) {
         match &self.0 {
             // The clock is read again after every wake, so rounding never ends a sleep early.
-            Source::System { .. } => loop {
+            Source::Monotonic(_) => loop {
                 let ahead = ms.saturating_sub(self.now_ms());
                 if ahead <= 0 {
                     return;
