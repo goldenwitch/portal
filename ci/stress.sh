@@ -2,14 +2,14 @@
 # Runs the end-to-end tests many times over, several copies at once. A race in the session
 # shows only under load, and one run of each test passes most days.
 #
-# Usage: ci/stress.sh [COPIES [ROUNDS]]: 3 copies at once, 10 rounds each, by default.
+# Usage: ci/stress.sh COPIES ROUNDS: that many copies at once, each that many rounds.
 # It needs jq.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-copies=${1:-3}
-rounds=${2:-10}
+copies=${1:?usage: ci/stress.sh COPIES ROUNDS}
+rounds=${2:?usage: ci/stress.sh COPIES ROUNDS}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

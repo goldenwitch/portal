@@ -16,7 +16,7 @@ source "$(dirname "$0")/common.sh"
 network=portal-bridge
 # The containers run the host's binaries, mounted in, so the image's C library must be at least
 # as new as the host's; ubuntu:24.04 matches the CI runner.
-image=${PORTAL_BRIDGE_IMAGE:-ubuntu:24.04}
+image=ubuntu:24.04
 # The conversation: how many requests, the pause after each answer, and the answer after
 # which the path breaks.
 rounds=200

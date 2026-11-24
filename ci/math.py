@@ -10,8 +10,8 @@ This check runs the same parser and requires each expression to come through unc
 It then renders each one with MathJax, refuses the macros GitHub refuses and the forms
 MathJax draws wrong without an error, and refuses a display formula too wide for the page.
 
-Usage: math.py MATHJAX_DIR [FILE...]; with no files, every tracked Markdown file.
-       math.py MATHJAX_DIR --preview FILE writes the page as GitHub draws it, to look at.
+Usage: math.py MATHJAX_DIR, where MATHJAX_DIR holds node_modules/mathjax-full. It checks every
+tracked Markdown file.
 """
 
 import html
@@ -101,41 +101,10 @@ def survives(form, tex, page):
     return "$" + squeeze(tex) + "$" in page
 
 
-PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
-<style>body{{font:16px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:980px;
-margin:24px auto;padding:0 24px}} code{{background:#eff1f3;padding:.2em .4em;border-radius:6px;
-font-size:85%}} pre{{background:#f6f8fa;padding:16px;overflow:auto}} pre code{{background:none;
-padding:0}} table{{border-collapse:collapse}} td,th{{border:1px solid #d1d9e0;padding:6px 13px}}
-.formula{{overflow-x:auto}}</style>
-<script>MathJax = {{tex: {{packages: ['base', 'ams']}}}};</script>
-<script src="file://{mathjax}/node_modules/mathjax-full/es5/tex-svg.js"></script>
-<body>{body}</body>
-"""
-
-
-def preview(mathjax, name):
-    """The page GitHub draws for one file: cmark-gfm, then MathJax over what is left."""
-    body = cmarkgfm.github_flavored_markdown_to_html(pathlib.Path(name).read_text())
-    body = re.sub(
-        r'<pre lang="math"><code>(.*?)</code></pre>',
-        lambda block: '<div class="formula">\\[' + block.group(1) + "\\]</div>",
-        body,
-        flags=re.S,
-    )
-    body = re.sub(r"\$<code>(.*?)</code>\$", lambda span: "\\(" + span.group(1) + "\\)", body)
-    body = PLAIN_FORM.sub(lambda span: "\\(" + span.group(1) + "\\)", body)
-    out = pathlib.Path(mathjax) / "preview.html"
-    out.write_text(PAGE.format(name=name, mathjax=mathjax, body=body))
-    print(out)
-    return 0
-
-
 def main():
     mathjax = sys.argv[1]
-    if sys.argv[2:3] == ["--preview"]:
-        return preview(mathjax, sys.argv[3])
     here = pathlib.Path(__file__).resolve().parent
-    files = sys.argv[2:] or subprocess.run(
+    files = subprocess.run(
         ["git", "ls-files", "*.md"], cwd=here.parent, capture_output=True, text=True, check=True
     ).stdout.split()
 
