@@ -45,7 +45,7 @@ fn polling_does_not_depend_on_finding_anyone() {
         let mut state = dog.show("the catcher", catcher.state());
         tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
 
-        let tunnel = dog.event("a tunnel caught", catcher.catch()).await.unwrap();
+        let tunnel = dog.event("a tunnel caught", catcher.catch()).await;
         let echoed = dog
             .event("the echo through the tunnel", exchange(&tunnel, "found"))
             .await;

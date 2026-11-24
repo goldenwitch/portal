@@ -210,7 +210,7 @@ artifacts.
 | Missing client key, a certificate, or a key whose pin differs | Handshake fails | 11 | T2, T4 |
 | Two connections, sequential or concurrent | Distinct tunnel keys, each from its own knock | 10, 11 | T5 |
 | QUIC from a source no knock admitted, or a second handshake on one admission | Pitcher sends no QUIC packet | 11 | T9 |
-| Publication or `Portal` retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
+| Publication retirement races the handshake | Retirement first fails the handshake; a completed handshake keeps its tunnel | 11 | T2, T3, T7 |
 | A `Hello` made for another tunnel, signed by another key, returned to its sender, or of a key other than the peer's | The tunnel carries nothing of the session | 12 | T11 |
 | A pitch of a started session, read by another member of its group | Fails to open | 12 | T12 |
 | Untrusted clock, portal replacement, entropy failure, or resource cap | Explicit failure or close | all | T5, T7 |

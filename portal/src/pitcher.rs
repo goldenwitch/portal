@@ -51,7 +51,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(3);
 pub enum PublicationStatus {
     /// Emitting rounds; its live windows answer knocks.
     Active,
-    /// Retired by its holder, or with its pitcher or its member.
+    /// Retired by its holder, or with its pitcher.
     Retired,
     /// `publication_lifetime_seconds` passed on the portal clock.
     Expired,
@@ -172,11 +172,11 @@ impl PublicationShared {
         let _ = self.state.transition(end, |state| state.next_due_ms = None);
     }
 
-    /// Whether the publication, and its member, are still active: checked under the rounds
-    /// lock, so serialized with its end.
+    /// Whether the publication is still active: checked under the rounds lock, so serialized
+    /// with its end.
     fn is_active(&self, member: &Member) -> bool {
         let rounds = self.rounds.lock().expect("publication lock");
-        rounds.is_some() && member.clock.now_ms() < self.expires_ms && member.is_open()
+        rounds.is_some() && member.clock.now_ms() < self.expires_ms
     }
 
     /// Resolves once the publication has ended.
@@ -284,8 +284,6 @@ pub enum PitcherStatus {
     /// admit.
     #[default]
     Answering,
-    /// The member retired: every knock is unkeyed.
-    Retired,
     /// Dropped: its publications are retired, its tasks aborted, and its endpoints closed.
     Stopping,
     /// Every task it ran has ended.
@@ -296,9 +294,7 @@ impl Status for PitcherStatus {
     fn is_valid(self, to: Self) -> bool {
         matches!(
             (self, to),
-            (Self::Answering, Self::Retired)
-                | (Self::Answering | Self::Retired, Self::Stopping)
-                | (Self::Stopping, Self::Stopped)
+            (Self::Answering, Self::Stopping) | (Self::Stopping, Self::Stopped)
         )
     }
 }
@@ -496,12 +492,6 @@ impl Pitcher {
             pitcher.local.push(local);
             pitcher.endpoints.push(endpoint);
         }
-        let (member, retired) = (member.clone(), guard);
-        pitcher.tasks.push(tokio::spawn(async move {
-            member.retired().await;
-            // For a pitcher dropped first, this is an invalid transition.
-            let _ = retired.transition(PitcherStatus::Retired, |_| {});
-        }));
         Ok(pitcher)
     }
 
@@ -540,12 +530,6 @@ impl Pitcher {
         let lifecycle = member.key.manifest().settings().lifecycle;
         let (shared, first_due) = {
             let mut publications = member.publications.lock().expect("publication lock");
-            if !member.is_open() {
-                return Err(Error::new(
-                    Failure::PublicationInactive,
-                    "the member is retired",
-                ));
-            }
             if publications.len() as u64 >= lifecycle.max_active_publications {
                 return Err(Error::new(
                     Failure::CapacityExceeded,
@@ -918,7 +902,7 @@ async fn accept_handshakes(
     while handshakes.join_next().await.is_some() {}
 }
 
-/// Step 11's `accept(admission)`, while the admission's publication and its member are active.
+/// Step 11's `accept(admission)`, while the admission's publication is active.
 async fn handshake(
     member: &Member,
     incoming: quinn::Incoming,

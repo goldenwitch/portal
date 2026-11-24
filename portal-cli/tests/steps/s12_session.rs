@@ -30,7 +30,6 @@ fn a_hello_joins_only_the_tunnel_whose_pins_it_signs() {
                 tokio::join!(first.catch(), second.catch())
             })
             .await;
-        let (one, two) = (one.unwrap(), two.unwrap());
         let (pitched_one, pitched_two) = dog
             .event("the pitcher accepting both tunnels", served)
             .await
@@ -89,8 +88,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         // A request other than the session's.
         let tunnel = dog
             .event("a tunnel to the session's pitcher", catcher.catch())
-            .await
-            .unwrap();
+            .await;
         let request = http::Request::builder()
             .method("GET")
             .uri("https://portal/")
@@ -108,8 +106,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         // No request within the handshake budget.
         let tunnel = dog
             .event("a second tunnel to the session's pitcher", catcher.catch())
-            .await
-            .unwrap();
+            .await;
         closed_by_pitcher(
             dog.event("the tunnel with no request closed", tunnel.quic().closed())
                 .await,
@@ -119,8 +116,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         // tunnel never comes to carry the session.
         let tunnel = dog
             .event("a third tunnel to the session's pitcher", catcher.catch())
-            .await
-            .unwrap();
+            .await;
         let request = http::Request::builder()
             .method("POST")
             .uri("https://portal/")

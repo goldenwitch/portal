@@ -3,12 +3,7 @@
 //! table. Every status change and failure is written to the component's scrivener before the
 //! state shows it, and no snapshot is ever torn.
 
-use std::{
-    error::Error as StdError,
-    fmt,
-    ops::Deref,
-    sync::{Arc, Weak},
-};
+use std::{error::Error as StdError, fmt, ops::Deref, sync::Arc};
 
 use portal_core::failure::Failure;
 use tokio::sync::watch;
@@ -336,10 +331,6 @@ impl<C: Component> Guard<C> {
     pub(crate) fn new(cell: Arc<Cell<C>>, last: C::Status) -> Self {
         Self(Arc::new(Settle { cell, last }))
     }
-
-    pub(crate) fn downgrade(&self) -> WeakGuard<C> {
-        WeakGuard(Arc::downgrade(&self.0))
-    }
 }
 
 impl<C: Component> Clone for Guard<C> {
@@ -353,16 +344,6 @@ impl<C: Component> Deref for Guard<C> {
 
     fn deref(&self) -> &Cell<C> {
         &self.0.cell
-    }
-}
-
-/// A guard that does not keep its cell from settling.
-pub(crate) struct WeakGuard<C: Component>(Weak<Settle<C>>);
-
-impl<C: Component> WeakGuard<C> {
-    /// A guard, unless the cell has settled.
-    pub(crate) fn upgrade(&self) -> Option<Guard<C>> {
-        self.0.upgrade().map(Guard)
     }
 }
 
@@ -503,9 +484,14 @@ mod tests {
         let mut observed = cell.observe();
         cell.transition(Daemon::Running, |_| {}).unwrap();
         let guard = Guard::new(cell.clone(), Daemon::Completed);
-        let weak = guard.downgrade();
+        let held = guard.clone();
         drop(guard);
-        assert!(weak.upgrade().is_none());
+        assert_eq!(
+            observed.now().status,
+            Daemon::Running,
+            "a clone still holds it"
+        );
+        drop(held);
         assert_eq!(observed.settled().await.status, Daemon::Completed);
 
         let cell = Cell::new(probe(), None);

@@ -195,18 +195,9 @@ pub enum End {
     /// Aborted, closed with its end unacknowledged when patience ran out, or undecided when the
     /// pipe's task was dropped.
     Abandoned,
-    /// The pipe broke before it finished: reads and writes fail.
-    Broken(Lost),
-}
-
-/// Why a pipe broke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lost {
-    /// No peer was found within `Find::within`, or the pair went `rejoin_budget_seconds`
-    /// without an established link.
-    Peer,
-    /// The member retired while no established link was up.
-    Retired,
+    /// The pipe broke before it finished: no peer was found within `Find::within`, or the pair
+    /// went `rejoin_budget_seconds` without an established link. Reads and writes fail.
+    Broken,
 }
 
 /// Where a pipe is, from its own evidence.
@@ -476,7 +467,7 @@ impl Member {
         let (local, far) = tokio::io::duplex(PIPE_BYTES);
         let (severs, orders) = mpsc::unbounded_channel();
         let finders = (publisher, catching);
-        tokio::spawn(pipe.run(self.clone(), pitcher, far, found, orders, finders));
+        tokio::spawn(pipe.run(pitcher, far, found, orders, finders));
         Ok(Portal {
             local: Some(local),
             state,
@@ -539,7 +530,7 @@ impl Portal {
     fn is_broken(&self) -> bool {
         matches!(
             self.state.now().status,
-            PortalStatus::Stopping(End::Broken(_)) | PortalStatus::Ended(End::Broken(_))
+            PortalStatus::Stopping(End::Broken) | PortalStatus::Ended(End::Broken)
         )
     }
 }
@@ -551,7 +542,7 @@ fn not_connected() -> io::Error {
 fn broken() -> io::Error {
     io::Error::new(
         io::ErrorKind::ConnectionAborted,
-        "the pipe broke: its peer was lost, or its member retired",
+        "the pipe broke: its peer was lost",
     )
 }
 
@@ -748,9 +739,6 @@ async fn publish_while_unlinked(
                 }
             }
             () = due => {
-                if !member.is_open() {
-                    break;
-                }
                 // Made under the advert's lock, with the key read under it: the session cannot
                 // start between the two.
                 let mut advert = advert();
@@ -817,22 +805,18 @@ async fn catch_while_unlinked(
             tokio::select! {
                 biased;
                 _ = state.until(moved_on) => break,
-                caught = catcher.catch() => match caught {
-                    Ok(tunnel) => {
-                        let (decided, settled) = oneshot::channel();
-                        let found = (Tunnel::Caught(Box::new(tunnel)), Some(decided));
-                        if tunnels.send(found).await.is_err() {
-                            return;
-                        }
-                        tokio::select! {
-                            biased;
-                            _ = state.until(moved_on) => break,
-                            _ = settled => {}
-                        }
+                tunnel = catcher.catch() => {
+                    let (decided, settled) = oneshot::channel();
+                    let found = (Tunnel::Caught(Box::new(tunnel)), Some(decided));
+                    if tunnels.send(found).await.is_err() {
+                        return;
                     }
-                    // The member retired.
-                    Err(_) => return,
-                },
+                    tokio::select! {
+                        biased;
+                        _ = state.until(moved_on) => break,
+                        _ = settled => {}
+                    }
+                }
             }
         }
     }
@@ -1232,7 +1216,6 @@ impl Pipe {
 
     async fn run(
         mut self,
-        member: Arc<Member>,
         pitcher: Option<Arc<Pitcher>>,
         far: DuplexStream,
         mut found: mpsc::Receiver<Found>,
@@ -1255,8 +1238,6 @@ impl Pipe {
         // Whether the application's half still takes the peer's bytes.
         let mut delivering = true;
         let mut waiting: Vec<oneshot::Sender<u64>> = Vec::new();
-        let mut retired = std::pin::pin!(member.retired());
-        let mut is_retired = false;
 
         let end = loop {
             // Published before pump sends anything and before any delivery.
@@ -1309,9 +1290,6 @@ impl Pipe {
             } else {
                 rejoin_by = None;
             }
-            if is_retired && !has_link && !self.finished {
-                break self.unreachable(local, Lost::Retired);
-            }
             let join_by = self.expire(Instant::now());
             let room = WINDOW - self.outbound.len();
             let take = room.min(DATA_LIMIT_BYTES);
@@ -1324,14 +1302,15 @@ impl Pipe {
                     break if progress.end_acked { End::Delivered } else { End::Abandoned };
                 }
                 () = or_never(rejoin_by.or(find_by).map(tokio::time::sleep_until)) => {
-                    let end = self.unreachable(local, Lost::Peer);
-                    if end == End::Broken(Lost::Peer) {
-                        self.state.fail(Failure::DeadlineExceeded);
+                    // A closed pipe whose every byte and end were acknowledged owed nothing
+                    // more, as when its linger runs out; any other breaks.
+                    if local >= Local::Closed && progress.end_acked {
+                        break End::Delivered;
                     }
-                    break end;
+                    self.state.fail(Failure::DeadlineExceeded);
+                    break End::Broken;
                 }
                 () = or_never(join_by.map(tokio::time::sleep_until)) => {}
-                () = &mut retired, if !is_retired => is_retired = true,
                 Some(reply) = severs.recv() => waiting.push(reply),
                 delivered = local_write.write(pending.as_deref().unwrap_or_default()),
                     if pending.is_some() =>
@@ -1484,16 +1463,6 @@ impl Pipe {
             .filter(|link| !link.established())
             .map(|link| link.join_by)
             .min()
-    }
-
-    /// How a pipe that can no longer reach its peer ends: a closed one whose every byte and end
-    /// were acknowledged owed nothing more, as when its linger runs out; any other breaks.
-    fn unreachable(&self, local: Local, lost: Lost) -> End {
-        if local >= Local::Closed && self.progress.end_acked {
-            End::Delivered
-        } else {
-            End::Broken(lost)
-        }
     }
 
     fn sever(&mut self) -> u64 {

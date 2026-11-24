@@ -238,10 +238,7 @@ fn a_knock_that_cannot_be_sent_is_counted_and_fails() {
         let mut state = dog.show("the catcher", catcher.state());
 
         let failed = tokio::select! {
-            caught = catcher.catch() => panic!(
-                "the catch ended: {:?}",
-                caught.map(|tunnel| tunnel.window())
-            ),
+            caught = catcher.catch() => panic!("the catch ended: {:?}", caught.window()),
             failed = dog.reach(
                 "a knock that could not be sent",
                 &mut state,

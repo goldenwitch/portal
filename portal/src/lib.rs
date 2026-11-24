@@ -19,7 +19,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 pub use bytes;
@@ -28,7 +27,7 @@ pub use dropspot::{DropspotReader, DropspotWriter, RequestError};
 pub use h3;
 pub use h3_quinn;
 pub use http;
-pub use pipe::{End, Find, Local, Lost, Portal, PortalState, PortalStatus, Progress};
+pub use pipe::{End, Find, Local, Portal, PortalState, PortalStatus, Progress};
 pub use pitcher::{
     PitchTelemetry, Pitcher, PitcherState, PitcherStatus, Publication, PublicationState,
     PublicationStatus, WriteTelemetry,
@@ -59,7 +58,6 @@ pub struct Member {
     key: PortalKey,
     parameters: Parameters,
     clock: Clock,
-    open: watch::Sender<bool>,
     publications: Mutex<Vec<Arc<pitcher::PublicationShared>>>,
     published: Mutex<VecDeque<[u8; 32]>>,
 }
@@ -88,7 +86,6 @@ impl Member {
             parameters: Parameters::of(key.manifest()),
             key,
             clock,
-            open: watch::channel(true).0,
             publications: Mutex::new(Vec::new()),
             published: Mutex::new(VecDeque::new()),
         })
@@ -111,32 +108,6 @@ impl Member {
     /// The community's core parameters and its composition.
     pub fn parameters(&self) -> &Parameters {
         &self.parameters
-    }
-
-    /// Whether the member has not been retired.
-    pub fn is_open(&self) -> bool {
-        *self.open.borrow()
-    }
-
-    /// Resolves once the member is retired.
-    pub(crate) async fn retired(&self) {
-        let mut open = self.open.subscribe();
-        let _ = open.wait_for(|open| !open).await;
-    }
-
-    /// Retires the member: every publication it holds, its catchers, and every handshake not
-    /// yet complete. Completed tunnels keep working.
-    pub fn retire(&self) {
-        let publications = {
-            let mut publications = self.publications.lock().expect("publication lock");
-            // Closed under the lock `publish_with` holds while it checks `is_open`, so no
-            // publication joins the list after it is taken.
-            self.open.send_replace(false);
-            std::mem::take(&mut *publications)
-        };
-        for publication in publications {
-            publication.end(self, PublicationStatus::Retired);
-        }
     }
 
     /// Records one of this member's publication ids.
@@ -165,7 +136,6 @@ impl fmt::Debug for Member {
         formatter
             .debug_struct("Member")
             .field("key", &self.key)
-            .field("open", &self.is_open())
             .finish_non_exhaustive()
     }
 }

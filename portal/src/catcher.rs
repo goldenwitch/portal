@@ -26,9 +26,9 @@ use crate::{
     pitcher::DiscoveryKey,
     platform::later,
     scrivener::{Scrivener, Tail},
-    state::{Cell, Component, Contract, Guard, Observed, Sink, Status, WeakGuard, counts},
+    state::{Cell, Component, Contract, Guard, Observed, Sink, Status, counts},
     transport::{TunnelKey, unspecified},
-    tunnel::{CatcherTunnel, H3_NO_ERROR, tunnel_client},
+    tunnel::{CatcherTunnel, tunnel_client},
 };
 
 /// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
@@ -94,7 +94,7 @@ pub enum CatcherStatus {
     Knocking,
     /// A knock was answered: the `catch` is dialing the address that replied.
     Dialing,
-    /// The catcher was dropped or its member retired, and every task it ran has ended.
+    /// The catcher was dropped, and every task it ran has ended.
     Stopped,
 }
 
@@ -184,13 +184,12 @@ struct Contact {
 /// A handed-off window and when it was handed off, on the portal clock.
 type Discovered = (i64, Discovery);
 
-/// The catcher of a member. From creation until it is dropped or the member retires, it polls,
-/// opens, and observes in the background, whatever it has found; `catch` knocks what it
-/// observes.
+/// The catcher of a member. From creation until it is dropped, it polls, opens, and observes in
+/// the background, whatever it has found; `catch` knocks what it observes.
 pub struct Catcher {
     member: Arc<Member>,
-    /// The background's guard, while any of it runs.
-    guard: WeakGuard<CatcherState>,
+    /// Held with every task the catcher runs: its state settles once all of them are gone.
+    guard: Guard<CatcherState>,
     state: Observed<CatcherState>,
     discoveries: tokio::sync::Mutex<Tail<Discovered>>,
     /// The wait past which a discovery is `stale`.
@@ -221,27 +220,27 @@ impl Catcher {
         let mut work = JoinSet::new();
         let reader = DropspotReader::new(member.key.manifest());
         for _ in 0..parameters.dropspots_read_per_poll {
-            work.spawn(until_retired(
+            work.spawn(read_loop(
                 member.clone(),
-                read_loop(
-                    member.clone(),
-                    reader.clone(),
-                    journal.clone(),
-                    guard.clone(),
-                    OsEntropy,
-                ),
+                reader.clone(),
+                journal.clone(),
+                guard.clone(),
+                OsEntropy,
             ));
         }
-        work.spawn(until_retired(
+        work.spawn(open_and_observe(
             member.clone(),
-            open_and_observe(member.clone(), journal, discovered, guard.clone(), keys),
+            journal,
+            discovered,
+            guard.clone(),
+            keys,
         ));
         let stale_after = (parameters.window_rounds - 1)
             .saturating_mul(parameters.round_period_ms)
             .saturating_add(parameters.knock_lifetime_ms);
         Self {
             member: member.clone(),
-            guard: guard.downgrade(),
+            guard,
             state,
             discoveries: tokio::sync::Mutex::new(discoveries),
             stale_after_ms: i64::try_from(stale_after).unwrap_or(i64::MAX),
@@ -257,24 +256,15 @@ impl Catcher {
 
     /// Knocks each discovery as it is handed off, never one of the member's own publications,
     /// active or remembered, until one knock is answered and its handshake yields a ready tunnel.
-    /// Fails at once once the member is retired.
-    pub async fn catch(&self) -> Result<CatcherTunnel, Error> {
-        let retired = || Error::new(Failure::InvalidState, "the member is retired");
-        if !self.member.is_open() {
-            return Err(retired());
-        }
-        let Some(guard) = self.guard.upgrade() else {
-            return Err(retired());
-        };
+    pub async fn catch(&self) -> CatcherTunnel {
         let mut discoveries = self.discoveries.lock().await;
-        let catch = Catch::begin(guard);
+        let catch = Catch::begin(self.guard.clone());
         let guard = &catch.0;
         let mut knocks = JoinSet::new();
         loop {
             tokio::select! {
-                // Retirement first: a buffered discovery is never knocked after it.
+                // An answered knock first: its handshake runs before another window is knocked.
                 biased;
-                () = self.member.retired() => return Err(retired()),
                 Some(knocked) = knocks.join_next(), if !knocks.is_empty() => {
                     let Ok(Some(contact)) = knocked else { continue };
                     transition(guard, CatcherStatus::Dialing, |state| {
@@ -282,13 +272,8 @@ impl Catcher {
                     });
                     // One knock is answered: stop knocking while its handshake runs.
                     knocks.abort_all();
-                    let dialed = tokio::select! {
-                        biased;
-                        () = self.member.retired() => return Err(retired()),
-                        dialed = dial(&self.member, contact, self.budget, self.idle) => dialed,
-                    };
-                    match dialed {
-                        Ok(tunnel) => return Ok(tunnel),
+                    match dial(contact, self.budget, self.idle).await {
+                        Ok(tunnel) => return tunnel,
                         Err(error) => {
                             transition(guard, CatcherStatus::Knocking, |state| {
                                 state.catch.failed_dials += 1;
@@ -341,15 +326,6 @@ fn transition(
     debug_assert!(matches!(changed, Ok(true)), "{changed:?}");
 }
 
-/// Runs `work` until the member retires.
-async fn until_retired(member: Arc<Member>, work: impl Future<Output = ()>) {
-    tokio::select! {
-        biased;
-        () = member.retired() => {}
-        () = work => {}
-    }
-}
-
 /// Step 7's `read_loop`, drawing each index from `entropy`.
 async fn read_loop(
     member: Arc<Member>,
@@ -358,7 +334,7 @@ async fn read_loop(
     guard: Guard<CatcherState>,
     mut entropy: impl Entropy,
 ) {
-    while member.is_open() {
+    loop {
         let index = match entropy::below(&mut entropy, member.parameters.dropspot_count) {
             Ok(index) => index,
             Err(failure) => {
@@ -519,12 +495,7 @@ async fn knock(
 }
 
 /// Step 11's `dial(contact)`.
-async fn dial(
-    member: &Member,
-    contact: Contact,
-    budget: Duration,
-    idle: Duration,
-) -> Result<CatcherTunnel, Error> {
+async fn dial(contact: Contact, budget: Duration, idle: Duration) -> Result<CatcherTunnel, Error> {
     let invalid =
         |error: &dyn std::fmt::Display| Error::new(Failure::InvalidState, error.to_string());
     let socket = contact.socket.into_std().map_err(|error| invalid(&error))?;
@@ -555,11 +526,6 @@ async fn dial(
     drop(contact.tunnel_key);
     let (connection, sender, driver) =
         outcome.map_err(|_| Error::new(Failure::DeadlineExceeded, "handshake"))??;
-    if !member.is_open() {
-        connection.close(H3_NO_ERROR.into(), b"");
-        driver.abort();
-        return Err(Error::new(Failure::InvalidState, "the member is retired"));
-    }
     Ok(CatcherTunnel {
         window: contact.window,
         pins,
@@ -600,7 +566,7 @@ mod tests {
         let cell = Arc::new(Cell::new(CatcherState::default(), None));
         let mut state = cell.observe();
         let journal = Arc::new(Scrivener::bounded(1));
-        tokio::spawn(read_loop(
+        let reading = tokio::spawn(read_loop(
             member.clone(),
             DropspotReader::new(member.key.manifest()),
             journal.clone(),
@@ -609,7 +575,8 @@ mod tests {
         ));
 
         assert_eq!(state.wait_for_failure().await, Ok(Failure::InvalidState));
-        member.retire();
+        // The loop holds the state's guard, so the state settles once the loop is gone.
+        reading.abort();
         let catch = state.settled().await.catch;
         assert!(catch.failed_reads >= 1, "{catch:?}");
         assert_eq!(catch.reads, 0, "{catch:?}");

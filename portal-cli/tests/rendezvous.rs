@@ -5,7 +5,7 @@ mod support;
 
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
-use portal::{End, Event, Failure, Find, Local, Lost, Member, Portal, PortalState, PortalStatus};
+use portal::{End, Event, Failure, Find, Local, Member, Portal, PortalState, PortalStatus};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use support::{
@@ -240,7 +240,7 @@ fn a_portal_gives_up_when_it_finds_no_peer_in_time() {
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let ended = dog.settled("the lone pipe ended", &mut state).await;
-        assert_eq!(ended.ended(), Some(End::Broken(Lost::Peer)), "{ended:?}");
+        assert_eq!(ended.ended(), Some(End::Broken), "{ended:?}");
         let failure = dog
             .event("the pipe's failure", state.wait_for_failure())
             .await;
@@ -469,14 +469,13 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
 
         // The peer vanishes without ending its side.
         gone.abort();
-        leaving.retire();
         let mut rest = Vec::new();
         let read = dog
             .event("the pipe broke", staying.read_to_end(&mut rest))
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let broken = dog.settled("the staying pipe ended", &mut stays).await;
-        assert_eq!(broken.ended(), Some(End::Broken(Lost::Peer)), "{broken:?}");
+        assert_eq!(broken.ended(), Some(End::Broken), "{broken:?}");
         // The rejoin budget ran out, which is a failure of its own category.
         let failure = dog
             .event("the pipe's failure", stays.wait_for_failure())
@@ -576,29 +575,6 @@ fn three_members_pair_two_and_never_mix_bytes() {
 }
 
 #[test]
-fn a_retired_portal_breaks_a_pipe_without_a_tunnel() {
-    watched(|dog| async move {
-        let community = deploy(2, |_| {});
-        let [member] = members(&community.manifest);
-        let mut connection = member.connect(both()).unwrap();
-        let mut state = dog.show("the pipe", connection.state());
-        member.retire();
-        let mut received = Vec::new();
-        let read = dog
-            .event("the pipe broke", connection.read_to_end(&mut received))
-            .await;
-        assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
-        // Broken by the retirement itself, not by patience running out.
-        let broken = dog.settled("the pipe ended", &mut state).await;
-        assert_eq!(
-            broken.ended(),
-            Some(End::Broken(Lost::Retired)),
-            "{broken:?}"
-        );
-    });
-}
-
-#[test]
 fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
     watched(|dog| async move {
         // Its Dropspots never answer, so every write is in flight until its request deadline.
@@ -629,7 +605,6 @@ async fn delivered_one_way(
     dog: &Dog,
     writer: &Arc<Member>,
     reader: &Arc<Member>,
-    close: bool,
 ) -> (Portal, Portal) {
     let mut writing = writer.connect(both()).unwrap();
     let mut reading = reader.connect(both()).unwrap();
@@ -641,13 +616,9 @@ async fn delivered_one_way(
     )
     .await
     .unwrap();
-    if close {
-        writing.close();
-    } else {
-        dog.event("the writer's end", writing.shutdown())
-            .await
-            .unwrap();
-    }
+    dog.event("the writer's end", writing.shutdown())
+        .await
+        .unwrap();
     let mut buffer = [0; 5];
     dog.event("the bytes arrived", reading.read_exact(&mut buffer))
         .await
@@ -661,41 +632,18 @@ async fn delivered_one_way(
 }
 
 #[test]
-fn a_closed_pipe_whose_end_arrived_is_delivered_when_its_portal_retires() {
-    watched(|dog| async move {
-        let community = deploy(4, |_| {});
-        let [writer, reader] = members(&community.manifest);
-        let (writing, mut reading) = delivered_one_way(&dog, &writer, &reader, true).await;
-        let mut written = writing.state();
-        // The peer vanishes without ending its side, after this side's member retired.
-        writer.retire();
-        reading.abort();
-        let settled = dog.settled("the closed pipe ended", &mut written).await;
-        assert_eq!(settled.ended(), Some(End::Delivered), "{settled:?}");
-    });
-}
-
-#[test]
 fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [writer, reader] = members(&community.manifest);
-        let (mut writing, mut reading) = delivered_one_way(&dog, &writer, &reader, false).await;
+        let (mut writing, mut reading) = delivered_one_way(&dog, &writer, &reader).await;
         let (mut written, mut read) = (writing.state(), reading.state());
-        // The peer vanishes without ending its side. Its member retires first, so it neither
-        // catches nor answers a knock again. This side then loses every established link, and its
-        // patience to find the peer again runs from the loss. Last, the peer's pipe aborts, so a
-        // tunnel still being set up cannot link the two again.
-        reader.retire();
-        let severed = dog
-            .event("every established link severed", writing.sever_tunnels())
-            .await;
-        assert!(severed >= 1);
+        // The peer vanishes without ending its side: its pipe aborts, which closes every tunnel
+        // and stops it finding, so nothing links the two again.
         reading.abort();
         dog.settled("the peer's pipe ended", &mut read).await;
-        // No link can be established once the peer's pipe has ended. This side closes only after
-        // it counted every established link lost, so its patience to find the peer again started
-        // before its linger and runs out first.
+        // This side closes only after it counted every established link lost, so its patience to
+        // find the peer again started before its linger and runs out first.
         let established = written.now().progress.established;
         dog.reach("every established link lost", &mut written, |state| {
             state.progress.lost >= established

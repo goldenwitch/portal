@@ -50,8 +50,7 @@ fn a_restarted_pitcher_is_discovered_again_on_its_new_axis() {
         tokio::spawn(async move { echo(pitcher.accept().await.unwrap()).await });
         let tunnel = dog
             .event("a tunnel to the second publication", catcher.catch())
-            .await
-            .unwrap();
+            .await;
         assert_eq!(
             dog.event("the echo", exchange(&tunnel, "again")).await,
             b"/echo again"

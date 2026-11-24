@@ -1,15 +1,10 @@
 //! Step 11: Handshake
 
-use std::{
-    net::SocketAddr,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use portal::{
-    CatcherStatus, Failure, OsEntropy, PitchTelemetry, PitcherStatus, PublicationStatus,
-    core::publication::Publication as Rounds, quinn, quinn::rustls::pki_types::CertificateDer,
-    transport::TunnelKey,
+    CatcherStatus, Failure, PitchTelemetry, PublicationStatus, quinn,
+    quinn::rustls::pki_types::CertificateDer, transport::TunnelKey,
 };
 use tokio::{
     net::UdpSocket,
@@ -17,10 +12,8 @@ use tokio::{
 };
 
 use crate::support::{
-    network::{
-        Discoveries, deploy, echo, emitting, exchange, fence, loopback, members, publishing, send,
-    },
-    watchdog::{WATCHDOG, watched},
+    network::{Discoveries, deploy, echo, exchange, fence, loopback, members, publishing},
+    watchdog::watched,
 };
 
 fn peer_key(connection: &quinn::Connection) -> Vec<u8> {
@@ -56,7 +49,6 @@ fn concurrent_tunnels_hold_distinct_keys_each_from_its_own_knock() {
                 tokio::join!(first.catch(), second.catch())
             })
             .await;
-        let (one, two) = (one.unwrap(), two.unwrap());
         assert_ne!(one.window(), two.window(), "each window answers one knock");
         assert_eq!(
             dog.event("an exchange on the first tunnel", exchange(&one, "one"))
@@ -356,7 +348,7 @@ fn a_handshake_that_comes_after_its_publication_retired_gets_no_packet() {
         tokio::select! {
             caught = &mut catch => panic!(
                 "the catch ended before its dial reached the relay: {:?}",
-                caught.map(|tunnel| tunnel.window())
+                caught.window()
             ),
             dialed = dog.event(
                 "the dial after the answered knock, held at the relay",
@@ -434,7 +426,7 @@ fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
         tokio::select! {
             caught = &mut catch => panic!(
                 "the catch ended before the pitcher began its handshake: {:?}",
-                caught.map(|tunnel| tunnel.window())
+                caught.window()
             ),
             begun = dog.event(
                 "the pitcher's first handshake packet, after its reply",
@@ -463,8 +455,8 @@ fn a_publication_retired_mid_handshake_yields_no_tunnel_on_either_side() {
         relay.release();
         let failed = tokio::select! {
             caught = &mut catch => panic!(
-                "a publication retired mid-handshake yielded a tunnel, or the catch ended: {:?}",
-                caught.map(|tunnel| tunnel.window())
+                "a publication retired mid-handshake yielded a tunnel: {:?}",
+                caught.window()
             ),
             failed = dog.reach(
                 "the catcher's dial failed",
@@ -487,7 +479,7 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         dog.show("the first catcher", catcher.state());
         let accepting = pitcher.clone();
         tokio::spawn(async move { echo(accepting.accept().await.unwrap()).await });
-        let tunnel = dog.event("the first catch", catcher.catch()).await.unwrap();
+        let tunnel = dog.event("the first catch", catcher.catch()).await;
         // The pitcher publishes its tunnel a moment after the catcher's dial returns.
         dog.reach(
             "the pitcher's side of the tunnel",
@@ -515,21 +507,8 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         )
         .await;
 
-        pitcher_portal.retire();
+        publication.retire();
         assert_eq!(publication.state().now().status, PublicationStatus::Retired);
-        dog.wait_for(
-            "the pitcher retired with its member",
-            &mut pitcher.state(),
-            PitcherStatus::Retired,
-        )
-        .await;
-        assert_eq!(
-            pitcher
-                .publish(pitcher.local_addresses().to_vec())
-                .unwrap_err()
-                .failure(),
-            Failure::PublicationInactive
-        );
         assert_eq!(
             dog.event(
                 "an exchange on the completed tunnel",
@@ -545,13 +524,10 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
         let late = late_portal.catcher();
         let mut late_state = dog.show("the late catcher", late.state());
         let knocked = tokio::select! {
-            caught = late.catch() => match caught {
-                Ok(tunnel) => panic!(
-                    "a retired window yielded a tunnel to {}",
-                    tunnel.quic().remote_address()
-                ),
-                Err(error) => panic!("the late catch ended: {error}"),
-            },
+            tunnel = late.catch() => panic!(
+                "a retired window yielded a tunnel to {}",
+                tunnel.quic().remote_address()
+            ),
             knocked = dog.reach(
                 "the late catcher's first knock",
                 &mut late_state,
@@ -572,81 +548,5 @@ fn retirement_ends_publishing_but_a_completed_tunnel_keeps_working() {
             "{pitch:?}, {retired:?}"
         );
         assert_eq!(late_state.now().catch.answered, 0);
-    });
-}
-
-#[test]
-fn a_catch_fails_at_once_when_its_portal_retires_mid_dial() {
-    watched(|dog| async move {
-        // A handshake budget and idle timeout past the watchdog, so only retirement can end the
-        // dial.
-        let community = deploy(4, |settings| {
-            let past_the_watchdog = 2 * WATCHDOG.as_secs();
-            settings.lifecycle.handshake_budget_seconds = past_the_watchdog;
-            settings.lifecycle.idle_timeout_seconds = past_the_watchdog;
-        });
-        let [member] = members(&community.manifest);
-        // A pitcher by hand: it publishes the address of a socket that answers a knock and
-        // never answers the handshake that follows.
-        let pitcher = UdpSocket::bind(loopback()).await.unwrap();
-        let address = pitcher.local_addr().unwrap();
-        let rounds = Rounds::new(*member.parameters(), vec![address], &mut OsEntropy).unwrap();
-        let rounds = Arc::new(Mutex::new(rounds));
-        let emitting = emitting(&member, rounds.clone());
-        let catcher = member.catcher();
-        let mut state = dog.show("the catcher", catcher.state());
-        let catching =
-            tokio::spawn(async move { catcher.catch().await.err().map(|error| error.failure()) });
-        let mut buffer = [0; 2048];
-        loop {
-            let (length, source) = dog
-                .event("a knock", pitcher.recv_from(&mut buffer))
-                .await
-                .unwrap();
-            let answered = rounds.lock().unwrap().answer(&buffer[..length], 0);
-            if let Some(Ok(answer)) = answered {
-                let reply = answer.knock_key.reply(&answer.pin_c, &[7; 32]);
-                pitcher.send_to(&reply, source).await.unwrap();
-                break;
-            }
-        }
-        emitting.abort();
-
-        dog.wait_for("the catch dialing", &mut state, CatcherStatus::Dialing)
-            .await;
-        member.retire();
-        let failure = dog
-            .event("the catch ending with its member", catching)
-            .await
-            .unwrap();
-        assert_eq!(failure, Some(Failure::InvalidState));
-    });
-}
-
-#[test]
-fn a_retired_portal_never_answers_a_knock() {
-    watched(|dog| async move {
-        let community = deploy(4, |_| {});
-        let [member] = members(&community.manifest);
-        let (pitcher, publication) = publishing(&dog, &member);
-        let address = pitcher.local_addresses()[0];
-        // A fresh window, so retirement, not its knock lifetime, is what ends it.
-        let mut discoveries = Discoveries::new(&community.manifest, member.key(), &publication);
-        let discovery = discoveries.fresh(&dog).await;
-        member.retire();
-
-        // No live window is left to fence with, but a knock's verdict is published before any
-        // reply could be sent.
-        let (_, _, datagram) = discoveries.knock(&discovery);
-        let _socket = send(address, &datagram).await;
-        let pitch = dog
-            .reach("the knock judged", &mut pitcher.state(), |state| {
-                state.pitch.datagrams >= 1
-            })
-            .await
-            .pitch;
-        assert_eq!(pitch.datagrams, 1);
-        assert_eq!(pitch.unkeyed, 1);
-        assert_eq!(pitch.answered, 0);
     });
 }

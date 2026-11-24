@@ -47,10 +47,9 @@ accept(admission) -> Connection                  # the pitcher
   `handshake_budget_seconds` of the knock's reply, by its own monotonic
   clock, and fail with `DeadlineExceeded`. The budget is a local duration, so
   the two clocks never need to agree.
-- The pitcher MUST complete a handshake only if its `Portal` and the window's
-  publication are still active, serialized with their retirement, and MUST
-  otherwise fail it with `PublicationInactive`, so a retired publication never
-  yields a tunnel.
+- The pitcher MUST complete a handshake only if the window's publication is
+  still active, serialized with its retirement, and MUST otherwise fail it
+  with `PublicationInactive`, so a retired publication never yields a tunnel.
 - Each side MUST set QUIC's `max_idle_timeout` to `idle_timeout_seconds`.
   The connection lives as long as it is not idle that long, and QUIC's own
   keep-alive is how a side keeps it: each side SHOULD send a PING whenever
