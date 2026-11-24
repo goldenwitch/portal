@@ -15,7 +15,6 @@ use crate::{
     encoding,
     entropy::{self, Entropy},
     failure::Failure,
-    manifest::{Component, Components},
 };
 
 /// SHA-256 (FIPS 180-4), which takes no configuration.
@@ -30,14 +29,6 @@ impl Sha256 {
             hasher.update(part);
         }
         hasher.finalize().into()
-    }
-}
-
-impl Component for Sha256 {
-    const ALGORITHM: &'static str = "SHA-256";
-
-    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
-        configuration.is_empty().then_some(Self)
     }
 }
 
@@ -69,19 +60,6 @@ impl Hmac {
             mac.update(part);
         }
         mac
-    }
-}
-
-impl Component for Hmac {
-    const ALGORITHM: &'static str = "HMAC";
-
-    fn read(configuration: &[(&str, &str)], components: &Components<'_>) -> Option<Self> {
-        let [("hash", hash)] = configuration else {
-            return None;
-        };
-        Some(Self {
-            hash: components.resolve(hash)?,
-        })
     }
 }
 
@@ -132,17 +110,6 @@ impl ChaCha20Poly1305 {
         match self.nonce {
             Nonce::Zero => chacha20poly1305::Nonce::default(),
         }
-    }
-}
-
-impl Component for ChaCha20Poly1305 {
-    const ALGORITHM: &'static str = "ChaCha20Poly1305";
-
-    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
-        let [("nonce", "zero")] = configuration else {
-            return None;
-        };
-        Some(Self { nonce: Nonce::Zero })
     }
 }
 
@@ -212,14 +179,6 @@ fn signed(label: &str, parts: &[&[u8]]) -> Vec<u8> {
     message
 }
 
-impl Component for Ed25519 {
-    const ALGORITHM: &'static str = "Ed25519";
-
-    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
-        configuration.is_empty().then_some(Self)
-    }
-}
-
 /// X25519 (RFC 7748), which takes no configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X25519;
@@ -269,14 +228,6 @@ impl X25519 {
                 .to_bytes(),
         );
         (*agreed != [0; 32]).then_some(agreed)
-    }
-}
-
-impl Component for X25519 {
-    const ALGORITHM: &'static str = "X25519";
-
-    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
-        configuration.is_empty().then_some(Self)
     }
 }
 

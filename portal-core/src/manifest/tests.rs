@@ -104,80 +104,182 @@ fn the_protocol_block_matches_the_specification() {
     assert_eq!(block, PROTOCOL_BLOCK);
 }
 
+/// One table of the Protocol block: its `key = "value"` lines, in the block's order.
+fn table(name: &str) -> Vec<(&'static str, &'static str)> {
+    let header = alloc::format!("[{name}]");
+    PROTOCOL_BLOCK
+        .split("\n\n")
+        .find(|table| table.lines().next() == Some(header.as_str()))
+        .unwrap_or_else(|| panic!("the block has no {header}"))
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let (key, value) = line.split_once(" = ").expect("key = value");
+            (key, value.trim_matches('"'))
+        })
+        .collect()
+}
+
+/// What the block declares for the component `name`: its `algorithm`, then its configuration.
+fn declared(name: &str) -> Vec<(&'static str, &'static str)> {
+    table(&alloc::format!("protocol.components.{name}"))
+}
+
+// Whether the block's component `name` is the one given: its type by `algorithm`, its
+// configuration line for line, and each part the component its line names.
+
+fn is_hash(name: &str, Sha256: Sha256) -> bool {
+    declared(name) == [("algorithm", "SHA-256")]
+}
+
+fn is_mac(name: &str, mac: Hmac) -> bool {
+    matches!(
+        declared(name)[..],
+        [("algorithm", "HMAC"), ("hash", hash)] if is_hash(hash, mac.hash)
+    )
+}
+
+fn is_aead(name: &str, aead: ChaCha20Poly1305) -> bool {
+    let Nonce::Zero = aead.nonce;
+    declared(name) == [("algorithm", "ChaCha20Poly1305"), ("nonce", "zero")]
+}
+
+fn is_scalars(name: &str, scalars: Ed25519Scalars) -> bool {
+    let ScalarEncoding::LittleEndian32 = scalars.encoding;
+    declared(name)
+        == [
+            ("algorithm", "Ed25519 scalar field"),
+            ("encoding", "32-bytes-little-endian"),
+        ]
+}
+
+fn is_sharing(name: &str, shamir: Shamir) -> bool {
+    matches!(
+        declared(name)[..],
+        [("algorithm", "Shamir"), ("field", field)] if is_scalars(field, shamir.field)
+    )
+}
+
+fn is_signature(name: &str, Ed25519: Ed25519) -> bool {
+    declared(name) == [("algorithm", "Ed25519")]
+}
+
+fn is_agreement(name: &str, X25519: X25519) -> bool {
+    declared(name) == [("algorithm", "X25519")]
+}
+
+/// The composition is written out in code, and the block is fixed in the specification. This
+/// reads the block as `spec/manifest.md` says a reader does, each component by its type and
+/// each role by the component it names, and holds the two together: a change to either alone
+/// fails here.
 #[test]
-fn every_role_holds_the_component_its_slot_names() {
-    let mac = |label| MacRole {
-        component: Hmac { hash: Sha256 },
-        label,
+fn the_composition_is_the_one_the_block_declares() {
+    // Named field by field, so a role added to the composition is added here too.
+    let Protocol {
+        community_hash,
+        group_key,
+        pitch_key,
+        pitch,
+        address_key,
+        addresses,
+        window_key,
+        knock_key,
+        knock,
+        knock_reply,
+        pin,
+        session,
+        session_agreement,
+        rejoin_key,
+    } = Protocol::COMPOSITION;
+    let roles = table("protocol.roles");
+    let named = |role: &str| {
+        roles
+            .iter()
+            .find(|(name, _)| *name == role)
+            .unwrap_or_else(|| panic!("the block has no role {role}"))
+            .1
     };
-    let aead = ChaCha20Poly1305 { nonce: Nonce::Zero };
-    let shamir = Shamir {
-        field: Ed25519Scalars {
-            encoding: ScalarEncoding::LittleEndian32,
-        },
+    let mac = |role: &'static str, held: MacRole| {
+        (role, is_mac(named(role), held.component), Some(held.label))
     };
-    assert_eq!(
-        *Manifest::new(settings()).unwrap().protocol(),
-        Protocol {
-            community_hash: Sha256,
-            group_key: mac("portal.group"),
-            pitch_key: mac("portal.pitch.key"),
-            pitch: aead,
-            address_key: mac("portal.window.addresses"),
-            addresses: aead,
-            window_key: shamir,
-            knock_key: mac("portal.knock.key"),
-            knock: mac("portal.knock"),
-            knock_reply: mac("portal.knock.reply"),
-            pin: Sha256,
-            session: SignRole {
-                component: Ed25519,
-                label: "portal.session",
-            },
-            session_agreement: X25519,
-            rejoin_key: mac("portal.session.rejoin"),
-        }
-    );
+    // Each role, whether the block names its component for it, and its label if it takes one.
+    let composed = [
+        (
+            "community_hash",
+            is_hash(named("community_hash"), community_hash),
+            None,
+        ),
+        mac("group_key", group_key),
+        mac("pitch_key", pitch_key),
+        ("pitch", is_aead(named("pitch"), pitch), None),
+        mac("address_key", address_key),
+        ("addresses", is_aead(named("addresses"), addresses), None),
+        (
+            "window_key",
+            is_sharing(named("window_key"), window_key),
+            None,
+        ),
+        mac("knock_key", knock_key),
+        mac("knock", knock),
+        mac("knock_reply", knock_reply),
+        ("pin", is_hash(named("pin"), pin), None),
+        (
+            "session",
+            is_signature(named("session"), session.component),
+            Some(session.label),
+        ),
+        (
+            "session_agreement",
+            is_agreement(named("session_agreement"), session_agreement),
+            None,
+        ),
+        mac("rejoin_key", rejoin_key),
+    ];
+
+    // The block lists these roles and no other, in this order.
+    let listed: Vec<_> = roles.iter().map(|(role, _)| *role).collect();
+    let held: Vec<_> = composed.iter().map(|(role, _, _)| *role).collect();
+    assert_eq!(listed, held);
+    for (role, is_the_blocks, _) in composed {
+        assert!(is_the_blocks, "{role}");
+    }
+    // Each role that takes a label has the block's label of its name, and the block labels no
+    // other role.
+    let labeled: Vec<_> = composed
+        .iter()
+        .filter_map(|(role, _, label)| label.map(|label| (*role, label)))
+        .collect();
+    assert_eq!(table("protocol.labels"), labeled);
 }
 
 #[test]
-fn a_composition_reads_only_when_every_slot_resolves() {
+fn a_manifest_holds_the_protocol_block_and_no_other() {
     let text = manifest_text();
-    assert!(Protocol::read(&text).is_some());
     for (from, to) in [
-        // A role named for a component that does not provide what it needs.
+        // A role named for another component, or for none.
         ("group_key = \"hmac\"", "group_key = \"sha256\""),
-        // A slot named for no component.
         ("pin = \"sha256\"", "pin = \"missing\""),
-        // A part of the wrong type.
+        ("session = \"signature\"", "session = \"hmac\""),
+        (
+            "session_agreement = \"agreement\"",
+            "session_agreement = \"signature\"",
+        ),
+        // A component of another type, or with other configuration.
         ("\nhash = \"sha256\"", "\nhash = \"aead\""),
-        // A type this crate does not have.
         ("algorithm = \"HMAC\"", "algorithm = \"HMAC-2\""),
-        // Configuration its type does not take.
         ("nonce = \"zero\"", "nonce = \"counter\""),
         (
             "algorithm = \"SHA-256\"\n",
             "algorithm = \"SHA-256\"\nrounds = \"64\"\n",
         ),
-        // A label that is not the one its role writes, or is missing.
+        // A label changed or missing.
         ("\"portal.knock.reply\"", "\"portal.knock.answer\""),
         ("address_key = \"portal.window.addresses\"\n", ""),
-        (
-            "session = \"portal.session\"",
-            "session = \"portal.sessions\"",
-        ),
-        // A role that takes a label named for a component of another kind.
-        ("session = \"signature\"", "session = \"hmac\""),
         // A role left out, added, or out of order.
         ("knock = \"hmac\"\n", ""),
         (
             "rejoin_key = \"hmac\"\n",
             "rejoin_key = \"hmac\"\nextra = \"sha256\"\n",
-        ),
-        // A role named for a component that agrees on nothing.
-        (
-            "session_agreement = \"agreement\"",
-            "session_agreement = \"signature\"",
         ),
         (
             "knock = \"hmac\"\nknock_reply = \"hmac\"\n",
@@ -186,8 +288,6 @@ fn a_composition_reads_only_when_every_slot_resolves() {
     ] {
         let changed = text.replace(from, to);
         assert_ne!(changed, text, "{from}");
-        assert!(Protocol::read(&changed).is_none(), "{to}");
-        // The canonical form admits none of them either.
         assert!(parse_text(&changed).is_err(), "{to}");
     }
 }

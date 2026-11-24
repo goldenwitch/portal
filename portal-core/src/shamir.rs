@@ -9,7 +9,6 @@ use zeroize::Zeroize;
 use crate::{
     entropy::{self, Entropy},
     failure::Failure,
-    manifest::{Component, Components},
 };
 
 /// The Ed25519 scalar field (RFC 8032): the integers modulo ℓ, written as its configuration
@@ -50,19 +49,6 @@ impl Ed25519Scalars {
         let scalar = Scalar::from_bytes_mod_order_wide(&wide);
         wide.zeroize();
         Ok(scalar)
-    }
-}
-
-impl Component for Ed25519Scalars {
-    const ALGORITHM: &'static str = "Ed25519 scalar field";
-
-    fn read(configuration: &[(&str, &str)], _: &Components<'_>) -> Option<Self> {
-        let [("encoding", "32-bytes-little-endian")] = configuration else {
-            return None;
-        };
-        Some(Self {
-            encoding: ScalarEncoding::LittleEndian32,
-        })
     }
 }
 
@@ -107,19 +93,6 @@ impl Shamir {
             secret += yi * numerator * denominator.invert();
         }
         secret
-    }
-}
-
-impl Component for Shamir {
-    const ALGORITHM: &'static str = "Shamir";
-
-    fn read(configuration: &[(&str, &str)], components: &Components<'_>) -> Option<Self> {
-        let [("field", field)] = configuration else {
-            return None;
-        };
-        Some(Self {
-            field: components.resolve(field)?,
-        })
     }
 }
 

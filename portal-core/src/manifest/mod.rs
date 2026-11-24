@@ -16,7 +16,6 @@ use core::{
 
 use crate::{crypto::Sha256, encoding};
 
-pub(crate) use protocol::{Component, Components};
 pub use protocol::{Labeled, MacRole, PROTOCOL_BLOCK, Protocol, SignRole};
 
 /// `L` of the community hash.
@@ -27,7 +26,6 @@ pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     settings: ManifestSettings,
-    protocol: Protocol,
     bytes: Vec<u8>,
     community_hash: [u8; 32],
 }
@@ -39,12 +37,9 @@ impl Manifest {
             return Err(ManifestError::Constraints(violations));
         }
         let bytes = render::render(&settings);
-        let text = core::str::from_utf8(&bytes).expect("the canonical form is ASCII");
-        let protocol = Protocol::read(text).expect("every role of the Protocol block resolves");
-        let community_hash = community_hash(&protocol.community_hash, &bytes);
+        let community_hash = community_hash(&Protocol::COMPOSITION.community_hash, &bytes);
         Ok(Self {
             settings,
-            protocol,
             bytes,
             community_hash,
         })
@@ -92,9 +87,10 @@ impl Manifest {
         &self.settings
     }
 
-    /// The composition: the component that fills each role.
+    /// The composition: the component that fills each role. Every manifest holds the one
+    /// Protocol block, and so the one composition.
     pub fn protocol(&self) -> &Protocol {
-        &self.protocol
+        &Protocol::COMPOSITION
     }
 
     pub fn as_bytes(&self) -> &[u8] {
