@@ -1,5 +1,6 @@
-# Shared by ci/loopback.sh and ci/bridge.sh: mint keys for a deployed community, run two
-# members' portals and an outsider's through it, and check what came out of each.
+# Shared by ci/loopback.sh and ci/bridge.sh: where the binaries and a community's hosts are,
+# keys for a deployed community, and the checks on what a member's and an outsider's portal
+# report.
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # PORTAL_BIN points at binaries built in another target directory.

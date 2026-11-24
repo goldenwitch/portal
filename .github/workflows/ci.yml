@@ -84,9 +84,9 @@ jobs:
 
   # The committed reference communities are what their sources mint, and portals
   # rendezvous through each with its Dropspots deployed as their own processes or
-  # containers at their listed addresses: two members' messages cross, and an
-  # outsider reads the same Dropspots and finds no one. What each run checks is
-  # ci/common.sh's.
+  # containers at their listed addresses. The loopback community is the simple
+  # case and the bridge community the hard one; in both an outsider reads the
+  # same Dropspots and finds no one.
   communities:
     name: Dropspot communities
     runs-on: ubuntu-24.04
@@ -120,14 +120,36 @@ jobs:
             cmp "$RUNNER_TEMP/$name.hash" "communities/$name.hash"
           done
 
-      # Every Dropspot on one host, at full coverage, with no privileges needed.
+      # The simple case: every Dropspot on one host, at full coverage, with no
+      # privileges needed. Two members that both pitch and catch exchange a message.
       - name: Loopback community, one Dropspot process per index
         run: ci/loopback.sh
 
-      # Dropspots on IPv4 and IPv6 addresses, at partial coverage and the
-      # reference values of spec/settings.md.
+      # The hard case: Dropspots on IPv4 and IPv6 addresses, at partial coverage and
+      # the reference values of spec/settings.md. A member that only pitches and one
+      # that only catches hold a conversation, and the catching one is taken off the
+      # network partway through for longer than a tunnel survives silence.
       - name: Bridge community, one Dropspot container per index
         run: ci/bridge.sh
+
+  # The end-to-end tests pass many times over, several copies at once. A race in the
+  # session shows only under load, and one run of each test passes most days.
+  repeated:
+    name: End to end, repeated
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run the end-to-end tests twenty times, two at once
+        run: ci/stress.sh 2 10
 
   # Every formula in the Markdown docs draws on GitHub: it comes through GitHub's
   # Markdown parser unchanged, MathJax renders it, it uses no macro GitHub refuses,
