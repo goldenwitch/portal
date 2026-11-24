@@ -3,6 +3,7 @@
 # shows only under load, and one run of each test passes most days.
 #
 # Usage: ci/stress.sh [COPIES [ROUNDS]]: 3 copies at once, 10 rounds each, by default.
+# It needs jq.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,10 +13,15 @@ rounds=${2:-10}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Built once. Cargo names the test's executable as it builds it.
-binary=$(cargo test -p portal-cli --test rendezvous --no-run 2>&1 |
-    sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
-[[ -x $binary ]]
+# Built once, with what the build reports in view. Cargo then says which executable it built;
+# its messages for a person change with the terminal's colours, so this reads the JSON ones.
+cargo test -p portal-cli --test rendezvous --no-run
+binary=$(cargo test -p portal-cli --test rendezvous --no-run --message-format=json 2>/dev/null |
+    jq -r 'select(.executable and .target.name == "rendezvous").executable')
+if [[ ! -x $binary ]]; then
+    echo "Cargo named no executable for the end-to-end tests: \"$binary\"" >&2
+    exit 1
+fi
 
 run() {
     local copy=$1 round
