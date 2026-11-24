@@ -170,14 +170,14 @@ equals the honest load of $\Phi T / (W L)$ open publications.
 
 A catcher completes a rendezvous with any observed window, so denial lasts
 only as long as the flood. Holding success at $s_f$ for a time D costs
-$\Phi S\, D / L$ bytes, and the catcher still completes within D with
+$`\Phi S\, D / L`$ bytes, and the catcher still completes within D with
 probability at least
 
 ```math
 1 - \left(1 - s_f\right)^{\lfloor (D - E) / (G T) \rfloor}
 ```
 
-A pause in the flood of about $(K - 1)\,T + L$ returns a watching catcher to
+A pause in the flood of about $`(K - 1)\,T + L`$ returns a watching catcher to
 $p_h$ for enough rounds of one window to complete it.
 
 ## Withholding
@@ -240,10 +240,10 @@ With $W = N$, every round writes every Dropspot:
   poll interval, whatever N is.
 - Spread stops a window by pulling either quorum below its count, whichever
   takes less: at
-  $\pi_f \approx \max\!\left(1 - (1 - q)^{1/G},\; 1 - (1 - q_r)^{1/N}\right)$,
+  $`\pi_f \approx \max\!\left(1 - (1 - q)^{1/G},\; 1 - (1 - q_r)^{1/N}\right)`$,
   with $p_f = \pi_f / (a + \pi_f (1 - a))$ when $h$ is large, it costs
   $\Phi \approx N M \ln(p_h / p_f)$ writes per poll interval. A longer window
   or a lower quorum lowers $\pi_f$ and so raises the cost.
 - Deny needs $B \ge N - Q + 1$ whole Dropspots, costing
-  $\Phi \approx (N - Q + 1)\, M \ln\frac{p_h}{p_d}$ writes per poll interval.
+  $`\Phi \approx (N - Q + 1)\, M \ln\frac{p_h}{p_d}`$ writes per poll interval.
   The flooder pays the cheaper of the two.

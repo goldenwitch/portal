@@ -36,7 +36,7 @@ the bytes, so a pitch counts only where it was written.
 - $w_1 < \cdots < w_n$ are the windows that cover round `r`:
   `max(r, window_rounds - 1)` through `r + window_rounds - 1`.
 - `padding` is as many 0 bits as make
-  $\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}$. A round's contents
+  $`\lvert\mathtt{pitch}\rvert = \mathtt{slot\_size\_bytes}`$. A round's contents
   fit in one pitch when the pitch with no padding is no longer than that.
 - Each pitch MUST draw its own `salt`, which gives it its own `sealing_key`,
   so the zero nonce never repeats under a key. The pitches of a round are

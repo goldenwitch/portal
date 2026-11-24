@@ -128,3 +128,17 @@ jobs:
       # reference values of spec/settings.md.
       - name: Bridge community, one Dropspot container per index
         run: ci/bridge.sh
+
+  # Every formula in the Markdown docs draws on GitHub: it comes through GitHub's
+  # Markdown parser unchanged, MathJax renders it, it uses no macro GitHub refuses,
+  # and no line of it runs past the page. ci/math.py says how each is checked.
+  formulas:
+    name: Formulas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Check the formulas
+        run: ci/math.sh

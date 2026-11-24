@@ -18,8 +18,8 @@ portals that started a session can continue it or find it again.
     \mathtt{pin}_c \Vert \mathtt{pin}_p \Vert
     \mathtt{agreement\_public}) \\
 \mathtt{rejoin\_key} &= \mathrm{MAC}(\mathtt{group\_key},
-  \mathrm{Text}(\mathtt{"portal.session.rejoin"}) \Vert
-  \mathrm{Agree}(\mathtt{agreement\_private},
+  \mathrm{Text}(\mathtt{"portal.session.rejoin"}) \Vert \\
+  &\qquad \mathrm{Agree}(\mathtt{agreement\_private},
     \mathtt{agreement\_public}') \Vert
   \mathtt{session\_public}_{<} \Vert \mathtt{session\_public}_{>})
 \end{aligned}
@@ -31,8 +31,8 @@ portals that started a session can continue it or find it again.
   MUST serve only that session.
 - $\mathtt{pin}_c$ and $\mathtt{pin}_p$ are the tunnel's two pins, from
   Step 10.
-- $\mathtt{agreement\_public}'$ is the peer's.
-  $\mathtt{session\_public}_{<}$ and $\mathtt{session\_public}_{>}$ are the
+- $`\mathtt{agreement\_public}'`$ is the peer's.
+  $`\mathtt{session\_public}_{<}`$ and $`\mathtt{session\_public}_{>}`$ are the
   two sides' `session_public`, the lesser first as byte strings.
 
 ## Joining
