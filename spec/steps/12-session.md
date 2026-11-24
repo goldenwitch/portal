@@ -20,8 +20,9 @@ portals that started a session can continue it or find it again.
 \mathtt{rejoin\_key} &= \mathrm{MAC}(\mathtt{group\_key},
   \mathrm{Text}(\texttt{"portal.session.rejoin"}) \parallel {} \\
   &\qquad \mathrm{Agree}(\mathtt{agreement\_private},
-    \mathtt{agreement\_public}') \parallel
-  \mathtt{session\_public}_{<} \parallel \mathtt{session\_public}_{>})
+    \mathtt{agreement\_public}') \parallel {} \\
+  &\qquad \min(\mathtt{session\_public}, \mathtt{session\_public}') \parallel
+  \max(\mathtt{session\_public}, \mathtt{session\_public}'))
 \end{aligned}
 ```
 
@@ -31,9 +32,8 @@ portals that started a session can continue it or find it again.
   MUST serve only that session.
 - $\mathtt{pin}_c$ and $\mathtt{pin}_p$ are the tunnel's two pins, from
   Step 10.
-- $`\mathtt{agreement\_public}'`$ is the peer's.
-  $`\mathtt{session\_public}_{<}`$ and $`\mathtt{session\_public}_{>}`$ are the
-  two sides' `session_public`, the lesser first as byte strings.
+- A primed name is the peer's. $\min$ and $\max$ are the lesser and the
+  greater of the two keys as byte strings.
 
 ## Joining
 
