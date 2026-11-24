@@ -162,10 +162,6 @@ impl PitcherTunnel {
             Err(error) => Err(Error::tunnel(error)),
         }
     }
-
-    pub fn close(&self) {
-        self.connection.close(H3_NO_ERROR.into(), b"");
-    }
 }
 
 /// The catcher's ready tunnel: an HTTP/3 client connection to the pitcher of one window.

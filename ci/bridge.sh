@@ -10,13 +10,9 @@
 # - A path broken for real partway through. The asker is taken off the network for longer
 #   than a tunnel survives silence, then put back, and the conversation has to go on.
 # - An outsider, of another group, that reads the same Dropspots and finds no one.
-#
-# PORTAL_BRIDGE_IPV6=0 deploys only the IPv4 half; the community then has eight Dropspots
-# withheld, fewer than its withholding floor.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
-ipv6=${PORTAL_BRIDGE_IPV6:-1}
 network=portal-bridge
 # The containers run the host's binaries, mounted in, so the image's C library must be at least
 # as new as the host's; ubuntu:24.04 matches the CI runner.
@@ -48,11 +44,8 @@ trap cleanup EXIT
 
 # A container given only an IPv6 address, as an IPv6 Dropspot is, gets an IPv4 one
 # automatically; the range keeps those clear of the listed hosts and the portals'.
-subnets=(--subnet 10.77.0.0/24 --ip-range 10.77.0.192/26)
-if ((ipv6)); then
-    subnets+=(--ipv6 --subnet fd77:77::/64)
-fi
-docker network create --label portal-bridge "${subnets[@]}" "$network" >/dev/null
+docker network create --label portal-bridge --subnet 10.77.0.0/24 --ip-range 10.77.0.192/26 \
+    --ipv6 --subnet fd77:77::/64 "$network" >/dev/null
 
 run() {
     docker run -d --label portal-bridge --network "$network" \
@@ -60,49 +53,35 @@ run() {
         "$@" >/dev/null
 }
 
-# Without IPv6, the IPv6 Dropspots are skipped and the rest keep their indices.
 index=0
-deployed=0
 for host in $(hosts bridge); do
     if [[ $host == *:* ]]; then
         address=(--ip6 "$host")
-        ((ipv6)) || { index=$((index + 1)); continue; }
     else
         address=(--ip "$host")
     fi
     run --name "dropspot-$index" "${address[@]}" "$image" \
         /opt/portal/portal-dropspot --community /communities/bridge.community --index "$index"
     index=$((index + 1))
-    deployed=$((deployed + 1))
 done
 # A Dropspot that exited at start, unable to bind its address say, fails here rather than as a
 # portal that finds no one.
 running=$(docker ps -q --filter label=portal-bridge --filter status=running | wc -l)
-echo "Deployed $deployed of $index Dropspots; $running running"
-((running == deployed))
+echo "Deployed $index Dropspots; $running running"
+((running == index))
 mint_keys bridge
 
 # The server, at 10.77.0.100 and fd77:77::100, listening on both and catching no one.
-server_address=(--ip 10.77.0.100)
-server_listen=(--listen 10.77.0.100:7000)
-if ((ipv6)); then
-    server_address+=(--ip6 fd77:77::100)
-    server_listen+=(--listen '[fd77:77::100]:7000')
-fi
-run --name server "${server_address[@]}" -v "$work/member:/key:ro" "$image" \
-    sh /ci/serve.sh /opt/portal/examples/open /key/portal.key "${server_listen[@]}" --timeout 300
+run --name server --ip 10.77.0.100 --ip6 fd77:77::100 -v "$work/member:/key:ro" "$image" \
+    sh /ci/serve.sh /opt/portal/examples/open /key/portal.key \
+    --listen 10.77.0.100:7000 --listen '[fd77:77::100]:7000' --timeout 300
 # The asker, at whatever address the network gives it, listening nowhere.
 run --name asker -v "$work/member:/key:ro" "$image" \
     sh /ci/ask.sh /opt/portal/examples/open "$rounds" "$pause" /key/portal.key --catch --timeout 300
 # The outsider both pitches and catches, as in ci/loopback.sh, and its timeout is how long it
 # reads.
-outsider_listen="--listen '10.77.0.102:7000'"
-outsider_address=(--ip 10.77.0.102)
-if ((ipv6)); then
-    outsider_address+=(--ip6 fd77:77::102)
-    outsider_listen+=" --listen '[fd77:77::102]:7000'"
-fi
-run --name outsider "${outsider_address[@]}" -v "$work/outsider:/key:ro" "$image" sh -c \
+outsider_listen="--listen 10.77.0.102:7000 --listen '[fd77:77::102]:7000'"
+run --name outsider --ip 10.77.0.102 --ip6 fd77:77::102 -v "$work/outsider:/key:ro" "$image" sh -c \
     "echo 'hello from an outsider' | /opt/portal/examples/open /key/portal.key $outsider_listen --catch --timeout 15"
 
 # The path breaks once the conversation is under way, and comes back after the tunnel is lost.

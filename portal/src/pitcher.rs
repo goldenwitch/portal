@@ -55,19 +55,11 @@ pub enum PublicationStatus {
     Retired,
     /// `publication_lifetime_seconds` passed on the portal clock.
     Expired,
-    /// It emitted the last round a publication may.
-    Exhausted,
 }
 
 impl Status for PublicationStatus {
     fn is_valid(self, to: Self) -> bool {
-        matches!(
-            (self, to),
-            (
-                Self::Active,
-                Self::Retired | Self::Expired | Self::Exhausted
-            )
-        )
+        matches!((self, to), (Self::Active, Self::Retired | Self::Expired))
     }
 }
 
@@ -685,12 +677,8 @@ async fn emit_rounds(
                     });
                     Some(round)
                 }
-                Err(Failure::PublicationInactive) => {
-                    // `end` takes the rounds lock itself.
-                    drop(rounds);
-                    shared.end(&member, PublicationStatus::Exhausted);
-                    return;
-                }
+                // Step 4 ends a publication before round 2^64 - window_rounds, which none
+                // reaches: a round takes its own millisecond of a clock that counts 2^63.
                 Err(failure) => {
                     shared.state.update(|state| {
                         state.writes.unwritten_rounds += 1;

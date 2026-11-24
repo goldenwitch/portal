@@ -19,7 +19,7 @@ the Internet. To deploy them on a Linux host:
 cargo build --release -p portal-dropspot -p portal-cli
 cargo build --release -p portal --example open
 ci/loopback.sh
-ci/bridge.sh   # needs Docker; PORTAL_BRIDGE_IPV6=0 without IPv6
+ci/bridge.sh   # needs Docker with IPv6
 ```
 
 To change a community, edit its source and mint it again:
