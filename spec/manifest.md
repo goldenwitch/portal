@@ -243,8 +243,8 @@ Let `M` be the manifest's canonical form and `L` the ASCII bytes of
 
 ```math
 \mathtt{community\_hash} =
-  \operatorname{Hash}(\operatorname{U32}(|L|) \Vert L \Vert
-    \operatorname{U64}(|M|) \Vert M)
+  \mathrm{Hash}(\mathrm{U32}(|L|) \Vert L \Vert
+    \mathrm{U64}(|M|) \Vert M)
 ```
 
 The hash is the community's identity and is not stored in the manifest.

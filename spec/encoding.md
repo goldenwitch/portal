@@ -10,8 +10,8 @@ and `U64` are fixed-width unsigned big-endian encodings. `Prefixed(bytes)`
 encodes the byte length followed by the bytes:
 
 ```math
-\operatorname{Prefixed}(\texttt{bytes}) =
-  \operatorname{U32}(|\texttt{bytes}|) \Vert \texttt{bytes}
+\mathrm{Prefixed}(\texttt{bytes}) =
+  \mathrm{U32}(|\texttt{bytes}|) \Vert \texttt{bytes}
 ```
 
 `Text` is a `Prefixed` of its stated ASCII or UTF-8 encoding. Literals are
@@ -36,9 +36,9 @@ manifest decides every schema.
 
 ```math
 \begin{aligned}
-\mathtt{address} &= \operatorname{U8}(\mathtt{address\_family})
-  \Vert \texttt{address\_octets} \Vert \operatorname{U16}(\texttt{port}) \\
-\operatorname{Addresses}(\texttt{addresses}) &= \operatorname{U8}(\mathtt{address\_count}) \Vert
+\mathtt{address} &= \mathrm{U8}(\mathtt{address\_family})
+  \Vert \texttt{address\_octets} \Vert \mathrm{U16}(\texttt{port}) \\
+\mathrm{Addresses}(\texttt{addresses}) &= \mathrm{U8}(\mathtt{address\_count}) \Vert
   \underbrace{\texttt{address} \Vert \cdots \Vert \texttt{address}}
     _{\texttt{address\_count}\ \text{copies}}
 \end{aligned}

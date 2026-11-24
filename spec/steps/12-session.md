@@ -13,13 +13,13 @@ portals that started a session can continue it or find it again.
 \begin{aligned}
 \mathtt{Hello} &= \mathtt{session\_public} \Vert
   \mathtt{agreement\_public} \Vert
-  \operatorname{Sign}(\mathtt{session\_private},
-    \operatorname{Text}(\mathtt{"portal.session"}) \Vert
+  \mathrm{Sign}(\mathtt{session\_private},
+    \mathrm{Text}(\mathtt{"portal.session"}) \Vert
     \mathtt{pin}_c \Vert \mathtt{pin}_p \Vert
     \mathtt{agreement\_public}) \\
-\mathtt{rejoin\_key} &= \operatorname{MAC}(\mathtt{group\_key},
-  \operatorname{Text}(\mathtt{"portal.session.rejoin"}) \Vert
-  \operatorname{Agree}(\mathtt{agreement\_private},
+\mathtt{rejoin\_key} &= \mathrm{MAC}(\mathtt{group\_key},
+  \mathrm{Text}(\mathtt{"portal.session.rejoin"}) \Vert
+  \mathrm{Agree}(\mathtt{agreement\_private},
     \mathtt{agreement\_public}') \Vert
   \mathtt{session\_public}_{<} \Vert \mathtt{session\_public}_{>})
 \end{aligned}
@@ -59,7 +59,7 @@ join(session, tunnel, hello) -> nothing
 On each tunnel the catcher sends one HTTP/3 request, `POST /`, and the
 pitcher answers `200` at once. The request body carries the catcher's
 messages and the response body the pitcher's, each
-$\operatorname{Prefixed}(\operatorname{U8}(\mathtt{kind}) \Vert
+$\mathrm{Prefixed}(\mathrm{U8}(\mathtt{kind}) \Vert
 \mathtt{payload})$:
 
 | Kind | Message | Payload |

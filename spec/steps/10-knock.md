@@ -18,17 +18,17 @@ two pins the key vouches for are all the trust the tunnel needs.
 
 ```math
 \begin{aligned}
-\mathtt{knock\_key} &= \operatorname{MAC}(
-  \operatorname{Scalar}(\mathtt{key}),
-  \operatorname{Text}(\mathtt{"portal.knock.key"})) \\
-\mathtt{pin} &= \operatorname{Hash}(\mathtt{SubjectPublicKeyInfo})
+\mathtt{knock\_key} &= \mathrm{MAC}(
+  \mathrm{Scalar}(\mathtt{key}),
+  \mathrm{Text}(\mathtt{"portal.knock.key"})) \\
+\mathtt{pin} &= \mathrm{Hash}(\mathtt{SubjectPublicKeyInfo})
   \text{ of a tunnel key} \\
 \mathtt{knock} &= \mathtt{pin}_c \Vert
-  \operatorname{MAC}(\mathtt{knock\_key},
-    \operatorname{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\
+  \mathrm{MAC}(\mathtt{knock\_key},
+    \mathrm{Text}(\mathtt{"portal.knock"}) \Vert \mathtt{pin}_c) \\
 \mathtt{reply} &= \mathtt{pin}_p \Vert
-  \operatorname{MAC}(\mathtt{knock\_key},
-    \operatorname{Text}(\mathtt{"portal.knock.reply"}) \Vert
+  \mathrm{MAC}(\mathtt{knock\_key},
+    \mathrm{Text}(\mathtt{"portal.knock.reply"}) \Vert
     \mathtt{pin}_c \Vert \mathtt{pin}_p)
 \end{aligned}
 ```
