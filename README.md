@@ -1,17 +1,19 @@
 # Portal
 
 Portal is a protocol, and a Rust library, for point to point tunnels between
-peers that never announce who they are. Two devices that hold copies of one
-secret key find each other through a community of Dropspots, public stores
-that anyone may write to and read, and then talk directly over HTTP/3. A
-Dropspot sees the address and timing of every write and read but cannot tell
-a pitch from random bytes
+peers that are not required to announce who they are. Two devices that hold
+copies of one secret key can find each other through a community of
+Dropspots, public stores that anyone may write to and read, and then talk
+directly over HTTP/3. A Dropspot sees the address and timing of every write
+and read, but without the key it cannot tell a pitch from random bytes
 ([Dropspot threats](spec/trust.md#dropspot-threats)).[^mint][^rescue]
 
 ## What Portal does
 
 A rendezvous has two roles: the pitcher wants to be found, and the catcher
-looks for it.
+looks for it. These are roles, not kinds of portal: a portal may pitch,
+catch, or do both at once, writing in the one role and reading in the other,
+and it takes exactly one role in any one rendezvous.
 
 ```text
 pitcher                        Dropspots                        catcher
@@ -27,77 +29,95 @@ pitcher                        Dropspots                        catcher
    |<============ HTTP/3 over QUIC, both keys pinned =============>|
 ```
 
-1. **A community says where to meet.** A community is one public manifest:
-   its Dropspots, listed by IP address, and every setting of discovery and
-   tunnels. Its hash is part of every group's key, so two communities never
-   read each other's pitches, even on the same Dropspots
-   ([Step 1](spec/steps/01-mint-community.md)).
+1. **A community says where to meet.** A community is one manifest, with no
+   secret in it: its Dropspots, listed by IP address, and a value for every
+   setting of discovery and tunnels. Its hash is part of every group's key,
+   so one secret gives unrelated keys in two communities, even on the same
+   Dropspots ([Step 1](spec/steps/01-mint-community.md)).
 2. **A group is one shared key.** `portal.key` holds the community, a label,
-   and 32 secret bytes. Whoever holds a copy is a member: a group has no
-   identities, no member list, and no revocation
+   and a secret: the manifest's `group_secret_bytes` bytes of secure entropy.
+   Whoever holds a copy is a member: a group has no identities, no member
+   list, and no revocation
    ([Step 2](spec/steps/02-mint-portal.md),
    [Step 3](spec/steps/03-turn-portal-key.md)).
-3. **The pitcher writes and never reads.** Every `round_period_ms` it draws
-   Dropspots at random and writes one pitch to each. A pitch fills exactly
-   one slot. Only the group can open it, only at the Dropspot it was written
-   to, and to anyone else every byte of it is random
+3. **Pitching writes, and must not read.** Every `round_period_ms` a pitcher
+   draws Dropspots at random and writes one pitch to each. A pitch fills
+   exactly one slot. It opens only under the group's key, and only as read
+   from the Dropspot it was sealed for; without the key, every byte of it is
+   indistinguishable from random
    ([Step 4](spec/steps/04-publish.md),
    [Step 5](spec/steps/05-seal-pitches.md)).
-4. **A Dropspot stores and asks nothing.** Over HTTP/3, for callers it never
-   identifies, it does two things: it puts a slot-sized body in a slot it
-   draws at random, without saying which, and it returns all of its slots.
-   Its slots start as random bytes, and it keeps no logs
+4. **A Dropspot has a contract, and no one's trust.** The contract is two
+   operations over HTTP/3, for callers it is not required to identify: put a
+   slot-sized body in a slot drawn at random, without saying which, and
+   return every slot. It also asks that slots start as random bytes and that
+   a Dropspot keep no logs. Anyone can run a Dropspot, and a portal checks
+   none of this, so Portal's secrecy and authenticity rest on none of it
    ([Step 6](spec/steps/06-write-and-store.md)).
-5. **The catcher reads and never writes.** It reads Dropspots drawn at
-   random, as often as it can, and tries its key on every slot. A window's
-   key is shared across the grid of its rounds and Dropspots: pitches from a
-   quorum of distinct Dropspots and a quorum of distinct rounds rebuild it,
-   and it unseals the addresses where the pitcher accepts knocks
+5. **Catching reads, and must not write.** A catcher reads Dropspots drawn
+   at random, as often as it can, and tries its key on every slot. A
+   window's key is shared across the grid of its rounds and Dropspots:
+   pitches that open from the community's quorum of distinct Dropspots and
+   its quorum of distinct rounds rebuild it, and it unseals the addresses
+   where the pitcher accepts knocks
    ([Step 7](spec/steps/07-poll.md),
    [Step 8](spec/steps/08-open-slots.md),
    [Step 9](spec/steps/09-observe-and-hand-off.md)).
-6. **A knock proves the trust.** The catcher sends one 64-byte datagram,
-   keyed by the window's key, to each of those literal IP addresses. Only a
-   member that rebuilt the window can make one. The pitcher answers a valid
-   knock once per window, and sends nothing to anything else, a QUIC
-   handshake included ([Step 10](spec/steps/10-knock.md)).
+6. **A knock proves the trust.** The catcher sends one datagram, keyed by the
+   window's key, to each of those literal IP addresses, and looks up no
+   name. Only the pitcher and a member that rebuilt the window hold that
+   key. The pitcher answers a valid knock, at most once per window, and must
+   send nothing in answer to anything else, a QUIC handshake included
+   ([Step 10](spec/steps/10-knock.md)).
 7. **The tunnel is HTTP/3 over QUIC.** The knock and its reply each carry the
-   pin of a fresh key, and TLS 1.3 holds each side to the key the other
-   pinned: raw public keys, with no certificate, name, or SNI
+   pin of a fresh key, and the TLS 1.3 handshake holds each side to the key
+   the other pinned: raw public keys, with no certificate, name, or SNI
    ([Step 11](spec/steps/11-handshake.md)).
 8. **A session outlives its tunnels.** The application sees one byte stream
-   each way. While a tunnel carries it, neither side is at the Dropspots.
-   When the path breaks, both return to them under a key only the two can
-   derive, and the stream goes on with no byte lost or repeated
+   each way. While a tunnel carries the session, a side may leave the
+   Dropspots, and this library does. When the path breaks, both return to
+   them under a key that only the two can derive. If they meet again within
+   the community's `rejoin_budget_seconds`, the stream goes on with no byte
+   lost or repeated; if not, the session ends
    ([Step 12](spec/steps/12-session.md)).
 
-### What holds
+### What Portal's security rests on
 
-The [trust contract](spec/trust.md) states what Portal's security rests on:
+The [trust contract](spec/trust.md) states these as requirements, under the
+assumptions of its [environment](spec/trust.md#environment): authentic
+minting, a group secret and private keys that stay protected, secure local
+entropy, and the cryptography the manifest selects. The tests exercise them;
+this repository holds no proof of them.
 
-- **Dropspots are trusted for nothing.** An operator, or the network path to
-  a Dropspot, sees the address and timing of every writer and reader. It
-  cannot tell a pitch from random bytes, and nothing it holds ties a catcher
-  to a pitcher. It can drop, replay, or withhold slots, which costs
-  availability, never secrecy or authenticity; the
-  [discovery formalism](spec/formalism.md) prices each.
-- **Outsiders find no one.** Another group, or another community on the same
-  Dropspots, opens no pitch, so it learns no address and sends no knock.
-- **A pitcher is silent to strangers.** Nothing comes back from its address
-  without a knock keyed by one of its live windows.
-- **Every decision is local.** Once `portal.key` is opened, nothing waits on
-  an authority, a name lookup, or two clocks agreeing.
+- **The group's key, and nothing a Dropspot does.** A pitch's secrecy and
+  authenticity rest on the key alone. A Dropspot's operator, or the network
+  path to it, sees the address and timing of every writer and reader, and
+  can drop, replay, or withhold slots, or show different readers different
+  ones. That exposes metadata and availability, which the
+  [discovery formalism](spec/formalism.md) prices.
+- **A pitch opens only for its group.** A portal without the group's key
+  opens none of its pitches, so it rebuilds no window's key and has nothing
+  to knock with.
+- **A pitcher answers only a valid knock.** In answer to any other datagram
+  it must send nothing.
+- **Verification is local.** Once `portal.key` is opened, each decision uses
+  the key, local inputs, and evidence from the peer. None needs an
+  authority, a name lookup, or the two clocks to agree.
 
 ### What Portal leaves out
 
+- **No cover for metadata.** A Dropspot learns that an address writes there,
+  reads there, or both, and when, whatever its slots hold.
+- **No promise of delivery.** Dropspots can be flooded, can withhold, and can
+  go away, and a pitcher can be unreachable. Then portals may not meet.
 - **No relay.** A pitcher must receive inbound UDP at an address it
   publishes, its own or a forwarded port's. Two portals that can only catch
-  never meet.
+  do not meet.
 - **No revocation.** A copy of `portal.key` is membership, and it opens every
   pitch the group seals under its key, past and future. Removing a member
   means minting a new group.
 - **One peer.** A portal is a pipe to one member, not to its group: once a
-  tunnel carries its session, its peer never changes.
+  tunnel carries its session, its peer does not change.
 
 ## Open a portal
 
@@ -176,7 +196,8 @@ kill %1    # the Dropspots
 
 Each portal writes out the other's line, then reports `Closed:` and the state
 it ended in: the tunnels it used, the bytes it carried, and what its pitcher
-and catcher counted on the way.
+and catcher counted on the way. Here Alice only pitches and Bob only catches;
+with both `--listen` and `--catch`, a portal does both.
 
 Members on different machines need a community whose Dropspots all of them
 reach: [mint one](portal-cli/README.md#workflow), with the
@@ -211,7 +232,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-The [step tests](portal-cli/tests/steps/main.rs) hold each step to its
+The [step tests](portal-cli/tests/steps/main.rs) check each step against its
 specification, and the [rendezvous tests](portal-cli/tests/rendezvous.rs) run
 whole portals against each other. The tests that
 [deploy](portal-cli/tests/support/network.rs) a community serve its Dropspots
