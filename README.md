@@ -19,7 +19,7 @@ and it takes exactly one role in any one rendezvous.
 pitcher                        Dropspots                        catcher
    |                               |                               |
    |-- sealed pitches, each ------>|<------ reads of every slot, --|
-   |   round, to a random draw     |        as often as it can     |
+   |   round, to a random draw     |      each round, none awaited |
    |                               |                               |
    |                opens its group's pitches, and from a quorum --|
    |                rebuilds one window's key and addresses        |
@@ -54,12 +54,13 @@ pitcher                        Dropspots                        catcher
    a Dropspot keep no logs. Anyone can run a Dropspot, and a portal checks
    none of this, so Portal's secrecy and authenticity rest on none of it
    ([Step 6](spec/steps/06-write-and-store.md)).
-5. **Catching reads, and must not write.** A catcher reads Dropspots drawn
-   at random, as often as it can, and tries its key on every slot. A
-   window's key is shared across the grid of its rounds and Dropspots:
-   pitches that open from the community's quorum of distinct Dropspots and
-   its quorum of distinct rounds rebuild it, and it unseals the addresses
-   where the pitcher accepts knocks
+5. **Catching reads, and must not write.** Every `round_period_ms` a catcher
+   launches reads of Dropspots drawn at random, waiting on none, and tries
+   its key on every slot that comes back. A window's key is shared across
+   the grid of its rounds and Dropspots: pitches that open from the
+   community's quorum of distinct Dropspots and its quorum of distinct
+   rounds rebuild it, and it unseals the addresses where the pitcher accepts
+   knocks
    ([Step 7](spec/steps/07-poll.md),
    [Step 8](spec/steps/08-open-slots.md),
    [Step 9](spec/steps/09-observe-and-hand-off.md)).

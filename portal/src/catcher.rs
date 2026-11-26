@@ -31,15 +31,15 @@ use crate::{
     tunnel::{CatcherTunnel, tunnel_client},
 };
 
-/// A pause after a failed read, so an unreachable Dropspot does not spin a read loop.
-const FAILED_READ_PAUSE: Duration = Duration::from_millis(50);
-
 /// The most handed-off windows waiting to be knocked; a newer one drops the oldest.
 const DISCOVERY_QUEUE: usize = 64;
 
 /// What the catcher has read, opened, and knocked, recorded only locally.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CatchTelemetry {
+    /// Reads launched, `dropspots_read_per_poll` with each poll, published before any of them
+    /// is spawned. One still in flight when the catcher drops gets no outcome.
+    pub launched: u64,
     /// Reads written to the journal, each published just before its write.
     pub reads: u64,
     /// Reads that failed, passed their deadline, or drew no Dropspot index; a draw that fails is
@@ -70,6 +70,7 @@ pub struct CatchTelemetry {
 }
 
 counts!(CatchTelemetry {
+    launched,
     reads,
     failed_reads,
     examined,
@@ -204,16 +205,13 @@ impl Catcher {
         let discoveries = discovered.tail();
 
         let mut work = JoinSet::new();
-        let reader = DropspotReader::new(member.key.manifest());
-        for _ in 0..parameters.dropspots_read_per_poll {
-            work.spawn(read_loop(
-                member.clone(),
-                reader.clone(),
-                journal.clone(),
-                guard.clone(),
-                OsEntropy,
-            ));
-        }
+        work.spawn(poll(
+            member.clone(),
+            DropspotReader::new(member.key.manifest()),
+            journal.clone(),
+            guard.clone(),
+            OsEntropy,
+        ));
         work.spawn(open_and_observe(
             member.clone(),
             journal,
@@ -281,35 +279,65 @@ impl Catcher {
     }
 }
 
-/// Step 7's `read_loop`, drawing each index from `entropy`.
-async fn read_loop(
+/// Step 7's `poll`: launches one poll each time one falls due on the portal clock, every
+/// `round_period_ms` from the catcher's start, drawing each index from `entropy`. Its reads are
+/// launched at once and none is awaited, so a Dropspot that does not answer delays no other read
+/// and no later poll. Polls stay on their grid as rounds do: none is early, and a slot missed
+/// entirely is skipped rather than doubled up.
+async fn poll(
     member: Arc<Member>,
     reader: DropspotReader,
     journal: Arc<Scrivener<(u16, Bytes)>>,
     guard: Guard<CatcherState>,
     mut entropy: impl Entropy,
 ) {
+    let clock = &member.clock;
+    let parameters = member.parameters;
+    let period = i64::try_from(parameters.round_period_ms)
+        .unwrap_or(i64::MAX)
+        .max(1);
+    let mut due = clock.now_ms();
+    // Dropped with this task, which aborts every read still in flight.
+    let mut reads = JoinSet::new();
     loop {
-        let index = match entropy::below(&mut entropy, member.parameters.dropspot_count) {
-            Ok(index) => index,
-            Err(failure) => {
-                guard.update(|state| state.catch.failed_reads += 1);
-                guard.fail(failure);
-                tokio::time::sleep(FAILED_READ_PAUSE).await;
-                continue;
-            }
-        };
-        let y = u16::try_from(index).expect("Dropspot indices fit in U16");
-        match reader.read(y).await {
-            Ok(blob) => {
-                guard.update(|state| state.catch.reads += 1);
-                journal.write((y, blob));
-            }
-            Err(_) => {
-                guard.update(|state| state.catch.failed_reads += 1);
-                tokio::time::sleep(FAILED_READ_PAUSE).await;
+        tokio::select! {
+            // The poll first: one that is due goes out before any ended read is cleared.
+            biased;
+            () = clock.sleep_until_ms(due) => {}
+            // A read that has ended leaves the set; the poll waits on none.
+            Some(_) = reads.join_next(), if !reads.is_empty() => continue,
+        }
+        let late = clock.now_ms().saturating_sub(due).max(0);
+        due = due.saturating_add(period.saturating_mul(1 + late / period));
+        guard.update(|state| state.catch.launched += parameters.dropspots_read_per_poll);
+        for _ in 0..parameters.dropspots_read_per_poll {
+            match entropy::below(&mut entropy, parameters.dropspot_count) {
+                Ok(index) => {
+                    let y = u16::try_from(index).expect("Dropspot indices fit in U16");
+                    reads.spawn(read(reader.clone(), y, journal.clone(), guard.clone()));
+                }
+                Err(failure) => {
+                    guard.update(|state| state.catch.failed_reads += 1);
+                    guard.fail(failure);
+                }
             }
         }
+    }
+}
+
+/// One read of a poll: Step 7's `read(y)`, journaled if it arrives.
+async fn read(
+    reader: DropspotReader,
+    y: u16,
+    journal: Arc<Scrivener<(u16, Bytes)>>,
+    guard: Guard<CatcherState>,
+) {
+    match reader.read(y).await {
+        Ok(blob) => {
+            guard.update(|state| state.catch.reads += 1);
+            journal.write((y, blob));
+        }
+        Err(_) => guard.update(|state| state.catch.failed_reads += 1),
     }
 }
 
@@ -509,7 +537,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_read_loop_that_draws_no_index_counts_and_fails_without_reading() {
+    async fn a_poll_that_draws_no_index_counts_and_fails_without_reading() {
         let manifest = Manifest::from_files(
             include_bytes!("../../communities/loopback.community"),
             include_bytes!("../../communities/loopback.hash"),
@@ -521,7 +549,7 @@ mod tests {
         let cell = Arc::new(Cell::new(CatcherState::default(), None));
         let mut state = cell.observe();
         let journal = Arc::new(Scrivener::bounded(1));
-        let reading = tokio::spawn(read_loop(
+        let polling = tokio::spawn(poll(
             member.clone(),
             DropspotReader::new(member.key.manifest()),
             journal.clone(),
@@ -530,10 +558,11 @@ mod tests {
         ));
 
         assert_eq!(state.wait_for_failure().await, Ok(Failure::InvalidState));
-        // The loop holds the state's guard, so the state settles once the loop is gone.
-        reading.abort();
+        // The poll holds the state's guard, so the state settles once the poll is gone.
+        polling.abort();
         let catch = state.settled().await.catch;
         assert!(catch.failed_reads >= 1, "{catch:?}");
+        assert!(catch.failed_reads <= catch.launched, "{catch:?}");
         assert_eq!(catch.reads, 0, "{catch:?}");
         assert!(journal.read_all().is_empty());
     }

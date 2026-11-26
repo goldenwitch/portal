@@ -16,8 +16,8 @@ impl Entropy for OsEntropy {
     }
 }
 
-/// Milliseconds on the portal's own clock, which round ticks, publication expiry, window
-/// liveness, and catcher staleness run on; budgets, deadlines, and patience run on the
+/// Milliseconds on the portal's own clock, which round and poll ticks, publication expiry,
+/// window liveness, and catcher staleness run on; budgets, deadlines, and patience run on the
 /// runtime's timer. It counts from when the portal opened, on the monotonic clock, so it never
 /// moves backward. No value of it leaves the process, so it needs no other origin.
 #[derive(Debug, Clone)]

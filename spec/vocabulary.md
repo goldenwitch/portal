@@ -63,8 +63,9 @@ shown here.
 - **Window**: `window_rounds` contiguous rounds of one publication, numbered
   by its last round. Its key is shared over the grid of its rounds and
   Dropspots, and seals the addresses where the pitcher accepts knocks.
-- **Poll**: the catcher's `dropspots_read_per_poll` read loops, each reading
-  a Dropspot chosen uniformly at random.
+- **Poll**: one emission of reads by a catcher: `dropspots_read_per_poll`
+  reads launched at once, each of a Dropspot chosen uniformly at random. A
+  catcher launches one every `round_period_ms`.
 - **Quorum**: `quorum_dropspot_count` distinct Dropspot indices and
   `round_quorum_count` distinct rounds of one window
   ([constraints](manifest.md#constraints)).

@@ -18,8 +18,8 @@ each portal's rounds and polls. `dropspots_written_per_round` equal to
 A pitch's [survival](../spec/formalism.md#survival) falls with every write its
 Dropspot takes, whoever sends it ([flooding](../spec/trust.md#flooding)). The
 community sets the terms of survival through `slots_per_dropspot`,
-`dropspots_written_per_round`, and `round_period_ms`, and each catcher through
-how fast its polls complete, while the load itself comes from the commons.
+`dropspots_written_per_round`, and `round_period_ms`, which is also how often
+a catcher polls, while the load itself comes from the commons.
 
 ## `slots_per_dropspot`
 
@@ -40,9 +40,14 @@ for everyone.
 
 ## `round_period_ms` and `knock_lifetime_ms`
 
-- A catcher polls back to back ([step 7](../spec/steps/07-poll.md)), so a
-  faster link reads pitches sooner, raising survival, and raises each
-  Dropspot's egress.
+- A catcher polls once every `round_period_ms`
+  ([step 7](../spec/steps/07-poll.md)), so a shorter period reads pitches
+  sooner, raising survival, and raises what each pitcher writes, each catcher
+  reads, and each Dropspot sends.
+- A read no Dropspot answers stays in flight for `request_deadline_ms`, so a
+  catcher holds up to
+  `dropspots_read_per_poll x ceil(request_deadline_ms / round_period_ms)`
+  reads at once.
 - `knock_lifetime_ms` ([step 10](../spec/steps/10-knock.md#answering)) should
   cover how long the window's pitches linger in slots plus the catcher's
   journal delay; longer costs the pitcher about

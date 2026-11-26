@@ -5,12 +5,13 @@ have written, without telling any Dropspot what it looks for. The portal that
 polls is the catcher of the rendezvous: it reads Dropspots and never writes to
 them.
 
-The catcher runs `dropspots_read_per_poll` read loops in parallel. Each loop
-reads a Dropspot chosen at random, then another, as often as it can. A read
-returns every slot of one Dropspot as a single blob, and the loop appends the
-blob, with the index it chose to read, to the catcher's journal. Nothing is
-opened while polling; the journal is read on its own schedule. The one idea:
-reading never waits on anything, so the catcher keeps up with the pitchers.
+The catcher launches one poll every `round_period_ms`:
+`dropspots_read_per_poll` reads, each of a Dropspot chosen at random, all at
+once and waiting on none. A read returns every slot of one Dropspot as a
+single blob, and when it arrives the catcher appends the blob, with the index
+it chose to read, to its journal. Nothing is opened while polling; the journal
+is read on its own schedule. The one idea: reading never waits on anything, so
+the catcher keeps up with the pitchers.
 
 ## Dropspot read contract
 
@@ -31,15 +32,19 @@ snapshot() -> status and body
 
 ```text
 poll(journal) -> never returns
-    run dropspots_read_per_poll copies of read_loop(journal), in parallel
-
-read_loop(journal) -> never returns
-    repeat:
-        y = a Dropspot index, uniformly at random from secure entropy
-        blob = read(y), abandoned after request_deadline_ms
-        unless the read failed: append (y, blob) to journal
+    every round_period_ms:
+        for each of dropspots_read_per_poll reads, all launched at once, waiting on none:
+            y = a Dropspot index, uniformly at random from secure entropy
+            blob = read(y), abandoned after request_deadline_ms
+            unless the read failed: append (y, blob) to journal
 ```
 
+- The catcher MUST launch each poll when it falls due, whatever its earlier
+  reads have returned: no read waits on another, so a Dropspot that does not
+  answer delays nothing but its own blob.
+- A read lasts at most `request_deadline_ms`, so a catcher has at most
+  `dropspots_read_per_poll x ceil(request_deadline_ms / round_period_ms)`
+  reads in flight.
 - Each journal entry MUST hold the index the catcher chose to read, never one
   taken from a response, because a pitch opens only under the index it was
   sealed for.
@@ -51,7 +56,7 @@ read_loop(journal) -> never returns
 
 - Each Dropspot's slots, from Step 6.
 - The catcher's `PortalKey`, from Step 3.
-- Secure entropy, from the catcher's platform.
+- Secure entropy and a clock, from the catcher's platform.
 
 ## Produces
 

@@ -16,12 +16,12 @@ use super::invariants::{Invariants, assert_invariants};
 /// How long a test may run before the watchdog fails it.
 pub const WATCHDOG: Duration = Duration::from_secs(60);
 
-/// The cores one test's portals keep busy: Step 7 has every catcher read as often as it can, so
-/// on loopback two portals' catchers and the Dropspots they read saturate about three and a half.
+/// The cores one test is given. On loopback its portals and the Dropspots they use keep about
+/// one busy; the rest is headroom.
 const CORES_PER_TEST: usize = 4;
 
 /// Turns to run a watched test, as many as the machine has cores for, so no test's Dropspot
-/// requests starve behind another's catchers.
+/// requests starve behind another test's portals.
 static TURNS: LazyLock<Semaphore> = LazyLock::new(|| {
     let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     Semaphore::new((cores / CORES_PER_TEST).max(1))

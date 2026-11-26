@@ -13,7 +13,7 @@ below.
 | $M$ | `slots_per_dropspot` |
 | $S$ | `slot_size_bytes` |
 | $W$ | `dropspots_written_per_round`, chosen uniformly at random and fresh each round |
-| $R$ | `dropspots_read_per_poll`, the catcher's read loops, each reading a Dropspot chosen uniformly at random |
+| $R$ | `dropspots_read_per_poll`, the reads of one poll, each of a Dropspot chosen uniformly at random |
 | $G$ | `window_rounds`: contiguous rounds in a window |
 | $q$ | `quorum`, the manifest's fraction over Dropspots |
 | $Q$ | `quorum_dropspot_count`, $\lceil qN \rceil$: distinct Dropspots a window needs |
@@ -21,7 +21,7 @@ below.
 | $K$ | `round_quorum_count`, $\lceil q_r G \rceil$: distinct rounds a window needs |
 | $T$ | `round_period_ms` |
 | $E$ | `knock_lifetime_ms`: how long after its last round a window answers a knock |
-| $L$ | The time one read takes, so each read loop reads once per poll interval L |
+| $L$ | The poll interval: a catcher launches one poll every `round_period_ms`, so $L = T$ |
 | $\kappa$ | Writes landing on one Dropspot in one poll interval |
 | $A$ | Open publications writing to these Dropspots, across every community |
 | $B$ | Dropspots a flooder denies |
@@ -33,8 +33,8 @@ below.
   every other write, and no writer can tell which slots hold pitches.
 - Honest writes spread evenly across the N Dropspots, because every selection
   is uniform. A flooder chooses its own allocation.
-- Each read loop picks its Dropspot afresh every poll interval, and whether a
-  pitch is read before it is replaced is independent of every other pitch.
+- Each read of a poll picks its Dropspot afresh, and whether a pitch is read
+  before it is replaced is independent of every other pitch.
 - A window counts only if the catcher reads enough of its pitches before it
   stops answering knocks, E after its last round. A pitch lingers into later
   polls, so each pitch has at least $h = \lfloor E / L \rfloor$ polls in
