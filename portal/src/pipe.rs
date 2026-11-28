@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! A `Portal` is one side of a session (Step 12). Every tunnel its pitcher or catcher makes
 //! carries the session's one HTTP/3 request, whose two bodies carry each side's messages:
 //!

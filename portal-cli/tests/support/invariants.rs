@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! What holds in every snapshot of a component's state, whatever the interleaving.
 
 use std::fmt::Debug;

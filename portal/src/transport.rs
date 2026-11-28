@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! TLS 1.3 and QUIC as the Protocol block fixes them: the Dropspot transport of Step 6 and the
 //! pinned tunnel keys of Steps 10 and 11.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 use core::fmt;
 
 /// A local failure, by the category `spec/trust.md` names for it.

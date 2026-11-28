@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Reads manifest bytes by the grammar in `spec/manifest.md`, line by line.
 
 use alloc::{

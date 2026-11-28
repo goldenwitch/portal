@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The core parameters and the composition, read from a manifest.
 
 use crate::manifest::{Manifest, Protocol, Quorum};

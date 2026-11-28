@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Portal's own constructions as pure functions over values and bytes, with no I/O.
 #![no_std]
 

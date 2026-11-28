@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BUSL-1.1
 # Checks that every formula in the Markdown docs draws on GitHub: it survives GitHub's
 # Markdown parser, MathJax renders it, it uses no macro GitHub refuses, and it fits the page.
 # It checks every tracked Markdown file. It needs python3, node and npm, and fetches the parser

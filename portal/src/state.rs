@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! A component's state as a contract. Each component authors its statuses and the table of
 //! transitions between them; its status changes only through `transition`, which checks that
 //! table. Every status change and failure is written to the component's scrivener before the

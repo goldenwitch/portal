@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Writes settings in the manifest's one canonical byte form.
 
 use alloc::{string::String, vec::Vec};

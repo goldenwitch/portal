@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Portals of one group find each other through a deployed community and carry bytes,
 //! whichever tunnels form between them.
 

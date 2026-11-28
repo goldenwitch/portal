@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The test watchdog of `spec/vocabulary.md`, and the tests' only wall time: it fails a test that
 //! stalls, with `Dog`'s report.
 

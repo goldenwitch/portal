@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 // Renders each formula it is given with MathJax, as GitHub does, and reports for each its
 // error, or the width of its widest line. Reads a JSON array of { display, tex } on standard
 // input and writes a JSON array in the same order.

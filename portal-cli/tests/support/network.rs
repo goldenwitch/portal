@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! A community deployed on loopback for tests: Dropspots at 127.0.0.2 and up, all on one port,
 //! and identical copies of one group's `PortalKey`.
 

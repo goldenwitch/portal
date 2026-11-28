@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 2's `PortalKey`.
 
 use alloc::{

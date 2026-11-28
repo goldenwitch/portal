@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 12: Session
 
 use std::{collections::HashSet, sync::Arc};

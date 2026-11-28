@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 12's session key, agreement key, `Hello`, and `rejoin_key`.
 
 use core::fmt;

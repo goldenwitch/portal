@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BUSL-1.1
 # Shared by ci/loopback.sh and ci/bridge.sh: where the binaries and a community's hosts are,
 # keys for a deployed community, and the checks on what a member's and an outsider's portal
 # report.

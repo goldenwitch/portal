@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The platform adapters a hosted Portal draws on.
 
 use std::time::{Duration, Instant};

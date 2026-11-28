@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! A portal as a pipe between standard input and standard output. `--listen` has it be found,
 //! `--catch` has it look for its peer, and it can do both:
 //!

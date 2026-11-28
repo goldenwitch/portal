@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The constraints of `spec/manifest.md`, including the lexical forms, so that
 //! settings built by hand meet the same rules as parsed ones.
 

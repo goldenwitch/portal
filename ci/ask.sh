@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BUSL-1.1
 # One side of a toy conversation over a portal, for the scripts that deploy a community. It
 # asks for a sum on a line and waits for the answer before it asks the next, as an application
 # speaking a protocol would; ci/serve.sh answers. It reports each answer on standard error,

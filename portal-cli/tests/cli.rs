@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! `portal-cli` behavior that no step states.
 
 mod support;

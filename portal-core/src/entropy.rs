@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Secure entropy, which the platform supplies, and the uniform choices drawn from it.
 
 use alloc::{collections::BTreeSet, vec::Vec};

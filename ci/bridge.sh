@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BUSL-1.1
 # Deploys the bridge reference community's Dropspots as containers on a dual-stack Docker
 # network, each at its listed address, and runs the hard case through it, each portal in a
 # container of its own:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The hash, MAC, AEAD, signature, and key agreement components a Protocol block composes. Each
 //! is its own type, with the configuration it needs and the operation it provides.
 

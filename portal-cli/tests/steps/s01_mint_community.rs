@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 1: Mint a community
 
 use std::{ffi::OsStr, fs, path::Path};

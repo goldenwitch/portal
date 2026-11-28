@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The caller's half of the Dropspot contract (Steps 6 and 7): one HTTP/3 request on its own
 //! QUIC connection from its own socket.
 

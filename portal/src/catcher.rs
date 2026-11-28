@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The catcher: Step 7's polling, Step 8's opening, Step 9's observing, Step 10's knocks, and
 //! Step 11's dial.
 
