@@ -3,7 +3,7 @@
 Portal is a protocol for establishing point to point tunnels through a
 Dropspot community, which sees the address and timing of every write and read
 but cannot tell a pitch from random bytes
-([Dropspot threats](spec/trust.md#dropspot-threats)).[^mint][^rescue]
+([Dropspot threats](spec/trust.md#dropspot-threats)).
 
 ## Open a portal
 
@@ -88,5 +88,16 @@ cargo test --workspace --all-targets
 The tests that [deploy](portal-cli/tests/support/network.rs) a community
 serve its Dropspots on `127.0.0.2` and up.
 
-[^mint]: [`portal-mint`](https://github.com/goldenwitch/portal-mint) owns composition tooling and contract minting.
-[^rescue]: [`portal-rescue`](https://github.com/goldenwitch/portal-rescue) owns deployment, boot, and device effects.
+## Licensing
+
+**Dual-license (BUSL-1.1 + Commercial):**
+
+- **Community**: Business Source License 1.1 (BUSL-1.1) with an Additional Use
+	Grant permitting Production Use if you and your affiliates made **less than
+	100 million US dollars** in combined gross revenue in the prior fiscal year.
+	See [`LICENSE`](LICENSE).
+- **Commercial/Enterprise**: available under a separate agreement. See
+	[`COMMERCIAL-TERMS.md`](COMMERCIAL-TERMS.md).
+
+*Change Date/License*: [`LICENSE`](LICENSE) specifies a Change License of
+**MIT** on **2030-11-28**.

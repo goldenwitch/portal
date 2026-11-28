@@ -2,6 +2,8 @@
 name = "portal"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
+repository.workspace = true
 
 [features]
 # `Clock::manual`, which only portal-cli's tests enable.

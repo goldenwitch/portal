@@ -1,5 +1,3 @@
-/experiments/void-uefi-usb/void-downloads/*.iso
 /target/
 portal.key
-# The scry corpus and the paper texts it indexes stay local.
-/.scry/
+__pycache__/
