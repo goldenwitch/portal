@@ -1,0 +1,96 @@
+//! Step 2: Mint a portal key
+
+use std::fs;
+
+use portal::Member;
+
+use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, stderr, to_hex};
+
+const LABEL: &str = "team-雪";
+
+/// `Text(bytes)`, which is also `Prefixed(bytes)`.
+fn text(bytes: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+    [&length[..], bytes].concat()
+}
+
+/// `group_secret_bytes`, as the Protocol block states it.
+fn group_secret_bytes() -> usize {
+    include_str!("../../../spec/manifest.md")
+        .lines()
+        .find_map(|line| line.strip_prefix("group_secret_bytes = "))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("the Protocol block states group_secret_bytes")
+}
+
+#[test]
+fn portal_key_holds_hex_of_the_manifest_hash_label_and_secret() {
+    let scratch = Scratch::new("key-file");
+    let key = from_hex(&minted_key(&scratch, LABEL));
+
+    let community = scratch.path("manifest.community");
+    let manifest = from_hex(&fs::read(&community).unwrap());
+    let hash = from_hex(&fs::read(community.with_extension("hash")).unwrap());
+    let fields = [text(&manifest), hash, text(LABEL.as_bytes())].concat();
+    assert!(key.starts_with(&fields));
+    assert_eq!(key.len(), fields.len() + group_secret_bytes());
+}
+
+#[test]
+fn minting_accepts_only_a_verified_community() {
+    let scratch = Scratch::new("verified");
+    let community = mint_example(&scratch);
+    fs::write(community.with_extension("hash"), "00".repeat(32)).unwrap();
+
+    let refused = mint_key(&community, LABEL, &scratch.0);
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("InvalidPortalKey"));
+    assert!(!scratch.path("portal.key").exists());
+}
+
+#[test]
+fn minting_takes_a_nonempty_group_label() {
+    let scratch = Scratch::new("label");
+    let community = mint_example(&scratch);
+
+    assert!(!mint_key(&community, "", &scratch.0).status.success());
+    assert!(!scratch.path("portal.key").exists());
+}
+
+#[test]
+fn each_minting_draws_a_fresh_group_secret() {
+    let scratch = Scratch::new("fresh");
+    let community = mint_example(&scratch);
+    let keys: Vec<Vec<u8>> = ["first", "second"]
+        .into_iter()
+        .map(|name| {
+            let directory = scratch.path(name);
+            fs::create_dir(&directory).unwrap();
+            assert!(mint_key(&community, LABEL, &directory).status.success());
+            fs::read(directory.join("portal.key")).unwrap()
+        })
+        .collect();
+    assert_ne!(keys[0], keys[1]);
+}
+
+#[test]
+fn portal_key_never_changes_after_minting() {
+    let scratch = Scratch::new("immutable");
+    let key = minted_key(&scratch, LABEL);
+    let community = scratch.path("manifest.community");
+
+    assert!(!mint_key(&community, LABEL, &scratch.0).status.success());
+    assert_eq!(fs::read(scratch.path("portal.key")).unwrap(), key);
+}
+
+#[test]
+fn a_portal_key_redacts_its_diagnostics() {
+    let scratch = Scratch::new("redact");
+    let key = from_hex(&minted_key(&scratch, LABEL));
+    let secret = &key[key.len() - group_secret_bytes()..];
+
+    let shown = format!("{:?}", Member::turn(scratch.path("portal.key")).unwrap());
+    let listed = format!("{secret:?}");
+    assert!(!shown.contains(&to_hex(secret)));
+    assert!(!shown.contains(&listed[1..listed.len() - 1]));
+}

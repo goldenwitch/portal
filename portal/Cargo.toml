@@ -1,0 +1,31 @@
+[package]
+name = "portal"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[features]
+# `Clock::manual`, which only portal-cli's tests enable.
+manual-clock = []
+
+[dependencies]
+bytes.workspace = true
+getrandom.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
+http.workspace = true
+portal-core = { path = "../portal-core" }
+quinn.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+# For the `open` example: its command line, and its standard input and output.
+[dev-dependencies]
+clap.workspace = true
+tokio = { workspace = true, features = ["io-std"] }

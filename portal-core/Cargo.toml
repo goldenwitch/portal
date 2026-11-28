@@ -1,0 +1,18 @@
+[package]
+name = "portal-core"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "0.11", default-features = false }
+curve25519-dalek = { version = "5", default-features = false, features = ["zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+hmac.workspace = true
+sha2 = { version = "0.11", default-features = false }
+subtle = { version = "2.6", default-features = false }
+zeroize.workspace = true
+
+[lints]
+workspace = true

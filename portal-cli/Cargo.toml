@@ -1,0 +1,22 @@
+[package]
+name = "portal-cli"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+getrandom.workspace = true
+portal = { path = "../portal" }
+toml.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+portal = { path = "../portal", features = ["manual-clock"] }
+portal-dropspot = { path = "../portal-dropspot" }
+tokio.workspace = true
