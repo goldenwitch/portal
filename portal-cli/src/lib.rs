@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: BUSL-1.1
-use portal::manifest::{
-    Community, Dropspot, Host, Lifecycle, Manifest, ManifestError, ManifestSettings, Quorum,
-    Version,
+use std::collections::BTreeMap;
+
+use portal::{
+    core::{encoding, extensions::Extensions},
+    manifest::{
+        Community, Dropspot, Host, Lifecycle, Manifest, ManifestError, ManifestSettings, Quorum,
+        Version,
+    },
 };
 use toml::{Table, Value};
 
@@ -42,6 +47,24 @@ pub fn settings_from_source(source: &Value) -> Result<ManifestSettings, Vec<Stri
     }
 }
 
+/// Reads a group's extensions from a source whose only table is `[extensions]`, as
+/// `portal-cli mint-key --extensions` takes it.
+pub fn extensions_from_source(source: &Value) -> Result<Extensions, Vec<String>> {
+    let mut reader = SourceReader::default();
+    let Some(root) = source.as_table() else {
+        return Err(vec!["the source must be a TOML table".to_owned()]);
+    };
+    for key in root.keys().filter(|key| *key != "extensions") {
+        reader
+            .errors
+            .push(format!("{key} is not a group extension source table"));
+    }
+    match reader.extensions(root) {
+        Some(extensions) if reader.errors.is_empty() => Ok(extensions),
+        _ => Err(reader.errors),
+    }
+}
+
 pub fn error_messages(error: ManifestError) -> Vec<String> {
     match error {
         ManifestError::Constraints(violations) => violations,
@@ -64,7 +87,13 @@ impl SourceReader {
         self.only_keys(
             root,
             "",
-            &["manifest", "dropspots", "community", "lifecycle"],
+            &[
+                "manifest",
+                "dropspots",
+                "community",
+                "lifecycle",
+                "extensions",
+            ],
         );
 
         let manifest = self.table(root, "", "manifest", &["name", "version"]);
@@ -87,6 +116,7 @@ impl SourceReader {
         let lifecycle = self
             .table(root, "", "lifecycle", &Lifecycle::NAMES)
             .and_then(|lifecycle| self.lifecycle(lifecycle));
+        let extensions = self.extensions(root);
 
         Some(ManifestSettings {
             name: name?,
@@ -94,7 +124,47 @@ impl SourceReader {
             dropspots: dropspots?,
             community: community?,
             lifecycle: lifecycle?,
+            extensions: extensions?,
         })
+    }
+
+    /// The optional `[extensions]` table: each value a string, taken as its UTF-8 bytes, or
+    /// `{ hex = "..." }`, taken as the bytes its lowercase hexadecimal holds.
+    fn extensions(&mut self, root: &Table) -> Option<Extensions> {
+        let Some(value) = root.get("extensions") else {
+            return Some(Extensions::none());
+        };
+        let Some(table) = value.as_table() else {
+            self.errors.push("extensions must be a table".to_owned());
+            return None;
+        };
+        let mut entries = BTreeMap::new();
+        for (name, value) in table {
+            let bytes = match value {
+                Value::String(text) => Some(text.as_bytes().to_vec()),
+                Value::Table(hex) if hex.len() == 1 => hex
+                    .get("hex")
+                    .and_then(Value::as_str)
+                    .and_then(|hex| encoding::parse_hex(hex.as_bytes()))
+                    .map(|bytes| bytes.to_vec()),
+                _ => None,
+            };
+            match bytes {
+                Some(bytes) => {
+                    entries.insert(name.clone(), bytes);
+                }
+                None => self.errors.push(format!(
+                    "extensions.{name} must be a string or {{ hex = \"...\" }} in lowercase hexadecimal"
+                )),
+            }
+        }
+        match Extensions::new(entries) {
+            Ok(extensions) => Some(extensions),
+            Err(error) => {
+                self.errors.push(error.to_string());
+                None
+            }
+        }
     }
 
     fn dropspots(&mut self, root: &Table) -> Option<Vec<Dropspot>> {
@@ -288,6 +358,39 @@ mod tests {
                 .iter()
                 .any(|error| error == "community.slot_size is not a manifest setting")
         );
+    }
+
+    #[test]
+    fn source_extensions_are_text_or_hex_and_meet_the_rules() {
+        let source: Value =
+            toml::from_str("[extensions]\nb = \"text\"\na = { hex = \"00ff\" }\n").unwrap();
+        let extensions = extensions_from_source(&source).unwrap();
+        assert_eq!(extensions.get("a"), Some(&[0x00, 0xff][..]));
+        assert_eq!(extensions.get("b"), Some(&b"text"[..]));
+
+        let mut community = example();
+        community
+            .as_table_mut()
+            .unwrap()
+            .insert("extensions".to_owned(), source["extensions"].clone());
+        assert_eq!(mint(&community).unwrap().extensions(), &extensions);
+
+        for (bad, expected) in [
+            ("[extensions]\nA = \"x\"\n", "extension name \"A\""),
+            ("[extensions]\na = 1\n", "extensions.a must be a string"),
+            (
+                "[extensions]\na = { hex = \"0\" }\n",
+                "extensions.a must be a string",
+            ),
+            ("extensions = 1\n", "extensions must be a table"),
+            ("[other]\n", "other is not a group extension source table"),
+        ] {
+            let errors = extensions_from_source(&toml::from_str(bad).unwrap()).unwrap_err();
+            assert!(
+                errors.iter().any(|error| error.contains(expected)),
+                "{bad}: {errors:?}"
+            );
+        }
     }
 
     #[test]

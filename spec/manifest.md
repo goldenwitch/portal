@@ -17,6 +17,7 @@ manifest ends with the `LF` of its last line.
 ```abnf
 manifest          = manifest-table 1*65536dropspot community-table
                     quorum-table round-quorum-table protocol lifecycle
+                    [extensions]
 
 manifest-table    = %s"[manifest]" LF
                     %s"name = " DQUOTE URI DQUOTE LF
@@ -58,6 +59,11 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"idle_timeout_seconds = " uint LF
                     %s"rejoin_budget_seconds = " uint LF
                     %s"max_active_publications = " uint LF
+
+extensions        = LF %s"[extensions]" LF 1*256extension
+extension         = extension-name %s" = " DQUOTE *1048576hex-byte DQUOTE LF
+extension-name    = lower-alnum *63( lower-alnum / "-" / "_" )
+hex-byte          = 2( DIGIT / %x61-66 )
 
 version           = uint "." uint "." uint
 uint              = "0" / %x31-39 *18DIGIT
@@ -229,12 +235,18 @@ A manifest that matches the grammar is valid when it also satisfies:
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
   1..`dropspot_count`.
+- The `[extensions]` entries are in strictly ascending order of their names'
+  bytes ([extensions](extensions.md)).
 
 `dropspot_count` is the number of `[[dropspots]]` tables, and each entry's
 position is its index. `quorum_dropspot_count` is
 `ceil(numerator x dropspot_count / denominator)` of `[community.quorum]`, and
 `round_quorum_count` is `ceil(numerator x window_rounds / denominator)` of
 `[community.round_quorum]`, both computed, never stored.
+
+The `[extensions]` table holds the community's extensions, each value its
+bytes in `Hex`. It appears only when the community has at least one; no step
+reads it, and a manifest without it is the same community it always was.
 
 ## Community hash
 

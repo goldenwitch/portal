@@ -15,8 +15,8 @@ shown here.
   validated `PortalKey`, one session, and that session's publications and
   tunnels. It may carry both role capabilities, and acts as exactly one role
   in a rendezvous.
-- **PortalKey**: the verified community, `group_label`, and `group_secret`
-  stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
+- **PortalKey**: the verified community, `group_label`, `group_secret`, and
+  any group extensions stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
   runtime Portal.
 - **Group**: the portals opened from copies of the same `PortalKey`.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
@@ -38,6 +38,9 @@ shown here.
 - **Community parameters**: the settings in the
   [Settings table](settings.md). The core parameters are the settings the
   [discovery formalism](formalism.md#symbols) names; discovery uses them.
+- **Extension**: a name and a value that a layer built on Portal carries in a
+  community's manifest or a group's `portal.key`, covered by the community
+  hash or the `group_key`, and read by no step ([extensions](extensions.md)).
 - **Composition**: the components a community's Protocol block declares and
   the composition role each one fills ([manifest](manifest.md#composition)).
 - **Component**: one algorithm of a composition: a type and its own
@@ -104,7 +107,8 @@ its catcher; a portal never holds both for the same rendezvous.
 - **Minting**: producing, before runtime operation, a community's files
   (Step 1) or a group's `PortalKey` (Step 2). Whoever mints is the minter.
 - **Preshared trust**: the `group_key`, which every member derives from the
-  verified community hash, `group_label`, and `group_secret`. Only group
+  verified community hash, `group_label`, `group_secret`, and any group
+  extensions. Only group
   members receive the secret. [Step 2](steps/02-mint-portal.md) provisions
   the label and secret.
 - **Tunnel key**: a fresh key pair for one connection, whose pin the knock or

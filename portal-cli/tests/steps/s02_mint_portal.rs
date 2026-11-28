@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Step 2: Mint a portal key
 
-use std::fs;
+use std::{ffi::OsStr, fs};
 
 use portal::Member;
 
-use crate::support::{Scratch, from_hex, mint_example, mint_key, minted_key, stderr, to_hex};
+use crate::support::{
+    Scratch, from_hex, mint_example, mint_key, mint_key_with, minted_key, stderr, to_hex,
+};
 
 const LABEL: &str = "team-雪";
 
@@ -35,6 +37,69 @@ fn portal_key_holds_hex_of_the_manifest_hash_label_and_secret() {
     let fields = [text(&manifest), hash, text(LABEL.as_bytes())].concat();
     assert!(key.starts_with(&fields));
     assert_eq!(key.len(), fields.len() + group_secret_bytes());
+}
+
+#[test]
+fn group_extensions_follow_the_secret_and_enter_the_group_key() {
+    let scratch = Scratch::new("key-extensions");
+    let community = mint_example(&scratch);
+    let extensions = scratch.file(
+        "extensions.toml",
+        "[extensions]\nlayer-b = { hex = \"00ff\" }\nlayer-a = \"hi\"\n",
+    );
+    let minted = mint_key_with(
+        &community,
+        LABEL,
+        &scratch.0,
+        &[OsStr::new("--extensions"), extensions.as_os_str()],
+    );
+    assert!(minted.status.success(), "{}", stderr(&minted));
+    let key = from_hex(&fs::read(scratch.path("portal.key")).unwrap());
+
+    // Extensions(group_extensions), in ascending order of name.
+    let encoded = [
+        &2u32.to_be_bytes()[..],
+        &text(b"layer-a"),
+        &text(b"hi"),
+        &text(b"layer-b"),
+        &text(&[0x00, 0xff]),
+    ]
+    .concat();
+    assert!(key.ends_with(&encoded));
+    let manifest = from_hex(&fs::read(&community).unwrap());
+    let fields = [text(&manifest), vec![0; 32], text(LABEL.as_bytes())].concat();
+    assert_eq!(
+        key.len(),
+        fields.len() + group_secret_bytes() + encoded.len()
+    );
+
+    let member = Member::turn(scratch.path("portal.key")).unwrap();
+    let extensions = member.key().group_extensions();
+    assert_eq!(extensions.get("layer-a"), Some(&b"hi"[..]));
+    assert_eq!(extensions.get("layer-b"), Some(&[0x00, 0xff][..]));
+}
+
+#[test]
+fn minting_accepts_only_valid_group_extensions() {
+    let scratch = Scratch::new("bad-extensions");
+    let community = mint_example(&scratch);
+    for (name, source) in [
+        ("upper", "[extensions]\nLayer = \"x\"\n"),
+        ("number", "[extensions]\nlayer = 7\n"),
+        ("hex", "[extensions]\nlayer = { hex = \"ABCD\" }\n"),
+        ("table", "[other]\nlayer = \"x\"\n"),
+    ] {
+        let extensions = scratch.file(&format!("{name}.toml"), source);
+        let refused = mint_key_with(
+            &community,
+            LABEL,
+            &scratch.0,
+            &[OsStr::new("--extensions"), extensions.as_os_str()],
+        );
+        assert!(!refused.status.success(), "{name}");
+        assert!(stderr(&refused).contains("InvalidPortalKey"), "{name}");
+        assert!(!scratch.path("portal.key").exists(), "{name}");
+    }
 }
 
 #[test]

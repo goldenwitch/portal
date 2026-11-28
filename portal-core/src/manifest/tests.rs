@@ -50,12 +50,23 @@ pub(crate) fn settings() -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
+        extensions: Extensions::none(),
     }
 }
 
 /// The example community's composition.
 pub(crate) fn protocol() -> Protocol {
     *Manifest::new(settings()).unwrap().protocol()
+}
+
+pub(crate) fn extensions(entries: &[(&str, &[u8])]) -> Extensions {
+    Extensions::new(
+        entries
+            .iter()
+            .map(|(name, value)| (String::from(*name), value.to_vec()))
+            .collect(),
+    )
+    .unwrap()
 }
 
 fn parameters(settings: ManifestSettings) -> Parameters {
@@ -303,7 +314,12 @@ fn the_grammar_names_every_table_and_key_the_manifest_holds() {
         .filter(|literal| literal.starts_with('[') || literal.ends_with(" = "))
         .collect();
 
-    let text = manifest_text().replace(PROTOCOL_BLOCK, "");
+    let mut settings = settings();
+    settings.extensions = extensions(&[("an-extension", b"value")]);
+    let text = String::from_utf8(Manifest::new(settings).unwrap().as_bytes().to_vec()).unwrap();
+    let text = text.replace(PROTOCOL_BLOCK, "");
+    // An extension's name is the minter's, so the grammar names only what follows it.
+    let (text, extended) = text.split_once("[extensions]\n").unwrap();
     let held: BTreeSet<&str> = text
         .lines()
         .filter(|line| !line.is_empty())
@@ -311,6 +327,8 @@ fn the_grammar_names_every_table_and_key_the_manifest_holds() {
             Some(end) if !line.starts_with('[') => &line[..end + 3],
             _ => line,
         })
+        .chain(["[extensions]"])
+        .chain(extended.lines().map(|_| " = "))
         .collect();
     assert_eq!(named, held);
 }
@@ -644,4 +662,68 @@ fn a_window_can_need_more_dropspots_than_a_round_touches_and_fewer_rounds_than_i
     let parameters = parameters(narrow);
     assert_eq!(parameters.quorum_dropspot_count, 3);
     assert_eq!(parameters.round_quorum_count, 5);
+}
+
+/// The example community with one extension, whose hash `spec/extensions.md` gives.
+fn extended() -> Manifest {
+    let mut settings = settings();
+    settings.extensions = extensions(&[("example", b"hello"), ("example-empty", b"")]);
+    Manifest::new(settings).unwrap()
+}
+
+#[test]
+fn extensions_close_the_manifest_in_name_order_and_round_trip() {
+    let manifest = extended();
+    let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
+    assert!(text.ends_with(
+        "max_active_publications = 64\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = \"\"\n"
+    ));
+    let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
+    assert_eq!(parsed, manifest);
+    assert_eq!(parsed.extensions().get("example"), Some(&b"hello"[..]));
+    assert_eq!(
+        manifest.hash_file(),
+        "178e334558f35d25d2b310998af80a56a4d0dcdbce221c721a7831a40320154a"
+    );
+}
+
+#[test]
+fn extensions_separate_communities_and_change_nothing_a_step_reads() {
+    let plain = Manifest::new(settings()).unwrap();
+    let extended = extended();
+    assert_ne!(plain.community_hash(), extended.community_hash());
+    assert_eq!(Parameters::of(&plain), Parameters::of(&extended));
+    assert_eq!(plain.settings().community, extended.settings().community);
+    assert_eq!(plain.settings().lifecycle, extended.settings().lifecycle);
+}
+
+#[test]
+fn an_extensions_table_outside_the_grammar_is_refused() {
+    let text = String::from_utf8(extended().as_bytes().to_vec()).unwrap();
+    let table = "\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = \"\"\n";
+    let base = text.strip_suffix(table).unwrap();
+    for variant in [
+        // Empty, out of order, or repeated.
+        alloc::format!("{base}\n[extensions]\n"),
+        alloc::format!("{base}\n[extensions]\nb = \"\"\na = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"\"\na = \"\"\n"),
+        // Names and values outside their forms.
+        alloc::format!("{base}\n[extensions]\nA = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na.b = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"ABCD\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"abc\"\n"),
+        alloc::format!("{base}\n[extensions]\na = abcd\n"),
+        alloc::format!("{base}\n[extensions]\na=\"ab\"\n"),
+        // No empty line before it, or one too many.
+        alloc::format!("{base}[extensions]\na = \"\"\n"),
+        alloc::format!("{base}\n\n[extensions]\na = \"\"\n"),
+        // A trailing line after it.
+        alloc::format!("{base}{table}\n"),
+    ] {
+        assert!(
+            matches!(parse_text(&variant), Err(ManifestError::Syntax { .. })),
+            "{variant:?}"
+        );
+    }
+    assert!(parse_text(&alloc::format!("{base}\n[extensions]\na = \"00ff\"\n")).is_ok());
 }

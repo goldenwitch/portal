@@ -27,6 +27,8 @@ and this index says where each name lives.
 - [Manifest](manifest.md): the manifest grammar and constraints, the Protocol
   block and its composition, the community hash, a community's files, and the
   test vector.
+- [Extensions](extensions.md): the data layers built on Portal carry in a
+  community's manifest and a group's `portal.key`.
 - [Encoding](encoding.md): `Prefixed`, `Text`, `Hex`, `Addresses`, `Scalar`, and
   the byte formats that more than one document uses.
 - [Discovery formalism](formalism.md): what discovery costs.

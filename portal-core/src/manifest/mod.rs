@@ -15,7 +15,7 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-use crate::{crypto::Sha256, encoding};
+use crate::{crypto::Sha256, encoding, extensions::Extensions};
 
 pub use protocol::{Labeled, MacRole, PROTOCOL_BLOCK, Protocol, SignRole};
 
@@ -101,6 +101,11 @@ impl Manifest {
     pub const fn community_hash(&self) -> &[u8; 32] {
         &self.community_hash
     }
+
+    /// The community's extensions (`spec/extensions.md`), which no step reads.
+    pub fn extensions(&self) -> &Extensions {
+        &self.settings.extensions
+    }
 }
 
 /// The settings a manifest holds; [`Manifest::new`] checks them.
@@ -111,6 +116,8 @@ pub struct ManifestSettings {
     pub dropspots: Vec<Dropspot>,
     pub community: Community,
     pub lifecycle: Lifecycle,
+    /// The `[extensions]` table: not a setting, and read by no step.
+    pub extensions: Extensions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

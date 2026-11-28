@@ -12,12 +12,14 @@ every field, and yields the `PortalKey` the file holds.
 turn(path) -> PortalKey
     bytes = decode Hex(the file at path)
     split bytes exactly as portal_key into          # Step 2's key file
-        manifest, community_hash, group_label, group_secret
+        manifest, community_hash, group_label, group_secret,
+        group_extensions                        # empty when nothing follows
     check manifest matches the manifest grammar and satisfies its constraints
     check community_hash is manifest's community hash
     check group_label is nonempty UTF-8
     check group_secret is group_secret_bytes bytes
-    return PortalKey { manifest, group_label, group_secret }
+    check group_extensions is empty or Extensions of a valid set
+    return PortalKey { manifest, group_label, group_secret, group_extensions }
 ```
 
 - Decoding, splitting, and every `check` MUST fail with `InvalidPortalKey`,
@@ -30,4 +32,4 @@ turn(path) -> PortalKey
 
 ## Produces
 
-- The `PortalKey`, including its `group_key`.
+- The `PortalKey`, including its `group_key` and its extensions.

@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod crypto;
 pub mod encoding;
 pub mod entropy;
+pub mod extensions;
 pub mod failure;
 pub mod knock;
 pub mod manifest;
