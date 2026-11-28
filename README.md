@@ -104,4 +104,4 @@ serve its Dropspots on `127.0.0.2` and up.
 **MIT** on **2030-11-28**.
 
 Every source file opens with `SPDX-License-Identifier: BUSL-1.1`, which
-[`ci/spdx.sh`](ci/spdx.sh) checks.
+[`ci/spdx.sh`](ci/spdx.sh) checks; `ci/spdx.sh --fix` adds it to new files.
