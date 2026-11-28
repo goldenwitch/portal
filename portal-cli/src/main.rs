@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 #![forbid(unsafe_code)]
 
 use std::{

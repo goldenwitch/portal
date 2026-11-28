@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The sharing components a Protocol block composes: Shamir sharing, over the Ed25519 scalar
 //! field. Each is its own type, with the configuration it needs and the operations it provides.
 

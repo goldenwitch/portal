@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The pitcher: Step 4's publication, Step 6's writes, Step 10's answers, and Step 11's
 //! accepted handshakes.
 

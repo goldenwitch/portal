@@ -79,6 +79,7 @@ standard input and standard output, and
 The Rust workspace acceptance gate:
 
 ```powershell
+bash ci/spdx.sh
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
@@ -101,3 +102,6 @@ serve its Dropspots on `127.0.0.2` and up.
 
 *Change Date/License*: [`LICENSE`](LICENSE) specifies a Change License of
 **MIT** on **2030-11-28**.
+
+Every source file opens with `SPDX-License-Identifier: BUSL-1.1`, which
+[`ci/spdx.sh`](ci/spdx.sh) checks.

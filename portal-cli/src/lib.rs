@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 use portal::manifest::{
     Community, Dropspot, Host, Lifecycle, Manifest, ManifestError, ManifestSettings, Quorum,
     Version,

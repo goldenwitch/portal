@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Lexical forms from the manifest grammar, shared by parsing and constraint checks.
 
 use alloc::format;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Coven's scrivener: an append-only journal whose entries have positions from 1, which tails
 //! and waits follow in order.
 

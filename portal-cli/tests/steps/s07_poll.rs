@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 7: Poll
 
 use portal::{DropspotReader, RequestError, manifest::Manifest};

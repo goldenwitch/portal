@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BUSL-1.1
 # Runs the end-to-end tests many times over, several copies at once. A race in the session
 # shows only under load, and one run of each test passes most days.
 #

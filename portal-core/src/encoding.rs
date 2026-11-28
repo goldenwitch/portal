@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The byte formats of `spec/encoding.md`, but for `Scalar`, which its field component writes
 //! (`shamir`).
 

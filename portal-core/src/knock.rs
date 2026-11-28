@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 10's knock and reply.
 
 use subtle::ConstantTimeEq;

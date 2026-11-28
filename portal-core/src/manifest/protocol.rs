@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The Protocol block of `spec/manifest.md`, byte for byte, and the composition it holds.
 
 use zeroize::Zeroizing;

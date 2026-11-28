@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BUSL-1.1
 # Deploys the loopback reference community's Dropspots as one process each, and runs on
 # 127.0.0.1 the portals ci/common.sh checks.
 set -euo pipefail

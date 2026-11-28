@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BUSL-1.1
 """Checks that every formula in the docs reaches MathJax as it was written, and renders.
 
 GitHub runs Markdown first, with cmark-gfm, and looks for math in what is left. A fenced

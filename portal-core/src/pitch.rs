@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Steps 5 and 8: sealing and opening pitches.
 
 use alloc::vec::Vec;

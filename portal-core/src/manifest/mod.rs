@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! The community manifest defined in `spec/manifest.md`.
 
 mod constraints;

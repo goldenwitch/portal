@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Steps 4, 5, 8, 9, and 10 together: what a publication emits opens, counts, and knocks only
 //! as the steps say.
 

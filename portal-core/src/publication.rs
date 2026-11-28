@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 //! Step 4's publication.
 
 use alloc::{collections::VecDeque, vec::Vec};

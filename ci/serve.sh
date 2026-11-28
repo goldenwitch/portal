@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BUSL-1.1
 # The other side of ci/ask.sh's conversation: it answers each line of two numbers with their
 # sum, until the asker says bye, and ends with the portal's own status.
 #
