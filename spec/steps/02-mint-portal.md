@@ -33,12 +33,14 @@ its copy, each member derives `group_key`, the group's preshared trust.
 ## Key file
 
 ```math
-\mathtt{portal\_key} =
+\begin{aligned}
+\mathtt{portal\_key} &=
   \mathrm{Prefixed}(\mathtt{manifest}) \parallel
   \mathtt{community\_hash} \parallel
-  \mathrm{Text}(\mathtt{group\_label}) \parallel
-  \mathtt{group\_secret} \parallel
+  \mathrm{Text}(\mathtt{group\_label}) \parallel {} \\
+  &\qquad \mathtt{group\_secret} \parallel
   \mathtt{group\_extensions}
+\end{aligned}
 ```
 
 - `group_extensions` is $`\mathrm{Extensions}`$ of the group's extensions, or
@@ -52,12 +54,14 @@ its copy, each member derives `group_key`, the group's preshared trust.
 ## Group key
 
 ```math
-\mathtt{group\_key} =
+\begin{aligned}
+\mathtt{group\_key} &=
   \mathrm{MAC}(\mathtt{group\_secret},
     \mathrm{Text}(\texttt{"portal.group"}) \parallel
-    \mathtt{community\_hash} \parallel
-    \mathrm{Text}(\mathtt{group\_label}) \parallel
+    \mathtt{community\_hash} \parallel {} \\
+  &\qquad \mathrm{Text}(\mathtt{group\_label}) \parallel
     \mathtt{group\_extensions})
+\end{aligned}
 ```
 
 - Discovery MUST seal and open pitches under keys derived from `group_key`

@@ -133,10 +133,12 @@ not fit, and a minter SHOULD check the fit before minting the group.
 Each side writes a preamble, then frames, and reads the same from its peer.
 
 ```math
-\mathtt{preamble} = \mathrm{Hash}(\mathrm{Text}(\texttt{"portal.contract"})
-  \parallel \mathtt{community\_hash}
-  \parallel \mathrm{Prefixed}(\mathtt{community\_contract})
+\begin{aligned}
+\mathtt{preamble} &= \mathrm{Hash}(\mathrm{Text}(\texttt{"portal.contract"})
+  \parallel \mathtt{community\_hash} \parallel {} \\
+  &\qquad \mathrm{Prefixed}(\mathtt{community\_contract})
   \parallel \mathrm{Prefixed}(\mathtt{group\_contract}))
+\end{aligned}
 ```
 
 `community_contract` is empty when the community has none. A side whose peer's

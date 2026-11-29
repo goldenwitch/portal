@@ -30,10 +30,13 @@ Its byte form, with `U32`, `Text`, and `Prefixed` as in the
 [encoding](encoding.md), and names in ASCII:
 
 ```math
-\mathrm{Extensions}(\mathtt{extensions}) = \mathrm{U32}(\mathtt{count})
+\begin{aligned}
+\mathrm{Extensions}(\mathtt{extensions}) &= \mathrm{U32}(\mathtt{count})
   \parallel \mathrm{Text}(\mathtt{name}_1) \parallel \mathrm{Prefixed}(\mathtt{value}_1)
-  \parallel \cdots \parallel
-  \mathrm{Text}(\mathtt{name}_\mathtt{count}) \parallel \mathrm{Prefixed}(\mathtt{value}_\mathtt{count})
+  \parallel \cdots \parallel {} \\
+  &\qquad \mathrm{Text}(\mathtt{name}_\mathtt{count}) \parallel
+  \mathrm{Prefixed}(\mathtt{value}_\mathtt{count})
+\end{aligned}
 ```
 
 A parser MUST accept only a set that meets every rule above.
