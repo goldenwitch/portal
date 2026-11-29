@@ -1,7 +1,8 @@
 # Proposal: contracts
 
-Status: draft. This is an optional layer over the Portal specification. It
-changes no step, and a portal that does not use it is unaffected.
+Status: first version implemented in [`portal-contract`](../portal-contract).
+This is an optional layer over the Portal specification. It changes no step,
+and a portal that does not use it is unaffected.
 
 ## Summary
 
@@ -153,7 +154,7 @@ which only a misconfigured member of the group can cause.
 | 0 `notify` | A `notify` message | Its `body` |
 | 1 `request` | A `request` message | Its `request` |
 | 2 `response` | The answer to request `id` | Its `response` |
-| 3 `unhandled` | The receiver has no handler for request `id` | Empty |
+| 3 `unhandled` | The receiver has no handler for request `id`, or its handler's response does not fit the response type | Empty |
 
 - `id` is 0 for `notify`. A side numbers its requests from 1 and never reuses
   an id while the request is open.
@@ -161,7 +162,12 @@ which only a misconfigured member of the group can cause.
   its message's behavior does not allow, answering no open request, or whose
   value does not decode, breaks the contract: the receiver closes the portal.
 - A receiver hands a message to its handler only once the whole frame has
-  arrived and decoded.
+  arrived and decoded. It handles notifies one after another in the order they
+  arrive, and requests concurrently.
+- A side closes by ending its stream once every frame it sent, and every
+  response it is making, has been written. It goes on reading and handling
+  the peer's frames until the peer's stream ends. A request still open when
+  the peer's stream ends fails.
 
 ## Rust interface
 
