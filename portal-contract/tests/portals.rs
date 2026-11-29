@@ -14,7 +14,7 @@ use portal::{
         Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum, Version,
     },
 };
-use portal_contracts::{COMMUNITY_EXTENSION, Contract, ContractError, GROUP_EXTENSION, bridge};
+use portal_contract::{COMMUNITY_EXTENSION, Contract, ContractError, GROUP_EXTENSION, bridge};
 use portal_dropspot::{Dropspot, Settings};
 
 const COMMUNITY_CONTRACT: &str =

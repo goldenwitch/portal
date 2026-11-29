@@ -121,7 +121,7 @@ impl<T: Bridge> Bridge for Vec<T> {
 /// the same order. With `message = "name"`, the struct is also that contract message.
 ///
 /// ```
-/// portal_contracts::bridge! {
+/// portal_contract::bridge! {
 ///     #[message = "sum"]
 ///     #[derive(Debug, Clone, PartialEq)]
 ///     pub struct Sum {

@@ -5,7 +5,7 @@
 //! ```no_run
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! use portal::{Find, Member};
-//! use portal_contracts::{Contract, bridge};
+//! use portal_contract::{Contract, bridge};
 //!
 //! bridge! {
 //!     #[message = "sum"]
