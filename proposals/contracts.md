@@ -1,6 +1,6 @@
 # Proposal: contracts
 
-Status: first version implemented in [`portal-contract`](../portal-contract).
+Status: first version implemented in [`portal-contracts`](../portal-contracts).
 This is an optional layer over the Portal specification. It changes no step,
 and a portal that does not use it is unaffected.
 
@@ -171,7 +171,7 @@ which only a misconfigured member of the group can cause.
 
 ## Rust interface
 
-A separate crate, `portal-contract`. It depends on `portal`; `portal` never
+A separate crate, `portal-contracts`. It depends on `portal`; `portal` never
 depends on it.
 
 ```rust

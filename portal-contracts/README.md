@@ -1,4 +1,4 @@
-# portal-contract
+# portal-contracts
 
 Typed messages over a portal, as [the contracts proposal](../proposals/contracts.md)
 describes. It is optional: it depends on `portal`, and nothing in Portal
@@ -25,7 +25,7 @@ response = "u64"
 ```
 
 ```rust
-use portal_contract::{Contract, bridge};
+use portal_contracts::{Contract, bridge};
 
 bridge! {
     #[message = "sum"]
