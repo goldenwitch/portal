@@ -727,3 +727,45 @@ fn an_extensions_table_outside_the_grammar_is_refused() {
     }
     assert!(parse_text(&alloc::format!("{base}\n[extensions]\na = \"00ff\"\n")).is_ok());
 }
+
+#[test]
+fn an_extensions_table_past_its_limits_is_refused() {
+    let text = String::from_utf8(Manifest::new(settings()).unwrap().as_bytes().to_vec()).unwrap();
+    let table = |entries: &[(String, usize)]| {
+        let mut table = alloc::format!("{text}\n[extensions]\n");
+        for (name, bytes) in entries {
+            table.push_str(&alloc::format!("{name} = \"{}\"\n", "00".repeat(*bytes)));
+        }
+        table
+    };
+    let named = |count: usize| {
+        (0..count)
+            .map(|index| (alloc::format!("e{index:03}"), 0))
+            .collect::<Vec<_>>()
+    };
+    let at_limit = [(String::from("a"), crate::extensions::MAX_VALUE_BYTES)];
+    let long_name = "a".repeat(crate::extensions::MAX_NAME_BYTES);
+
+    // Each limit holds exactly at its bound.
+    assert!(parse_text(&table(&named(256))).is_ok());
+    assert!(parse_text(&table(&at_limit)).is_ok());
+    assert!(parse_text(&table(&[(long_name.clone(), 0)])).is_ok());
+
+    // And one past it leaves the grammar.
+    let past_value = [(String::from("a"), crate::extensions::MAX_VALUE_BYTES + 1)];
+    for (what, variant) in [
+        ("257 extensions", table(&named(257))),
+        ("a value of 1048577 bytes", table(&past_value)),
+        (
+            "a name of 65 bytes",
+            table(&[(alloc::format!("{long_name}a"), 0)]),
+        ),
+        ("a name starting with -", table(&[(String::from("-a"), 0)])),
+        ("a name starting with _", table(&[(String::from("_a"), 0)])),
+    ] {
+        assert!(
+            matches!(parse_text(&variant), Err(ManifestError::Syntax { .. })),
+            "{what}"
+        );
+    }
+}
