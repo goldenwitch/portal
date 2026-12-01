@@ -16,8 +16,8 @@ shown here.
   tunnels. It may carry both role capabilities, and acts as exactly one role
   in a rendezvous.
 - **PortalKey**: the verified community, `group_label`, `group_secret`, and
-  any group extensions stored in the secret `portal.key` file. A `PortalKey` is a credential, not a
-  runtime Portal.
+  any group extensions stored in the secret `portal.key` file. A `PortalKey`
+  is a credential, not a runtime Portal.
 - **Group**: the portals opened from copies of the same `PortalKey`.
 - **Rendezvous**: one pitcher and one catcher of the same group finding each
   other.
@@ -38,11 +38,15 @@ shown here.
 - **Community parameters**: the settings in the
   [Settings table](settings.md). The core parameters are the settings the
   [discovery formalism](formalism.md#symbols) names; discovery uses them.
-- **Extension**: a name and a value that a layer built on Portal carries in a
+- **Extension**: a name and a value that an extension layer carries in a
   community's manifest or a group's `portal.key`, covered by the community
   hash or the `group_key`, and read by no step ([extensions](extensions.md)).
   An extension may be marked secret, which keeps its value out of every
   diagnostic.
+- **Extension layer**: anything built on Portal that reads extensions, such
+  as a protocol a group speaks over its sessions. It uses only what a
+  `PortalKey` and a session expose, and no step depends on it
+  ([extensions](extensions.md#extension-layers)).
 - **Composition**: the components a community's Protocol block declares and
   the composition role each one fills ([manifest](manifest.md#composition)).
 - **Component**: one algorithm of a composition: a type and its own

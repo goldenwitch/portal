@@ -17,8 +17,8 @@ changing anything, even the name, makes a different community.
   ordered Dropspot list, and a value for every setting.
 - Every parameter that can vary MUST be a manifest setting, and the rules for
   interpreting a manifest MUST be the same for every community.
-- A community MAY carry [extensions](../extensions.md) for layers built on
-  Portal. They are not settings, and no step reads them.
+- A community MAY carry [extensions](../extensions.md) for extension layers.
+  They are not settings, and no step reads them.
 - The Dropspot list MUST name the Dropspots the community uses, by `host`, and
   a Dropspot's index MUST be its zero-based position in the list.
 - A community MUST list only Dropspots whose settings equal its own.

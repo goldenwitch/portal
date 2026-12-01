@@ -1,7 +1,8 @@
 # Portal extensions
 
-Extensions let a layer built on Portal carry its own data inside what a
-community or a group already agrees on. A community's extensions live in its
+Extensions let an [extension layer](vocabulary.md#objects), anything built on
+Portal that reads them, carry its own data inside what a community or a group
+already agrees on. A community's extensions live in its
 manifest, so its community hash covers them. A group's extensions live in its
 `portal.key`, and its `group_key` covers them. Every member of a group therefore
 holds the same extensions of both kinds, or it cannot find the other members.
@@ -34,10 +35,11 @@ Each rule below has one reason, given with it:
   as an option.
 - Each name and value, and the number of extensions, fit the `U32` that the
   byte form below gives each of them. That is the only limit on their sizes:
-  it is the one the encoding needs, and what else a layer can carry is the
-  layer's business. A manifest that holds extensions must still fit the `U32`
+  it is the one the encoding needs, and what else an extension layer carries
+  is its own business. A manifest that holds extensions must still fit the `U32`
   that `portal.key` prefixes it with (Step 2), as every manifest must.
-- A value MAY be empty, since a layer may need only an extension's presence.
+- A value MAY be empty, since an extension layer may need only an
+  extension's presence.
 - A set holds at least one extension. The empty set is no extensions, which
   has no encoding of its own: wherever extensions may appear, an empty set
   appears as their absence. A community or group without extensions then keeps
@@ -92,7 +94,7 @@ encoding is ambiguous.
 - Copies of one `group_secret` minted with different extensions derive
   unrelated group keys, so their holders cannot open each other's pitches.
   This is why they enter `group_key` rather than only the key file: members
-  who disagree about them never meet, so no layer has to detect the
+  who disagree about them never meet, so no extension layer has to detect the
   disagreement at runtime.
 
 ## Secret values
@@ -101,8 +103,9 @@ The same rules hold for a community's extensions and a group's, so there is
 one notion of a secret value.
 
 An extension is not secret unless its minter marks it secret. Most of what a
-layer carries, such as the definition of a protocol, is no secret once it is
-shared, and a value that is not secret can be shown when a layer or a member
+extension layer carries, such as the definition of a protocol, is no secret
+once it is shared, and a value that is not secret can be shown when an
+extension layer or a member
 needs to see what a community or key holds.
 
 Marking a value secret keeps it out of diagnostics. It does not hide the value
@@ -115,7 +118,8 @@ extensions, not its community's.
   never show `group_secret` (Step 2). It MAY show its length. This holds for a
   manifest's diagnostics as much as a `PortalKey`'s.
 - A diagnostic MAY show any other value.
-- A diagnostic MAY show every name, secret or not. A name identifies a layer's
+- A diagnostic MAY show every name, secret or not. A name identifies an
+  extension layer's
   data rather than carrying it, and a member reading what a community or key
   holds needs the names.
 - An implementation SHOULD clear a secret value from memory when it is done
@@ -123,18 +127,19 @@ extensions, not its community's.
 - The secret flag is part of what the community hash or `group_key` covers,
   so the members of a community or group agree on which values are secret.
 
-## Layers
+## Extension layers
 
-A layer is whatever reads extensions, such as a protocol a group speaks over
-its sessions.
+An extension layer is anything built on Portal that reads extensions, such as
+a protocol a group speaks over its sessions.
 
-- A layer SHOULD name its extensions so they cannot collide with another
-  layer's, for example by starting each name with the layer's own name.
-- A layer MUST NOT need anything of Portal's other than what a `PortalKey`
-  and a session already expose: extensions add no hook to any step.
-- A layer MAY require extensions at both scopes, and MAY constrain how a
-  group's extensions relate to its community's, but it checks that itself:
-  Portal checks only the rules above.
+- An extension layer SHOULD name its extensions so they cannot collide with
+  another's, for example by starting each name with its own name.
+- An extension layer MUST NOT need anything of Portal's other than what a
+  `PortalKey` and a session already expose: extensions add no hook to any
+  step.
+- An extension layer MAY require extensions at both scopes, and MAY constrain
+  how a group's extensions relate to its community's, but it checks that
+  itself: Portal checks only the rules above.
 
 ## Test vectors
 

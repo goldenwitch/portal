@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! The extensions of `spec/extensions.md`: data that layers built on Portal carry in a
+//! The extensions of `spec/extensions.md`: data that extension layers carry in a
 //! community's manifest or a group's `portal.key`, and that no step reads.
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
