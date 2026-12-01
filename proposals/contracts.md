@@ -43,14 +43,17 @@ The outcomes come in two parts:
 
 - **A. What a protocol can say.** The choices a contract can express, so that
   each protocol makes its own.
-- **B. What holds for any contract the library accepts.** The guarantees that
-  stay true whichever choices a protocol made under A. The library accepts a
-  contract that is in canonical form and passes *Fit*.
+- **B. What the library holds to.** One foundation that holds for any contract
+  the library accepts, and guarantees that a protocol, an application, or a
+  community opts into.
 
-The design problem lies between them. The more a contract can say, the harder
-it is to keep B true for each thing it says. The mechanism draws that line,
-and is judged by both parts: A has to cover what the two protocols above need
-to say, and B has to hold for anything A lets a contract say.
+The library accepts a contract that is in canonical form, whose state
+machines each meet the condition in the foundation, and that passes *Fit*.
+
+The design problem lies between the two parts. The more a contract can say,
+the harder it is to keep B true for each thing it says. The mechanism draws
+that line, and is judged by both parts: A has to cover what the two protocols
+above need to say, and B has to hold for anything A lets a contract say.
 
 Each outcome states what holds and under which conditions, and comes with the
 demonstration that shows it. An outcome is met when its demonstration passes.
@@ -62,13 +65,19 @@ that what they test is the library.
 The demonstrations in this part show contrasting choices, each running on the
 same runtime, unchanged between them.
 
-### Shapes
+### State machines
 
-A protocol can say what conversations it has: which messages each carries,
-which side sends each, in which order, and how a conversation begins.
+A protocol writes each kind of conversation it has as a state machine: its
+states, which side may send which message in each state, which state each
+message leads to, and which states are ends. An end can be finishing, failing
+with one of the reasons the protocol names, or being cancelled, and the
+machine says which side may reach each end from which states.
 
-*Shown by:* a protocol whose conversations are one request and one reply, and
-a protocol whose conversations are a long stream in each direction.
+*Shown by:* a fire-and-forget conversation, which ends for its sender once the
+message is sent and for its receiver once it arrives; and a request whose
+answer is acknowledged, so that both sides end knowing the outcome. Also, a
+conversation either side may cancel and one neither may; an attempt to cancel
+the second is refused before anything is sent.
 
 ### Pacing
 
@@ -96,19 +105,10 @@ A protocol can say that the values of a stream replace one another. When the
 receiver takes a value from such a stream, it gets the most recent value that
 has arrived, and older values it has not taken are discarded.
 
-*Shown by:* a superseding stream and a stream that keeps every value, side by
+*Shown by:* a superseding stream and a stream that keeps each value, side by
 side; a receiver slower than its sender gets the most recent arrived value
-from the first each time it takes one, and every value from the second, in
+from the first each time it takes one, and each value from the second, in
 order.
-
-### Endings
-
-A protocol can say how each kind of conversation may end, and which side may
-end it each way: by finishing, by failing with one of the reasons the protocol
-names, or by cancelling.
-
-*Shown by:* a conversation either side may cancel, and one neither side may;
-an attempt to cancel the second is refused before anything is sent.
 
 ### Sizes and limits
 
@@ -116,104 +116,129 @@ A protocol can say how large each value it carries may be, and how many
 conversations of each kind may be open at once.
 
 *Shown by:* two protocols with different sizes and limits; each side keeps to
-them, and the bounds of part B follow from them.
+them, and what *Capped* computes follows from them.
 
 ### Ceilings
 
 A community contract can say what the group contracts in its community may
-say: the shapes, pacing, precedence, and limits they may choose from, and how
-much a protocol may ask a member to hold.
+say, and which guarantees of part B they must hold: the state machines,
+pacing, precedence, and limits they may choose from, how much a protocol may
+ask a member to hold, and, for instance, that each protocol in the community
+is *Capped*.
 
-*Shown by:* two group contracts in one community, one within its ceiling and
-one past it; see *Fit* in part B.
+*Shown by:* group contracts in one community, within and past its ceiling;
+see *Fit*.
 
-## B. What holds for any contract the library accepts
+## B. What the library holds to
 
 The demonstrations in this part run across the protocols of part A, and
 against a peer written to break the contract.
 
-### Agreement
+### Foundation: locally bounded to an agreed-upon state machine
 
-Members of a group exchange messages under the protocol their community and
-group contracts define. A contract has one canonical form, so two contracts
-that differ only in how they are written are the same contract.
+Each conversation follows a state machine its protocol defines, fixed when
+the community and group were minted, so both members hold the same one. A
+contract has one canonical form, so two contracts that differ only in how they
+are written are the same contract.
 
-*Shown by:* two members holding different group contracts do not exchange
-messages; two writings of one contract have the same canonical form.
+Each side tracks its own position in that machine from what it has itself
+sent and received, and the two positions may differ while messages are in
+flight. Neither side sends or accepts a message the machine does not allow
+from its position, and a side that receives one detects it from its own
+position, without the peer's help. What the two sides agree on is fixed by
+the contracts before the session; nothing more is agreed during it.
 
-### Fit
+The library accepts a machine only if an end can be reached from each of its
+states. It adds *lost* to each machine, reachable from each state that is not
+an end, for when the portal breaks: neither side can then know whether the
+other acted on what it last sent, and lost says so rather than guessing. So
+on each side, each conversation ends once, at an end its machine defines or as
+lost. A member that closes starts no new conversations and lets those already
+open on its side end.
 
-A group contract is checked against its community's before members use it,
-and one that says more than the community allows fails that check.
+The runtime carries what the contract says: its pacing, precedence, and
+supersession. Within a conversation, messages arrive in the order they were
+sent, except where the contract says its values supersede one another.
 
-*Shown by:* the contract within its ceiling passes the check and runs; the one
-past it fails the check, which names the part of the ceiling it exceeds.
+*Shown by:*
 
-### Faithful
+- two members holding different group contracts do not exchange messages,
+  and two writings of one contract have the same canonical form;
+- each demonstration of part A measures the behavior its contract says, and
+  finds it;
+- each way the peer written to break the contract breaks it is detected by
+  the member it sends to;
+- a machine with a state from which no end can be reached is not accepted;
+- across the demonstrations, each conversation reaches one end on each side,
+  including when a handler fails, when the peer cancels, and when the portal
+  breaks; after both sides close, no conversation is open on either side.
 
-What a contract says is what happens. The runtime paces, orders, supersedes,
-and ends conversations as the contract says. Within a conversation, messages
-arrive in the order they were sent, except where the contract says its values
-supersede one another.
+### Opt-in guarantees
 
-*Shown by:* each demonstration of part A measures the behavior its contract
-says, and finds it.
+A guarantee in this section holds where it is opted into, and the library
+reports, for each contract, which of them it holds and, for each it does not,
+why.
 
-### Typed
+#### Capped
 
-Application code sends and receives values of its own types. A mismatch
+Opted into by a protocol. From a capped contract, a member can compute two
+numbers before a session starts: the largest message it can receive, and the
+most memory a peer can make it hold for the session. A member keeps reading
+its peer's messages while its handlers are busy, and what waits for a handler
+counts toward that memory.
+
+*Shown by:* for each capped protocol of part A, the numbers are computed
+before the session; the peer written to break the contract, sending as fast as
+it can, does not take the member past them; a member whose handlers are all
+busy goes on reading messages. A protocol with a conversation that has no
+pacing is reported as not capped, naming that conversation.
+
+#### Typed
+
+Opted into by an application, for the handlers and senders it creates.
+Application code sends and receives values of its own types, and a mismatch
 between those types and the contract is reported when the handler or sender
-is created, before the session carries a message for it.
+is created, before the session carries a message for it. An application that
+does not opt in works with the contract's values directly.
 
-*Shown by:* a handler whose types match its contract is accepted and runs; a
-handler whose types do not match is refused when it is registered.
+*Shown by:* a typed handler whose types match its contract is accepted and
+runs; one whose types do not match is refused when it is registered; an
+untyped handler receives the same messages as values.
 
-### Bounded
+#### Resilient
 
-From a contract, a member can compute two numbers before a session starts:
-the largest message it can receive, and the most memory a peer can make it
-hold for the session. A member keeps reading its peer's messages while its
-handlers are busy, and what waits for a handler counts toward that memory
-bound.
+Opted into by a protocol, for each kind of conversation. When the portal
+loses its path and finds its peer again within its `rejoin_budget_seconds`,
+the resilient conversations in flight continue, without loss or repetition of
+their messages. A conversation that is not resilient ends as lost when the
+path is lost.
 
-*Shown by:* for each protocol of part A, the bound is computed before the
-session; the peer written to break the contract, sending as fast as it can,
-does not take the member past it; a member whose handlers are all busy goes on
-reading messages.
+*Shown by:* when the demonstration severs the path, resilient conversations
+continue to their ends with the same messages they would have had otherwise,
+and the others end as lost.
 
-### Locally enforced
+#### Fit
 
-Each rule a member holds its peer to can be checked from what that member has
-itself sent and received. No rule depends on the peer's account of its own
-state, so what the two sides must agree on is fixed by the contracts before
-the session, and nothing more is agreed during it. A
-member that receives something its contract does not allow detects it without
-the peer's help.
+Opted into by a community, through its ceiling. A group contract is checked
+against its community's ceiling before members use it, and one that says more
+than the ceiling allows, or does not hold a guarantee the ceiling requires,
+fails that check.
 
-*Shown by:* each way the peer written to break the contract breaks it is
-detected by the member it sends to.
+*Shown by:* a group contract within its ceiling passes the check and runs; one
+past it fails the check, which names the part of the ceiling it exceeds; one
+missing a required guarantee fails it, naming the guarantee and why the
+contract does not hold it.
 
-### Complete
+### Composition
 
-A conversation ends once, and both sides learn how: finished, failed with one
-of the protocol's reasons, or cancelled. If the portal breaks, its open
-conversations end as lost: neither side can know whether the other acted on
-what it last sent, and lost says so rather than guessing. A member that
-closes starts no new conversations and lets those already open end.
+A contract is composed of its kinds of conversation, which share one pipe and
+one member's memory. A contract holds an opt-in guarantee when each of its
+parts holds it, so a guarantee one part goes without is reported as missing
+for the contract, with the part that goes without it.
 
-*Shown by:* across the demonstrations, each conversation reaches one end on
-both sides, including when a handler fails, when the peer cancels, and when
-the portal breaks; after both sides close, no conversation is open on either
-side.
-
-### Resilient
-
-When the portal loses its path and finds its peer again within its
-`rejoin_budget_seconds`, the conversations in flight continue, without loss or
-repetition of their messages.
-
-*Shown by:* conversations in flight when the demonstration severs the path
-continue to their ends with the same messages they would have had otherwise.
+*Shown by:* a contract composed of a capped part and a part without pacing is
+reported as not capped, naming the second part; removing that part makes the
+contract capped.
 
 ## How the work proceeds
 
