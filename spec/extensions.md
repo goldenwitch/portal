@@ -2,10 +2,10 @@
 
 Extensions let an [extension layer](vocabulary.md#objects), anything built on
 Portal that reads them, carry its own data inside what a community or a group
-already agrees on. A community's extensions live in its
-manifest, so its community hash covers them. A group's extensions live in its
-`portal.key`, and its `group_key` covers them. Every member of a group therefore
-holds the same extensions of both kinds, or it cannot find the other members.
+already agrees on. A community's extensions live in its manifest, so its
+community hash covers them. A group's extensions live in its `portal.key`, and
+its `group_key` covers them. Every member of a group therefore holds the same
+extensions of both kinds, or it cannot find the other members.
 
 Portal itself never interprets an extension. Extensions are not settings: no
 step reads them, and they change no step's schema or behavior.
@@ -36,8 +36,8 @@ Each rule below has one reason, given with it:
 - Each name and value, and the number of extensions, fit the `U32` that the
   byte form below gives each of them. That is the only limit on their sizes:
   it is the one the encoding needs, and what else an extension layer carries
-  is its own business. A manifest that holds extensions must still fit the `U32`
-  that `portal.key` prefixes it with (Step 2), as every manifest must.
+  is its own business. A manifest that holds extensions must still fit the
+  `U32` that `portal.key` prefixes it with (Step 2), as every manifest must.
 - A value MAY be empty, since an extension layer may need only an
   extension's presence.
 - A set holds at least one extension. The empty set is no extensions, which
@@ -46,9 +46,10 @@ Each rule below has one reason, given with it:
   exactly the bytes, community hash, and `group_key` it had before extensions
   existed, and no set has two encodings.
 
-Its byte form, with `U8`, `U32`, `Text`, and `Prefixed` as in the
-[encoding](encoding.md), names in ASCII, and $`\mathtt{secret}_i`$ 1 for a
-secret value and 0 for any other:
+A group's extensions take this byte form in `portal.key` and `group_key`; a
+community's take the manifest's text form, below. With `U8`, `U32`, `Text`,
+and `Prefixed` as in the [encoding](encoding.md), names in ASCII, and
+$`\mathtt{secret}_i`$ 1 for a secret value and 0 for any other:
 
 ```math
 \begin{aligned}
@@ -102,11 +103,10 @@ encoding is ambiguous.
 The same rules hold for a community's extensions and a group's, so there is
 one notion of a secret value.
 
-An extension is not secret unless its minter marks it secret. Most of what a
+An extension is not secret unless its minter marks it secret. Most of what an
 extension layer carries, such as the definition of a protocol, is no secret
 once it is shared, and a value that is not secret can be shown when an
-extension layer or a member
-needs to see what a community or key holds.
+extension layer or a member needs to see what a community or key holds.
 
 Marking a value secret keeps it out of diagnostics. It does not hide the value
 from anyone who holds the file it is in: a community's extensions reach every
@@ -119,9 +119,8 @@ extensions, not its community's.
   manifest's diagnostics as much as a `PortalKey`'s.
 - A diagnostic MAY show any other value.
 - A diagnostic MAY show every name, secret or not. A name identifies an
-  extension layer's
-  data rather than carrying it, and a member reading what a community or key
-  holds needs the names.
+  extension layer's data rather than carrying it, and a member reading what a
+  community or key holds needs the names.
 - An implementation SHOULD clear a secret value from memory when it is done
   with it, as it does `group_secret`.
 - The secret flag is part of what the community hash or `group_key` covers,

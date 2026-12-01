@@ -784,5 +784,11 @@ fn a_secret_community_extension_is_written_as_one_and_reads_back_secret() {
     let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
     assert!(text.ends_with("\n[extensions]\nshut = { secret = \"68757368\" }\n"));
     let shown = alloc::format!("{manifest:?}");
-    assert!(shown.contains("[REDACTED; 4 bytes]") && !shown.contains("68757368"));
+    assert!(shown.contains("[REDACTED; 4 bytes]"), "{shown}");
+    // Nor in its canonical form, as text or as the byte values of that text.
+    let hex_as_bytes = "54, 56, 55, 53, 55, 51, 54, 56";
+    assert!(
+        !shown.contains("68757368") && !shown.contains(hex_as_bytes),
+        "{shown}"
+    );
 }

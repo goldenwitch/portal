@@ -15,6 +15,8 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
+use zeroize::Zeroizing;
+
 use crate::{crypto::Sha256, encoding, extensions::Extensions};
 
 pub use protocol::{Labeled, MacRole, PROTOCOL_BLOCK, Protocol, SignRole};
@@ -24,10 +26,11 @@ const HASH_DOMAIN: &[u8] = b"portal.community.manifest";
 pub(crate) const MAX_DROPSPOTS: usize = 65_536;
 
 /// A valid manifest in its canonical form, with the community hash of that form.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Manifest {
     settings: ManifestSettings,
-    bytes: Vec<u8>,
+    /// Cleared when dropped: it spells out every extension's value, secret ones included.
+    bytes: Zeroizing<Vec<u8>>,
     community_hash: [u8; 32],
 }
 
@@ -37,7 +40,7 @@ impl Manifest {
         if !violations.is_empty() {
             return Err(ManifestError::Constraints(violations));
         }
-        let bytes = render::render(&settings);
+        let bytes = Zeroizing::new(render::render(&settings));
         let community_hash = community_hash(&Protocol::COMPOSITION.community_hash, &bytes);
         Ok(Self {
             settings,
@@ -51,7 +54,7 @@ impl Manifest {
         let manifest = Self::new(parse::parse(bytes)?)?;
         // The grammar admits only the rendering of the settings it holds, so this rejects
         // whatever else the parser let through.
-        if manifest.bytes != bytes {
+        if manifest.bytes.as_slice() != bytes {
             return Err(ManifestError::Syntax {
                 line: first_differing_line(&manifest.bytes, bytes),
                 expected: String::from("the canonical form"),
@@ -105,6 +108,18 @@ impl Manifest {
     /// The community's extensions (`spec/extensions.md`), which no step reads.
     pub fn extensions(&self) -> &Extensions {
         &self.settings.extensions
+    }
+}
+
+/// Its settings, whose secret extension values redact themselves, and its community hash. Never
+/// the canonical form, which spells out every value.
+impl fmt::Debug for Manifest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Manifest")
+            .field("settings", &self.settings)
+            .field("community_hash", &self.hash_file())
+            .finish_non_exhaustive()
     }
 }
 
