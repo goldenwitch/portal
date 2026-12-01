@@ -2,7 +2,6 @@
 members = [
     "portal",
     "portal-cli",
-    "portal-contract",
     "portal-core",
     "portal-dropspot",
 ]

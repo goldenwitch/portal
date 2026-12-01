@@ -70,10 +70,6 @@ standard input and standard output, and
 	catcher runtimes, the Dropspot caller, the knock, the HTTP/3 tunnel, and
 	the session, on tokio, quinn, and rustls.
 - [`portal-dropspot`](portal-dropspot/README.md) serves a Dropspot.
-- [`portal-contract`](portal-contract/README.md) is an optional layer of typed
-	messages, agreed through [extensions](spec/extensions.md), as
-	[proposals/contracts.md](proposals/contracts.md) describes.
-- [Proposals](proposals/) hold optional designs over the specification.
 - [`portal-cli`](portal-cli/README.md) is the provisioning command line.
 - [`communities`](communities/README.md) holds the reference communities, and
 	[`ci`](ci/) the scripts that deploy them.
