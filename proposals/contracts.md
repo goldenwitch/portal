@@ -48,9 +48,9 @@ The outcomes come in two parts:
   contract that is in canonical form and passes *Fit*.
 
 The design problem lies between them. The more a contract can say, the harder
-it is to keep B true for each thing it says. The mechanism draws that line, and is
-judged by both parts: A has to cover what the two protocols above need to say,
-and B has to hold for anything A lets a contract say.
+it is to keep B true for each thing it says. The mechanism draws that line,
+and is judged by both parts: A has to cover what the two protocols above need
+to say, and B has to hold for anything A lets a contract say.
 
 Each outcome states what holds and under which conditions, and comes with the
 demonstration that shows it. An outcome is met when its demonstration passes.
