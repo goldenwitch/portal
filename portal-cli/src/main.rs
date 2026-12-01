@@ -56,6 +56,9 @@ enum Command {
         group_label: String,
         #[arg(long = "output-dir", value_name = "DIRECTORY", default_value = ".")]
         output_directory: PathBuf,
+        /// A TOML file whose `[extensions]` table holds the group's extensions.
+        #[arg(long, value_name = "FILE")]
+        extensions: Option<PathBuf>,
     },
 }
 
@@ -85,7 +88,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             community,
             group_label,
             output_directory,
-        } => portal_key::mint(&community, &group_label, &output_directory),
+            extensions,
+        } => portal_key::mint(
+            &community,
+            &group_label,
+            extensions.as_deref(),
+            &output_directory,
+        ),
     }
 }
 
@@ -163,6 +172,23 @@ fn report_manifest(label: &str, manifest: &Manifest) {
         parameters.window_rounds,
         manifest.hash_file()
     );
+    report_extensions("Community", manifest.extensions());
+}
+
+/// Names each extension, its size, and whether it is secret. Values are left to the extension layers that
+/// read them: they may be long, and binary.
+pub(crate) fn report_extensions(scope: &str, extensions: &portal::Extensions) {
+    for (name, extension) in extensions.iter() {
+        let secret = if extension.is_secret() {
+            ", secret"
+        } else {
+            ""
+        };
+        println!(
+            "{scope} extension {name}: {} bytes{secret}",
+            extension.value().len()
+        );
+    }
 }
 
 fn refuse_overwrite(path: &Path, force: bool) -> Result<(), Box<dyn Error>> {

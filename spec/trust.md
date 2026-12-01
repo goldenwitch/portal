@@ -6,8 +6,9 @@ This contract states the security requirements that hold across every
 ## Runtime trust independence
 
 `PortalKey` minting gives every group member the same secret `PortalKey`
-containing the verified community, `group_label`, and `group_secret`.
-The verified community hash, label, and secret derive the `group_key` that
+containing the verified community, `group_label`, `group_secret`, and any
+group extensions. The verified community hash, label, secret, and extensions
+derive the `group_key` that
 authenticates discovery, establishes direct tunnels, and authorizes tunnel use.
 After opening `portal.key`, every verification decision uses the `PortalKey`, local
 environmental inputs, and evidence received from the peer. Verification keeps
@@ -110,7 +111,7 @@ yields a tunnel.
 
 | Transition | Step | Required evidence | Result |
 | --- | --- | --- | --- |
-| Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
+| Mint PortalKey | [2](steps/02-mint-portal.md) | Verified community files, a `group_label`, any group extensions, and fresh group entropy | Secret `portal.key` containing a `PortalKey` |
 | Turn portal key | [3](steps/03-turn-portal-key.md) | Validated secret `portal.key` | `PortalKey` ready for discovery |
 | Accept discovery | [8](steps/08-open-slots.md), [9](steps/09-observe-and-hand-off.md) | Integrity, group-membership, binding, and quorum checks | A window's key and addresses from a member of the group |
 | Accept knock | [10](steps/10-knock.md) | Knock authentication under a live window's key that has answered no knock | Reply carrying the pitcher's pin; source admitted with both pins |

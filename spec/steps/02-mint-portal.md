@@ -20,6 +20,8 @@ its copy, each member derives `group_key`, the group's preshared trust.
 - Minting MUST take a nonempty UTF-8 `group_label`, a human-readable name that
   need be neither secret nor unique. Wherever the label enters a byte string,
   it MUST be `Text` of its exact UTF-8 bytes, without Unicode normalization.
+- Minting MAY take the group's [extensions](../extensions.md), and MUST
+  accept them only when they meet every rule of extensions.
 - Minting MUST draw `group_secret` as `group_secret_bytes` bytes of secure
   entropy, never from a passphrase, another group, or material the members
   contribute or negotiate.
@@ -31,33 +33,45 @@ its copy, each member derives `group_key`, the group's preshared trust.
 ## Key file
 
 ```math
-\mathtt{portal\_key} =
+\begin{aligned}
+\mathtt{portal\_key} &=
   \mathrm{Prefixed}(\mathtt{manifest}) \parallel
   \mathtt{community\_hash} \parallel
-  \mathrm{Text}(\mathtt{group\_label}) \parallel
-  \mathtt{group\_secret}
+  \mathrm{Text}(\mathtt{group\_label}) \parallel {} \\
+  &\qquad \mathtt{group\_secret} \parallel
+  \mathtt{group\_extensions}
+\end{aligned}
 ```
 
+- `group_extensions` is $`\mathrm{Extensions}`$ of the group's extensions, or
+  nothing when it has none.
 - `portal.key` holds $`\mathrm{Hex}(\mathtt{portal\_key})`$ and never
   changes after minting.
-- A `PortalKey` MUST redact its diagnostics and MUST expose `group_secret` and
-  `group_key` only to consumers with the necessary scope.
+- A `PortalKey` MUST redact its diagnostics, including each secret group
+  extension's value ([extensions](../extensions.md#secret-values)), and MUST
+  expose `group_secret` and `group_key` only to consumers with the necessary
+  scope.
 - The file is secret: the minter MUST give it only to intended members.
 
 ## Group key
 
 ```math
-\mathtt{group\_key} =
+\begin{aligned}
+\mathtt{group\_key} &=
   \mathrm{MAC}(\mathtt{group\_secret},
     \mathrm{Text}(\texttt{"portal.group"}) \parallel
-    \mathtt{community\_hash} \parallel
-    \mathrm{Text}(\mathtt{group\_label}))
+    \mathtt{community\_hash} \parallel {} \\
+  &\qquad \mathrm{Text}(\mathtt{group\_label}) \parallel
+    \mathtt{group\_extensions})
+\end{aligned}
 ```
 
 - Discovery MUST seal and open pitches under keys derived from `group_key`
   (Steps 5 and 8), and `group_secret` MUST serve only to derive it.
-- The community hash and `group_label` make the same `group_secret` yield an
-  unrelated key in any other community or under any other label.
+- The community hash, `group_label`, and `group_extensions` make the same
+  `group_secret` yield an unrelated key in any other community, under any
+  other label, or with any other extensions.
+- A group without extensions derives the key it would without this field.
 - `group_key` has no time input, so every member derives the same key
   whatever its clock reads.
 - Knocks key from the window key that discovery delivers (Step 10), not from
@@ -77,6 +91,7 @@ its copy, each member derives `group_key`, the group's preshared trust.
 
 - `NAME.community` and `NAME.hash`, from Step 1.
 - A `group_label`, from the minter.
+- Any group extensions, from the minter.
 - Secure entropy, from the platform.
 
 ## Produces

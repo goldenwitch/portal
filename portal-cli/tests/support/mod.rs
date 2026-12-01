@@ -73,14 +73,25 @@ impl Drop for Scratch {
 
 /// Runs `portal-cli mint-key` for `community` into `directory`.
 pub fn mint_key(community: &Path, group_label: &str, directory: &Path) -> Output {
-    portal_cli([
+    mint_key_with(community, group_label, directory, &[])
+}
+
+/// `mint_key`, with `extra` arguments.
+pub fn mint_key_with(
+    community: &Path,
+    group_label: &str,
+    directory: &Path,
+    extra: &[&OsStr],
+) -> Output {
+    let arguments = [
         OsStr::new("mint-key"),
         community.as_os_str(),
         OsStr::new("--group-label"),
         OsStr::new(group_label),
         OsStr::new("--output-dir"),
         directory.as_os_str(),
-    ])
+    ];
+    portal_cli(arguments.iter().chain(extra))
 }
 
 /// Mints the example community and a `portal.key` for `group_label` in

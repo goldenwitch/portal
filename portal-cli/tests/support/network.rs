@@ -14,6 +14,7 @@ use portal::{
     OsEntropy, Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState,
     bytes::{BufMut, Bytes},
     core::{
+        extensions::Extensions,
         knock::{KnockKey, Pin},
         observe::{Discovery, Observer},
         parameters::Parameters,
@@ -73,6 +74,7 @@ pub fn settings(dropspots: usize, port: u16) -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([600, 10, 10, 10, 4]),
+        extensions: Extensions::none(),
     }
 }
 

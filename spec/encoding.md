@@ -30,7 +30,10 @@ cryptographic or state acceptance. They accept only the schemas that the
 encoding, the manifest document, and the steps define. Anything else fails
 with `InvalidMessage`, except where a step names `InvalidPortalKey`. No schema
 carries a version marker or reserves room for additions: the community's
-manifest decides every schema.
+manifest decides every schema. The one exception is
+[extensions](extensions.md): a manifest's `[extensions]` table and the last
+field of `portal.key` are optional, and hold data for extension layers.
+No step reads them, so no schema a step reads depends on them.
 
 ## Addresses
 

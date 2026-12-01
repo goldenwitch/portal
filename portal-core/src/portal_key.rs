@@ -11,6 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     encoding::{self, Reader},
+    extensions::Extensions,
     manifest::Manifest,
 };
 
@@ -23,6 +24,7 @@ pub struct PortalKey {
     manifest: Manifest,
     group_label: String,
     group_secret: Zeroizing<[u8; GROUP_SECRET_BYTES]>,
+    group_extensions: Extensions,
     group_key: Zeroizing<[u8; 32]>,
 }
 
@@ -32,6 +34,17 @@ impl PortalKey {
     pub fn from_secret(
         manifest: Manifest,
         group_label: String,
+        group_secret: &mut [u8; GROUP_SECRET_BYTES],
+    ) -> Result<Self, InvalidPortalKey> {
+        Self::with_extensions(manifest, group_label, Extensions::none(), group_secret)
+    }
+
+    /// `from_secret` for a group with `group_extensions` (`spec/extensions.md`), which its
+    /// `group_key` binds. The supplied buffer is zeroed on success or failure.
+    pub fn with_extensions(
+        manifest: Manifest,
+        group_label: String,
+        group_extensions: Extensions,
         group_secret: &mut [u8; GROUP_SECRET_BYTES],
     ) -> Result<Self, InvalidPortalKey> {
         let secret = Zeroizing::new(*group_secret);
@@ -44,16 +57,18 @@ impl PortalKey {
             .ok()
             .filter(|_| !text.is_empty())
             .ok_or(InvalidPortalKey::InvalidGroupLabel)?;
-        // Step 2's `group_key`.
+        // Step 2's `group_key`. A group without extensions adds nothing to it.
         let hash = manifest.community_hash();
+        let extensions = group_extensions.encode();
         let group_key = manifest
             .protocol()
             .group_key
-            .mac(&*secret, &[hash, &prefix, text]);
+            .mac(&*secret, &[hash, &prefix, text, extensions.as_slice()]);
         Ok(Self {
             manifest,
             group_label,
             group_secret: secret,
+            group_extensions,
             group_key,
         })
     }
@@ -80,8 +95,10 @@ impl PortalKey {
 
         let mut group_secret = Zeroizing::new([0; GROUP_SECRET_BYTES]);
         group_secret.copy_from_slice(reader.take(GROUP_SECRET_BYTES).map_err(malformed)?);
-        reader.finish().map_err(malformed)?;
-        Self::from_secret(manifest, group_label, &mut group_secret)
+        // Whatever follows the secret is the group's extensions.
+        let group_extensions =
+            Extensions::parse(reader.rest()).map_err(|_| InvalidPortalKey::InvalidExtensions)?;
+        Self::with_extensions(manifest, group_label, group_extensions, &mut group_secret)
     }
 
     /// The `portal.key` file, in a buffer cleared when it is dropped.
@@ -92,6 +109,7 @@ impl PortalKey {
         bytes.extend_from_slice(self.manifest.community_hash());
         encoding::prefixed(&mut bytes, self.group_label.as_bytes()).expect(fits);
         bytes.extend_from_slice(&*self.group_secret);
+        bytes.extend_from_slice(&self.group_extensions.encode());
         Zeroizing::new(encoding::hex(&bytes).into_bytes())
     }
 
@@ -101,6 +119,11 @@ impl PortalKey {
 
     pub fn group_label(&self) -> &str {
         &self.group_label
+    }
+
+    /// The group's extensions (`spec/extensions.md`), which no step reads.
+    pub fn group_extensions(&self) -> &Extensions {
+        &self.group_extensions
     }
 
     /// Returns the group key to a caller already holding this secret credential.
@@ -115,6 +138,8 @@ impl fmt::Debug for PortalKey {
             .debug_struct("PortalKey")
             .field("manifest", &self.manifest)
             .field("group_label", &self.group_label)
+            // Each secret value redacts itself.
+            .field("group_extensions", &self.group_extensions)
             .field("group_secret", &"[REDACTED]")
             .field("group_key", &"[REDACTED]")
             .finish()
@@ -127,6 +152,7 @@ pub enum InvalidPortalKey {
     InvalidCommunity,
     CommunityHashMismatch,
     InvalidGroupLabel,
+    InvalidExtensions,
     Malformed,
 }
 
@@ -137,6 +163,7 @@ impl fmt::Display for InvalidPortalKey {
             Self::InvalidCommunity => "portal.key contains an invalid community manifest",
             Self::CommunityHashMismatch => "portal.key community hash does not match its manifest",
             Self::InvalidGroupLabel => "portal.key group_label must be nonempty UTF-8",
+            Self::InvalidExtensions => "portal.key group extensions are invalid",
             Self::Malformed => "portal.key has an invalid or incomplete encoding",
         })
     }
@@ -207,6 +234,77 @@ mod tests {
         );
     }
 
+    fn extended_key(manifest: Manifest, extensions: Extensions, secret: u8) -> PortalKey {
+        let mut group_secret = [secret; GROUP_SECRET_BYTES];
+        let result = PortalKey::with_extensions(
+            manifest,
+            String::from("group-a"),
+            extensions,
+            &mut group_secret,
+        );
+        assert_eq!(group_secret, [0; GROUP_SECRET_BYTES]);
+        result.unwrap()
+    }
+
+    #[test]
+    fn group_extensions_round_trip_and_enter_the_group_key() {
+        let example = tests::marked(&[("example", b"hello", false), ("example-empty", b"", true)]);
+        let key = extended_key(manifest(), example.clone(), 0x33);
+        // `spec/extensions.md`'s test vector.
+        assert_eq!(
+            encoding::hex(key.group_key()),
+            "e9d86fe441491f647ba6ec20f4598f94e865067e7a1a1856660742b856472550"
+        );
+        let opened = PortalKey::from_file(&key.to_file()).unwrap();
+        assert_eq!(opened.group_extensions(), &example);
+        assert_eq!(opened.group_key(), key.group_key());
+
+        // No extensions is the key Step 2 always derived, in the file it always wrote.
+        let plain = portal_key(manifest(), "group-a", 0x33);
+        let empty = extended_key(manifest(), Extensions::none(), 0x33);
+        assert_eq!(empty.group_key(), plain.group_key());
+        assert_eq!(*empty.to_file(), *plain.to_file());
+
+        // Another value, or the same values with another secret flag, is another group.
+        for other in [
+            tests::marked(&[("example", b"hellp", false), ("example-empty", b"", true)]),
+            tests::marked(&[("example", b"hello", false), ("example-empty", b"", false)]),
+        ] {
+            assert_ne!(
+                extended_key(manifest(), other, 0x33).group_key(),
+                key.group_key()
+            );
+        }
+    }
+
+    #[test]
+    fn group_extensions_outside_the_rules_are_refused_and_only_secret_values_redacted() {
+        let extensions = tests::marked(&[("open", b"shown", false), ("shut", b"hush", true)]);
+        let key = extended_key(manifest(), extensions, 0x33);
+        let file = key.to_file();
+        let rendered = alloc::format!("{key:?}");
+        // Names always show; a value that is not secret shows too.
+        assert!(rendered.contains("\"open\": \"73686f776e\""), "{rendered}");
+        assert!(
+            rendered.contains("\"shut\": [REDACTED; 4 bytes]"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("68757368"), "{rendered}");
+
+        // The encoded set after the secret, with an empty set encoded as a count of zero.
+        let plain = portal_key(manifest(), "group-a", 0x33).to_file();
+        let zero = [&plain[..], b"00000000"].concat();
+        assert_eq!(
+            PortalKey::from_file(&zero).err(),
+            Some(InvalidPortalKey::InvalidExtensions)
+        );
+        let truncated = &file[..file.len() - 2];
+        assert_eq!(
+            PortalKey::from_file(truncated).err(),
+            Some(InvalidPortalKey::InvalidExtensions)
+        );
+    }
+
     #[test]
     fn group_secret_length_matches_the_community_protocol() {
         assert_eq!(GROUP_SECRET_BYTES, 32);
@@ -243,7 +341,10 @@ mod tests {
         for (variant, expected) in [
             (tampered(0, b"G"), InvalidPortalKey::Encoding),
             (file[..file.len() - 1].to_vec(), InvalidPortalKey::Encoding),
-            ([&file[..], b"00"].concat(), InvalidPortalKey::Malformed),
+            (
+                [&file[..], b"00"].concat(),
+                InvalidPortalKey::InvalidExtensions,
+            ),
             (
                 tampered(hash_at, flipped.as_bytes()),
                 InvalidPortalKey::CommunityHashMismatch,

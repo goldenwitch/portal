@@ -3,6 +3,7 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
+use crate::extensions::Extension;
 use crate::{
     crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256, X25519},
     parameters::Parameters,
@@ -50,12 +51,30 @@ pub(crate) fn settings() -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
+        extensions: Extensions::none(),
     }
 }
 
 /// The example community's composition.
 pub(crate) fn protocol() -> Protocol {
     *Manifest::new(settings()).unwrap().protocol()
+}
+
+/// Extensions, each marked secret or not.
+pub(crate) fn marked(entries: &[(&str, &[u8], bool)]) -> Extensions {
+    Extensions::new(
+        entries
+            .iter()
+            .map(|(name, value, secret)| {
+                let extension = match secret {
+                    false => Extension::new(value.to_vec()),
+                    true => Extension::secret(value.to_vec()),
+                };
+                (String::from(*name), extension)
+            })
+            .collect(),
+    )
+    .unwrap()
 }
 
 fn parameters(settings: ManifestSettings) -> Parameters {
@@ -303,7 +322,12 @@ fn the_grammar_names_every_table_and_key_the_manifest_holds() {
         .filter(|literal| literal.starts_with('[') || literal.ends_with(" = "))
         .collect();
 
-    let text = manifest_text().replace(PROTOCOL_BLOCK, "");
+    let mut settings = settings();
+    settings.extensions = marked(&[("an-extension", b"value", false), ("hidden", b"x", true)]);
+    let text = String::from_utf8(Manifest::new(settings).unwrap().as_bytes().to_vec()).unwrap();
+    let text = text.replace(PROTOCOL_BLOCK, "");
+    // An extension's name is the minter's, so the grammar names only what follows it.
+    let (text, extended) = text.split_once("[extensions]\n").unwrap();
     let held: BTreeSet<&str> = text
         .lines()
         .filter(|line| !line.is_empty())
@@ -311,6 +335,11 @@ fn the_grammar_names_every_table_and_key_the_manifest_holds() {
             Some(end) if !line.starts_with('[') => &line[..end + 3],
             _ => line,
         })
+        .chain(["[extensions]"])
+        .chain(extended.lines().flat_map(|line| {
+            let secret = line.contains(" = { secret = ");
+            [" = "].into_iter().chain(secret.then_some("{ secret = "))
+        }))
         .collect();
     assert_eq!(named, held);
 }
@@ -644,4 +673,122 @@ fn a_window_can_need_more_dropspots_than_a_round_touches_and_fewer_rounds_than_i
     let parameters = parameters(narrow);
     assert_eq!(parameters.quorum_dropspot_count, 3);
     assert_eq!(parameters.round_quorum_count, 5);
+}
+
+/// The example community with one extension, whose hash `spec/extensions.md` gives.
+fn extended() -> Manifest {
+    let mut settings = settings();
+    settings.extensions = marked(&[("example", b"hello", false), ("example-empty", b"", true)]);
+    Manifest::new(settings).unwrap()
+}
+
+#[test]
+fn extensions_close_the_manifest_in_name_order_and_round_trip() {
+    let manifest = extended();
+    let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
+    assert!(text.ends_with(
+        "max_active_publications = 64\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n"
+    ));
+    let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
+    assert_eq!(parsed, manifest);
+    assert_eq!(
+        parsed.extensions().get("example").map(Extension::value),
+        Some(&b"hello"[..])
+    );
+    assert_eq!(
+        manifest.hash_file(),
+        "df0d1faceae834da858cc16d344dae2c6b07822de8ce362dd9c67b113f25af0d"
+    );
+}
+
+#[test]
+fn extensions_separate_communities_and_change_nothing_a_step_reads() {
+    let plain = Manifest::new(settings()).unwrap();
+    let extended = extended();
+    assert_ne!(plain.community_hash(), extended.community_hash());
+    assert_eq!(Parameters::of(&plain), Parameters::of(&extended));
+    assert_eq!(plain.settings().community, extended.settings().community);
+    assert_eq!(plain.settings().lifecycle, extended.settings().lifecycle);
+}
+
+#[test]
+fn an_extensions_table_outside_the_grammar_is_refused() {
+    let text = String::from_utf8(extended().as_bytes().to_vec()).unwrap();
+    let table = "\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n";
+    let base = text.strip_suffix(table).unwrap();
+    for variant in [
+        // Empty, out of order, or repeated.
+        alloc::format!("{base}\n[extensions]\n"),
+        alloc::format!("{base}\n[extensions]\nb = \"\"\na = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"\"\na = \"\"\n"),
+        // Names and values outside their forms.
+        alloc::format!("{base}\n[extensions]\nA = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na.b = \"\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"ABCD\"\n"),
+        alloc::format!("{base}\n[extensions]\na = \"abc\"\n"),
+        alloc::format!("{base}\n[extensions]\na = abcd\n"),
+        alloc::format!("{base}\n[extensions]\na=\"ab\"\n"),
+        // A secret value spelled any other way.
+        alloc::format!("{base}\n[extensions]\na = {{ secret = \"AB\" }}\n"),
+        alloc::format!("{base}\n[extensions]\na = {{secret = \"ab\"}}\n"),
+        alloc::format!("{base}\n[extensions]\na = {{ secret = ab }}\n"),
+        alloc::format!("{base}\n[extensions]\na = {{ secret = true }}\n"),
+        alloc::format!("{base}\n[extensions]\na = {{ value = \"ab\" }}\n"),
+        // No empty line before it, or one too many.
+        alloc::format!("{base}[extensions]\na = \"\"\n"),
+        alloc::format!("{base}\n\n[extensions]\na = \"\"\n"),
+        // A trailing line after it.
+        alloc::format!("{base}{table}\n"),
+    ] {
+        assert!(
+            matches!(parse_text(&variant), Err(ManifestError::Syntax { .. })),
+            "{variant:?}"
+        );
+    }
+    assert!(parse_text(&alloc::format!("{base}\n[extensions]\na = \"00ff\"\n")).is_ok());
+    assert!(
+        parse_text(&alloc::format!(
+            "{base}\n[extensions]\na = {{ secret = \"00ff\" }}\n"
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn an_extensions_table_is_bounded_only_by_its_encoding() {
+    let text = String::from_utf8(Manifest::new(settings()).unwrap().as_bytes().to_vec()).unwrap();
+    let mut table = alloc::format!("{text}\n[extensions]\n");
+    for index in 0..1000 {
+        table.push_str(&alloc::format!("e{index:04} = \"\"\n"));
+    }
+    table.push_str(&alloc::format!(
+        "{} = \"{}\"\n",
+        "z".repeat(1000),
+        "00".repeat(70_000)
+    ));
+    let manifest = parse_text(&table).unwrap();
+    assert_eq!(manifest.extensions().len(), 1001);
+}
+
+#[test]
+fn a_secret_community_extension_is_written_as_one_and_reads_back_secret() {
+    let manifest = extended();
+    let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
+    let secret = parsed.extensions().get("example-empty").unwrap();
+    assert!(secret.is_secret());
+    assert!(!parsed.extensions().get("example").unwrap().is_secret());
+    // Its value stays out of the manifest's diagnostics.
+    let mut settings = settings();
+    settings.extensions = marked(&[("shut", b"hush", true)]);
+    let manifest = Manifest::new(settings).unwrap();
+    let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
+    assert!(text.ends_with("\n[extensions]\nshut = { secret = \"68757368\" }\n"));
+    let shown = alloc::format!("{manifest:?}");
+    assert!(shown.contains("[REDACTED; 4 bytes]"), "{shown}");
+    // Nor in its canonical form, as text or as the byte values of that text.
+    let hex_as_bytes = "54, 56, 55, 53, 55, 51, 54, 56";
+    assert!(
+        !shown.contains("68757368") && !shown.contains(hex_as_bytes),
+        "{shown}"
+    );
 }

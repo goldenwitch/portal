@@ -34,6 +34,14 @@ cargo run -p portal-cli -- validate portal.key
   access-control list. The repository ignores files named `portal.key` to
   prevent accidental commits.
 
+A source MAY add an `[extensions]` table, and `mint-key --extensions FILE`
+takes a group's from a file whose only table is `[extensions]`
+([extensions](../spec/extensions.md)). Each value is a string, taken as its
+UTF-8 bytes, or a table of `text = "..."` or lowercase hexadecimal
+`hex = "..."`, with `secret = true` to mark the extension secret. `mint` and
+`validate` report each extension's name, size, and whether it is secret, and
+never a secret value.
+
 The source holds every manifest setting but the Protocol block, which `mint`
 adds, with any comments and spacing its authors want; they, and its line
 endings, leave the community it mints unchanged.

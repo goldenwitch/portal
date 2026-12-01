@@ -2,6 +2,7 @@
 //! Reads manifest bytes by the grammar in `spec/manifest.md`, line by line.
 
 use alloc::{
+    collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -10,6 +11,10 @@ use alloc::{
 use super::{
     Community, Dropspot, Lifecycle, MAX_DROPSPOTS, ManifestError, ManifestSettings, PROTOCOL_BLOCK,
     Quorum, syntax,
+};
+use crate::{
+    encoding,
+    extensions::{self, Extension, Extensions},
 };
 
 pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
@@ -94,6 +99,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     for (value, name) in lifecycle.iter_mut().zip(Lifecycle::NAMES) {
         *value = lines.uint(name)?;
     }
+    let extensions = match lines.peek() {
+        Some(_) => lines.extensions()?,
+        None => Extensions::none(),
+    };
     lines.finish()?;
 
     Ok(ManifestSettings {
@@ -119,6 +128,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             round_quorum,
         },
         lifecycle: Lifecycle::from_ordered(lifecycle),
+        extensions,
     })
 }
 
@@ -185,6 +195,51 @@ impl<'a> Lines<'a> {
                 .filter(|content| valid(content))
                 .map(str::to_string)
         })
+    }
+
+    /// The `[extensions]` table, from the empty line before it to the end.
+    fn extensions(&mut self) -> Result<Extensions, ManifestError> {
+        self.expect("")?;
+        self.expect("[extensions]")?;
+        let mut entries = BTreeMap::new();
+        let mut last: Option<&str> = None;
+        while let Some(line) = self.peek() {
+            let (name, extension) = line
+                .split_once(" = ")
+                .filter(|(name, _)| extensions::is_name(name))
+                .and_then(|(name, raw)| {
+                    // A secret value is `{ secret = "HEX" }`; any other, `"HEX"`.
+                    let (quoted, secret) = match raw
+                        .strip_prefix("{ secret = ")
+                        .and_then(|rest| rest.strip_suffix(" }"))
+                    {
+                        Some(quoted) => (quoted, true),
+                        None => (raw, false),
+                    };
+                    let value = encoding::parse_hex(syntax::quoted(quoted)?.as_bytes())?.to_vec();
+                    let extension = match secret {
+                        false => Extension::new(value),
+                        true => Extension::secret(value),
+                    };
+                    Some((name, extension))
+                })
+                .ok_or_else(|| {
+                    self.error(
+                        "an extension name, ` = `, and its value in quoted hexadecimal, \
+                         or `{ secret = ` that value ` }`",
+                    )
+                })?;
+            if last.is_some_and(|last| last >= name) {
+                return Err(self.error("extensions in ascending order of name"));
+            }
+            last = Some(name);
+            entries.insert(name.to_string(), extension);
+            self.advance();
+        }
+        if entries.is_empty() {
+            return Err(self.error("at least one extension"));
+        }
+        Extensions::new(entries).map_err(|error| self.error(&error.to_string()))
     }
 
     fn finish(&self) -> Result<(), ManifestError> {

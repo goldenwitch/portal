@@ -6,7 +6,9 @@ mod support;
 use std::{ffi::OsStr, fs};
 
 use portal_cli::EXAMPLE_SOURCE;
-use support::{Scratch, from_hex, mint_example, mint_key, portal_cli, stderr, stdout, to_hex};
+use support::{
+    Scratch, from_hex, mint_example, mint_key, mint_key_with, portal_cli, stderr, stdout, to_hex,
+};
 
 #[test]
 fn init_writes_the_example_source_once() {
@@ -113,6 +115,60 @@ fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
     let rejected = portal_cli([OsStr::new("validate"), mangled.as_os_str()]);
     assert!(!rejected.status.success());
     assert!(stderr(&rejected).contains("lowercase hexadecimal"));
+}
+
+#[test]
+fn extensions_are_minted_and_validated_by_name_size_and_secrecy() {
+    let scratch = Scratch::new("extensions");
+    let source = format!(
+        "{EXAMPLE_SOURCE}\n[extensions]\nlayer = \"community-value\"\n\
+         private = {{ text = \"quiet\", secret = true }}\n"
+    );
+    let source = scratch.file("manifest.toml", source);
+    let minted = portal_cli([OsStr::new("mint"), source.as_os_str()]);
+    assert!(minted.status.success(), "{}", stderr(&minted));
+    assert!(stdout(&minted).contains("Community extension layer: 15 bytes\n"));
+    assert!(stdout(&minted).contains("Community extension private: 5 bytes, secret"));
+    let community = scratch.path("manifest.community");
+    let manifest = String::from_utf8(from_hex(&fs::read(&community).unwrap())).unwrap();
+    assert!(manifest.ends_with(&format!(
+        "\n[extensions]\nlayer = \"{}\"\nprivate = {{ secret = \"{}\" }}\n",
+        to_hex(b"community-value"),
+        to_hex(b"quiet")
+    )));
+
+    let extensions = scratch.file(
+        "group.toml",
+        "[extensions]\nlayer = \"group-value\"\nsealed = { text = \"hush\", secret = true }\n",
+    );
+    let minted = mint_key_with(
+        &community,
+        "team",
+        &scratch.0,
+        &[OsStr::new("--extensions"), extensions.as_os_str()],
+    );
+    assert!(minted.status.success(), "{}", stderr(&minted));
+    let key = scratch.path("portal.key");
+    let validated = portal_cli([OsStr::new("validate"), key.as_os_str()]);
+    let shown = stdout(&validated);
+    assert!(validated.status.success(), "{}", stderr(&validated));
+    assert!(
+        shown.contains("Community extension layer: 15 bytes"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Community extension private: 5 bytes, secret"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Group extension layer: 11 bytes\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Group extension sealed: 4 bytes, secret"),
+        "{shown}"
+    );
+    assert!(!shown.contains("hush"), "{shown}");
 }
 
 #[test]

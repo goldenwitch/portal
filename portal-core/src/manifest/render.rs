@@ -5,6 +5,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
 
 use super::{ManifestSettings, PROTOCOL_BLOCK};
+use crate::encoding;
 
 pub(super) fn render(settings: &ManifestSettings) -> Vec<u8> {
     let mut out = String::new();
@@ -74,6 +75,18 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
     writeln!(out, "[lifecycle]")?;
     for (name, value) in settings.lifecycle.named() {
         writeln!(out, "{name} = {value}")?;
+    }
+
+    if !settings.extensions.is_empty() {
+        writeln!(out)?;
+        writeln!(out, "[extensions]")?;
+        for (name, extension) in settings.extensions.iter() {
+            let value = encoding::hex(extension.value());
+            match extension.is_secret() {
+                false => writeln!(out, "{name} = \"{value}\"")?,
+                true => writeln!(out, "{name} = {{ secret = \"{value}\" }}")?,
+            }
+        }
     }
     Ok(())
 }

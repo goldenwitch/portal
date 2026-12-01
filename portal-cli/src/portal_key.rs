@@ -6,12 +6,13 @@ use std::{
     path::Path,
 };
 
-use portal::{Failure, GROUP_SECRET_BYTES, Member, PortalKey, manifest::Manifest};
+use portal::{Extensions, Failure, GROUP_SECRET_BYTES, Member, PortalKey, manifest::Manifest};
 use zeroize::Zeroizing;
 
 pub(super) fn mint(
     community_path: &Path,
     group_label: &str,
+    extensions_path: Option<&Path>,
     output_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     // Every failed check is Step 2's InvalidPortalKey; writing the key fails with its I/O error.
@@ -31,12 +32,22 @@ pub(super) fn mint(
     let manifest = Manifest::from_files(&community_bytes, &hash_bytes)
         .map_err(|error| invalid(error.to_string()))?;
 
+    let extensions = match extensions_path {
+        Some(path) => read_extensions(path).map_err(invalid)?,
+        None => Extensions::none(),
+    };
+
     let output_path = output_directory.join("portal.key");
     let mut group_secret = Zeroizing::new([0; GROUP_SECRET_BYTES]);
     getrandom::fill(&mut *group_secret)
         .map_err(|error| invalid(format!("secure entropy unavailable: {error}")))?;
-    let portal_key = PortalKey::from_secret(manifest, group_label.to_owned(), &mut group_secret)
-        .map_err(|error| invalid(error.to_string()))?;
+    let portal_key = PortalKey::with_extensions(
+        manifest,
+        group_label.to_owned(),
+        extensions,
+        &mut group_secret,
+    )
+    .map_err(|error| invalid(error.to_string()))?;
 
     write_key_file(&output_path, &portal_key.to_file())?;
     // Step 2: once portal.key is written, minting erases group_secret; dropping the key does.
@@ -57,7 +68,17 @@ pub(super) fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
         member.parameters().dropspot_count,
         manifest.hash_file()
     );
+    super::report_extensions("Community", manifest.extensions());
+    super::report_extensions("Group", portal_key.group_extensions());
     Ok(())
+}
+
+/// A group's extensions, from the `[extensions]` table of the TOML file at `path`.
+fn read_extensions(path: &Path) -> Result<Extensions, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let source = toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    portal_cli::extensions_from_source(&source)
+        .map_err(|errors| format!("{}: {}", path.display(), errors.join("; ")))
 }
 
 fn write_key_file(path: &Path, contents: &[u8]) -> Result<(), Box<dyn Error>> {
