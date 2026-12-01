@@ -2,7 +2,10 @@
 use std::collections::BTreeMap;
 
 use portal::{
-    core::{encoding, extensions::Extensions},
+    core::{
+        encoding,
+        extensions::{Extension, Extensions},
+    },
     manifest::{
         Community, Dropspot, Host, Lifecycle, Manifest, ManifestError, ManifestSettings, Quorum,
         Version,
@@ -128,8 +131,9 @@ impl SourceReader {
         })
     }
 
-    /// The optional `[extensions]` table: each value a string, taken as its UTF-8 bytes, or
-    /// `{ hex = "..." }`, taken as the bytes its lowercase hexadecimal holds.
+    /// The optional `[extensions]` table. Each value is a string, taken as its UTF-8 bytes, or
+    /// a table holding `text = "..."` or lowercase hexadecimal `hex = "..."`, and optionally
+    /// `secret = true`. A plain string is not secret.
     fn extensions(&mut self, root: &Table) -> Option<Extensions> {
         let Some(value) = root.get("extensions") else {
             return Some(Extensions::none());
@@ -140,21 +144,13 @@ impl SourceReader {
         };
         let mut entries = BTreeMap::new();
         for (name, value) in table {
-            let bytes = match value {
-                Value::String(text) => Some(text.as_bytes().to_vec()),
-                Value::Table(hex) if hex.len() == 1 => hex
-                    .get("hex")
-                    .and_then(Value::as_str)
-                    .and_then(|hex| encoding::parse_hex(hex.as_bytes()))
-                    .map(|bytes| bytes.to_vec()),
-                _ => None,
-            };
-            match bytes {
-                Some(bytes) => {
-                    entries.insert(name.clone(), bytes);
+            match extension(value) {
+                Some(extension) => {
+                    entries.insert(name.clone(), extension);
                 }
                 None => self.errors.push(format!(
-                    "extensions.{name} must be a string or {{ hex = \"...\" }} in lowercase hexadecimal"
+                    "extensions.{name} must be a string, or a table of `text` or lowercase \
+                     hexadecimal `hex`, and optionally `secret = true`"
                 )),
             }
         }
@@ -316,6 +312,36 @@ impl SourceReader {
     }
 }
 
+/// One extension's source value, if it has one of the accepted forms.
+fn extension(value: &Value) -> Option<Extension> {
+    let (bytes, secret) = match value {
+        Value::String(text) => (text.as_bytes().to_vec(), false),
+        Value::Table(table) => {
+            let secret = match table.get("secret") {
+                None => false,
+                Some(secret) => secret.as_bool()?,
+            };
+            if table
+                .keys()
+                .any(|key| !matches!(key.as_str(), "text" | "hex" | "secret"))
+            {
+                return None;
+            }
+            let bytes = match (table.get("text"), table.get("hex")) {
+                (Some(text), None) => text.as_str()?.as_bytes().to_vec(),
+                (None, Some(hex)) => encoding::parse_hex(hex.as_str()?.as_bytes())?.to_vec(),
+                _ => return None,
+            };
+            (bytes, secret)
+        }
+        _ => return None,
+    };
+    Some(match secret {
+        false => Extension::new(bytes),
+        true => Extension::secret(bytes),
+    })
+}
+
 fn join(prefix: &str, key: &str) -> String {
     if prefix.is_empty() {
         key.to_owned()
@@ -361,19 +387,36 @@ mod tests {
     }
 
     #[test]
-    fn source_extensions_are_text_or_hex_and_meet_the_rules() {
-        let source: Value =
-            toml::from_str("[extensions]\nb = \"text\"\na = { hex = \"00ff\" }\n").unwrap();
+    fn source_extensions_are_text_or_hex_and_may_be_secret() {
+        let source: Value = toml::from_str(
+            "[extensions]\nb = \"text\"\na = { hex = \"00ff\" }\n\
+             c = { text = \"hush\", secret = true }\nd = { hex = \"01\", secret = false }\n",
+        )
+        .unwrap();
         let extensions = extensions_from_source(&source).unwrap();
-        assert_eq!(extensions.get("a"), Some(&[0x00, 0xff][..]));
-        assert_eq!(extensions.get("b"), Some(&b"text"[..]));
+        let value = |name| extensions.get(name).map(Extension::value);
+        assert_eq!(value("a"), Some(&[0x00, 0xff][..]));
+        assert_eq!(value("b"), Some(&b"text"[..]));
+        assert_eq!(value("c"), Some(&b"hush"[..]));
+        let secret: Vec<_> = (extensions.iter())
+            .filter(|(_, extension)| extension.is_secret())
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(secret, ["c"]);
 
+        // A community's extensions cannot be secret; ones that are not mint.
         let mut community = example();
-        community
-            .as_table_mut()
-            .unwrap()
-            .insert("extensions".to_owned(), source["extensions"].clone());
-        assert_eq!(mint(&community).unwrap().extensions(), &extensions);
+        let table = community.as_table_mut().unwrap();
+        table.insert("extensions".to_owned(), source["extensions"].clone());
+        let errors = mint(&community).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("cannot be secret")),
+            "{errors:?}"
+        );
+        community["extensions"].as_table_mut().unwrap().remove("c");
+        assert!(mint(&community).is_ok());
 
         for (bad, expected) in [
             ("[extensions]\nA = \"x\"\n", "extension name \"A\""),
@@ -381,6 +424,22 @@ mod tests {
             (
                 "[extensions]\na = { hex = \"0\" }\n",
                 "extensions.a must be a string",
+            ),
+            (
+                "[extensions]\na = { text = \"x\", hex = \"00\" }\n",
+                "extensions.a must be",
+            ),
+            (
+                "[extensions]\na = { secret = true }\n",
+                "extensions.a must be",
+            ),
+            (
+                "[extensions]\na = { text = \"x\", secret = 1 }\n",
+                "extensions.a must be",
+            ),
+            (
+                "[extensions]\na = { text = \"x\", other = 1 }\n",
+                "extensions.a must be",
             ),
             ("extensions = 1\n", "extensions must be a table"),
             ("[other]\n", "other is not a group extension source table"),

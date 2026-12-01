@@ -38,7 +38,7 @@ pub use platform::ManualTime;
 pub use platform::{Clock, OsEntropy};
 pub use portal_core as core;
 pub use portal_core::{
-    extensions::Extensions,
+    extensions::{Extension, Extensions},
     failure::Failure,
     manifest,
     portal_key::{GROUP_SECRET_BYTES, PortalKey},

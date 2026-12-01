@@ -3,6 +3,7 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
+use crate::extensions::Extension;
 use crate::{
     crypto::{ChaCha20Poly1305, Ed25519, Hmac, Nonce, Sha256, X25519},
     parameters::Parameters,
@@ -59,11 +60,28 @@ pub(crate) fn protocol() -> Protocol {
     *Manifest::new(settings()).unwrap().protocol()
 }
 
+/// Extensions that are not secret.
 pub(crate) fn extensions(entries: &[(&str, &[u8])]) -> Extensions {
+    marked(
+        &entries
+            .iter()
+            .map(|(name, value)| (*name, *value, false))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Extensions, each marked secret or not.
+pub(crate) fn marked(entries: &[(&str, &[u8], bool)]) -> Extensions {
     Extensions::new(
         entries
             .iter()
-            .map(|(name, value)| (String::from(*name), value.to_vec()))
+            .map(|(name, value, secret)| {
+                let extension = match secret {
+                    false => Extension::new(value.to_vec()),
+                    true => Extension::secret(value.to_vec()),
+                };
+                (String::from(*name), extension)
+            })
             .collect(),
     )
     .unwrap()
@@ -680,7 +698,10 @@ fn extensions_close_the_manifest_in_name_order_and_round_trip() {
     ));
     let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
     assert_eq!(parsed, manifest);
-    assert_eq!(parsed.extensions().get("example"), Some(&b"hello"[..]));
+    assert_eq!(
+        parsed.extensions().get("example").map(Extension::value),
+        Some(&b"hello"[..])
+    );
     assert_eq!(
         manifest.hash_file(),
         "178e334558f35d25d2b310998af80a56a4d0dcdbce221c721a7831a40320154a"
@@ -729,43 +750,34 @@ fn an_extensions_table_outside_the_grammar_is_refused() {
 }
 
 #[test]
-fn an_extensions_table_past_its_limits_is_refused() {
+fn an_extensions_table_is_bounded_only_by_its_encoding() {
     let text = String::from_utf8(Manifest::new(settings()).unwrap().as_bytes().to_vec()).unwrap();
-    let table = |entries: &[(String, usize)]| {
-        let mut table = alloc::format!("{text}\n[extensions]\n");
-        for (name, bytes) in entries {
-            table.push_str(&alloc::format!("{name} = \"{}\"\n", "00".repeat(*bytes)));
+    let mut table = alloc::format!("{text}\n[extensions]\n");
+    for index in 0..1000 {
+        table.push_str(&alloc::format!("e{index:04} = \"\"\n"));
+    }
+    table.push_str(&alloc::format!(
+        "{} = \"{}\"\n",
+        "z".repeat(1000),
+        "00".repeat(70_000)
+    ));
+    let manifest = parse_text(&table).unwrap();
+    assert_eq!(manifest.extensions().len(), 1001);
+}
+
+#[test]
+fn a_communitys_extensions_cannot_be_secret() {
+    let mut settings = settings();
+    settings.extensions =
+        Extensions::new([(String::from("a"), Extension::secret(b"x".to_vec()))].into()).unwrap();
+    match Manifest::new(settings) {
+        Err(ManifestError::Constraints(violations)) => {
+            assert!(
+                violations
+                    .iter()
+                    .any(|violation| violation.contains("cannot be secret"))
+            )
         }
-        table
-    };
-    let named = |count: usize| {
-        (0..count)
-            .map(|index| (alloc::format!("e{index:03}"), 0))
-            .collect::<Vec<_>>()
-    };
-    let at_limit = [(String::from("a"), crate::extensions::MAX_VALUE_BYTES)];
-    let long_name = "a".repeat(crate::extensions::MAX_NAME_BYTES);
-
-    // Each limit holds exactly at its bound.
-    assert!(parse_text(&table(&named(256))).is_ok());
-    assert!(parse_text(&table(&at_limit)).is_ok());
-    assert!(parse_text(&table(&[(long_name.clone(), 0)])).is_ok());
-
-    // And one past it leaves the grammar.
-    let past_value = [(String::from("a"), crate::extensions::MAX_VALUE_BYTES + 1)];
-    for (what, variant) in [
-        ("257 extensions", table(&named(257))),
-        ("a value of 1048577 bytes", table(&past_value)),
-        (
-            "a name of 65 bytes",
-            table(&[(alloc::format!("{long_name}a"), 0)]),
-        ),
-        ("a name starting with -", table(&[(String::from("-a"), 0)])),
-        ("a name starting with _", table(&[(String::from("_a"), 0)])),
-    ] {
-        assert!(
-            matches!(parse_text(&variant), Err(ManifestError::Syntax { .. })),
-            "{what}"
-        );
+        other => panic!("{other:?}"),
     }
 }

@@ -45,7 +45,7 @@ fn group_extensions_follow_the_secret_and_enter_the_group_key() {
     let community = mint_example(&scratch);
     let extensions = scratch.file(
         "extensions.toml",
-        "[extensions]\nlayer-b = { hex = \"00ff\" }\nlayer-a = \"hi\"\n",
+        "[extensions]\nlayer-b = { hex = \"00ff\", secret = true }\nlayer-a = \"hi\"\n",
     );
     let minted = mint_key_with(
         &community,
@@ -56,12 +56,15 @@ fn group_extensions_follow_the_secret_and_enter_the_group_key() {
     assert!(minted.status.success(), "{}", stderr(&minted));
     let key = from_hex(&fs::read(scratch.path("portal.key")).unwrap());
 
-    // Extensions(group_extensions), in ascending order of name.
+    // Extensions(group_extensions), in ascending order of name, each name followed by its
+    // secret flag.
     let encoded = [
         &2u32.to_be_bytes()[..],
         &text(b"layer-a"),
+        &[0],
         &text(b"hi"),
         &text(b"layer-b"),
+        &[1],
         &text(&[0x00, 0xff]),
     ]
     .concat();
@@ -75,8 +78,15 @@ fn group_extensions_follow_the_secret_and_enter_the_group_key() {
 
     let member = Member::turn(scratch.path("portal.key")).unwrap();
     let extensions = member.key().group_extensions();
-    assert_eq!(extensions.get("layer-a"), Some(&b"hi"[..]));
-    assert_eq!(extensions.get("layer-b"), Some(&[0x00, 0xff][..]));
+    let (layer_a, layer_b) = (
+        extensions.get("layer-a").unwrap(),
+        extensions.get("layer-b").unwrap(),
+    );
+    assert_eq!((layer_a.value(), layer_a.is_secret()), (&b"hi"[..], false));
+    assert_eq!(
+        (layer_b.value(), layer_b.is_secret()),
+        (&[0x00, 0xff][..], true)
+    );
 }
 
 #[test]

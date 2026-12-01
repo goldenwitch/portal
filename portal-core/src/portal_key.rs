@@ -63,7 +63,7 @@ impl PortalKey {
         let group_key = manifest
             .protocol()
             .group_key
-            .mac(&*secret, &[hash, &prefix, text, &extensions]);
+            .mac(&*secret, &[hash, &prefix, text, extensions.as_slice()]);
         Ok(Self {
             manifest,
             group_label,
@@ -138,15 +138,8 @@ impl fmt::Debug for PortalKey {
             .debug_struct("PortalKey")
             .field("manifest", &self.manifest)
             .field("group_label", &self.group_label)
-            // Their names only: they are as secret as the key.
-            .field(
-                "group_extensions",
-                &self
-                    .group_extensions
-                    .iter()
-                    .map(|(name, _)| name)
-                    .collect::<Vec<_>>(),
-            )
+            // Each secret value redacts itself.
+            .field("group_extensions", &self.group_extensions)
             .field("group_secret", &"[REDACTED]")
             .field("group_key", &"[REDACTED]")
             .finish()
@@ -255,12 +248,12 @@ mod tests {
 
     #[test]
     fn group_extensions_round_trip_and_enter_the_group_key() {
-        let example = tests::extensions(&[("example", b"hello"), ("example-empty", b"")]);
+        let example = tests::marked(&[("example", b"hello", false), ("example-empty", b"", true)]);
         let key = extended_key(manifest(), example.clone(), 0x33);
         // `spec/extensions.md`'s test vector.
         assert_eq!(
             encoding::hex(key.group_key()),
-            "9e37cc8b2c02b3dc369fc1235f09937bfa4e774515b1ac8aa2040666364e4035"
+            "e9d86fe441491f647ba6ec20f4598f94e865067e7a1a1856660742b856472550"
         );
         let opened = PortalKey::from_file(&key.to_file()).unwrap();
         assert_eq!(opened.group_extensions(), &example);
@@ -272,20 +265,31 @@ mod tests {
         assert_eq!(empty.group_key(), plain.group_key());
         assert_eq!(*empty.to_file(), *plain.to_file());
 
-        let other = tests::extensions(&[("example", b"hellp"), ("example-empty", b"")]);
-        assert_ne!(
-            extended_key(manifest(), other, 0x33).group_key(),
-            key.group_key()
-        );
+        // Another value, or the same values with another secret flag, is another group.
+        for other in [
+            tests::marked(&[("example", b"hellp", false), ("example-empty", b"", true)]),
+            tests::marked(&[("example", b"hello", false), ("example-empty", b"", false)]),
+        ] {
+            assert_ne!(
+                extended_key(manifest(), other, 0x33).group_key(),
+                key.group_key()
+            );
+        }
     }
 
     #[test]
-    fn group_extensions_outside_the_rules_are_refused_and_their_values_redacted() {
-        let key = extended_key(manifest(), tests::extensions(&[("b", b"hush")]), 0x33);
+    fn group_extensions_outside_the_rules_are_refused_and_only_secret_values_redacted() {
+        let extensions = tests::marked(&[("open", b"shown", false), ("shut", b"hush", true)]);
+        let key = extended_key(manifest(), extensions, 0x33);
         let file = key.to_file();
         let rendered = alloc::format!("{key:?}");
-        assert!(rendered.contains("\"b\""));
-        assert!(!rendered.contains("hush") && !rendered.contains("68757368"));
+        // Names always show; a value that is not secret shows too.
+        assert!(rendered.contains("\"open\": \"73686f776e\""), "{rendered}");
+        assert!(
+            rendered.contains("\"shut\": [REDACTED; 4 bytes]"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("68757368"), "{rendered}");
 
         // The encoded set after the secret, with an empty set encoded as a count of zero.
         let plain = portal_key(manifest(), "group-a", 0x33).to_file();

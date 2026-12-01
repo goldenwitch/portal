@@ -5,18 +5,57 @@
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::fmt;
 
+use zeroize::Zeroizing;
+
 use crate::encoding::{self, Reader};
 
-/// The most extensions one set holds.
-pub const MAX_EXTENSIONS: usize = 256;
-/// The longest extension name, in bytes.
-pub const MAX_NAME_BYTES: usize = 64;
-/// The longest extension value, in bytes.
-pub const MAX_VALUE_BYTES: usize = 1 << 20;
+/// One extension's value, and whether it is secret. Only a group's extensions can be.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Extension {
+    /// Cleared when dropped, so a secret value leaves no copy behind.
+    value: Zeroizing<Vec<u8>>,
+    secret: bool,
+}
+
+impl Extension {
+    /// A value that is not secret.
+    pub fn new(value: Vec<u8>) -> Self {
+        Self {
+            value: Zeroizing::new(value),
+            secret: false,
+        }
+    }
+
+    /// A secret value: no diagnostic shows it.
+    pub fn secret(value: Vec<u8>) -> Self {
+        Self {
+            value: Zeroizing::new(value),
+            secret: true,
+        }
+    }
+
+    pub fn value(&self) -> &[u8] {
+        &self.value
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.secret
+    }
+}
+
+/// A value that is not secret shows in full, in `Hex`; a secret one shows only its length.
+impl fmt::Debug for Extension {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.secret {
+            false => write!(formatter, "{:?}", encoding::hex(&self.value)),
+            true => write!(formatter, "[REDACTED; {} bytes]", self.value.len()),
+        }
+    }
+}
 
 /// A valid set of extensions, ordered by name. The empty set is no extensions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Extensions(BTreeMap<String, Vec<u8>>);
+pub struct Extensions(BTreeMap<String, Extension>);
 
 impl Extensions {
     /// No extensions.
@@ -25,15 +64,15 @@ impl Extensions {
     }
 
     /// The set `entries` holds, if it meets every rule of extensions.
-    pub fn new(entries: BTreeMap<String, Vec<u8>>) -> Result<Self, ExtensionError> {
-        if entries.len() > MAX_EXTENSIONS {
+    pub fn new(entries: BTreeMap<String, Extension>) -> Result<Self, ExtensionError> {
+        if u32::try_from(entries.len()).is_err() {
             return Err(ExtensionError::TooMany);
         }
-        for (name, value) in &entries {
+        for (name, extension) in &entries {
             if !is_name(name) {
                 return Err(ExtensionError::Name(name.clone()));
             }
-            if value.len() > MAX_VALUE_BYTES {
+            if u32::try_from(extension.value.len()).is_err() {
                 return Err(ExtensionError::Value(name.clone()));
             }
         }
@@ -48,28 +87,34 @@ impl Extensions {
         self.0.len()
     }
 
-    pub fn get(&self, name: &str) -> Option<&[u8]> {
-        self.0.get(name).map(Vec::as_slice)
+    pub fn get(&self, name: &str) -> Option<&Extension> {
+        self.0.get(name)
     }
 
     /// Every extension, in ascending order of name.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &[u8])> {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Extension)> {
         self.0
             .iter()
-            .map(|(name, value)| (name.as_str(), value.as_slice()))
+            .map(|(name, extension)| (name.as_str(), extension))
     }
 
-    /// `Extensions(extensions)`, or nothing for the empty set.
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+    /// Whether any extension is secret.
+    pub fn has_secret(&self) -> bool {
+        self.0.values().any(Extension::is_secret)
+    }
+
+    /// `Extensions(extensions)`, or nothing for the empty set, in a buffer cleared when dropped.
+    pub fn encode(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::new());
         if self.is_empty() {
             return out;
         }
-        let fits = "a valid set fits every prefix";
-        out.extend_from_slice(&(self.0.len() as u32).to_be_bytes());
-        for (name, value) in &self.0 {
+        let fits = "a valid set fits every U32";
+        out.extend_from_slice(&u32::try_from(self.0.len()).expect(fits).to_be_bytes());
+        for (name, extension) in &self.0 {
             encoding::prefixed(&mut out, name.as_bytes()).expect(fits);
-            encoding::prefixed(&mut out, value).expect(fits);
+            out.push(u8::from(extension.secret));
+            encoding::prefixed(&mut out, &extension.value).expect(fits);
         }
         out
     }
@@ -81,13 +126,10 @@ impl Extensions {
         }
         let malformed = |_| ExtensionError::Malformed;
         let mut reader = Reader::new(bytes);
-        let count = reader.u32().map_err(malformed)? as usize;
+        let count = reader.u32().map_err(malformed)?;
         if count == 0 {
             // The empty set is encoded as nothing.
             return Err(ExtensionError::Malformed);
-        }
-        if count > MAX_EXTENSIONS {
-            return Err(ExtensionError::TooMany);
         }
         let mut entries = BTreeMap::new();
         let mut last: Option<String> = None;
@@ -98,9 +140,18 @@ impl Extensions {
             if last.as_ref().is_some_and(|last| *last >= name) {
                 return Err(ExtensionError::Order);
             }
+            let secret = match reader.u8().map_err(malformed)? {
+                0 => false,
+                1 => true,
+                _ => return Err(ExtensionError::Malformed),
+            };
             let value = reader.prefixed().map_err(malformed)?.to_vec();
+            let extension = match secret {
+                false => Extension::new(value),
+                true => Extension::secret(value),
+            };
             last = Some(name.clone());
-            entries.insert(name, value);
+            entries.insert(name, extension);
         }
         reader.finish().map_err(malformed)?;
         Self::new(entries)
@@ -111,20 +162,21 @@ impl Extensions {
 pub fn is_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let lower_alnum = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    (1..=MAX_NAME_BYTES).contains(&bytes.len())
-        && bytes.first().is_some_and(lower_alnum)
+    bytes.first().is_some_and(lower_alnum)
         && bytes
             .iter()
             .all(|byte| lower_alnum(byte) || matches!(byte, b'-' | b'_'))
+        && u32::try_from(bytes.len()).is_ok()
 }
 
 /// Why a set of extensions is not valid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionError {
+    /// More extensions than a `U32` counts.
     TooMany,
     /// This name is not an `extension-name`.
     Name(String),
-    /// This extension's value is too long.
+    /// This extension's value is longer than a `U32` prefix allows.
     Value(String),
     /// The names are not in strictly ascending order.
     Order,
@@ -134,15 +186,15 @@ pub enum ExtensionError {
 impl fmt::Display for ExtensionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooMany => write!(formatter, "at most {MAX_EXTENSIONS} extensions"),
+            Self::TooMany => formatter.write_str("more extensions than a U32 counts"),
             Self::Name(name) => write!(
                 formatter,
-                "extension name {name:?} must be 1..{MAX_NAME_BYTES} of a-z, 0-9, `-`, and `_`, \
-                 starting with a letter or digit"
+                "extension name {name:?} must be a-z, 0-9, `-`, and `_`, starting with a letter \
+                 or digit"
             ),
             Self::Value(name) => write!(
                 formatter,
-                "extension {name} must be at most {MAX_VALUE_BYTES} bytes"
+                "extension {name} is longer than a U32 prefix allows"
             ),
             Self::Order => formatter.write_str("extensions must be in ascending order of name"),
             Self::Malformed => formatter.write_str("extensions have an invalid encoding"),
@@ -152,15 +204,22 @@ impl fmt::Display for ExtensionError {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{vec, vec::Vec};
+    use alloc::{format, vec::Vec};
 
     use super::*;
 
-    fn set(entries: &[(&str, &[u8])]) -> Extensions {
+    fn set(entries: &[(&str, &[u8], bool)]) -> Extensions {
         Extensions::new(
             entries
                 .iter()
-                .map(|(name, value)| (String::from(*name), value.to_vec()))
+                .map(|(name, value, secret)| {
+                    let value = value.to_vec();
+                    let extension = match secret {
+                        false => Extension::new(value),
+                        true => Extension::secret(value),
+                    };
+                    (String::from(*name), extension)
+                })
                 .collect(),
         )
         .unwrap()
@@ -168,13 +227,21 @@ mod tests {
 
     #[test]
     fn extensions_round_trip_in_name_order_and_the_empty_set_is_nothing() {
-        let extensions = set(&[("zeta", b""), ("alpha_1", b"one"), ("m-2", &[0, 255])]);
+        let extensions = set(&[
+            ("zeta", b"", false),
+            ("alpha_1", b"one", true),
+            ("m-2", &[0, 255], false),
+        ]);
         let bytes = extensions.encode();
         assert_eq!(&bytes[..4], &3u32.to_be_bytes());
-        assert_eq!(&bytes[4..15], b"\0\0\0\x07alpha_1");
+        // Text(name), then the secret flag, then Prefixed(value).
+        assert_eq!(&bytes[4..20], b"\0\0\0\x07alpha_1\x01\0\0\0\x03");
         assert_eq!(Extensions::parse(&bytes), Ok(extensions.clone()));
         let names: Vec<_> = extensions.iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["alpha_1", "m-2", "zeta"]);
+        assert!(extensions.has_secret());
+        assert!(extensions.get("alpha_1").unwrap().is_secret());
+        assert!(!extensions.get("m-2").unwrap().is_secret());
 
         assert!(Extensions::none().encode().is_empty());
         assert_eq!(Extensions::parse(&[]), Ok(Extensions::none()));
@@ -185,47 +252,58 @@ mod tests {
     }
 
     #[test]
-    fn names_values_order_and_encodings_outside_the_rules_are_refused() {
-        for name in [
-            "",
-            "Upper",
-            "-lead",
-            "has.dot",
-            "has space",
-            &"a".repeat(65),
-        ] {
-            let entries = [(String::from(name), Vec::new())].into();
+    fn only_secret_values_are_redacted() {
+        let extensions = set(&[("open", b"hi", false), ("shut", b"hush", true)]);
+        let shown = format!("{extensions:?}");
+        assert!(shown.contains("\"open\": \"6869\""), "{shown}");
+        assert!(shown.contains("\"shut\": [REDACTED; 4 bytes]"), "{shown}");
+        assert!(!shown.contains("68757368"), "{shown}");
+    }
+
+    #[test]
+    fn names_and_lengths_bound_only_by_the_encoding() {
+        let long = "a".repeat(1000);
+        let many: Vec<_> = (0..1000).map(|index| format!("e{index:04}")).collect();
+        let entries: Vec<(&str, &[u8], bool)> = many
+            .iter()
+            .map(|name| (name.as_str(), &b""[..], false))
+            .chain([(long.as_str(), &[7; 70_000][..], false)])
+            .collect();
+        let extensions = set(&entries);
+        assert_eq!(Extensions::parse(&extensions.encode()), Ok(extensions));
+    }
+
+    #[test]
+    fn names_flags_order_and_encodings_outside_the_rules_are_refused() {
+        for name in ["", "Upper", "-lead", "_lead", "has.dot", "has space", "é"] {
+            let entries = [(String::from(name), Extension::new(Vec::new()))].into();
             assert!(matches!(
                 Extensions::new(entries),
                 Err(ExtensionError::Name(_))
             ));
         }
-        assert!(is_name(&"a".repeat(64)) && is_name("9-_"));
-        let long = [(String::from("big"), vec![0; MAX_VALUE_BYTES + 1])].into();
-        assert_eq!(
-            Extensions::new(long),
-            Err(ExtensionError::Value(String::from("big")))
-        );
-        let many = (0..=MAX_EXTENSIONS)
-            .map(|index| (alloc::format!("e{index}"), Vec::new()))
-            .collect();
-        assert_eq!(Extensions::new(many), Err(ExtensionError::TooMany));
+        assert!(is_name("9-_"));
 
-        let entry = |name: &[u8]| {
+        let entry = |name: &[u8], secret: u8| {
             let mut out = Vec::new();
             encoding::prefixed(&mut out, name).unwrap();
+            out.push(secret);
             encoding::prefixed(&mut out, b"").unwrap();
             out
         };
-        let unordered = [&2u32.to_be_bytes()[..], &entry(b"b"), &entry(b"a")].concat();
+        let one = |entry: Vec<u8>| [&1u32.to_be_bytes()[..], &entry].concat();
+        let unordered = [&2u32.to_be_bytes()[..], &entry(b"b", 0), &entry(b"a", 0)].concat();
         assert_eq!(Extensions::parse(&unordered), Err(ExtensionError::Order));
-        let repeated = [&2u32.to_be_bytes()[..], &entry(b"a"), &entry(b"a")].concat();
+        let repeated = [&2u32.to_be_bytes()[..], &entry(b"a", 0), &entry(b"a", 0)].concat();
         assert_eq!(Extensions::parse(&repeated), Err(ExtensionError::Order));
-        let trailing = [&set(&[("a", b"")]).encode()[..], b"x"].concat();
+        assert_eq!(
+            Extensions::parse(&one(entry(b"a", 2))),
+            Err(ExtensionError::Malformed)
+        );
+        let trailing = [&set(&[("a", b"", false)]).encode()[..], b"x"].concat();
         assert_eq!(Extensions::parse(&trailing), Err(ExtensionError::Malformed));
-        let bad_name = [&1u32.to_be_bytes()[..], &entry(b"A")].concat();
         assert!(matches!(
-            Extensions::parse(&bad_name),
+            Extensions::parse(&one(entry(b"A", 0))),
             Err(ExtensionError::Name(_))
         ));
     }

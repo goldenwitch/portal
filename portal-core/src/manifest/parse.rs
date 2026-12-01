@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     encoding,
-    extensions::{self, Extensions, MAX_EXTENSIONS},
+    extensions::{self, Extension, Extensions},
 };
 
 pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
@@ -204,9 +204,6 @@ impl<'a> Lines<'a> {
         let mut entries = BTreeMap::new();
         let mut last: Option<&str> = None;
         while let Some(line) = self.peek() {
-            if entries.len() == MAX_EXTENSIONS {
-                return Err(self.error("at most 256 extensions"));
-            }
             let (name, value) = line
                 .split_once(" = ")
                 .filter(|(name, _)| extensions::is_name(name))
@@ -221,7 +218,7 @@ impl<'a> Lines<'a> {
                 return Err(self.error("extensions in ascending order of name"));
             }
             last = Some(name);
-            entries.insert(name.to_string(), value);
+            entries.insert(name.to_string(), Extension::new(value));
             self.advance();
         }
         if entries.is_empty() {

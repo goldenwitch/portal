@@ -47,8 +47,10 @@ its copy, each member derives `group_key`, the group's preshared trust.
   nothing when it has none.
 - `portal.key` holds $`\mathrm{Hex}(\mathtt{portal\_key})`$ and never
   changes after minting.
-- A `PortalKey` MUST redact its diagnostics and MUST expose `group_secret` and
-  `group_key` only to consumers with the necessary scope.
+- A `PortalKey` MUST redact its diagnostics, including each secret group
+  extension's value ([extensions](../extensions.md#secret-values)), and MUST
+  expose `group_secret` and `group_key` only to consumers with the necessary
+  scope.
 - The file is secret: the minter MUST give it only to intended members.
 
 ## Group key

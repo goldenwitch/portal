@@ -37,9 +37,10 @@ cargo run -p portal-cli -- validate portal.key
 A source MAY add an `[extensions]` table, and `mint-key --extensions FILE`
 takes a group's from a file whose only table is `[extensions]`
 ([extensions](../spec/extensions.md)). Each value is a string, taken as its
-UTF-8 bytes, or `{ hex = "..." }`, taken as the bytes its lowercase
-hexadecimal holds. `mint` and `validate` report each extension's name and
-size, never its value.
+UTF-8 bytes, or a table of `text = "..."` or lowercase hexadecimal
+`hex = "..."`, with `secret = true` to mark a group extension secret. A
+community extension cannot be secret. `mint` and `validate` report each
+extension's name, size, and whether it is secret.
 
 The source holds every manifest setting but the Protocol block, which `mint`
 adds, with any comments and spacing its authors want; they, and its line

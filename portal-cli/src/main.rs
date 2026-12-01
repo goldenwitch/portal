@@ -175,10 +175,19 @@ fn report_manifest(label: &str, manifest: &Manifest) {
     report_extensions("Community", manifest.extensions());
 }
 
-/// Names each extension and its size, never its value.
+/// Names each extension, its size, and whether it is secret. Values are left to the layers that
+/// read them: they may be long, and binary.
 pub(crate) fn report_extensions(scope: &str, extensions: &portal::Extensions) {
-    for (name, value) in extensions.iter() {
-        println!("{scope} extension {name}: {} bytes", value.len());
+    for (name, extension) in extensions.iter() {
+        let secret = if extension.is_secret() {
+            ", secret"
+        } else {
+            ""
+        };
+        println!(
+            "{scope} extension {name}: {} bytes{secret}",
+            extension.value().len()
+        );
     }
 }
 

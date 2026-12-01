@@ -80,8 +80,8 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
     if !settings.extensions.is_empty() {
         writeln!(out)?;
         writeln!(out, "[extensions]")?;
-        for (name, value) in settings.extensions.iter() {
-            writeln!(out, "{name} = \"{}\"", encoding::hex(value))?;
+        for (name, extension) in settings.extensions.iter() {
+            writeln!(out, "{name} = \"{}\"", encoding::hex(extension.value()))?;
         }
     }
     Ok(())

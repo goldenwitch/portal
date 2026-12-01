@@ -11,11 +11,11 @@ step reads them, and they change no step's schema or behavior.
 
 ## Extensions
 
-An extension is a name and a value. A set of extensions holds at least 1 and
-at most 256 of them.
+An extension is a name, a value, and whether the value is secret. A set of
+extensions holds at least one.
 
 ```abnf
-extension-name = lower-alnum *63( lower-alnum / "-" / "_" )
+extension-name = lower-alnum *( lower-alnum / "-" / "_" )
 lower-alnum    = %x61-7A / DIGIT
 ```
 
@@ -32,15 +32,11 @@ Each rule below has one reason, given with it:
   uppercase, so no two names differ only in case. Its first byte is a letter
   or digit, so a name that a tool prints or takes as an argument never reads
   as an option.
-- A name is at most 64 bytes. A name identifies; values carry the data. Short
-  names keep every diagnostic that prints them short.
-- A value is at most 1048576 bytes, and a set holds at most 256 extensions.
-  Every set then takes under 2^30 bytes, both encoded and as a manifest's
-  `[extensions]` table in `Hex`, so a manifest that holds one still fits the
-  `U32` length that `portal.key` prefixes it with (Step 2), and anything
-  larger is refused rather than held.
-  The value limit is large enough for a layer's documents, such as a
-  protocol's definition; it is not tuned to any one layer.
+- Each name and value, and the number of extensions, fit the `U32` that the
+  byte form below gives each of them. That is the only limit on their sizes:
+  it is the one the encoding needs, and what else a layer can carry is the
+  layer's business. A manifest that holds extensions must still fit the `U32`
+  that `portal.key` prefixes it with (Step 2), as every manifest must.
 - A value MAY be empty, since a layer may need only an extension's presence.
 - A set holds at least one extension. The empty set is no extensions, which
   has no encoding of its own: wherever extensions may appear, an empty set
@@ -48,18 +44,21 @@ Each rule below has one reason, given with it:
   exactly the bytes, community hash, and `group_key` it had before extensions
   existed, and no set has two encodings.
 
-Its byte form, with `U32`, `Text`, and `Prefixed` as in the
-[encoding](encoding.md), and names in ASCII:
+Its byte form, with `U8`, `U32`, `Text`, and `Prefixed` as in the
+[encoding](encoding.md), names in ASCII, and $`\mathtt{secret}_i`$ 1 for a
+secret value and 0 for any other:
 
 ```math
 \begin{aligned}
 \mathrm{Extensions}(\mathtt{extensions}) &= \mathrm{U32}(\mathtt{count})
-  \parallel \mathrm{Text}(\mathtt{name}_1) \parallel \mathrm{Prefixed}(\mathtt{value}_1)
-  \parallel \cdots \parallel {} \\
-  &\qquad \mathrm{Text}(\mathtt{name}_\mathtt{count}) \parallel
-  \mathrm{Prefixed}(\mathtt{value}_\mathtt{count})
+  \parallel \mathtt{entry}_1 \parallel \cdots \parallel
+  \mathtt{entry}_\mathtt{count} \\
+\mathtt{entry}_i &= \mathrm{Text}(\mathtt{name}_i) \parallel
+  \mathrm{U8}(\mathtt{secret}_i) \parallel \mathrm{Prefixed}(\mathtt{value}_i)
 \end{aligned}
 ```
+
+The secret flag is 0 or 1 and nothing else, so each set keeps one encoding.
 
 A parser MUST accept only a set that meets every rule above, so a set that
 breaks one never enters a community hash or a `group_key`.
@@ -70,6 +69,10 @@ A community's extensions are the manifest's optional `[extensions]` table
 ([manifest](manifest.md#grammar)), each value in `Hex`. `Hex` has one
 spelling for any bytes, where a TOML string would need escaping rules, and it
 keeps the canonical form ASCII.
+
+A community extension is never secret, and the manifest has no way to say
+one is: a manifest goes to every Dropspot that serves the community and to
+every group in it, so no secret it held would stay one.
 
 - A minter MAY give a community extensions, and they MUST stay fixed once the
   community is minted, as every other part of the manifest does (Step 1).
@@ -93,7 +96,25 @@ encoding is ambiguous.
   This is why they enter `group_key` rather than only the key file: members
   who disagree about them never meet, so no layer has to detect the
   disagreement at runtime.
-- A group's extensions are as secret as its `portal.key`.
+
+## Secret values
+
+An extension is not secret unless its minter marks it secret. Most of what a
+layer carries, such as the definition of a protocol, is no secret once a
+group shares it, and a value that is not secret can be shown when a layer or
+a member needs to see what a key holds. A group's extensions are as private as
+its `portal.key` either way, since only members hold the file.
+
+- A diagnostic MUST NOT show a secret value, as a `PortalKey`'s diagnostics
+  never show `group_secret` (Step 2). It MAY show its length.
+- A diagnostic MAY show any other value.
+- A diagnostic MAY show every name, secret or not. A name identifies a layer's
+  data rather than carrying it, and a member reading what its key holds needs
+  the names.
+- An implementation SHOULD clear a secret value from memory when it is done
+  with it, as it does `group_secret`.
+- The secret flag enters `group_key` with the rest of the extension, so the
+  members of a group agree on which values are secret.
 
 ## Layers
 
@@ -126,8 +147,8 @@ has the community hash:
 
 A group of the example community without that table, with `group_label`
 `group-a`, a `group_secret` of 32 bytes of `0x33`, and the same two extensions
-as group extensions, has the `group_key`:
+as group extensions, `example-empty` marked secret, has the `group_key`:
 
 ```text
-9e37cc8b2c02b3dc369fc1235f09937bfa4e774515b1ac8aa2040666364e4035
+e9d86fe441491f647ba6ec20f4598f94e865067e7a1a1856660742b856472550
 ```

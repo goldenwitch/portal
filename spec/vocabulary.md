@@ -41,6 +41,8 @@ shown here.
 - **Extension**: a name and a value that a layer built on Portal carries in a
   community's manifest or a group's `portal.key`, covered by the community
   hash or the `group_key`, and read by no step ([extensions](extensions.md)).
+  A group's extension may be marked secret, which keeps its value out of every
+  diagnostic.
 - **Composition**: the components a community's Protocol block declares and
   the composition role each one fills ([manifest](manifest.md#composition)).
 - **Component**: one algorithm of a composition: a type and its own

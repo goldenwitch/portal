@@ -60,9 +60,9 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"rejoin_budget_seconds = " uint LF
                     %s"max_active_publications = " uint LF
 
-extensions        = LF %s"[extensions]" LF 1*256extension
-extension         = extension-name %s" = " DQUOTE *1048576hex-byte DQUOTE LF
-extension-name    = lower-alnum *63( lower-alnum / "-" / "_" )
+extensions        = LF %s"[extensions]" LF 1*extension
+extension         = extension-name %s" = " DQUOTE *hex-byte DQUOTE LF
+extension-name    = lower-alnum *( lower-alnum / "-" / "_" )
 hex-byte          = 2( DIGIT / %x61-66 )
 
 version           = uint "." uint "." uint

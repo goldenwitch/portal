@@ -118,7 +118,7 @@ fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
 }
 
 #[test]
-fn extensions_are_minted_and_validated_by_name_and_size_never_value() {
+fn extensions_are_minted_and_validated_by_name_size_and_secrecy() {
     let scratch = Scratch::new("extensions");
     let source = format!("{EXAMPLE_SOURCE}\n[extensions]\nlayer = \"community-value\"\n");
     let source = scratch.file("manifest.toml", source);
@@ -132,7 +132,10 @@ fn extensions_are_minted_and_validated_by_name_and_size_never_value() {
         to_hex(b"community-value")
     )));
 
-    let extensions = scratch.file("group.toml", "[extensions]\nlayer = \"group-value\"\n");
+    let extensions = scratch.file(
+        "group.toml",
+        "[extensions]\nlayer = \"group-value\"\nsealed = { text = \"hush\", secret = true }\n",
+    );
     let minted = mint_key_with(
         &community,
         "team",
@@ -148,8 +151,15 @@ fn extensions_are_minted_and_validated_by_name_and_size_never_value() {
         shown.contains("Community extension layer: 15 bytes"),
         "{shown}"
     );
-    assert!(shown.contains("Group extension layer: 11 bytes"), "{shown}");
-    assert!(!shown.contains("group-value"), "{shown}");
+    assert!(
+        shown.contains("Group extension layer: 11 bytes\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Group extension sealed: 4 bytes, secret"),
+        "{shown}"
+    );
+    assert!(!shown.contains("hush"), "{shown}");
 }
 
 #[test]
