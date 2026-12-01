@@ -120,16 +120,21 @@ fn mint_key_writes_an_owner_only_key_once_and_validate_checks_it() {
 #[test]
 fn extensions_are_minted_and_validated_by_name_size_and_secrecy() {
     let scratch = Scratch::new("extensions");
-    let source = format!("{EXAMPLE_SOURCE}\n[extensions]\nlayer = \"community-value\"\n");
+    let source = format!(
+        "{EXAMPLE_SOURCE}\n[extensions]\nlayer = \"community-value\"\n\
+         private = {{ text = \"quiet\", secret = true }}\n"
+    );
     let source = scratch.file("manifest.toml", source);
     let minted = portal_cli([OsStr::new("mint"), source.as_os_str()]);
     assert!(minted.status.success(), "{}", stderr(&minted));
-    assert!(stdout(&minted).contains("Community extension layer: 15 bytes"));
+    assert!(stdout(&minted).contains("Community extension layer: 15 bytes\n"));
+    assert!(stdout(&minted).contains("Community extension private: 5 bytes, secret"));
     let community = scratch.path("manifest.community");
     let manifest = String::from_utf8(from_hex(&fs::read(&community).unwrap())).unwrap();
     assert!(manifest.ends_with(&format!(
-        "\n[extensions]\nlayer = \"{}\"\n",
-        to_hex(b"community-value")
+        "\n[extensions]\nlayer = \"{}\"\nprivate = {{ secret = \"{}\" }}\n",
+        to_hex(b"community-value"),
+        to_hex(b"quiet")
     )));
 
     let extensions = scratch.file(
@@ -149,6 +154,10 @@ fn extensions_are_minted_and_validated_by_name_size_and_secrecy() {
     assert!(validated.status.success(), "{}", stderr(&validated));
     assert!(
         shown.contains("Community extension layer: 15 bytes"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Community extension private: 5 bytes, secret"),
         "{shown}"
     );
     assert!(

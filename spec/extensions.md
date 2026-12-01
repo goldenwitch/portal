@@ -66,13 +66,11 @@ breaks one never enters a community hash or a `group_key`.
 ## Community extensions
 
 A community's extensions are the manifest's optional `[extensions]` table
-([manifest](manifest.md#grammar)), each value in `Hex`. `Hex` has one
-spelling for any bytes, where a TOML string would need escaping rules, and it
-keeps the canonical form ASCII.
-
-A community extension is never secret, and the manifest has no way to say
-one is: a manifest goes to every Dropspot that serves the community and to
-every group in it, so no secret it held would stay one.
+([manifest](manifest.md#grammar)), each value in `Hex`, and a secret one
+written `{ secret = "HEX" }`. `Hex` has one spelling for any bytes, where a
+TOML string would need escaping rules, and it keeps the canonical form ASCII.
+A value that is not secret keeps the shorter spelling, since it is the
+default.
 
 - A minter MAY give a community extensions, and they MUST stay fixed once the
   community is minted, as every other part of the manifest does (Step 1).
@@ -99,22 +97,31 @@ encoding is ambiguous.
 
 ## Secret values
 
+The same rules hold for a community's extensions and a group's, so there is
+one notion of a secret value.
+
 An extension is not secret unless its minter marks it secret. Most of what a
-layer carries, such as the definition of a protocol, is no secret once a
-group shares it, and a value that is not secret can be shown when a layer or
-a member needs to see what a key holds. A group's extensions are as private as
-its `portal.key` either way, since only members hold the file.
+layer carries, such as the definition of a protocol, is no secret once it is
+shared, and a value that is not secret can be shown when a layer or a member
+needs to see what a community or key holds.
+
+Marking a value secret keeps it out of diagnostics. It does not hide the value
+from anyone who holds the file it is in: a community's extensions reach every
+Dropspot that serves the community and every group in it, and a group's reach
+every member. A value that must stay within a group belongs in the group's
+extensions, not its community's.
 
 - A diagnostic MUST NOT show a secret value, as a `PortalKey`'s diagnostics
-  never show `group_secret` (Step 2). It MAY show its length.
+  never show `group_secret` (Step 2). It MAY show its length. This holds for a
+  manifest's diagnostics as much as a `PortalKey`'s.
 - A diagnostic MAY show any other value.
 - A diagnostic MAY show every name, secret or not. A name identifies a layer's
-  data rather than carrying it, and a member reading what its key holds needs
-  the names.
+  data rather than carrying it, and a member reading what a community or key
+  holds needs the names.
 - An implementation SHOULD clear a secret value from memory when it is done
   with it, as it does `group_secret`.
-- The secret flag enters `group_key` with the rest of the extension, so the
-  members of a group agree on which values are secret.
+- The secret flag is part of what the community hash or `group_key` covers,
+  so the members of a community or group agree on which values are secret.
 
 ## Layers
 
@@ -136,13 +143,13 @@ The example source with this table appended to its manifest:
 ```toml
 [extensions]
 example = "68656c6c6f"
-example-empty = ""
+example-empty = { secret = "" }
 ```
 
 has the community hash:
 
 ```text
-178e334558f35d25d2b310998af80a56a4d0dcdbce221c721a7831a40320154a
+df0d1faceae834da858cc16d344dae2c6b07822de8ce362dd9c67b113f25af0d
 ```
 
 A group of the example community without that table, with `group_label`

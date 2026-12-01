@@ -61,7 +61,9 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"max_active_publications = " uint LF
 
 extensions        = LF %s"[extensions]" LF 1*extension
-extension         = extension-name %s" = " DQUOTE *hex-byte DQUOTE LF
+extension         = extension-name %s" = " ( hex-value / secret-value ) LF
+hex-value         = DQUOTE *hex-byte DQUOTE
+secret-value      = %s"{ secret = " hex-value %s" }"
 extension-name    = lower-alnum *( lower-alnum / "-" / "_" )
 hex-byte          = 2( DIGIT / %x61-66 )
 

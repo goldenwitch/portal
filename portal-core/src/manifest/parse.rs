@@ -204,21 +204,36 @@ impl<'a> Lines<'a> {
         let mut entries = BTreeMap::new();
         let mut last: Option<&str> = None;
         while let Some(line) = self.peek() {
-            let (name, value) = line
+            let (name, extension) = line
                 .split_once(" = ")
                 .filter(|(name, _)| extensions::is_name(name))
                 .and_then(|(name, raw)| {
-                    let value = encoding::parse_hex(syntax::quoted(raw)?.as_bytes())?;
-                    Some((name, value.to_vec()))
+                    // A secret value is `{ secret = "HEX" }`; any other, `"HEX"`.
+                    let (quoted, secret) = match raw
+                        .strip_prefix("{ secret = ")
+                        .and_then(|rest| rest.strip_suffix(" }"))
+                    {
+                        Some(quoted) => (quoted, true),
+                        None => (raw, false),
+                    };
+                    let value = encoding::parse_hex(syntax::quoted(quoted)?.as_bytes())?.to_vec();
+                    let extension = match secret {
+                        false => Extension::new(value),
+                        true => Extension::secret(value),
+                    };
+                    Some((name, extension))
                 })
                 .ok_or_else(|| {
-                    self.error("an extension name, ` = `, and its value in quoted hexadecimal")
+                    self.error(
+                        "an extension name, ` = `, and its value in quoted hexadecimal, \
+                         or `{ secret = ` that value ` }`",
+                    )
                 })?;
             if last.is_some_and(|last| last >= name) {
                 return Err(self.error("extensions in ascending order of name"));
             }
             last = Some(name);
-            entries.insert(name.to_string(), Extension::new(value));
+            entries.insert(name.to_string(), extension);
             self.advance();
         }
         if entries.is_empty() {

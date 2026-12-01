@@ -111,10 +111,6 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
             &format!("the {name} numerator must be at most its denominator"),
         );
     }
-    require(
-        !settings.extensions.has_secret(),
-        "a community's extensions cannot be secret: its manifest is not",
-    );
     let dropspots = 1..=settings.dropspots.len() as u64;
     require(
         dropspots.contains(&community.dropspots_written_per_round),

@@ -98,11 +98,6 @@ impl Extensions {
             .map(|(name, extension)| (name.as_str(), extension))
     }
 
-    /// Whether any extension is secret.
-    pub fn has_secret(&self) -> bool {
-        self.0.values().any(Extension::is_secret)
-    }
-
     /// `Extensions(extensions)`, or nothing for the empty set, in a buffer cleared when dropped.
     pub fn encode(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(Vec::new());
@@ -239,7 +234,6 @@ mod tests {
         assert_eq!(Extensions::parse(&bytes), Ok(extensions.clone()));
         let names: Vec<_> = extensions.iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["alpha_1", "m-2", "zeta"]);
-        assert!(extensions.has_secret());
         assert!(extensions.get("alpha_1").unwrap().is_secret());
         assert!(!extensions.get("m-2").unwrap().is_secret());
 

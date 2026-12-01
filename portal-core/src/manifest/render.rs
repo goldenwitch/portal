@@ -81,7 +81,11 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
         writeln!(out)?;
         writeln!(out, "[extensions]")?;
         for (name, extension) in settings.extensions.iter() {
-            writeln!(out, "{name} = \"{}\"", encoding::hex(extension.value()))?;
+            let value = encoding::hex(extension.value());
+            match extension.is_secret() {
+                false => writeln!(out, "{name} = \"{value}\"")?,
+                true => writeln!(out, "{name} = {{ secret = \"{value}\" }}")?,
+            }
         }
     }
     Ok(())

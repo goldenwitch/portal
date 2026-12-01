@@ -404,19 +404,11 @@ mod tests {
             .collect();
         assert_eq!(secret, ["c"]);
 
-        // A community's extensions cannot be secret; ones that are not mint.
+        // A community's extensions read the same way, secret ones included.
         let mut community = example();
         let table = community.as_table_mut().unwrap();
         table.insert("extensions".to_owned(), source["extensions"].clone());
-        let errors = mint(&community).unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.contains("cannot be secret")),
-            "{errors:?}"
-        );
-        community["extensions"].as_table_mut().unwrap().remove("c");
-        assert!(mint(&community).is_ok());
+        assert_eq!(mint(&community).unwrap().extensions(), &extensions);
 
         for (bad, expected) in [
             ("[extensions]\nA = \"x\"\n", "extension name \"A\""),
