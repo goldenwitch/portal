@@ -47,7 +47,7 @@ and results, and an outcome below names the result it rests on. Where the
 literature has nothing, the outcome says so, and contracts owe their own
 argument for it. The survey behind these choices, with definitions and
 theorems cited by number, is
-[reports/Multiparty session types survey 2.md](../reports/Multiparty%20session%20types%20survey%202.md).
+[the full-text survey](../reports/multiparty-session-types-survey-2.md).
 
 What prior art settles for contracts:
 
@@ -61,9 +61,10 @@ What prior art settles for contracts:
   sides may send is where these results stop, and implementing a protocol
   never needs one (Li, Stutz, Wies, Zufferey, CAV 2023, Corollary 5.5).
 - **Signals the other side may send from any state stay outside the
-  conversation machine.** Cancellation in the calculi that model it is a marker the other
-  side's next action meets, not a message in the protocol (Mostrous and
-  Vasconcelos, Affine Sessions; Lagaillardie, Neykova, Yoshida, ECOOP 2022).
+  conversation machine.** Cancellation in the calculi that model it is a
+  marker the other side's next action meets, not a message in the protocol
+  (Mostrous and Vasconcelos, Affine Sessions; Lagaillardie, Neykova, Yoshida,
+  ECOOP 2022).
   Credit, cancellation, failure reasons, and supersession are of this kind,
   so they belong to a connection-level layer beside the conversations, with
   invariants taken from the specifications that define them: credit that only
