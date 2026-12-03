@@ -1,6 +1,6 @@
 # Proposal: many streams in one session
 
-Status: **for discussion, revision 2.** Nothing in `spec/` changes until a
+Status: **settled, revision 3; awaiting approval to amend the spec.** Nothing in `spec/` changes until a
 human approves the Step 12 and manifest amendments below.
 
 ## Need
@@ -26,6 +26,12 @@ peer is rejoined, the stream is unaffected: it only pauses.
 4. The mapping onto QUIC is free, raw QUIC streams included. See
    [Transport mapping](#transport-mapping). The recommendation there keeps
    HTTP/3 because it costs nothing we need.
+5. `stream_total` stands as the lifetime cap.
+6. Portal keeps the abstraction simple: either side may open, and streams
+   share the session window round-robin. Policy beyond the manifest's limits,
+   such as who may open or priorities, belongs to extension layers such as
+   `portal-contract`. See
+   [What extension layers build on](#what-extension-layers-build-on).
 
 ## Model
 
@@ -60,7 +66,7 @@ session-table = LF %s"[session]" LF
 | Setting | Meaning | Reference value |
 | --- | --- | --- |
 | `stream_limit` | The most streams one side may hold open (not yet finished or reset) at once | 64 |
-| `stream_total` | The most streams one side may open over the session's life. Setting it equal to `stream_limit` means no stream is opened once one has closed; see open question 1 | 2^63 - 1 |
+| `stream_total` | The most streams one side may open over the session's life. Setting it equal to `stream_limit` means no stream is opened once one has closed | 2^63 - 1 |
 | `stream_window_bytes` | The most bytes a side holds unacknowledged on one stream. Past it, that stream's writes wait | 1048576 |
 | `session_window_bytes` | The most bytes a side holds unacknowledged across all its streams. Past it, every stream's writes wait | 16777216 |
 
@@ -216,15 +222,26 @@ portal.abort();                                    // every tunnel and stream cl
   `portal-cli/tests/rendezvous.rs`: many concurrent streams both ways with
   `sever_tunnels` partway through, and a session whose sides swap tunnel roles.
 
-## Open questions
+## What extension layers build on
 
-1. **"Can new streams be opened during an existing session?"** I modelled this
-   as `stream_total`, a lifetime cap. Did you mean something sharper, such as
-   a flag under which streams can only be opened before the session starts?
-   That flag would race: the pitcher's session starts first. Or a flag that
-   forbids reopening once any stream has closed?
-2. **Who may open.** Should the manifest be able to restrict opening to one
-   side, for example "only the side that catches opens"? Tunnel roles can
-   swap within a session, so "side" would need defining. I left this out.
-3. **Fairness.** When `session_window_bytes` binds, should streams share it
-   round-robin (my default), or should streams carry priorities?
+`spec/extensions.md` says an extension layer needs nothing beyond what a
+`PortalKey` and a session expose. So the session API exposes enough for a
+layer to impose its own policy, without adding any hook:
+
+- `PortalStream::opener()`, either `Local` or `Peer`, and `number()`. A layer
+  that allows only one side to open resets the streams it does not accept.
+- `PortalStream::reset(code)`, with the code delivered to the peer. A layer can
+  define its own codes.
+- Each stream's `AsyncWrite`. A layer that wants priorities schedules its own
+  writes across its streams. Portal adds no priority to the wire.
+
+`portal-contract` currently frames typed messages on the single `Portal`
+stream. It moves onto one stream that it opens and accepts with the same
+framing. Later it can move to one stream per request, which removes the
+head-of-line blocking its proposal lists as a non-goal.
+
+## Scheduling
+
+When `session_window_bytes` binds, streams with bytes waiting take turns
+round-robin, one `Data` each. That is a local choice and not a wire rule, and
+the spec says only that a side MUST NOT exceed either window.
