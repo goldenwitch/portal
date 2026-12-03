@@ -2106,18 +2106,20 @@ impl Pipe {
             book.settle();
         }
 
-        if !self.finished
-            && book.closed
-            && book.peer_finished
-            && self.peer_heard
-            && book.streams.is_empty()
-        {
+        if book.closed && book.peer_finished && self.peer_heard && book.streams.is_empty() {
             self.finished = true;
-            // Each established tunnel's control body ends, the final `Finish` repeated on it,
-            // so a tunnel that came up late is not left waiting for the other side's.
-            for link in self.links.values_mut().filter(|link| link.established()) {
-                link.send(Frame::Finish { heard: true });
-                link.fin();
+        }
+        if self.finished {
+            // Each established tunnel's control body ends once it has carried the final
+            // `Finish`, so a tunnel that came up late, even after the session finished, is not
+            // left waiting for the other side's.
+            for link in self.links.values_mut() {
+                if link.established() && link.out.is_some() {
+                    if link.finish_said != Some(true) {
+                        link.send(Frame::Finish { heard: true });
+                    }
+                    link.fin();
+                }
             }
         }
     }
@@ -3088,7 +3090,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_finishes_once_each_side_heard_the_others_finish() {
-        let mut bench = pipe(1);
+        let mut bench = pipe(2);
         let peer = key();
         bench.carry(&peer, 0);
         bench.control(0);
@@ -3104,8 +3106,16 @@ mod tests {
         // Now each has heard the other's: finished, and the control body ends.
         bench.event(Event::Frame(0, None, Frame::Finish { heard: true }));
         assert!(bench.pipe.finished);
-        assert_eq!(bench.control(0), [Frame::Finish { heard: true }]);
+        assert!(bench.control(0).is_empty());
         assert!(bench.pipe.links[&0].out.is_none());
+        // A tunnel that comes to carry the session after it finished is told so, and its
+        // control body ends too, so it never holds the session open.
+        bench.carry(&peer, 1);
+        assert_eq!(
+            bench.control(1),
+            [Frame::Ready, Frame::Finish { heard: true }]
+        );
+        assert!(bench.pipe.links[&1].out.is_none());
     }
 
     #[test]
