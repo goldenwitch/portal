@@ -80,8 +80,8 @@ each message $\mathrm{Prefixed}(\mathrm{U8}(\mathtt{kind}) \parallel
 | 2 | `Ack` | stream | `U64(received) ‖ U8(ended)`, with `ended` 0 or 1 |
 | 3 | `End` | stream | `U64(total)` |
 | 4 | `Ready` | control | none |
-| 5 | `Open` | control | `U64(n)` |
-| 6 | `Finish` | control | `U8(heard)`, with `heard` 0 or 1 |
+| 5 | `Open` | control | `U8(by_catcher) ‖ U64(n)`, with `by_catcher` 0 or 1 |
+| 6 | `Finish` | control | `U8(heard) ‖ U64(opened)`, with `heard` 0 or 1 |
 | 7 | `Reset` | stream | `U64(code)` |
 
 ### Streams
@@ -115,13 +115,17 @@ it: the `Ack` of the peer's whole half, or a `Reset`.
 
 ### Opening
 
-- The catcher opens the request of a stream it opened, and the pitcher asks
-  for the request of a stream it opened by sending `Open(n)` on the control
-  request.
+- The catcher opens a stream's request, and the pitcher asks the catcher to
+  open one by sending `Open` on the control request, naming the stream as the
+  tunnel does: `by_catcher` 1 for `c/n` and 0 for `p/n`. A pitcher asks for
+  a stream either side opened, since a stream can be done for the catcher and
+  not yet for it.
 - On each carrying tunnel, the catcher MUST open a request for each stream
   that is not done for it, unless it has already opened one there, and the
-  pitcher MUST send `Open` for each stream it opened that is not done for it
-  and has no request there.
+  pitcher MUST send `Open` once for each stream that is not done for it and
+  has no request there. A catcher MUST open the request an `Open` asks for,
+  unless it has already opened one there, even for a stream that is done for
+  it, which it then answers.
 - A catcher MUST NOT open a stream request on a tunnel that is not carrying.
   A pitcher MUST fail a second request for one stream on a tunnel, and a
   request for a `p/n` it has not opened, with `InvalidMessage`.
@@ -132,20 +136,27 @@ it: the `Ack` of the peer's whole half, or a `Reset`.
   `Reset`. So the other side never counts more than the opener.
 - A side MUST NOT open a stream while it counts `stream_limit` of its own,
   nor open more than `stream_total` over the session's life. A side MUST fail
-  a stream whose number is past `stream_total`, or that would make the other
-  side count more than `stream_limit`, with `InvalidMessage`.
+  a stream whose number is past `stream_total`, or past the `opened` of the
+  other side's `Finish`, or that would make the other side count more than
+  `stream_limit`, with `InvalidMessage`, as it MUST an `Open` of a stream of
+  its own that it never opened.
 
 ### Finishing
 
-`Finish` says the sender opens no more streams, and, with `heard` 1, that it
-holds its peer's `Finish`. A side sends it once its application closes the
-session, and again whenever what it says changes. Once it has sent `Finish`, a
-side MUST NOT open a stream. A side has **finished** its session once each
-side has heard the other's `Finish`, from the side's own evidence, and every
-stream is done for it.
+`Finish` says the sender opens no more streams, that it opened `opened` in
+all, and, with `heard` 1, that it holds its peer's `Finish`. A side sends it
+once its application closes the session, and again whenever what it says
+changes. Once it has sent `Finish`, a side MUST NOT open a stream. A side has
+**finished** its session once each side has heard the other's `Finish`, from
+the side's own evidence, every stream the peer's `Finish` counts has reached
+it, and every stream is done for it.
 
 - A side MUST send `Finish` again on each new carrying tunnel once it has sent
   one.
+- A `Finish` whose `opened` differs from an earlier one, or is less than the
+  number of a stream of the sender's that has arrived, MUST fail with
+  `InvalidMessage`, as one with `heard` 1 MUST before the side has sent
+  `Finish`.
 - A message outside this schema, or on a request that does not take it, MUST
   fail with `InvalidMessage` and close its tunnel, and one that breaks these
   rules SHOULD.

@@ -9,8 +9,8 @@
 //!   catcher's `Ready` has arrived, so a pitcher's session never starts after its catcher's. The
 //!   first `Ready` each way establishes the tunnel. From then the pair is for life, so bytes
 //!   never mix between members; until then, a pair can be released (`Pipe::release`).
-//! - Each stream is its own request, which the tunnel's catcher opens: for a stream its own side
-//!   opened, or that the pitcher announced with `Open`. Bytes travel as `Data` at their offset
+//! - Each stream is its own request, which the tunnel's catcher opens for every stream that is
+//!   not done for it, and for any the pitcher asks for with `Open`. Bytes travel as `Data` at their offset
 //!   on the current tunnel and are acknowledged with `Ack` once the application has read them.
 //!   The writer keeps what is unacknowledged and sends it again on the next tunnel if one fails;
 //!   the reader drops what it already has. `End` gives a half's length, and `Reset` ends a
@@ -22,8 +22,9 @@
 //!   group key retires at that moment, and from then it publishes and polls under its
 //!   `rejoin_key`, so only its peer finds it.
 //! - A side ends a stream's bodies once the stream is done for it, and the control bodies once
-//!   each side has heard the other's `Finish` and every stream is done, so a tunnel closes
-//!   knowing nothing is in flight either way.
+//!   each side has heard the other's `Finish`, every stream the peer's `Finish` counts has
+//!   arrived, and every stream is done, so a tunnel closes knowing nothing is in flight either
+//!   way.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -95,10 +96,11 @@ enum Frame {
     End(u64),
     /// The tunnel carries the session from the sender's side.
     Ready,
-    /// The pitcher opened its stream with this number.
-    Open(u64),
-    /// The sender opens no more streams, and holds the peer's `Finish` when `heard`.
-    Finish { heard: bool },
+    /// The pitcher asks for the request of this stream.
+    Open(Wire),
+    /// The sender opens no more streams, having opened `opened`, and holds the peer's
+    /// `Finish` when `heard`.
+    Finish { heard: bool, opened: u64 },
     /// The sender ended the stream, with its application's code.
     Reset(u64),
 }
@@ -126,13 +128,15 @@ impl Frame {
                 body.put_u64(*total);
             }
             Self::Ready => body.put_u8(READY),
-            Self::Open(number) => {
+            Self::Open(wire) => {
                 body.put_u8(OPEN);
-                body.put_u64(*number);
+                body.put_u8(u8::from(wire.by_catcher));
+                body.put_u64(wire.number);
             }
-            Self::Finish { heard } => {
+            Self::Finish { heard, opened } => {
                 body.put_u8(FINISH);
                 body.put_u8(u8::from(*heard));
+                body.put_u64(*opened);
             }
             Self::Reset(code) => {
                 body.put_u8(RESET);
@@ -163,10 +167,20 @@ impl Frame {
             }
             (END, 8) => Self::End(body.get_u64()),
             (READY, 0) => Self::Ready,
-            (OPEN, 8) => Self::Open(body.get_u64()),
-            (FINISH, 1) => Self::Finish {
-                heard: flag(body.get_u8())?,
-            },
+            (OPEN, 9) => {
+                let by_catcher = flag(body.get_u8())?;
+                Self::Open(Wire {
+                    by_catcher,
+                    number: body.get_u64(),
+                })
+            }
+            (FINISH, 9) => {
+                let heard = flag(body.get_u8())?;
+                Self::Finish {
+                    heard,
+                    opened: body.get_u64(),
+                }
+            }
             (RESET, 8) => Self::Reset(body.get_u64()),
             _ => return None,
         };
@@ -587,7 +601,8 @@ impl Portal {
         self.streams.open().await
     }
 
-    /// The next stream the peer opened, or `None` once the session is closed or has ended.
+    /// The next stream the peer opened, or `None` once no more can come: the session is closed
+    /// or has ended, or the peer closed its side and every stream it opened has been taken.
     pub async fn accept_stream(&self) -> Option<PortalStream> {
         self.streams.accept().await
     }
@@ -603,7 +618,8 @@ impl Portal {
 
     /// Closes the session: it opens no more streams, resets the peer's that it has not taken,
     /// and says `Finish`. Streams already open carry on until they are done, or the session
-    /// ends without them (`End`). Idempotent.
+    /// ends without them (`End`); a stream the application still holds keeps the session from
+    /// giving up on it while it is idle. Dropping the portal closes it. Idempotent.
     pub fn close(&self) {
         self.raise(Local::Closed);
         self.streams.close();
@@ -1293,8 +1309,8 @@ struct Link {
     state: Carriage,
     /// Its stream requests.
     requests: HashMap<StreamId, Request>,
-    /// The numbers of this side's streams it announced with `Open`, on a tunnel it pitched.
-    announced: HashSet<u64>,
+    /// The streams it asked for with `Open`, on a tunnel it pitched.
+    announced: HashSet<StreamId>,
     /// The `heard` of the last `Finish` this side sent on it.
     finish_said: Option<bool>,
     /// What a caught tunnel's catcher waits on before it knocks again: dropped once the tunnel
@@ -1478,9 +1494,9 @@ impl Pipe {
             self.publish();
             let progress = self.progress;
             let has_link = self.has_link();
-            let (delivered, opened) = {
+            let (delivered, opened, held) = {
                 let book = streams.lock();
-                (book.delivered(), book.opened)
+                (book.delivered(), book.opened, book.held())
             };
             if self.finished && tunnels.is_empty() {
                 break End::Delivered;
@@ -1489,10 +1505,13 @@ impl Pipe {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
             }
-            // A closed session lingers while it makes progress: its patience starts at the
-            // close and again with each byte acknowledged or received, and each stream done.
+            // A closed session lingers while it makes progress: its patience starts once the
+            // application holds no stream, and again with each byte acknowledged or received,
+            // and each stream done. A stream the application still holds keeps it open.
             let moved = (progress.acked, progress.received, progress.done);
-            if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
+            if local != Local::Closed || held {
+                linger_until = None;
+            } else if linger_until.is_none() || moved != last_moved {
                 linger_until = Some(later(Instant::now(), self.patience));
             }
             last_moved = moved;
@@ -1613,7 +1632,7 @@ impl Pipe {
             self.progress.acked = book.acked;
             self.progress.received = book.received;
             self.progress.finish_sent = book.closed;
-            self.progress.peer_finished = book.peer_finished;
+            self.progress.peer_finished = book.peer_opened.is_some();
         }
         let progress = self.progress;
         self.state.update(|state| state.progress = progress);
@@ -1800,21 +1819,20 @@ impl Pipe {
                 self.establish(id);
                 Ok(())
             }
-            Frame::Open(number) => {
+            Frame::Open(wire) => {
                 // Only a tunnel's pitcher asks for a request.
                 if !link.established() || link.pitched {
                     return Err(BROKEN);
                 }
-                let stream = StreamId {
-                    opener: Opener::Peer,
-                    number,
-                };
+                let stream = wire.id(link.pitched);
                 let mut book = self.streams.lock();
-                if !book.streams.contains_key(&stream)
-                    && !book.done.contains_key(&stream)
-                    && !book.arrive(number)
-                {
-                    return Err(BROKEN);
+                if !book.streams.contains_key(&stream) && !book.done.contains_key(&stream) {
+                    // A stream of this side's that it never opened, or one of the peer's that
+                    // its limits refuse.
+                    let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
+                    if !arrived {
+                        return Err(BROKEN);
+                    }
                 }
                 drop(book);
                 if !link.requests.contains_key(&stream) {
@@ -1822,16 +1840,28 @@ impl Pipe {
                 }
                 Ok(())
             }
-            Frame::Finish { heard } => {
+            Frame::Finish { heard, opened } => {
                 if !link.established() {
                     return Err(BROKEN);
                 }
                 let mut book = self.streams.lock();
-                // The peer cannot hold a `Finish` this side never sent.
-                if heard && !book.closed {
+                // The peer cannot hold a `Finish` this side never sent, change how many streams
+                // it opened, or have opened fewer than have arrived.
+                let known = book
+                    .streams
+                    .keys()
+                    .chain(book.done.keys())
+                    .filter(|id| id.opener == Opener::Peer)
+                    .map(|id| id.number)
+                    .max()
+                    .unwrap_or(0);
+                if (heard && !book.closed)
+                    || book.peer_opened.is_some_and(|said| said != opened)
+                    || known > opened
+                {
                     return Err(BROKEN);
                 }
-                book.peer_finished = true;
+                book.finish_heard(opened);
                 self.peer_heard |= heard;
                 Ok(())
             }
@@ -2022,20 +2052,22 @@ impl Pipe {
         // In the order they were opened, so a peer meets them in that order.
         let mut live: Vec<StreamId> = book.streams.keys().copied().collect();
         live.sort();
-        let (closed, heard) = (book.closed, book.peer_finished);
+        let (closed, heard, opened) = (book.closed, book.peer_opened.is_some(), book.opened);
         for link in self.links.values_mut().filter(|link| link.established()) {
             for &id in &live {
                 if link.requests.contains_key(&id) {
                     continue;
                 }
+                // The catcher opens the request; the pitcher asks for it, whoever opened the
+                // stream, since the peer may be done with it and so not open it.
                 if !link.pitched {
                     link.open(id);
-                } else if id.opener == Opener::Local && link.announced.insert(id.number) {
-                    link.send(Frame::Open(id.number));
+                } else if link.announced.insert(id) {
+                    link.send(Frame::Open(Wire::of(id, true)));
                 }
             }
             if closed && link.finish_said != Some(heard) && link.out.is_some() {
-                link.send(Frame::Finish { heard });
+                link.send(Frame::Finish { heard, opened });
                 link.finish_said = Some(heard);
             }
         }
@@ -2106,7 +2138,12 @@ impl Pipe {
             book.settle();
         }
 
-        if book.closed && book.peer_finished && self.peer_heard && book.streams.is_empty() {
+        // Every stream the peer's `Finish` counts has arrived, so none is still on its way.
+        if book.closed
+            && book.peer_opened == Some(book.arrived)
+            && self.peer_heard
+            && book.streams.is_empty()
+        {
             self.finished = true;
         }
         if self.finished {
@@ -2116,7 +2153,10 @@ impl Pipe {
             for link in self.links.values_mut() {
                 if link.established() && link.out.is_some() {
                     if link.finish_said != Some(true) {
-                        link.send(Frame::Finish { heard: true });
+                        link.send(Frame::Finish {
+                            heard: true,
+                            opened,
+                        });
                     }
                     link.fin();
                 }
@@ -2331,8 +2371,14 @@ mod tests {
             },
             Frame::End(14),
             Frame::Ready,
-            Frame::Open(3),
-            Frame::Finish { heard: true },
+            Frame::Open(Wire {
+                by_catcher: true,
+                number: 3,
+            }),
+            Frame::Finish {
+                heard: true,
+                opened: 2,
+            },
             Frame::Reset(7),
         ];
         let body: Vec<u8> = frames.iter().flat_map(|frame| frame.encode()).collect();
@@ -2358,8 +2404,8 @@ mod tests {
         let empty_data = [0, 0, 0, 9, DATA, 0, 0, 0, 0, 0, 0, 0, 0];
         let bad_ack = [0, 0, 0, 10, ACK, 0, 0, 0, 0, 0, 0, 0, 1, 2];
         let long_ready = [0, 0, 0, 2, READY, 0];
-        let bad_finish = [0, 0, 0, 2, FINISH, 2];
-        let short_open = [0, 0, 0, 2, OPEN, 1];
+        let bad_finish = [0, 0, 0, 10, FINISH, 2, 0, 0, 0, 0, 0, 0, 0, 0];
+        let short_open = [0, 0, 0, 9, OPEN, 0, 0, 0, 0, 0, 0, 0, 1];
         for body in [
             &oversized[..],
             &empty,
@@ -2719,13 +2765,26 @@ mod tests {
         let cases = [
             // The control conversation before any `Hello`, or out of turn.
             vec![ready()],
-            vec![control(Frame::Open(1))],
+            vec![control(Frame::Open(wire(false, 1)))],
             vec![joined(), joined()],
-            vec![joined(), control(Frame::Open(1))],
+            vec![joined(), control(Frame::Open(wire(false, 1)))],
             vec![joined(), ready(), ready()],
-            vec![joined(), control(Frame::Finish { heard: false })],
+            vec![
+                joined(),
+                control(Frame::Finish {
+                    heard: false,
+                    opened: 0,
+                }),
+            ],
             // A `Finish` that says it holds one this side never sent.
-            vec![joined(), ready(), control(Frame::Finish { heard: true })],
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Finish {
+                    heard: true,
+                    opened: 0,
+                }),
+            ],
             // A stream's message on the control request.
             vec![joined(), ready(), control(data(0, b"x"))],
             vec![joined(), ready(), control(Frame::Reset(0))],
@@ -2733,34 +2792,34 @@ mod tests {
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(LIMITS.stream_total + 1)),
+                control(Frame::Open(wire(false, LIMITS.stream_total + 1))),
             ],
-            vec![joined(), ready(), control(Frame::Open(0))],
+            vec![joined(), ready(), control(Frame::Open(wire(false, 0)))],
             // A control message on a stream's request.
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(Frame::Ready),
             ],
             // `Data` that leaves a gap, runs past the half's end, or past the window.
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(data(1, b"x")),
             ],
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(Frame::End(0)),
                 on_theirs(data(0, b"x")),
             ],
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(Frame::Data(
                     0,
                     Bytes::from(vec![0; LIMITS.stream_window_bytes as usize + 1]),
@@ -2770,7 +2829,7 @@ mod tests {
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(Frame::End(1)),
                 on_theirs(Frame::End(2)),
             ],
@@ -2778,13 +2837,13 @@ mod tests {
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(ack(1, false)),
             ],
             vec![
                 joined(),
                 ready(),
-                control(Frame::Open(1)),
+                control(Frame::Open(wire(false, 1))),
                 on_theirs(ack(0, true)),
             ],
         ];
@@ -2997,7 +3056,7 @@ mod tests {
         // On a tunnel this side catches, the pitcher's `Open` makes this side open the request.
         let mut caught = pipe(1);
         caught.carry(&peer, 0);
-        caught.event(Event::Frame(0, None, Frame::Open(1)));
+        caught.event(Event::Frame(0, None, Frame::Open(wire(false, 1))));
         let requests = caught.requests(0);
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].0, wire(false, 1));
@@ -3068,7 +3127,10 @@ mod tests {
         bench.control(0);
         let (announced, reset) = (bench.open().await, bench.open().await);
         bench.pipe.pump();
-        assert_eq!(bench.control(0), [Frame::Open(1), Frame::Open(2)]);
+        assert_eq!(
+            bench.control(0),
+            [Frame::Open(wire(false, 1)), Frame::Open(wire(false, 2))]
+        );
         // The catcher opens the second's request, and this side resets it there; then the
         // tunnel is lost before either answer comes.
         let mut first = bench.request(0, wire(false, 2));
@@ -3080,7 +3142,10 @@ mod tests {
         // On the next tunnel, `Open` again for both, and the `Reset` on its new request.
         bench.carry(&peer, 1);
         let control = bench.control(1);
-        assert!(control.contains(&Frame::Open(1)) && control.contains(&Frame::Open(2)));
+        assert!(
+            control.contains(&Frame::Open(wire(false, 1)))
+                && control.contains(&Frame::Open(wire(false, 2)))
+        );
         let mut again = bench.request(1, wire(false, 2));
         assert_eq!(drain(&mut again), [Frame::Reset(4)]);
         let mut carried = bench.request(1, wire(false, 1));
@@ -3097,14 +3162,40 @@ mod tests {
         // Closed with nothing open: it says so, and waits to hear the peer's.
         bench.pipe.streams.close();
         bench.pipe.pump();
-        assert_eq!(bench.control(0), [Frame::Finish { heard: false }]);
+        assert_eq!(
+            bench.control(0),
+            [Frame::Finish {
+                heard: false,
+                opened: 0
+            }]
+        );
         assert!(!bench.pipe.finished);
         // The peer's `Finish`, before it has heard this side's: this side says it heard.
-        bench.event(Event::Frame(0, None, Frame::Finish { heard: false }));
-        assert_eq!(bench.control(0), [Frame::Finish { heard: true }]);
+        bench.event(Event::Frame(
+            0,
+            None,
+            Frame::Finish {
+                heard: false,
+                opened: 0,
+            },
+        ));
+        assert_eq!(
+            bench.control(0),
+            [Frame::Finish {
+                heard: true,
+                opened: 0
+            }]
+        );
         assert!(!bench.pipe.finished);
         // Now each has heard the other's: finished, and the control body ends.
-        bench.event(Event::Frame(0, None, Frame::Finish { heard: true }));
+        bench.event(Event::Frame(
+            0,
+            None,
+            Frame::Finish {
+                heard: true,
+                opened: 0,
+            },
+        ));
         assert!(bench.pipe.finished);
         assert!(bench.control(0).is_empty());
         assert!(bench.pipe.links[&0].out.is_none());
@@ -3113,9 +3204,137 @@ mod tests {
         bench.carry(&peer, 1);
         assert_eq!(
             bench.control(1),
-            [Frame::Ready, Frame::Finish { heard: true }]
+            [
+                Frame::Ready,
+                Frame::Finish {
+                    heard: true,
+                    opened: 0
+                }
+            ]
         );
         assert!(bench.pipe.links[&1].out.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pitcher_asks_for_the_peers_stream_too_since_the_peer_may_be_done_with_it() {
+        let mut bench = pipe_of(2, true);
+        let peer = key();
+        bench.carry(&peer, 0);
+        // The catcher's stream 1 arrives by its request, and the tunnel is then lost.
+        let _request = bench.request(0, wire(true, 1));
+        bench.event(Event::Down(0));
+
+        // On the next tunnel the stream is not done for this side, which asks for its request:
+        // the peer may be done with it, and would not open one.
+        bench.carry(&peer, 1);
+        assert_eq!(bench.control(1), [Frame::Ready, Frame::Open(wire(true, 1))]);
+    }
+
+    #[tokio::test]
+    async fn accepting_ends_once_the_peers_finish_counts_every_stream_it_opened() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.event(Event::Frame(0, None, Frame::Open(wire(false, 1))));
+        let first = bench.pipe.streams.accept().await.unwrap();
+        assert_eq!(first.number(), 1);
+        // The peer opens no more, having opened two: the second is still on its way.
+        bench.event(Event::Frame(
+            0,
+            None,
+            Frame::Finish {
+                heard: false,
+                opened: 2,
+            },
+        ));
+        let streams = bench.pipe.streams.clone();
+        let accepting = tokio::spawn(async move {
+            let second = streams.accept().await.map(|stream| stream.number());
+            (second, streams.accept().await.is_none())
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!accepting.is_finished(), "the second stream may still come");
+        bench.event(Event::Frame(0, None, Frame::Open(wire(false, 2))));
+        let accepted = within("the second stream, then no more", accepting).await;
+        assert_eq!(accepted.unwrap(), (Some(2), true));
+
+        // A stream past what the peer said it opened breaks the rules.
+        let mut state = bench.pipe.state.observe();
+        bench.event(Event::Frame(0, None, Frame::Open(wire(false, 3))));
+        assert!(bench.pipe.links.is_empty());
+        assert_eq!(
+            state.wait_for_failure().await.ok(),
+            Some(Failure::InvalidMessage)
+        );
+    }
+
+    #[test]
+    fn a_finish_that_counts_fewer_streams_than_arrived_breaks_the_rules() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.event(Event::Frame(0, None, Frame::Open(wire(false, 2))));
+        bench.event(Event::Frame(
+            0,
+            None,
+            Frame::Finish {
+                heard: false,
+                opened: 1,
+            },
+        ));
+        assert!(bench.pipe.links.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_finishes_only_once_every_stream_the_peer_opened_arrived() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.pipe.streams.close();
+        bench.pipe.pump();
+        // The peer heard this side's `Finish` and opened one stream, which has not arrived.
+        bench.event(Event::Frame(
+            0,
+            None,
+            Frame::Finish {
+                heard: true,
+                opened: 1,
+            },
+        ));
+        assert!(!bench.pipe.finished);
+        // It arrives, and since this side closed, it is reset at once; the peer answers.
+        bench.event(Event::Frame(0, None, Frame::Open(wire(false, 1))));
+        let theirs = wire(false, 1);
+        bench.frame(0, theirs, Frame::Reset(0));
+        assert!(bench.pipe.finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_session_keeps_a_stream_its_application_holds_however_idle() {
+        let member = member();
+        // It finds no one, so nothing ends the session but its own patience.
+        let portal = member
+            .connect(Find {
+                pitch: None,
+                catch: false,
+            })
+            .unwrap();
+        let mut state = portal.state();
+        let mut stream = portal.open_stream().await.unwrap();
+        stream.write_all(b"x").await.unwrap();
+        let lifecycle = member.key.manifest().settings().lifecycle;
+        let patience = Duration::from_secs(lifecycle.rejoin_budget_seconds);
+
+        // The application lets the session go and keeps the stream, idle for many patiences.
+        drop(portal);
+        tokio::time::sleep(3 * patience).await;
+        assert_eq!(state.now().ended(), None, "{:?}", state.now());
+        // Once it lets the stream go too, the session waits its patience, then gives up on
+        // the byte no one took.
+        drop(stream);
+        // Paused time runs straight to the next deadline, so no bound is needed here.
+        let ended = state.settled().await;
+        assert_eq!(ended.ended(), Some(End::Abandoned), "{ended:?}");
     }
 
     #[test]

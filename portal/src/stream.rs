@@ -141,8 +141,8 @@ pub(crate) struct Book {
     incoming: VecDeque<StreamId>,
     /// The application closed the session: this side opens no more streams.
     pub closed: bool,
-    /// The peer's `Finish` arrived: it opens no more streams.
-    pub peer_finished: bool,
+    /// How many streams the peer opened, once its `Finish` said so: it opens no more.
+    pub peer_opened: Option<u64>,
     /// How the session ended, once it has.
     pub outcome: Option<End>,
     accepting: Vec<Waker>,
@@ -165,7 +165,7 @@ impl Book {
             arrived: 0,
             incoming: VecDeque::new(),
             closed: false,
-            peer_finished: false,
+            peer_opened: None,
             outcome: None,
             accepting: Vec::new(),
             opening: Vec::new(),
@@ -185,6 +185,7 @@ impl Book {
     pub fn arrive(&mut self, number: u64) -> bool {
         if number == 0
             || number > self.limits.stream_total
+            || self.peer_opened.is_some_and(|opened| number > opened)
             || self.counted(Opener::Peer) >= self.limits.stream_limit
         {
             return false;
@@ -235,9 +236,28 @@ impl Book {
         }
         wake_all(&mut self.opening);
         wake_all(&mut self.windowed);
-        if self.closed || self.outcome.is_some() {
+        if self.closed || self.outcome.is_some() || self.no_more_arrive() {
             wake_all(&mut self.accepting);
         }
+    }
+
+    /// The peer's `Finish` arrived, saying it opened `opened` streams.
+    pub fn finish_heard(&mut self, opened: u64) {
+        self.peer_opened = Some(opened);
+        wake_all(&mut self.accepting);
+    }
+
+    /// Whether every stream the peer will open has arrived.
+    fn no_more_arrive(&self) -> bool {
+        self.peer_opened == Some(self.arrived)
+    }
+
+    /// Whether the application holds a stream that is not done: one it has not let go, and
+    /// that is not being reset.
+    pub fn held(&self) -> bool {
+        self.streams.values().any(|buffer| {
+            !buffer.discard && buffer.reset_sent.is_none() && buffer.reset_received.is_none()
+        })
     }
 
     /// Whether every byte this side wrote, and every end, arrived.
@@ -354,14 +374,16 @@ impl Streams {
         })
     }
 
-    /// The next stream the peer opened, or `None` once no more can come.
+    /// The next stream the peer opened, or `None` once no more can come: the session is closed
+    /// or has ended, or the peer's `Finish` said it opens no more and every one it opened has
+    /// been taken.
     pub async fn accept(self: &Arc<Self>) -> Option<PortalStream> {
         let id = poll_fn(|context| {
             let mut book = self.lock();
             if let Some(id) = book.incoming.pop_front() {
                 return Poll::Ready(Some(id));
             }
-            if book.closed || book.outcome.is_some() {
+            if book.closed || book.outcome.is_some() || book.no_more_arrive() {
                 return Poll::Ready(None);
             }
             book.accepting.push(context.waker().clone());
