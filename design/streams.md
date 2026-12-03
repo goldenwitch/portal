@@ -30,7 +30,7 @@ peer is rejoined, the stream is unaffected: it only pauses.
 6. Portal keeps the abstraction simple: either side may open, and streams
    share the session window round-robin. Policy beyond the manifest's limits,
    such as who may open or priorities, belongs to extension layers such as
-   `portal-contract`. See
+   portal-contracts. See
    [What extension layers build on](#what-extension-layers-build-on).
 
 ## Model
@@ -234,11 +234,6 @@ layer to impose its own policy, without adding any hook:
   define its own codes.
 - Each stream's `AsyncWrite`. A layer that wants priorities schedules its own
   writes across its streams. Portal adds no priority to the wire.
-
-`portal-contract` currently frames typed messages on the single `Portal`
-stream. It moves onto one stream that it opens and accepts with the same
-framing. Later it can move to one stream per request, which removes the
-head-of-line blocking its proposal lists as a non-goal.
 
 ## Scheduling
 
