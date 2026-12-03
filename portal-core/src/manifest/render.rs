@@ -77,6 +77,12 @@ fn write_manifest(out: &mut String, settings: &ManifestSettings) -> core::fmt::R
         writeln!(out, "{name} = {value}")?;
     }
 
+    writeln!(out)?;
+    writeln!(out, "[session]")?;
+    for (name, value) in settings.session.named() {
+        writeln!(out, "{name} = {value}")?;
+    }
+
     if !settings.extensions.is_empty() {
         writeln!(out)?;
         writeln!(out, "[extensions]")?;

@@ -131,6 +131,7 @@ pub struct ManifestSettings {
     pub dropspots: Vec<Dropspot>,
     pub community: Community,
     pub lifecycle: Lifecycle,
+    pub session: Session,
     /// The `[extensions]` table: not a setting, and read by no step.
     pub extensions: Extensions,
 }
@@ -252,6 +253,55 @@ impl Lifecycle {
             idle_timeout_seconds,
             rejoin_budget_seconds,
             max_active_publications,
+        }
+    }
+}
+
+/// The `[session]` table: the bounds on a session's streams (Step 12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Session {
+    /// The most streams one side holds open at once.
+    pub stream_limit: u64,
+    /// The most streams one side opens over the session's life.
+    pub stream_total: u64,
+    /// The most bytes a side holds unacknowledged on one stream.
+    pub stream_window_bytes: u64,
+    /// The most bytes a side holds unacknowledged across all its streams.
+    pub session_window_bytes: u64,
+}
+
+impl Session {
+    /// Session setting names in manifest order.
+    pub const NAMES: [&'static str; 4] = [
+        "stream_limit",
+        "stream_total",
+        "stream_window_bytes",
+        "session_window_bytes",
+    ];
+
+    /// Each value with its name, in manifest order.
+    pub fn named(&self) -> [(&'static str, u64); 4] {
+        let values = [
+            self.stream_limit,
+            self.stream_total,
+            self.stream_window_bytes,
+            self.session_window_bytes,
+        ];
+        core::array::from_fn(|index| (Self::NAMES[index], values[index]))
+    }
+
+    pub fn from_ordered(values: [u64; 4]) -> Self {
+        let [
+            stream_limit,
+            stream_total,
+            stream_window_bytes,
+            session_window_bytes,
+        ] = values;
+        Self {
+            stream_limit,
+            stream_total,
+            stream_window_bytes,
+            session_window_bytes,
         }
     }
 }

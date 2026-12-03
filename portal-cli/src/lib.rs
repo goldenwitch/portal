@@ -8,7 +8,7 @@ use portal::{
     },
     manifest::{
         Community, Dropspot, Host, Lifecycle, Manifest, ManifestError, ManifestSettings, Quorum,
-        Version,
+        Session, Version,
     },
 };
 use toml::{Table, Value};
@@ -95,6 +95,7 @@ impl SourceReader {
                 "dropspots",
                 "community",
                 "lifecycle",
+                "session",
                 "extensions",
             ],
         );
@@ -119,6 +120,9 @@ impl SourceReader {
         let lifecycle = self
             .table(root, "", "lifecycle", &Lifecycle::NAMES)
             .and_then(|lifecycle| self.lifecycle(lifecycle));
+        let session = self
+            .table(root, "", "session", &Session::NAMES)
+            .and_then(|session| self.session(session));
         let extensions = self.extensions(root);
 
         Some(ManifestSettings {
@@ -127,6 +131,7 @@ impl SourceReader {
             dropspots: dropspots?,
             community: community?,
             lifecycle: lifecycle?,
+            session: session?,
             extensions: extensions?,
         })
     }
@@ -246,6 +251,17 @@ impl SourceReader {
     fn lifecycle(&mut self, table: &Table) -> Option<Lifecycle> {
         let values = Lifecycle::NAMES.map(|name| self.uint(table, "lifecycle", name));
         Some(Lifecycle::from_ordered(
+            values
+                .into_iter()
+                .collect::<Option<Vec<_>>>()?
+                .try_into()
+                .ok()?,
+        ))
+    }
+
+    fn session(&mut self, table: &Table) -> Option<Session> {
+        let values = Session::NAMES.map(|name| self.uint(table, "session", name));
+        Some(Session::from_ordered(
             values
                 .into_iter()
                 .collect::<Option<Vec<_>>>()?

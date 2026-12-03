@@ -51,6 +51,7 @@ pub(crate) fn settings() -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
+        session: Session::from_ordered([64, constraints::MAX_UINT, 1 << 20, 1 << 24]),
         extensions: Extensions::none(),
     }
 }
@@ -687,7 +688,7 @@ fn extensions_close_the_manifest_in_name_order_and_round_trip() {
     let manifest = extended();
     let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
     assert!(text.ends_with(
-        "max_active_publications = 64\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n"
+        "session_window_bytes = 16777216\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n"
     ));
     let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
     assert_eq!(parsed, manifest);
@@ -697,7 +698,7 @@ fn extensions_close_the_manifest_in_name_order_and_round_trip() {
     );
     assert_eq!(
         manifest.hash_file(),
-        "df0d1faceae834da858cc16d344dae2c6b07822de8ce362dd9c67b113f25af0d"
+        "e100898395a7b757c9841ed77dd19675a382e01fd4efdd631b08fb8bb0908308"
     );
 }
 

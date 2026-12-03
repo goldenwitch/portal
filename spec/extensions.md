@@ -153,7 +153,7 @@ example-empty = { secret = "" }
 has the community hash:
 
 ```text
-df0d1faceae834da858cc16d344dae2c6b07822de8ce362dd9c67b113f25af0d
+e100898395a7b757c9841ed77dd19675a382e01fd4efdd631b08fb8bb0908308
 ```
 
 A group of the example community without that table, with `group_label`
@@ -161,5 +161,5 @@ A group of the example community without that table, with `group_label`
 as group extensions, `example-empty` marked secret, has the `group_key`:
 
 ```text
-e9d86fe441491f647ba6ec20f4598f94e865067e7a1a1856660742b856472550
+22ce249f35cce97506a59d767d74f32c74b2eb25d1c61473e0f856b178df6945
 ```

@@ -10,7 +10,7 @@ use alloc::{
 
 use super::{
     Community, Dropspot, Lifecycle, MAX_DROPSPOTS, ManifestError, ManifestSettings, PROTOCOL_BLOCK,
-    Quorum, syntax,
+    Quorum, Session, syntax,
 };
 use crate::{
     encoding,
@@ -99,6 +99,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
     for (value, name) in lifecycle.iter_mut().zip(Lifecycle::NAMES) {
         *value = lines.uint(name)?;
     }
+
+    lines.expect("")?;
+    lines.expect("[session]")?;
+    let mut session = [0; 4];
+    for (value, name) in session.iter_mut().zip(Session::NAMES) {
+        *value = lines.uint(name)?;
+    }
     let extensions = match lines.peek() {
         Some(_) => lines.extensions()?,
         None => Extensions::none(),
@@ -128,6 +135,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<ManifestSettings, ManifestError> {
             round_quorum,
         },
         lifecycle: Lifecycle::from_ordered(lifecycle),
+        session: Session::from_ordered(session),
         extensions,
     })
 }
