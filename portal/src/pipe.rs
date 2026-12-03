@@ -2195,7 +2195,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::PortalKey;
+    use crate::{Ending, PortalKey};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn manifest() -> Manifest {
@@ -3057,13 +3057,17 @@ mod tests {
         assert!(rest.is_empty());
         bench.pipe.pump();
         // Done: this side acknowledged the peer's end, and its body on the request ended.
-        let book = bench.pipe.streams.lock();
-        assert!(book.streams.is_empty());
-        assert_eq!(
-            book.done.get(&stream.id()),
-            Some(&Done::Finished { peer_total: 0 })
-        );
-        drop(book);
+        {
+            let book = bench.pipe.streams.lock();
+            assert!(book.streams.is_empty());
+            assert_eq!(
+                book.done.get(&stream.id()),
+                Some(&Done::Finished { peer_total: 0 })
+            );
+        }
+        // Its handle sees it too.
+        assert_eq!(stream.ending(), Some(Ending::Finished));
+        assert_eq!(stream.done().await, Ending::Finished);
         let (_, frames) = &mut requests[0];
         assert_eq!(drain(frames), [ack(0, true)]);
         assert!(frames.is_closed() || frames.try_recv().is_err());
@@ -3127,13 +3131,22 @@ mod tests {
         assert!(!third.is_finished(), "a third waits for room");
 
         // The first is reset, and the peer answers: it no longer counts.
+        let ended = first.done();
         first.reset(5);
+        assert_eq!(first.ending(), None, "the peer has not answered yet");
         bench.pipe.pump();
         let id = first.id();
         let ours = Wire::of(id, false);
         bench.frame(0, ours, Frame::Reset(5));
         let opened = within("the third stream opened", third).await.unwrap();
         assert_eq!(opened.unwrap().number, 3);
+        assert_eq!(
+            within("the first stream's ending", ended).await,
+            Ending::Reset {
+                code: 5,
+                by_peer: false
+            }
+        );
         assert_eq!(
             first.reset_by_peer(),
             None,

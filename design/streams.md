@@ -6,6 +6,10 @@ Where the result differs from what follows:
 
 - The API is `Portal::open_stream` and `Portal::accept_stream`, since
   `Portal::open` already opens the portal.
+- A stream's ending is `PortalStream::done()`, a future, with `ending()` to
+  look without waiting and `close()` to let the stream go and wait in one call.
+  It is `Finished`, `Reset { code, by_peer }`, or `Unfinished(End)` when the
+  session ended first, in place of a per-stream `state()`.
 - `Finish` carries `heard`, so each side knows the other holds its `Finish`,
   as `Ack`'s `ended` does for a stream's end.
 - A side acknowledges what its application has read, not what has arrived, so

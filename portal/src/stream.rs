@@ -42,6 +42,18 @@ pub struct StreamId {
     pub number: u64,
 }
 
+/// How a stream ended, as its application sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// Each side acknowledged the other's `End`: every byte this side wrote reached the peer's
+    /// application, which read it, and every byte of the peer's was read here.
+    Finished,
+    /// A `Reset` went each way, `code` the first, sent by the peer when `by_peer`.
+    Reset { code: u64, by_peer: bool },
+    /// The session ended, as `End` says, before the stream was done.
+    Unfinished(End),
+}
+
 /// How a done stream ended, kept so a late request for it is answered with what ended it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Done {
@@ -151,6 +163,8 @@ pub(crate) struct Book {
     opening: Vec<Waker>,
     /// Writers waiting for room in `session_window_bytes`.
     windowed: Vec<Waker>,
+    /// Handles waiting for their stream to be done.
+    ending: Vec<Waker>,
 }
 
 impl Book {
@@ -173,6 +187,7 @@ impl Book {
             accepting: Vec::new(),
             opening: Vec::new(),
             windowed: Vec::new(),
+            ending: Vec::new(),
         }
     }
 
@@ -237,6 +252,7 @@ impl Book {
             };
             self.unacked -= buffer.outbound.len() as u64;
             self.done.insert(id, ended);
+            wake_all(&mut self.ending);
         }
         wake_all(&mut self.opening);
         wake_all(&mut self.windowed);
@@ -291,6 +307,19 @@ impl Book {
         wake_all(&mut self.accepting);
         wake_all(&mut self.opening);
         wake_all(&mut self.windowed);
+        wake_all(&mut self.ending);
+    }
+
+    /// How `id` ended, once it has: done, or not done when the session ended.
+    fn ending(&self, id: StreamId) -> Option<Ending> {
+        match self.done.get(&id) {
+            Some(Done::Finished { .. }) => Some(Ending::Finished),
+            Some(Done::Reset { code, by_peer }) => Some(Ending::Reset {
+                code: *code,
+                by_peer: *by_peer,
+            }),
+            None => self.outcome.map(Ending::Unfinished),
+        }
     }
 
     /// Wakes the stream's reader, once bytes or the end of the peer's half arrived.
@@ -499,9 +528,25 @@ impl PortalStream {
         }
     }
 
-    /// Ends this side's half and lets the stream go, as dropping it does.
-    pub fn close(mut self) {
+    /// How the stream ended, once it has, without waiting.
+    pub fn ending(&self) -> Option<Ending> {
+        self.streams.lock().ending(self.id)
+    }
+
+    /// Resolves once the stream is done for this side (Step 12), or the session ended first.
+    /// A stream is done only once this side has read the peer's whole half, so a caller that
+    /// waits without reading waits until the session ends; `close` lets the stream go and
+    /// waits in one call.
+    pub fn done(&self) -> impl Future<Output = Ending> + Send + 'static {
+        until_done(self.streams.clone(), self.id)
+    }
+
+    /// Ends this side's half and lets the stream go, as dropping it does, discarding whatever
+    /// of the peer's half still arrives. The future it returns resolves as `done` does; it can
+    /// be dropped unawaited.
+    pub fn close(mut self) -> impl Future<Output = Ending> + Send + 'static {
         self.release();
+        until_done(self.streams.clone(), self.id)
     }
 
     fn release(&mut self) {
@@ -533,6 +578,20 @@ impl PortalStream {
             _ => None,
         }
     }
+}
+
+/// Resolves with how `id` ended, once it has.
+fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Output = Ending> {
+    poll_fn(move |context| {
+        let mut book = streams.lock();
+        match book.ending(id) {
+            Some(ending) => Poll::Ready(ending),
+            None => {
+                book.ending.push(context.waker().clone());
+                Poll::Pending
+            }
+        }
+    })
 }
 
 impl std::fmt::Debug for PortalStream {

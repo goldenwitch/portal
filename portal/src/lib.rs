@@ -46,7 +46,7 @@ pub use portal_core::{
 };
 pub use quinn;
 pub use state::{Contract, Event, Observed, Status, Unreachable};
-pub use stream::{Opener, PortalStream, StreamId};
+pub use stream::{Ending, Opener, PortalStream, StreamId};
 pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;

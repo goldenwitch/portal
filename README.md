@@ -48,6 +48,9 @@ both meets its peer whichever of the two can be reached.
 - `read` waits for the peer's next bytes on that stream. A stream carries
   bytes, so one `write` may arrive across several reads. `shutdown` ends this
   side's half of a stream, and `reset` ends the whole stream at once.
+- A stream's `done` resolves once each side's application has read the
+  other's half, or with how it was reset, or with the session's end; `close`
+  lets the stream go and resolves the same way.
 - `close` ends the session once its streams are done, and reports if they
   were not. A side holds at most `stream_limit` of its own streams open at
   once, until each is done, which needs its peer's half read, and opens at

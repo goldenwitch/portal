@@ -7,7 +7,7 @@ mod support;
 use std::{io::ErrorKind, sync::Arc};
 
 use portal::{
-    End, Event, Failure, Find, Local, Member, Opener, Portal, PortalState, PortalStatus,
+    End, Ending, Event, Failure, Find, Local, Member, Opener, Portal, PortalState, PortalStatus,
     PortalStream,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -475,6 +475,7 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let broken = dog.settled("the staying pipe ended", &mut stays).await;
+        assert_eq!(stream.ending(), Some(Ending::Unfinished(End::Broken)));
         assert_eq!(broken.ended(), Some(End::Broken), "{broken:?}");
         // The rejoin budget ran out, which is a failure of its own category.
         let failure = dog
@@ -613,7 +614,7 @@ async fn delivered_one_way(
 ) -> (Portal, Portal) {
     let writing = writer.connect(both()).unwrap();
     let reading = reader.connect(both()).unwrap();
-    let mut written = dog.show("the writer's pipe", writing.state());
+    let written = dog.show("the writer's pipe", writing.state());
     dog.show("the reader's pipe", reading.state());
     let mut stream = writing.open_stream().await.unwrap();
     dog.event(
@@ -625,7 +626,6 @@ async fn delivered_one_way(
     dog.event("the writer's end", stream.shutdown())
         .await
         .unwrap();
-    drop(stream);
     let mut arrived = dog
         .event("the stream arrived", reading.accept_stream())
         .await
@@ -639,10 +639,10 @@ async fn delivered_one_way(
     .unwrap();
     assert_eq!(received, b"hello");
     arrived.shutdown().await.unwrap();
-    dog.reach("the writer's stream done", &mut written, |state| {
-        state.progress.done == 1
-    })
-    .await;
+    // The writer learns the reader's application read every byte, and lets the stream go.
+    let ending = dog.event("the writer's stream done", stream.close()).await;
+    assert_eq!(ending, Ending::Finished);
+    assert_eq!(written.now().progress.done, 1);
     (writing, reading)
 }
 
@@ -874,6 +874,23 @@ fn a_reset_ends_one_stream_and_leaves_the_session_and_its_other_streams() {
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionReset);
         assert_eq!(cancelled_there.reset_by_peer(), Some(42));
+        // Each side learns how it ended: reset, by whom, and with what code.
+        let reset_here = Ending::Reset {
+            code: 42,
+            by_peer: false,
+        };
+        let reset_there = Ending::Reset {
+            code: 42,
+            by_peer: true,
+        };
+        assert_eq!(
+            dog.event("the reset answered", cancelled.done()).await,
+            reset_here
+        );
+        assert_eq!(
+            dog.event("the reset taken", cancelled_there.done()).await,
+            reset_there
+        );
         let write = cancelled.write_all(b"more").await;
         assert_eq!(write.unwrap_err().kind(), ErrorKind::ConnectionReset);
 
