@@ -1,166 +1,230 @@
 # Proposal: many streams in one session
 
-Status: **for discussion.** Nothing in `spec/` changes until a human approves
-the Step 12 amendment below.
+Status: **for discussion, revision 2.** Nothing in `spec/` changes until a
+human approves the Step 12 and manifest amendments below.
 
 ## Need
 
-Application developers want to open several independent, lightweight streams
-over one session: each one ordered and reliable, with its own flow control,
-and none of them stalling the others. QUIC already provides this. Today Portal
-gives one byte stream per session, so an application has to multiplex on top
-of it and suffers head-of-line blocking.
+A session is the durable relationship between two portals. It outlives the
+tunnels that carry it. Today a session exposes exactly one byte stream, and
+`Portal` *is* that stream. Applications instead want to open and accept many
+streams over one session, asynchronously. Each stream should be ordered and
+reliable, have its own flow control, and never stall the others.
 
-## Why Step 12 has to change
+Streams are virtual objects at the application level. Portal maps them onto
+whatever tunnels carry the session at the moment. When a tunnel breaks or the
+peer is rejoined, the stream is unaffected: it only pauses.
 
-Step 12 fixes the conversation at **one** HTTP/3 request, `POST /`, on each
-tunnel. That request carries `Hello` and a single stream as `Data`, `Ack`, and
-`End` at offsets that survive a move to the next tunnel. `pipe.rs` treats a
-second request as `InvalidMessage`. Any route to real QUIC streams therefore
-amends Step 12. The only route that leaves the spec alone is a mux layer over
-the single stream (an extension layer, like yamux). That is not QUIC
-multiplexing: one lost packet stalls every substream. It stays available as a
-fallback.
+## Decisions taken (from review)
 
-## Design in one paragraph
+1. A stream is an application-level object. A session gains the ability to
+   open and accept many of them, asynchronously.
+2. Every limit lives in the manifest: how many streams, whether streams can be
+   opened once a session is under way, and the buffer limits.
+3. `Portal` is no longer a stream. It becomes the session handle, and all
+   application bytes travel on explicit streams.
+4. The mapping onto QUIC is free, raw QUIC streams included. See
+   [Transport mapping](#transport-mapping). The recommendation there keeps
+   HTTP/3 because it costs nothing we need.
 
-Each application stream is one HTTP/3 request on each tunnel that carries the
-session, so each one is a QUIC bidirectional stream: multiplexed, flow
-controlled by QUIC, with no head-of-line blocking between streams. Today's
-`POST /` stays exactly as it is and becomes **stream 0**, the control stream.
-Stream `n` is `POST /n`. Each stream keeps Step 12's `Data` / `Ack` / `End`
-machinery and its own offsets, so it survives a move between tunnels the same
-way the single stream does now. HTTP/3 lets only the client open requests. So
-a stream that the tunnel's pitcher-side portal opens is announced on stream 0,
-and the catcher opens the request for it.
+## Model
 
-## Wire changes (Step 12 amendment)
+```text
+Session (Portal)  ─ one per connect; outlives tunnels; holds the limits
+ ├─ Stream a      ─ opened by either side; ordered, reliable, own flow control
+ ├─ Stream b
+ └─ …
+Tunnel (QUIC connection) ─ zero or more at a time; each carries every open stream
+```
 
-### Stream ids
+- Either side may open a stream at any time the manifest allows, including
+  before the session has found its peer. A stream's bytes are buffered until a
+  tunnel carries the session, just as `write` does today.
+- A stream has two halves, and each half ends on its own (`End`). A stream is
+  **finished** once each side has acknowledged the other's `End`.
+- A stream can be **reset**: either side drops it at once, along with its
+  unacknowledged bytes. The application gets an error and not an end of file.
 
-- Ids are per session, `U64`, and never reused. Id 0 is the control stream,
-  which both sides hold from the start.
-- Tunnel roles can swap between the tunnels of one session, because a portal
-  that both pitches and catches can meet its peer either way. So ids are split
-  by the session keys, which are fixed for the session: the side whose
-  `session_public` is the lesser byte string opens even ids from 2, and the
-  other side opens odd ids from 1. Each side opens its ids in increasing order.
+## Manifest: a new `[session]` table
 
-### Requests
+A required table after `[lifecycle]`, so the community hash covers it:
 
-| Request | Body messages | Meaning |
+```abnf
+session-table = LF %s"[session]" LF
+                %s"stream_limit = " uint LF
+                %s"stream_total = " uint LF
+                %s"stream_window_bytes = " uint LF
+                %s"session_window_bytes = " uint LF
+```
+
+| Setting | Meaning | Reference value |
 | --- | --- | --- |
-| `POST /` | `Hello`, `Data`, `Ack`, `End`, **`Open`** | Stream 0, unchanged, plus `Open` |
-| `POST /n`, `n` ≥ 1 in canonical decimal | `Data`, `Ack`, `End` | Stream `n` |
+| `stream_limit` | The most streams one side may hold open (not yet finished or reset) at once | 64 |
+| `stream_total` | The most streams one side may open over the session's life. Setting it equal to `stream_limit` means no stream is opened once one has closed; see open question 1 | 2^63 - 1 |
+| `stream_window_bytes` | The most bytes a side holds unacknowledged on one stream. Past it, that stream's writes wait | 1048576 |
+| `session_window_bytes` | The most bytes a side holds unacknowledged across all its streams. Past it, every stream's writes wait | 16777216 |
 
-New message on stream 0:
+Constraints:
 
-| Kind | Message | Payload |
+- Each value is positive.
+- `stream_limit` ≤ `stream_total`.
+- `stream_window_bytes` ≤ `session_window_bytes`.
+- `stream_window_bytes` ≥ `data_limit_bytes`.
+
+A peer that opens past `stream_limit` or `stream_total` breaks the session's
+rules, and its tunnel fails with `InvalidMessage`. The application's `open`
+waits while its own side is at `stream_limit`, and fails once its side has
+reached `stream_total`.
+
+`data_limit_bytes` stays in the Protocol block, since it is a schema bound and
+not a policy choice.
+
+This changes the grammar, so every existing community is re-minted. That
+covers the `communities/` reference files, the test vectors in `manifest.md`
+and `extensions.md`, and the step tests. Communities minted under the old
+grammar no longer parse. No message carries a version marker, so this is the
+honest break.
+
+## Wire: Step 12 amendment
+
+### Stream names
+
+Each side numbers the streams it opens from 1, in order: its first stream is
+1, its second is 2, and so on, never reused. A stream is named by who opened it
+and its number. On the wire, "who" is relative to the tunnel. A stream opened
+by this tunnel's catcher-side portal is `c/n`, and one opened by its
+pitcher-side portal is `p/n`. Tunnel roles can swap between the tunnels of one
+session, so the same stream can be `c/3` on one tunnel and `p/3` on the next.
+Each portal knows its own role on every tunnel, so a name never needs either
+peer's keys. That means a stream can be named the moment it is opened, before
+any peer is known.
+
+### Requests on each tunnel
+
+| Request | Body messages | Purpose |
 | --- | --- | --- |
-| 4 | `Open` | `U64(id)`: the sender opened stream `id` and asks the tunnel's catcher to open its request |
+| `POST /` | `Hello`, `Ready`, `Open`, `Finish` | Control: join the tunnel and announce streams. It carries no application bytes. |
+| `POST /c/n` or `POST /p/n`, `n` in canonical decimal | `Data`, `Ack`, `End`, `Reset` | One stream |
 
-Rules:
+Messages are `Prefixed(U8(kind) ‖ payload)`, as now.
 
-- The catcher MUST NOT open a request for stream `n` ≥ 1 before its tunnel is
-  carrying. The pitcher MUST fail a request for an id that is neither one the
-  catcher's side opens nor one the pitcher has sent in an `Open`, with
-  `InvalidMessage`.
-- On each tunnel once it is carrying, the catcher opens a request for every
-  stream that is still unfinished: those its own side opened, and those the
-  peer has announced. The pitcher sends `Open` again on each new tunnel for
-  every stream it opened that is still unfinished and has no request on that
-  tunnel.
-- The `Data` / `Ack` / `End` rules of Step 12 apply per stream, in the
-  stream's own request body: per-stream offsets, resent from the
-  acknowledged offset on a later tunnel, and kept until acknowledged.
-  Acknowledgements travel on the stream they acknowledge, so a stalled stream
-  never holds back another's acknowledgements.
-- A request body ends once its stream has finished both ways (each side has
-  acknowledged the other's `End`), which retires the QUIC stream.
-- A side MUST NOT open a stream after it has sent stream 0's `End`. The
-  session is over when every stream it holds, stream 0 included, has finished
-  both ways. This generalizes today's "each side has acknowledged the other's
-  `End`".
+| Kind | Message | Where | Payload |
+| --- | --- | --- | --- |
+| 0 | `Hello` | control | unchanged |
+| 1 | `Data` | stream | `U64(offset) ‖ bytes`, 1 to `data_limit_bytes` bytes |
+| 2 | `Ack` | stream | `U64(received) ‖ U8(ended)` |
+| 3 | `End` | stream | `U64(total)` |
+| 4 | `Ready` | control | none. It replaces today's first `Ack` as the message that moves a tunnel from joined to carrying: the catcher sends it once `join` joins, and the pitcher sends it once the catcher's arrives. |
+| 5 | `Open` | control | `U64(n)`: the pitcher-side portal opened stream `n` and asks the catcher to open `POST /p/n` |
+| 6 | `Finish` | control | none: the sender opens no more streams |
+| 7 | `Reset` | stream | `U64(code)`: the sender drops the stream |
 
-### Compatibility
+### Rules
 
-A session that never opens a stream other than 0 is byte for byte today's
-conversation. A peer built before the amendment closes a tunnel with
-`InvalidMessage` the first time it sees `Open` or a second request. It fails
-loudly and never corrupts data. The settings say no message carries a version
-marker, and this proposal adds none. A community that needs a hard guarantee
-should gate streams on a manifest setting (see open question 2).
+- **Joining is unchanged.** `Hello` comes first on the control request. The
+  tunnel state table keeps ready, joined, carrying, and closed, with `Ready`
+  standing where the first `Ack` stood. The session state table is unchanged.
+- **Opening.** On each carrying tunnel, the catcher opens one request for each
+  stream that is neither finished nor reset. That includes the streams its
+  own side opened and those the peer announced with `Open`. The pitcher
+  sends `Open` on each carrying tunnel for each of its streams that has no
+  request there yet. A catcher MUST NOT open a stream request before its
+  tunnel is carrying. A pitcher MUST fail a request for a `p/n` it has not
+  announced, and a `c/n` past the limits, with `InvalidMessage`.
+- **Bytes.** Step 12's `Data` / `Ack` / `End` rules apply to each stream on
+  that stream's own request. Each stream has its own offsets, is kept until
+  acknowledged, and is resent from the acknowledged offset on a later tunnel.
+  Acknowledgements travel on the stream they acknowledge.
+- **Reset.** `Reset` is final. The receiver drops the stream and acknowledges
+  nothing more on it, and the stream no longer counts against
+  `stream_limit`. A reset that arrives on any tunnel resets the stream
+  everywhere. The sender keeps the `Reset` and resends it on later tunnels
+  until a request for that stream on a carrying tunnel has carried it.
+- **Retiring.** A stream request's bodies end once the stream is finished or
+  reset. That retires its QUIC stream, so a short-lived stream costs one QUIC
+  stream on one tunnel.
+- **Ending.** A side sends `Finish` once its application has closed the
+  session handle and none of its streams remains open. Once a side has sent
+  `Finish`, it MUST NOT open another stream. The session is over when each
+  side has sent `Finish` and every stream is finished or reset. This replaces
+  "each side has acknowledged the other's `End`".
 
-## Rejected alternatives
+## Transport mapping
 
-- **Frame multiplexing inside the one request** (add a stream id to
-  `Data`/`Ack`/`End`): a small spec change, but every stream shares one QUIC
-  stream, so this gives head-of-line blocking and one shared flow-control
-  window, which is what we are trying to avoid.
-- **WebTransport over HTTP/3**: this would give server-initiated streams
-  natively. But `h3`'s WebTransport support is experimental, it adds extended
-  CONNECT and SETTINGS negotiation to a tunnel that Step 11 keeps minimal, and
-  we would still need our own offsets to survive a move between tunnels. It
-  adds weight without removing any of the design.
-- **Raw QUIC streams beside HTTP/3**: this breaks the "Tunneling MUST be
-  http/3 over QUIC" invariant, and HTTP/3 forbids unknown bidirectional
-  streams anyway.
-- **The catcher keeps idle requests open for the pitcher to claim**: this
-  saves the one round trip that a pitcher-side open costs, but it adds a pool,
-  credit accounting, and more states. It is a possible later optimization.
+You have allowed raw QUIC streams. I recommend we **keep one HTTP/3 request
+per stream**:
+
+- Each request already is one QUIC bidirectional stream. Multiplexing, the
+  per-stream flow control, and the absence of head-of-line blocking all come
+  from QUIC, whatever framing sits on top.
+- AGENTS.md's hard invariant reads "Tunneling MUST be http/3 over QUIC".
+  Sending raw QUIC streams beside HTTP/3 breaks HTTP/3 itself, because
+  RFC 9114 makes an unknown bidirectional stream a connection error. So it
+  would also mean amending that invariant and Step 11's ALPN `h3`.
+- The only cost is that a stream opened by the tunnel's pitcher-side portal
+  waits one round trip (`Open`, then the catcher's request) before its first
+  byte. With raw streams, the pitcher could open the stream itself.
+
+If that round trip matters, the cheaper fix inside HTTP/3 is for the catcher
+to keep a few idle `POST /p/next` requests open, which the pitcher claims.
+That adds no new transport. I suggest we measure before we build either.
 
 ## Rust API sketch
 
 ```rust
-let portal = Portal::open("portal.key", find)?;   // still AsyncRead + AsyncWrite: stream 0
-let mut s = portal.open_stream()?;                // PortalStream: AsyncRead + AsyncWrite
-s.write_all(b"hello").await?;                     // buffered until a tunnel carries it
-let mut t = portal.accept_stream().await?;        // the next stream the peer opened
-s.id();                                           // u64, as on the wire
-s.close();                                        // as Portal::close, for this stream only
+let portal = Portal::open("portal.key", find)?;    // the session; no longer AsyncRead/AsyncWrite
+let mut s: PortalStream = portal.open().await?;    // waits only while at stream_limit
+s.write_all(b"hello").await?;                      // buffered until a tunnel carries it
+let mut t = portal.accept().await?;                // the next stream the peer opened
+tokio::spawn(async move { /* streams are Send + 'static and outlive the call that made them */ });
+s.shutdown().await?;                               // End: this half is done
+t.reset(code);                                     // Reset
+portal.close();                                    // Finish once open streams finish; existing streams run on
+portal.abort();                                    // every tunnel and stream closes now
 ```
 
-- Opening does not wait for the peer, the same as `Portal::open` and `write`
-  today.
-- `Portal::close` and `Portal::abort` cover every stream. `PortalState`'s
-  `Progress` stays the sum over all streams, and a per-stream state is
-  available from the stream.
+- `Portal` is cheap to share: `open` and `accept` take `&self`, so one task
+  can accept while others open.
+- `PortalStream` implements `AsyncRead` and `AsyncWrite` and has a
+  `state()` with its own progress. `PortalState` keeps the session's status,
+  plus totals over all streams and the counts of open and opened streams.
+- `Delivered`, `Abandoned`, and `Broken` describe a session as today. A
+  stream also has its own ending: delivered, reset by this side, reset by the
+  peer, or broken with the session.
+- The `open` example becomes one stream each way. Existing callers move from
+  `portal.write_all(..)` to `portal.open().await?.write_all(..)`.
 
-## Implementation outline (`portal/src/pipe.rs`)
+## Implementation outline
 
-1. Pull the single-stream fields of `Pipe` (`outbound`, `written` / `acked` /
-   `received`, `peer_end`, `acknowledged*`, `ack_due`, `eof`, `pending`) into
-   a `Stream` struct held in `HashMap<u64, Stream>`. `pump` iterates over the
-   streams.
-2. `Link` holds one outgoing frame sender per stream request.
-   `run_tunnel` spawns one request task per stream. On a caught tunnel it
-   opens `POST /n`; on a pitched one it routes accepted requests by path. The
-   current "second request is `Malformed`" check becomes "unknown id is
-   `Malformed`".
-3. Add `Frame::Open(u64)`, decoded only from stream 0.
-4. Generalize `finished` and `End::Delivered` to "every stream finished both
-   ways".
-5. Tests: unit tests for id parity across swapped roles, for `Open` resent
-   after a sever, and for one stream stalling without blocking another; plus
-   an end-to-end test in `portal-cli/tests/rendezvous.rs` with several
-   streams and `sever_tunnels` partway through.
+- `portal-core`: parse, render, and constrain `[session]`, re-mint the
+  reference communities, and update the vectors.
+- `portal/src/pipe.rs`:
+  1. Move the single-stream state (`outbound`, offsets, `peer_end`,
+     acknowledgements, `pending`) into `Stream`, held in a map keyed by
+     `(opener, n)`. Add the session-wide window and the counters for open and
+     opened streams.
+  2. Each `Link` holds a control sender and one sender per stream request.
+     `run_tunnel` runs the control request and spawns one task per stream
+     request. Caught tunnels open requests, and pitched tunnels route the
+     requests they accept by path.
+  3. Add the `Ready`, `Open`, `Finish`, and `Reset` frames, and the per-request
+     schema checks.
+  4. Generalize finishing and ending to all streams plus `Finish`.
+- Tests: unit tests for naming across swapped roles, for limits (`open` waits,
+  a peer past the limit fails), for a stalled stream not blocking another, and
+  for `Open` and `Reset` resent after a sever. End to end, in
+  `portal-cli/tests/rendezvous.rs`: many concurrent streams both ways with
+  `sever_tunnels` partway through, and a session whose sides swap tunnel roles.
 
 ## Open questions
 
-1. **Reset.** Should a stream be abortable on its own (a `Reset(id)`, which
-   maps to an HTTP/3 stream reset and drops its unacknowledged bytes), or is
-   `End` plus `Portal::abort` enough for v1? Recommendation: add it. Without
-   it, an application has no way to cancel one transfer.
-2. **Stream limit.** Retained bytes are up to 1 MiB per stream, and that has
-   to be bounded. Recommendation: a community setting `session_stream_limit`
-   (the most unfinished streams a side may open) in the manifest's Lifecycle
-   block. Both sides agree on it, and its presence also gates the feature per
-   community. This touches `manifest.md` and the test vectors. The alternative
-   is a fixed constant in the spec.
-3. **Retention window.** Per stream (1 MiB each, today's value) or one
-   session-wide budget shared fairly between streams? Recommendation: per
-   stream, bounded by question 2.
-4. **Stream 0 for applications.** Keep `Portal` itself as stream 0's
-   reader and writer (no breaking change to the API), or make every
-   application stream explicit and keep stream 0 for control only?
-   Recommendation: keep it, so existing users see no change.
+1. **"Can new streams be opened during an existing session?"** I modelled this
+   as `stream_total`, a lifetime cap. Did you mean something sharper, such as
+   a flag under which streams can only be opened before the session starts?
+   That flag would race: the pitcher's session starts first. Or a flag that
+   forbids reopening once any stream has closed?
+2. **Who may open.** Should the manifest be able to restrict opening to one
+   side, for example "only the side that catches opens"? Tunnel roles can
+   swap within a session, so "side" would need defining. I left this out.
+3. **Fairness.** When `session_window_bytes` binds, should streams share it
+   round-robin (my default), or should streams carry priorities?
