@@ -93,7 +93,7 @@ says the sender has taken its peer's half below `received`, and, with `ended`
 its peer sends next.
 
 - A side MUST send an `Ack` first on each stream request, unless it sends a
-  `Reset` there, and again whenever what it says changes.
+  `Reset` there, and again on that request whenever what it says changes.
 - A side MUST send its half of a stream on a request in order, from an offset
   its peer has acknowledged, and MUST NOT send a byte at or past the offset its
   peer has acknowledged plus `stream_window_bytes`.
@@ -129,11 +129,12 @@ it: the `Ack` of the peer's whole half, or a `Reset`.
 - A catcher MUST NOT open a stream request on a tunnel that is not carrying.
   A pitcher MUST fail a second request for one stream on a tunnel, and a
   request for a `p/n` it has not opened, with `InvalidMessage`.
-- A stream counts against its opener's `stream_limit` until the opener holds
-  the other side's `End` and that side's `Ack` of its own `End`, or until the
-  opener has received a `Reset` on it. The other side counts it until it has
-  sent its `End` and its `Ack` of the opener's `End`, or until it has sent a
-  `Reset`. So the other side never counts more than the opener.
+- A stream counts against its opener's `stream_limit` until it is done for
+  the opener, so no more of a side's streams hold requests than its limit.
+  The other side counts it until it has sent its `End` and its `Ack` of the
+  opener's `End`, or until it has sent a `Reset`: each of those comes before
+  the opener can be done, so the other side never counts more than the
+  opener.
 - A side MUST NOT open a stream while it counts `stream_limit` of its own,
   nor open more than `stream_total` over the session's life. A side MUST fail
   a stream whose number is past `stream_total`, or past the `opened` of the

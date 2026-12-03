@@ -1268,10 +1268,8 @@ struct Request {
     sent: u64,
     end_sent: bool,
     reset_sent: bool,
-    /// Its first `Ack` was sent.
-    acked: bool,
-    /// An `Ack` of the peer's whole half was sent on it.
-    ended_acked: bool,
+    /// The last `Ack` sent on it.
+    said: Option<(u64, bool)>,
 }
 
 impl Request {
@@ -1281,8 +1279,7 @@ impl Request {
             sent: 0,
             end_sent: false,
             reset_sent: false,
-            acked: false,
-            ended_acked: false,
+            said: None,
         }
     }
 
@@ -1307,8 +1304,11 @@ struct Link {
     /// Every tunnel past `Ready` is with the session's one peer: a pair is released only once
     /// none is.
     state: Carriage,
-    /// Its stream requests.
+    /// Its stream requests whose body this side has not ended.
     requests: HashMap<StreamId, Request>,
+    /// The streams whose request on it this side's body has ended, kept so a second request
+    /// for one is refused.
+    retired: HashSet<StreamId>,
     /// The streams it asked for with `Open`, on a tunnel it pitched.
     announced: HashSet<StreamId>,
     /// The `heard` of the last `Finish` this side sent on it.
@@ -1337,6 +1337,7 @@ impl Link {
             opens,
             state: Carriage::Ready,
             requests: HashMap::new(),
+            retired: HashSet::new(),
             announced: HashSet::new(),
             finish_said: None,
             decided: None,
@@ -1345,6 +1346,11 @@ impl Link {
 
     fn established(&self) -> bool {
         self.state == Carriage::Carrying
+    }
+
+    /// Whether `id` has had a request on it.
+    fn has_request(&self, id: &StreamId) -> bool {
+        self.requests.contains_key(id) || self.retired.contains(id)
     }
 
     fn send(&self, frame: Frame) {
@@ -1428,6 +1434,8 @@ struct Pipe {
     progress: Progress,
     /// The peer's `Finish` said it holds this side's.
     peer_heard: bool,
+    /// This side has sent `Finish` on some tunnel.
+    finish_sent: bool,
     finished: bool,
 }
 
@@ -1455,6 +1463,7 @@ impl Pipe {
             connections: HashMap::new(),
             progress: Progress::default(),
             peer_heard: false,
+            finish_sent: false,
             finished: false,
         }
     }
@@ -1699,13 +1708,15 @@ impl Pipe {
     /// Applies one tunnel event.
     fn on_event(&mut self, event: Event) {
         let (id, applied) = match event {
+            // A tunnel that lost one request, or that broke the schema, is closed whole: its
+            // other bodies would wait on it for good, and the peer could not tell.
             Event::Down(id) => {
-                self.on_down(id);
+                self.close(id, SEVERED, b"lost");
                 return;
             }
             Event::Malformed(id) => {
                 self.state.fail(Failure::InvalidMessage);
-                self.on_down(id);
+                self.close(id, SEVERED, b"message");
                 return;
             }
             // A body ends only once its stream is done for the peer, or its session finished:
@@ -1743,7 +1754,7 @@ impl Pipe {
             return Ok(());
         };
         let stream = wire.id(link.pitched);
-        if !link.established() || link.requests.contains_key(&stream) {
+        if !link.established() || link.has_request(&stream) {
             return Err(BROKEN);
         }
         let mut book = self.streams.lock();
@@ -1835,7 +1846,7 @@ impl Pipe {
                     }
                 }
                 drop(book);
-                if !link.requests.contains_key(&stream) {
+                if !link.has_request(&stream) {
                     link.open(stream);
                 }
                 Ok(())
@@ -1847,17 +1858,9 @@ impl Pipe {
                 let mut book = self.streams.lock();
                 // The peer cannot hold a `Finish` this side never sent, change how many streams
                 // it opened, or have opened fewer than have arrived.
-                let known = book
-                    .streams
-                    .keys()
-                    .chain(book.done.keys())
-                    .filter(|id| id.opener == Opener::Peer)
-                    .map(|id| id.number)
-                    .max()
-                    .unwrap_or(0);
-                if (heard && !book.closed)
+                if (heard && !self.finish_sent)
                     || book.peer_opened.is_some_and(|said| said != opened)
-                    || known > opened
+                    || book.peer_highest > opened
                 {
                     return Err(BROKEN);
                 }
@@ -2048,14 +2051,16 @@ impl Pipe {
         let book = &mut *book;
         book.settle();
 
-        // Each carrying tunnel has a request for every stream that is not done.
-        // In the order they were opened, so a peer meets them in that order.
+        // Each carrying tunnel has a request for every stream that is not done, asked for in the
+        // order the streams were opened. The requests may still arrive in another order.
         let mut live: Vec<StreamId> = book.streams.keys().copied().collect();
         live.sort();
         let (closed, heard, opened) = (book.closed, book.peer_opened.is_some(), book.opened);
         for link in self.links.values_mut().filter(|link| link.established()) {
+            // Only a live stream needs asking for.
+            link.announced.retain(|id| book.streams.contains_key(id));
             for &id in &live {
-                if link.requests.contains_key(&id) {
+                if link.has_request(&id) {
                     continue;
                 }
                 // The catcher opens the request; the pitcher asks for it, whoever opened the
@@ -2069,6 +2074,7 @@ impl Pipe {
             if closed && link.finish_said != Some(heard) && link.out.is_some() {
                 link.send(Frame::Finish { heard, opened });
                 link.finish_said = Some(heard);
+                self.finish_sent = true;
             }
         }
 
@@ -2082,7 +2088,9 @@ impl Pipe {
                     let Some(buffer) = book.streams.get_mut(id) else {
                         // Done: answered with what ended it, then this side's body ends.
                         match book.done.get(id) {
-                            Some(Done::Finished { peer_total }) if !request.ended_acked => {
+                            Some(Done::Finished { peer_total })
+                                if request.said != Some((*peer_total, true)) =>
+                            {
                                 request.send(Frame::Ack {
                                     received: *peer_total,
                                     ended: true,
@@ -2103,18 +2111,17 @@ impl Pipe {
                         }
                         continue;
                     }
-                    let ended = buffer.read_all();
-                    let changed =
-                        buffer.read != buffer.acknowledged || ended != buffer.acknowledged_end;
-                    if !request.acked || (current && changed) {
+                    // Every request says each change, so a peer that sends on another tunnel
+                    // hears it too.
+                    let saying = (buffer.read, buffer.read_all());
+                    if request.said != Some(saying) {
                         request.send(Frame::Ack {
-                            received: buffer.read,
-                            ended,
+                            received: saying.0,
+                            ended: saying.1,
                         });
-                        request.acked = true;
-                        request.ended_acked = ended;
-                        buffer.acknowledged = buffer.read;
-                        buffer.acknowledged_end = ended;
+                        request.said = Some(saying);
+                        buffer.acknowledged = buffer.acknowledged.max(saying.0);
+                        buffer.acknowledged_end |= saying.1;
                     }
                     if !current {
                         continue;
@@ -2136,6 +2143,19 @@ impl Pipe {
             }
             // What this pass made done is answered and its bodies ended in the next.
             book.settle();
+        }
+        // A request whose body ended is set aside, so each pass walks only live ones.
+        for link in self.links.values_mut() {
+            let ended: Vec<StreamId> = link
+                .requests
+                .iter()
+                .filter(|(_, request)| request.out.is_none())
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ended {
+                link.requests.remove(&id);
+                link.retired.insert(id);
+            }
         }
 
         // Every stream the peer's `Finish` counts has arrived, so none is still on its way.
@@ -3047,7 +3067,9 @@ mod tests {
         let (_, frames) = &mut requests[0];
         assert_eq!(drain(frames), [ack(0, true)]);
         assert!(frames.is_closed() || frames.try_recv().is_err());
-        assert!(bench.pipe.links[&0].requests[&stream.id()].out.is_none());
+        let link = &bench.pipe.links[&0];
+        assert!(!link.requests.contains_key(&stream.id()));
+        assert!(link.retired.contains(&stream.id()));
     }
 
     #[tokio::test]
@@ -3335,6 +3357,32 @@ mod tests {
         // Paused time runs straight to the next deadline, so no bound is needed here.
         let ended = state.settled().await;
         assert_eq!(ended.ended(), Some(End::Abandoned), "{ended:?}");
+    }
+
+    #[tokio::test]
+    async fn a_stream_counts_against_its_openers_limit_until_it_is_done() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let (mut first, _second) = (bench.open().await, bench.open().await);
+        first.shutdown().await.unwrap();
+        bench.pipe.pump();
+        let ours = Wire::of(first.id(), false);
+        // The peer takes every byte and the end, and ends its own half: the first is not done
+        // until its application reads that end, so it still counts.
+        bench.frame(0, ours, ack(0, true));
+        bench.frame(0, ours, data(0, b"x"));
+        bench.frame(0, ours, Frame::End(1));
+        let streams = bench.pipe.streams.clone();
+        let third = tokio::spawn(async move { streams.open().await.map(|stream| stream.id()) });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!third.is_finished(), "the first still holds its request");
+        let mut rest = Vec::new();
+        first.read_to_end(&mut rest).await.unwrap();
+        assert_eq!(rest, b"x");
+        bench.pipe.pump();
+        let opened = within("the third stream opened", third).await.unwrap();
+        assert_eq!(opened.unwrap().number, 3);
     }
 
     #[test]

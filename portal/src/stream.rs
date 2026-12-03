@@ -5,8 +5,9 @@
 //! carry the session.
 //!
 //! A side acknowledges the peer's bytes once its application has read them, so what a stream
-//! holds unread never passes `stream_window_bytes`, and a stream its application does not read
-//! holds back only itself.
+//! holds unread never passes `stream_window_bytes`. A stream its application does not read
+//! holds back only itself until the peer's unacknowledged bytes reach `session_window_bytes`,
+//! which then holds back every stream of the peer's.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -94,13 +95,12 @@ impl Buffer {
             || (self.reset_sent.is_some() && self.reset_received.is_some())
     }
 
-    /// Whether the stream counts against its opener's `stream_limit`, as `opener` says this side
-    /// counts it.
+    /// Whether this stream, not yet done, counts against its opener's `stream_limit`, as
+    /// `opener` says this side counts it. The opener counts it until it is done, so a stream's
+    /// requests never outnumber what the limit allows; the other side stops at what it sent.
     fn counts(&self, opener: Opener) -> bool {
         match opener {
-            Opener::Local => {
-                self.reset_received.is_none() && !(self.peer_end.is_some() && self.end_acked)
-            }
+            Opener::Local => true,
             Opener::Peer => self.reset_sent.is_none() && !(self.end_sent && self.acknowledged_end),
         }
     }
@@ -137,6 +137,8 @@ pub(crate) struct Book {
     pub opened: u64,
     /// The streams the peer opened that arrived.
     pub arrived: u64,
+    /// The highest number of a stream of the peer's that arrived.
+    pub peer_highest: u64,
     /// Streams the peer opened that the application has not taken.
     incoming: VecDeque<StreamId>,
     /// The application closed the session: this side opens no more streams.
@@ -163,6 +165,7 @@ impl Book {
             received: 0,
             opened: 0,
             arrived: 0,
+            peer_highest: 0,
             incoming: VecDeque::new(),
             closed: false,
             peer_opened: None,
@@ -204,6 +207,7 @@ impl Book {
         }
         self.streams.insert(id, buffer);
         self.arrived += 1;
+        self.peer_highest = self.peer_highest.max(number);
         true
     }
 

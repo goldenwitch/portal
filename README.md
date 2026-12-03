@@ -43,13 +43,15 @@ both meets its peer whichever of the two can be reached.
   unacknowledged on it, or `session_window_bytes` across the session: the
   bytes leave when the peer is found.
 - Each stream is its own HTTP/3 request, and so its own QUIC stream. A stream
-  whose reader falls behind holds back only itself.
+  whose reader falls behind holds back only itself, until the writer's
+  unacknowledged bytes across its streams reach `session_window_bytes`.
 - `read` waits for the peer's next bytes on that stream. A stream carries
   bytes, so one `write` may arrive across several reads. `shutdown` ends this
   side's half of a stream, and `reset` ends the whole stream at once.
 - `close` ends the session once its streams are done, and reports if they
   were not. A side holds at most `stream_limit` of its own streams open at
-  once, and opens at most `stream_total` in all.
+  once, until each is done, which needs its peer's half read, and opens at
+  most `stream_total` in all.
 - If the path between the two breaks, the portal finds its peer again. That
   shows as a pause, with no byte lost or repeated. It gives up after its
   community's `rejoin_budget_seconds`.
