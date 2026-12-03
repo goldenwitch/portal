@@ -1,6 +1,19 @@
 # Proposal: many streams in one session
 
-Status: **settled, revision 3; awaiting approval to amend the spec.** Nothing in `spec/` changes until a
+Status: **implemented.** Step 12, the manifest's `[session]` table, and
+`guidance/streams.md` are now authoritative. This note keeps the reasoning.
+Where the result differs from what follows:
+
+- The API is `Portal::open_stream` and `Portal::accept_stream`, since
+  `Portal::open` already opens the portal.
+- `Finish` carries `heard`, so each side knows the other holds its `Finish`,
+  as `Ack`'s `ended` does for a stream's end.
+- A side acknowledges what its application has read, not what has arrived, so
+  a stream that is not read holds back only itself.
+- Each side counts a stream against `stream_limit` by its own evidence, and
+  the rules make the receiving side never count more than the opener, so an
+  opener that obeys the limit is never refused for a close still in flight.
+  A `Reset` is answered with one, for the same reason. Nothing in `spec/` changes until a
 human approves the Step 12 and manifest amendments below.
 
 ## Need

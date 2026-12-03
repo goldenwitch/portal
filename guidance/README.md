@@ -14,5 +14,7 @@ against, using the [discovery formalism](../spec/formalism.md) and the
    settings, and what they cost each party.
 4. [Choosing the lifecycle budgets](lifecycle.md): how long a portal waits,
    and how the budgets depend on each other.
-5. [Versions and publishing](versions-and-publishing.md): the community's
+5. [Choosing the stream limits](streams.md): how many streams a session holds,
+   and how much it keeps unacknowledged.
+6. [Versions and publishing](versions-and-publishing.md): the community's
    identity, its name, and how to publish it.

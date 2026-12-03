@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! A `Portal` is one side of a session (Step 12). Every tunnel its pitcher or catcher makes
-//! carries the session's one HTTP/3 request, whose two bodies carry each side's messages:
+//! A `Portal` is one side of a session (Step 12), and the session carries streams that either
+//! side opens. Every tunnel its pitcher or catcher makes carries the session's control request,
+//! and once it carries the session, one request for each of its streams:
 //!
-//! - `Hello` joins a tunnel to the session. One that does not verify, or that names another
-//!   session, closes its tunnel. A portal pairs with the first key that joins and answers
-//!   it with an `Ack` of how much of that peer's stream it has received: the tunnel's catcher
-//!   at once, its pitcher once the catcher's `Ack` has arrived, so a pitcher's session never
-//!   starts after its catcher's. The first `Ack` each way establishes the tunnel. From then the
-//!   pair is for life, so bytes never mix between members; until then, a pair can be released
-//!   (`Pipe::release`).
-//! - Bytes travel as `Data` at their stream offset on one tunnel at a time and are acknowledged
-//!   with `Ack`. The writer keeps what is unacknowledged and sends it again on the next tunnel
-//!   if one fails; the reader drops what it already has. `End` gives a stream's length.
+//! - `Hello`, on the control request, joins a tunnel to the session. One that does not verify,
+//!   or that names another session, closes its tunnel. A portal pairs with the first key that
+//!   joins and answers it with `Ready`: the tunnel's catcher at once, its pitcher once the
+//!   catcher's `Ready` has arrived, so a pitcher's session never starts after its catcher's. The
+//!   first `Ready` each way establishes the tunnel. From then the pair is for life, so bytes
+//!   never mix between members; until then, a pair can be released (`Pipe::release`).
+//! - Each stream is its own request, which the tunnel's catcher opens: for a stream its own side
+//!   opened, or that the pitcher announced with `Open`. Bytes travel as `Data` at their offset
+//!   on the current tunnel and are acknowledged with `Ack` once the application has read them.
+//!   The writer keeps what is unacknowledged and sends it again on the next tunnel if one fails;
+//!   the reader drops what it already has. `End` gives a half's length, and `Reset` ends a
+//!   stream at once.
 //! - A portal is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
 //!   it publishes, polls, or both, as its `Find` says, until it is `Linked`, then retires its
 //!   publication and stops polling, and starts again when its last established tunnel is
 //!   lost. Once a tunnel was established the session has started: what it published under the
 //!   group key retires at that moment, and from then it publishes and polls under its
 //!   `rejoin_key`, so only its peer finds it.
-//! - A side ends its HTTP/3 bodies once its own bytes and end are acknowledged and it has every
-//!   byte of the peer's, so either side that has read a body's end and ended its own closes
-//!   that tunnel knowing nothing is in flight either way.
+//! - A side ends a stream's bodies once the stream is done for it, and the control bodies once
+//!   each side has heard the other's `Finish` and every stream is done, so a tunnel closes
+//!   knowing nothing is in flight either way.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     net::SocketAddr,
     path::Path,
-    pin::Pin,
     sync::{Arc, Mutex},
-    task::{Context, Poll},
     time::Duration,
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
-use http::{Method, Request, Response, StatusCode};
+use http::{Method, Request as HttpRequest, Response, StatusCode};
 use portal_core::{
     failure::Failure,
     knock::Pins,
-    manifest::Lifecycle,
+    manifest::{Lifecycle, Session},
     session::{DATA_LIMIT_BYTES, HELLO_BYTES, Peer, SessionKey},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
     sync::{mpsc, oneshot},
     task::{JoinHandle, JoinSet},
     time::Instant,
@@ -56,18 +56,15 @@ use crate::{
     pitcher::DiscoveryKey,
     platform::{later, or_never},
     state::{Cell, Component, Contract, Counts, Observed, Sink, Status},
+    stream::{Done, Opener, PortalStream, StreamId, Streams},
     tunnel::H3_NO_ERROR,
 };
 
-/// The most bytes written but not yet acknowledged; past it, writes wait.
-const WINDOW: usize = 1 << 20;
 /// The longest frame: a kind, an offset, and a full `Data` payload.
 const MAX_FRAME: usize = 1 + 8 + DATA_LIMIT_BYTES;
-/// The bytes the local side's pipe buffers in each direction.
-const PIPE_BYTES: usize = 64 * 1024;
 /// Tunnel events waiting for the pipe; past it, tunnels stop reading and QUIC's flow control
 /// holds the peer back.
-const EVENTS: usize = 16;
+const EVENTS: usize = 64;
 /// The QUIC error code of a tunnel closed before its pipe completed: RFC 9114's
 /// `H3_GENERAL_PROTOCOL_ERROR`.
 const SEVERED: u32 = 0x101;
@@ -80,18 +77,30 @@ const HELLO: u8 = 0;
 const DATA: u8 = 1;
 const ACK: u8 = 2;
 const END: u8 = 3;
+const READY: u8 = 4;
+const OPEN: u8 = 5;
+const FINISH: u8 = 6;
+const RESET: u8 = 7;
 
 /// One message of Step 12's conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Frame {
     /// Step 12's `Hello`: the sender's session key, and its signature of this tunnel's pins.
     Hello([u8; HELLO_BYTES]),
-    /// Stream bytes at an offset.
+    /// A stream's bytes at an offset.
     Data(u64, Bytes),
-    /// The sender has received this much of the peer's stream, and its end when `ended`.
+    /// The sender has taken this much of the peer's half of a stream, and its end when `ended`.
     Ack { received: u64, ended: bool },
-    /// The sender's stream ends after this many bytes.
+    /// The sender's half of a stream ends after this many bytes.
     End(u64),
+    /// The tunnel carries the session from the sender's side.
+    Ready,
+    /// The pitcher opened its stream with this number.
+    Open(u64),
+    /// The sender opens no more streams, and holds the peer's `Finish` when `heard`.
+    Finish { heard: bool },
+    /// The sender ended the stream, with its application's code.
+    Reset(u64),
 }
 
 impl Frame {
@@ -116,6 +125,19 @@ impl Frame {
                 body.put_u8(END);
                 body.put_u64(*total);
             }
+            Self::Ready => body.put_u8(READY),
+            Self::Open(number) => {
+                body.put_u8(OPEN);
+                body.put_u64(*number);
+            }
+            Self::Finish { heard } => {
+                body.put_u8(FINISH);
+                body.put_u8(u8::from(*heard));
+            }
+            Self::Reset(code) => {
+                body.put_u8(RESET);
+                body.put_u64(*code);
+            }
         }
         let mut frame = BytesMut::with_capacity(4 + body.len());
         frame.put_u32(body.len() as u32);
@@ -125,23 +147,38 @@ impl Frame {
 
     /// The frame `body` holds, accepting only the schema.
     fn decode(mut body: Bytes) -> Option<Self> {
+        let flag = |byte: u8| match byte {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
         let kind = body.try_get_u8().ok()?;
         let frame = match (kind, body.len()) {
             (HELLO, HELLO_BYTES) => Self::Hello(body[..].try_into().ok()?),
             (DATA, length) if length > 8 => Self::Data(body.get_u64(), body),
             (ACK, 9) => {
                 let received = body.get_u64();
-                let ended = match body.get_u8() {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                };
+                let ended = flag(body.get_u8())?;
                 Self::Ack { received, ended }
             }
             (END, 8) => Self::End(body.get_u64()),
+            (READY, 0) => Self::Ready,
+            (OPEN, 8) => Self::Open(body.get_u64()),
+            (FINISH, 1) => Self::Finish {
+                heard: flag(body.get_u8())?,
+            },
+            (RESET, 8) => Self::Reset(body.get_u64()),
             _ => return None,
         };
         Some(frame)
+    }
+
+    /// Whether it belongs on the control request rather than a stream's.
+    fn is_control(&self) -> bool {
+        matches!(
+            self,
+            Self::Hello(_) | Self::Ready | Self::Open(_) | Self::Finish { .. }
+        )
     }
 }
 
@@ -171,37 +208,90 @@ impl Decoder {
     }
 }
 
-/// How far the application has closed its side of the pipe. It only moves up: `close` and
-/// `abort` raise it to their own level, so any interleaving of them gives the highest; `shutdown`
-/// ends the stream and leaves it as it is.
+/// A stream as one tunnel names it: by whether the tunnel's catcher opened it, and its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Wire {
+    by_catcher: bool,
+    number: u64,
+}
+
+impl Wire {
+    /// How a tunnel names `id`, where this side is the tunnel's pitcher when `pitched`.
+    fn of(id: StreamId, pitched: bool) -> Self {
+        Self {
+            by_catcher: (id.opener == Opener::Local) != pitched,
+            number: id.number,
+        }
+    }
+
+    /// The stream this names, where this side is the tunnel's pitcher when `pitched`.
+    fn id(self, pitched: bool) -> StreamId {
+        let opener = if self.by_catcher != pitched {
+            Opener::Local
+        } else {
+            Opener::Peer
+        };
+        StreamId {
+            opener,
+            number: self.number,
+        }
+    }
+
+    /// The stream's request path: `/c/n` or `/p/n`.
+    fn path(self) -> String {
+        let side = if self.by_catcher { 'c' } else { 'p' };
+        format!("/{side}/{}", self.number)
+    }
+
+    /// The stream a request path names, accepting only the canonical form.
+    fn parse(path: &str) -> Option<Self> {
+        let (side, number) = path.strip_prefix('/')?.split_once('/')?;
+        let by_catcher = match side {
+            "c" => true,
+            "p" => false,
+            _ => return None,
+        };
+        let canonical = number
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| (b'1'..=b'9').contains(byte))
+            && number.bytes().all(|byte| byte.is_ascii_digit());
+        let number = number.parse().ok().filter(|_| canonical)?;
+        Some(Self { by_catcher, number })
+    }
+}
+
+/// How far the application has closed its side of the session. It only moves up: `close` and
+/// `abort` raise it to their own level, so any interleaving of them gives the highest.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Local {
     #[default]
     Open,
-    /// `close`, or the handle dropped: the pipe keeps finding a peer until it stops.
+    /// `close`, or the handle dropped: the session opens and takes no more streams, and keeps
+    /// finding its peer until its streams are done.
     Closed,
     /// `abort`.
     Aborted,
 }
 
-/// How a pipe ended, decided once from this side's evidence.
+/// How a session ended, decided once from this side's evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
-    /// Every byte this side wrote, and its end, reached the peer's pipe, which acknowledged
-    /// them; and every byte and the end of the peer's reached this one, unless the application
-    /// closed first. A pipe acknowledges what reaches it, not what its application reads. A pipe
-    /// closed with nothing written before any link was established had nothing to deliver, and
-    /// is `Delivered` too.
+    /// Each side heard the other's `Finish`, and every stream is done: every byte this side
+    /// wrote on a stream it did not reset, and its end, reached the peer's application, which
+    /// read them. A session closed before any link was established, having opened no stream,
+    /// had nothing to deliver, and is `Delivered` too, as is one closed whose every half
+    /// arrived when its patience ran out.
     Delivered,
-    /// Aborted, closed with its end unacknowledged when patience ran out, or undecided when the
+    /// Aborted, closed with a half unacknowledged when patience ran out, or undecided when the
     /// pipe's task was dropped.
     Abandoned,
-    /// The pipe broke before it finished: the pair went `rejoin_budget_seconds` without an
+    /// The session broke before it finished: the pair went `rejoin_budget_seconds` without an
     /// established link. Reads and writes fail.
     Broken,
 }
 
-/// Where a pipe is, from its own evidence.
+/// Where a session is, from its own evidence.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum PortalStatus {
     /// No link was ever established: finding its peer.
@@ -211,18 +301,18 @@ pub enum PortalStatus {
     Linked,
     /// Paired, and every link lost: finding the peer again, for `rejoin_budget_seconds`.
     Rejoining,
-    /// Every byte and the end arrived both ways: no more finding.
+    /// Each side heard the other's `Finish` and every stream is done: no more finding.
     Finished,
     /// The outcome, decided once and before its effect.
     Stopping(End),
     /// Torn down: publishing and catching have stopped, every launched write has its outcome,
-    /// and every tunnel was closed. Unless the pipe was aborted, teardown also joined every
+    /// and every tunnel was closed. Unless the session was aborted, teardown also joined every
     /// tunnel's task and gave each peer a grace to be told; any task left is aborted.
     Ended(End),
 }
 
 impl PortalStatus {
-    /// Whether the pipe still looks for its peer whenever no tunnel carries it.
+    /// Whether the session still looks for its peer whenever no tunnel carries it.
     fn is_finding(self) -> bool {
         matches!(self, Self::Unpaired | Self::Linked | Self::Rejoining)
     }
@@ -242,7 +332,7 @@ impl Status for PortalStatus {
     }
 }
 
-/// A portal's state: its status, its own verbs, the pipe's progress, and the counters of
+/// A portal's state: its status, its own verbs, the session's progress, and the counters of
 /// everything that finds its peer. It settles once `Ended`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PortalState {
@@ -257,7 +347,7 @@ pub struct PortalState {
 }
 
 impl PortalState {
-    /// How the pipe ended, once it has.
+    /// How the session ended, once it has.
     pub fn ended(&self) -> Option<End> {
         match self.status {
             PortalStatus::Ended(end) => Some(end),
@@ -266,7 +356,7 @@ impl PortalState {
     }
 }
 
-/// The pipe's own fields of a portal's state.
+/// The session's own fields of a portal's state.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
     /// Tunnels handed to the pipe, in either role.
@@ -275,20 +365,24 @@ pub struct Progress {
     pub established: u64,
     /// Tunnels this side closed because their `Hello` named another session.
     pub refused: u64,
-    /// Established links that went down before the pipe finished.
+    /// Established links that went down before the session finished.
     pub lost: u64,
-    /// Bytes the pipe read from the application.
+    /// Streams this side opened.
+    pub opened: u64,
+    /// Streams the peer opened that arrived.
+    pub arrived: u64,
+    /// Streams done for this side, reset ones included.
+    pub done: u64,
+    /// Bytes the application wrote, over every stream.
     pub written: u64,
     /// Bytes of those the peer acknowledged.
     pub acked: u64,
-    /// Bytes of the peer's stream that arrived.
+    /// Bytes of the peer's that arrived, over every stream.
     pub received: u64,
-    /// The pipe read the application's end, after every byte before it.
-    pub local_ended: bool,
-    /// Every byte written, and the end, were acknowledged: this side's bytes arrived.
-    pub end_acked: bool,
-    /// The peer's end, and every byte before it, arrived.
-    pub peer_ended: bool,
+    /// This side sent `Finish`: its application closed the session.
+    pub finish_sent: bool,
+    /// The peer's `Finish` arrived.
+    pub peer_finished: bool,
 }
 
 impl Progress {
@@ -331,11 +425,11 @@ fn sink<C: Counts>(
     Arc::new(move |delta: &C| state.update(|connection| field(connection).add(delta)))
 }
 
-/// A portal: a byte pipe to one other member of the group, whichever tunnels carry its bytes.
-/// `close`, `abort`, and dropping it are synchronous; `state` shows how the pipe ends.
+/// A portal: one side of a session with another member of the group, whichever tunnels carry
+/// it. Either side opens streams on it, and takes the ones the other side opened. `close`,
+/// `abort`, and dropping it are synchronous; `state` shows how the session ends.
 pub struct Portal {
-    /// The application's half of the pipe, until it closes or aborts.
-    local: Option<DuplexStream>,
+    streams: Arc<Streams>,
     state: Arc<Cell<PortalState>>,
     addresses: Vec<SocketAddr>,
     severs: mpsc::UnboundedSender<oneshot::Sender<u64>>,
@@ -388,17 +482,24 @@ impl Find {
 }
 
 impl Member {
-    /// Opens the pipe, finding its peer as `find` says, for as long as no tunnel carries the
-    /// pipe. Bytes can be written at once; they leave once a peer is found.
+    /// Opens a session, finding its peer as `find` says, for as long as no tunnel carries it.
+    /// Streams can be opened and written at once; their bytes leave once a peer is found.
     pub fn connect(self: &Arc<Self>, find: Find) -> Result<Portal, Error> {
         let state = Arc::new(Cell::new(PortalState::default(), None));
         let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
-        let lifecycle = self.key.manifest().settings().lifecycle;
+        let settings = self.key.manifest().settings();
+        let streams = Streams::new(settings.session);
         let (advert, keys) = (Adverts::default(), Keys::group());
         let group_key = Zeroizing::new(*self.key.group_key());
         let discovery = (advert.clone(), keys.clone());
-        let pipe = Pipe::new(session, group_key, discovery, lifecycle, state.clone());
+        let pipe = Pipe::new(
+            session,
+            group_key,
+            discovery,
+            (settings.lifecycle, settings.session),
+            (state.clone(), streams.clone()),
+        );
         let (tunnels, found) = mpsc::channel(EVENTS);
 
         // The pitching part: sockets, a publication, and the task that keeps one.
@@ -460,12 +561,11 @@ impl Member {
             tokio::spawn(async {})
         };
 
-        let (local, far) = tokio::io::duplex(PIPE_BYTES);
         let (severs, orders) = mpsc::unbounded_channel();
         let finders = (publisher, catching);
-        tokio::spawn(pipe.run(pitcher, far, found, orders, finders));
+        tokio::spawn(pipe.run(pitcher, found, orders, finders));
         Ok(Portal {
-            local: Some(local),
+            streams,
             state,
             addresses,
             severs,
@@ -480,6 +580,18 @@ impl Portal {
         Member::turn(path)?.connect(find)
     }
 
+    /// Opens a stream to the peer. It waits only while this side holds `stream_limit` streams
+    /// of its own open, and fails once the session is closed or has opened `stream_total`. The
+    /// peer takes it with `accept_stream` once the stream's first request reaches it.
+    pub async fn open_stream(&self) -> io::Result<PortalStream> {
+        self.streams.open().await
+    }
+
+    /// The next stream the peer opened, or `None` once the session is closed or has ended.
+    pub async fn accept_stream(&self) -> Option<PortalStream> {
+        self.streams.accept().await
+    }
+
     pub fn state(&self) -> Observed<PortalState> {
         self.state.observe()
     }
@@ -489,25 +601,24 @@ impl Portal {
         &self.addresses
     }
 
-    /// Closes the handle: the pipe goes on sending every byte it wrote, then its end, until
-    /// they are acknowledged or it ends without them (`End`), and acknowledges and discards
-    /// whatever the peer still sends. Reads and writes fail with `NotConnected` from now on.
-    /// Idempotent.
-    pub fn close(&mut self) {
+    /// Closes the session: it opens no more streams, resets the peer's that it has not taken,
+    /// and says `Finish`. Streams already open carry on until they are done, or the session
+    /// ends without them (`End`). Idempotent.
+    pub fn close(&self) {
         self.raise(Local::Closed);
-        self.local = None;
+        self.streams.close();
     }
 
-    /// Abandons the pipe: every tunnel closes now, and bytes not yet delivered are lost.
-    /// Idempotent; it also cuts a closing pipe's grace short.
-    pub fn abort(&mut self) {
+    /// Abandons the session: every tunnel closes now, and bytes not yet delivered are lost.
+    /// Idempotent; it also cuts a closing session's grace short.
+    pub fn abort(&self) {
         self.raise(Local::Aborted);
-        self.local = None;
+        self.streams.close();
     }
 
-    /// Once the pipe has an established link, closes every established link, as a lost path
-    /// would, so a test can show the pipe finds its peer again and loses nothing. Returns how
-    /// many it closed, or 0 if the pipe ended first.
+    /// Once the session has an established link, closes every established link, as a lost path
+    /// would, so a test can show the session finds its peer again and loses nothing. Returns how
+    /// many it closed, or 0 if the session ended first.
     #[doc(hidden)]
     pub async fn sever_tunnels(&self) -> u64 {
         let (reply, severed) = oneshot::channel();
@@ -517,90 +628,16 @@ impl Portal {
         severed.await.unwrap_or(0)
     }
 
-    /// Moves `local` up to `target`, unless the pipe has ended.
+    /// Moves `local` up to `target`, unless the session has ended.
     fn raise(&self, target: Local) {
         self.state
             .update(|state| state.local = state.local.max(target));
     }
-
-    fn is_broken(&self) -> bool {
-        matches!(
-            self.state.now().status,
-            PortalStatus::Stopping(End::Broken) | PortalStatus::Ended(End::Broken)
-        )
-    }
-}
-
-fn not_connected() -> io::Error {
-    io::Error::new(io::ErrorKind::NotConnected, "the connection was closed")
-}
-
-fn broken() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::ConnectionAborted,
-        "the pipe broke: its peer was lost",
-    )
 }
 
 impl Drop for Portal {
     fn drop(&mut self) {
         self.close();
-    }
-}
-
-impl AsyncRead for Portal {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let this = &mut *self;
-        let Some(local) = this.local.as_mut() else {
-            return Poll::Ready(Err(not_connected()));
-        };
-        let (before, room) = (buffer.filled().len(), buffer.remaining());
-        let read = Pin::new(local).poll_read(context, buffer);
-        // A pipe that broke ends without the peer's end: that is an error, not end of file.
-        if matches!(read, Poll::Ready(Ok(())))
-            && room > 0
-            && buffer.filled().len() == before
-            && this.is_broken()
-        {
-            return Poll::Ready(Err(broken()));
-        }
-        read
-    }
-}
-
-impl AsyncWrite for Portal {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = &mut *self;
-        if this.local.is_some() && this.is_broken() {
-            return Poll::Ready(Err(broken()));
-        }
-        match this.local.as_mut() {
-            Some(local) => Pin::new(local).poll_write(context, buffer),
-            None => Poll::Ready(Err(not_connected())),
-        }
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.local.as_mut() {
-            Some(local) => Pin::new(local).poll_flush(context),
-            None => Poll::Ready(Err(not_connected())),
-        }
-    }
-
-    /// Ends this side of the pipe: the peer reads the end once it has every byte before it.
-    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.local.as_mut() {
-            Some(local) => Pin::new(local).poll_shutdown(context),
-            None => Poll::Ready(Err(not_connected())),
-        }
     }
 }
 
@@ -830,52 +867,71 @@ enum Closed {
 /// A message outside Step 12's schema or rules.
 const BROKEN: Closed = Closed::Broken(Failure::InvalidMessage);
 
-/// What one tunnel's task tells the pipe.
+/// What one tunnel's task tells the pipe. A frame comes from the control request, or from the
+/// request of the stream its `Wire` names.
 enum Event {
-    Frame(u64, Frame),
-    /// The tunnel's body broke the schema: its frames stop.
+    Frame(u64, Option<Wire>, Frame),
+    /// The catcher opened a stream's request on a tunnel this side pitched; its frames go to
+    /// the sender.
+    Request(u64, Wire, mpsc::UnboundedSender<Frame>),
+    /// A body on the tunnel broke the schema: its frames stop.
     Malformed(u64),
     /// The tunnel failed: its frames stop.
     Down(u64),
-    /// The peer ended its body on the tunnel.
-    BodyEnded(u64),
+    /// The peer ended a body on the tunnel.
+    BodyEnded,
 }
 
-/// Runs one tunnel: sets up its HTTP/3 request, then carries frames both ways until it closes.
-/// A caught tunnel always ends by telling the pitcher, within the grace; a pitched one once its
-/// connection has closed.
+/// A stream request the pipe has the catcher's side of a tunnel open, and the frames it sends.
+type Opening = (Wire, mpsc::UnboundedReceiver<Frame>);
+
+/// Runs one tunnel: sets up its control request, then carries frames both ways on it and on its
+/// stream requests until it closes. A caught tunnel always ends by telling the pitcher, within
+/// the grace; a pitched one once its connection has closed.
 async fn run_tunnel(
     id: u64,
     tunnel: Tunnel,
-    outgoing: mpsc::UnboundedReceiver<Frame>,
+    control: mpsc::UnboundedReceiver<Frame>,
+    opens: mpsc::UnboundedReceiver<Opening>,
     events: mpsc::Sender<Event>,
     mut state: Observed<PortalState>,
 ) -> u64 {
     match tunnel {
         Tunnel::Caught(tunnel) => {
-            carry_caught(id, &tunnel, outgoing, &events, &mut state).await;
-            let _ = tokio::time::timeout(CLOSE_GRACE, tunnel.finish()).await;
+            let clean = carry_caught(id, &tunnel, control, opens, events, &mut state).await;
+            let closed = Instant::now();
+            tunnel.close();
+            let endpoint = tunnel.endpoint.clone();
+            let _ = tokio::time::timeout(CLOSE_GRACE, endpoint.wait_idle()).await;
+            // A tunnel cut short keeps its socket for the whole grace: the close may have been
+            // lost, and a packet the pitcher still sends is then answered, so it learns of the
+            // close at once rather than when its connection goes idle.
+            if !clean {
+                tokio::time::sleep_until(closed + CLOSE_GRACE).await;
+            }
+            drop(tunnel);
         }
         Tunnel::Pitched(tunnel) => {
             let quic = tunnel.quic().clone();
-            carry_pitched(id, *tunnel, outgoing, &events, &mut state).await;
+            carry_pitched(id, *tunnel, control, events, &mut state).await;
             quic.closed().await;
         }
     }
     id
 }
 
-/// A caught tunnel's request, and its frames both ways. A tunnel still being set up when the
-/// pipe stops finding is closed.
+/// A caught tunnel's control request, the stream requests the pipe opens, and their frames both
+/// ways. A tunnel still being set up when the pipe stops finding is closed.
 async fn carry_caught(
     id: u64,
     tunnel: &CatcherTunnel,
-    outgoing: mpsc::UnboundedReceiver<Frame>,
-    events: &mpsc::Sender<Event>,
+    control: mpsc::UnboundedReceiver<Frame>,
+    mut opens: mpsc::UnboundedReceiver<Opening>,
+    events: mpsc::Sender<Event>,
     state: &mut Observed<PortalState>,
-) {
+) -> bool {
     let quic = tunnel.quic();
-    let request = Request::builder()
+    let request = HttpRequest::builder()
         .method(Method::POST)
         .uri(format!("https://{}/", quic.remote_address()))
         .body(())
@@ -899,31 +955,99 @@ async fn carry_caught(
     };
     let (send, receive) = match set_up {
         Ok(Some(bodies)) => bodies,
-        Ok(None) => return,
+        Ok(None) => return false,
         Err(()) => {
             // Another answer breaks Step 12's schema.
             let _ = events.send(Event::Malformed(id)).await;
             quic.close(SEVERED.into(), b"request");
-            return;
+            return false;
         }
     };
-    let (clean, finished) = tokio::join!(
-        read_frames(id, Receiving::Caught(receive), events),
-        write_frames(Sending::Caught(send), outgoing),
-    );
-    if !(clean && finished) {
+    let carried = async {
+        tokio::join!(
+            read_frames(id, None, Receiving::Caught(receive), &events),
+            write_frames(Sending::Caught(send), control),
+        )
+    };
+    tokio::pin!(carried);
+    let mut requests = JoinSet::new();
+    let (mut control_clean, mut clean) = (None, true);
+    loop {
+        if control_clean.is_some() && requests.is_empty() {
+            break;
+        }
+        tokio::select! {
+            (read, wrote) = &mut carried, if control_clean.is_none() => {
+                control_clean = Some(read && wrote);
+            }
+            Some((wire, outgoing)) = opens.recv() => {
+                requests.spawn(carry_caught_request(
+                    id,
+                    tunnel.sender(),
+                    quic.remote_address(),
+                    wire,
+                    outgoing,
+                    events.clone(),
+                ));
+            }
+            Some(done) = requests.join_next(), if !requests.is_empty() => {
+                clean &= done.unwrap_or(false);
+            }
+        }
+    }
+    let clean = clean && control_clean == Some(true);
+    if !clean {
         quic.close(SEVERED.into(), b"lost");
     }
+    clean
 }
 
-/// A pitched tunnel's request and its frames both ways. The pipe closes a tunnel whose request
-/// does not come in time, as any that does not come to carry the session. The connection is
-/// closed when it returns.
+/// One stream's request on a caught tunnel, and its frames both ways. Returns whether both
+/// bodies ended cleanly.
+async fn carry_caught_request(
+    id: u64,
+    mut sender: crate::SendRequest,
+    address: SocketAddr,
+    wire: Wire,
+    outgoing: mpsc::UnboundedReceiver<Frame>,
+    events: mpsc::Sender<Event>,
+) -> bool {
+    let request = HttpRequest::builder()
+        .method(Method::POST)
+        .uri(format!("https://{address}{}", wire.path()))
+        .body(())
+        .expect("a request to the pitcher's address");
+    let Ok(stream) = sender.send_request(request).await else {
+        let _ = events.send(Event::Down(id)).await;
+        return false;
+    };
+    let (send, mut receive) = stream.split();
+    match receive.recv_response().await {
+        Ok(response) if response.status() == StatusCode::OK => {}
+        Ok(_) => {
+            let _ = events.send(Event::Malformed(id)).await;
+            return false;
+        }
+        Err(_) => {
+            let _ = events.send(Event::Down(id)).await;
+            return false;
+        }
+    }
+    let (read, wrote) = tokio::join!(
+        read_frames(id, Some(wire), Receiving::Caught(receive), &events),
+        write_frames(Sending::Caught(send), outgoing),
+    );
+    read && wrote
+}
+
+/// A pitched tunnel's control request and its stream requests, and their frames both ways. The
+/// pipe closes a tunnel whose request does not come in time, as any that does not come to carry
+/// the session. The connection is closed when it returns.
 async fn carry_pitched(
     id: u64,
     mut tunnel: PitcherTunnel,
-    outgoing: mpsc::UnboundedReceiver<Frame>,
-    events: &mpsc::Sender<Event>,
+    control: mpsc::UnboundedReceiver<Frame>,
+    events: mpsc::Sender<Event>,
     state: &mut Observed<PortalState>,
 ) {
     let quic = tunnel.quic().clone();
@@ -931,18 +1055,14 @@ async fn carry_pitched(
         let Some((request, stream)) = tunnel.next_request().await.ok().flatten() else {
             return Ok(None);
         };
-        // The session's request, and no other.
+        // The control request comes first.
         let uri = request.uri();
         if request.method() != Method::POST || uri.path() != "/" || uri.query().is_some() {
             return Err(());
         }
         let (mut send, receive) = stream.split();
-        let accepted = Response::builder()
-            .status(StatusCode::OK)
-            .body(())
-            .expect("a status alone makes a response");
         Ok(send
-            .send_response(accepted)
+            .send_response(accepted())
             .await
             .ok()
             .map(|()| (send, receive)))
@@ -964,27 +1084,85 @@ async fn carry_pitched(
             return;
         }
     };
-    let carry = async {
-        let (clean, finished) = tokio::join!(
-            read_frames(id, Receiving::Pitched(receive), events),
-            write_frames(Sending::Pitched(send), outgoing),
-        );
-        let code = if clean && finished {
+    // Until it closes, h3 is driven here, and each request it accepts is handed on.
+    let (arrivals, mut arrived) = mpsc::unbounded_channel();
+    let serving = async {
+        while let Ok(Some(request)) = tunnel.next_request().await {
+            if arrivals.send(request).is_err() {
+                break;
+            }
+        }
+    };
+    let handling = async {
+        let carried = async {
+            tokio::join!(
+                read_frames(id, None, Receiving::Pitched(receive), &events),
+                write_frames(Sending::Pitched(send), control),
+            )
+        };
+        tokio::pin!(carried);
+        let mut requests = JoinSet::new();
+        let (mut control_clean, mut clean) = (None, true);
+        loop {
+            if control_clean.is_some() && requests.is_empty() {
+                break;
+            }
+            tokio::select! {
+                (read, wrote) = &mut carried, if control_clean.is_none() => {
+                    control_clean = Some(read && wrote);
+                }
+                Some((request, stream)) = arrived.recv() => {
+                    // A stream's request, by its path, and no other.
+                    let uri = request.uri();
+                    let wire = (request.method() == Method::POST && uri.query().is_none())
+                        .then(|| Wire::parse(uri.path()))
+                        .flatten();
+                    let Some(wire) = wire else {
+                        let _ = events.send(Event::Malformed(id)).await;
+                        clean = false;
+                        break;
+                    };
+                    let (mut send, receive) = stream.split();
+                    if send.send_response(accepted()).await.is_err() {
+                        let _ = events.send(Event::Down(id)).await;
+                        clean = false;
+                        break;
+                    }
+                    let (out, outgoing) = mpsc::unbounded_channel();
+                    if events.send(Event::Request(id, wire, out)).await.is_err() {
+                        clean = false;
+                        break;
+                    }
+                    let events = events.clone();
+                    requests.spawn(async move {
+                        let (read, wrote) = tokio::join!(
+                            read_frames(id, Some(wire), Receiving::Pitched(receive), &events),
+                            write_frames(Sending::Pitched(send), outgoing),
+                        );
+                        read && wrote
+                    });
+                }
+                Some(done) = requests.join_next(), if !requests.is_empty() => {
+                    clean &= done.unwrap_or(false);
+                }
+            }
+        }
+        let code = if clean && control_clean == Some(true) {
             H3_NO_ERROR
         } else {
             SEVERED
         };
         quic.close(code.into(), b"");
     };
-    // Until it closes, h3 is driven. A second request on one tunnel breaks Step 12's schema.
-    let serving = async {
-        if let Ok(Some(_)) = tunnel.next_request().await {
-            let _ = events.send(Event::Malformed(id)).await;
-            quic.close(SEVERED.into(), b"request");
-        }
-        while let Ok(Some(_)) = tunnel.next_request().await {}
-    };
-    tokio::join!(carry, serving);
+    tokio::join!(serving, handling);
+}
+
+/// The pitcher's answer to each request it takes.
+fn accepted() -> Response<()> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .body(())
+        .expect("a status alone makes a response")
 }
 
 enum Receiving {
@@ -997,9 +1175,14 @@ enum Sending {
     Pitched(h3::server::RequestStream<h3_quinn::SendStream<Bytes>, Bytes>),
 }
 
-/// Reads one tunnel's frames into the pipe. Returns whether the body ended cleanly; a tunnel
-/// that fails is reported at once, so the pipe can move to another.
-async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Event>) -> bool {
+/// Reads one body's frames into the pipe. Returns whether the body ended cleanly; a tunnel that
+/// fails is reported at once, so the pipe can move to another.
+async fn read_frames(
+    id: u64,
+    wire: Option<Wire>,
+    mut receiving: Receiving,
+    events: &mpsc::Sender<Event>,
+) -> bool {
     let mut decoder = Decoder::default();
     let ended = loop {
         let chunk = match &mut receiving {
@@ -1010,20 +1193,20 @@ async fn read_frames(id: u64, mut receiving: Receiving, events: &mpsc::Sender<Ev
             Ok(Some(chunk)) => match decoder.push(chunk) {
                 Some(frames) => {
                     for frame in frames {
-                        if events.send(Event::Frame(id, frame)).await.is_err() {
+                        if events.send(Event::Frame(id, wire, frame)).await.is_err() {
                             return false;
                         }
                     }
                 }
                 None => break Event::Malformed(id),
             },
-            Ok(None) if decoder.buffer.is_empty() => break Event::BodyEnded(id),
+            Ok(None) if decoder.buffer.is_empty() => break Event::BodyEnded,
             // The body ended inside a frame.
             Ok(None) => break Event::Malformed(id),
             Err(_) => break Event::Down(id),
         }
     };
-    let clean = matches!(ended, Event::BodyEnded(_));
+    let clean = matches!(ended, Event::BodyEnded);
     let _ = events.send(ended).await;
     clean
 }
@@ -1032,8 +1215,8 @@ fn copy(mut chunk: impl Buf) -> Bytes {
     chunk.copy_to_bytes(chunk.remaining())
 }
 
-/// Writes the pipe's frames to one tunnel until the pipe drops its sender, then ends this
-/// side's body. Returns whether the body ended.
+/// Writes the pipe's frames to one body until the pipe drops its sender, then ends the body.
+/// Returns whether the body ended.
 async fn write_frames(mut sending: Sending, mut outgoing: mpsc::UnboundedReceiver<Frame>) -> bool {
     while let Some(frame) = outgoing.recv().await {
         let sent = match &mut sending {
@@ -1057,26 +1240,63 @@ enum Carriage {
     Ready,
     /// `join` joined it: the peer's `Hello` on it verified.
     Joined,
-    /// The peer's `Ack` arrived on it: it carries the session.
+    /// The peer's `Ready` arrived on it: it carries the session.
     Carrying,
+}
+
+/// One stream's request on one tunnel, as the pipe sees it.
+struct Request {
+    /// Where its frames go; `None` once this side's body on it ends.
+    out: Option<mpsc::UnboundedSender<Frame>>,
+    /// How far this side's half has been sent on it.
+    sent: u64,
+    end_sent: bool,
+    reset_sent: bool,
+    /// Its first `Ack` was sent.
+    acked: bool,
+    /// An `Ack` of the peer's whole half was sent on it.
+    ended_acked: bool,
+}
+
+impl Request {
+    fn new(out: mpsc::UnboundedSender<Frame>) -> Self {
+        Self {
+            out: Some(out),
+            sent: 0,
+            end_sent: false,
+            reset_sent: false,
+            acked: false,
+            ended_acked: false,
+        }
+    }
+
+    fn send(&self, frame: Frame) {
+        if let Some(out) = &self.out {
+            let _ = out.send(frame);
+        }
+    }
 }
 
 /// One tunnel as the pipe sees it, from when the tunnel is handed to the pipe.
 struct Link {
     /// The tunnel's two pins, which each side's `Hello` on it signs.
     pins: Pins,
-    /// Whether this side is the tunnel's pitcher, which sends its first `Ack` only once the
-    /// catcher's has arrived.
+    /// Whether this side is the tunnel's pitcher, which sends its `Ready` only once the
+    /// catcher's has arrived, and asks for its streams' requests with `Open`.
     pitched: bool,
-    /// Where its frames go, sent once its request is set up; `None` once this side's body on
-    /// it ends.
+    /// Where its control frames go; `None` once this side's control body on it ends.
     out: Option<mpsc::UnboundedSender<Frame>>,
+    /// Where the stream requests this side opens go, on a tunnel it caught.
+    opens: Option<mpsc::UnboundedSender<Opening>>,
     /// Every tunnel past `Ready` is with the session's one peer: a pair is released only once
     /// none is.
     state: Carriage,
-    /// How far this side's stream has been sent on it.
-    sent: u64,
-    end_sent: bool,
+    /// Its stream requests.
+    requests: HashMap<StreamId, Request>,
+    /// The numbers of this side's streams it announced with `Open`, on a tunnel it pitched.
+    announced: HashSet<u64>,
+    /// The `heard` of the last `Finish` this side sent on it.
+    finish_said: Option<bool>,
     /// What a caught tunnel's catcher waits on before it knocks again: dropped once the tunnel
     /// is established, or with the link.
     decided: Option<oneshot::Sender<()>>,
@@ -1086,15 +1306,23 @@ struct Link {
 }
 
 impl Link {
-    fn new(pins: Pins, pitched: bool, join_by: Instant, out: mpsc::UnboundedSender<Frame>) -> Self {
+    fn new(
+        pins: Pins,
+        pitched: bool,
+        join_by: Instant,
+        out: mpsc::UnboundedSender<Frame>,
+        opens: Option<mpsc::UnboundedSender<Opening>>,
+    ) -> Self {
         Self {
             pins,
             pitched,
             join_by,
             out: Some(out),
+            opens,
             state: Carriage::Ready,
-            sent: 0,
-            end_sent: false,
+            requests: HashMap::new(),
+            announced: HashSet::new(),
+            finish_said: None,
             decided: None,
         }
     }
@@ -1109,7 +1337,16 @@ impl Link {
         }
     }
 
-    /// Ends this side's body once the frames already sent are written.
+    /// Opens `id`'s request on a tunnel this side caught.
+    fn open(&mut self, id: StreamId) {
+        let (out, outgoing) = mpsc::unbounded_channel();
+        if let Some(opens) = &self.opens {
+            let _ = opens.send((Wire::of(id, self.pitched), outgoing));
+        }
+        self.requests.insert(id, Request::new(out));
+    }
+
+    /// Ends this side's control body once the frames already sent are written.
     fn fin(&mut self) {
         self.out = None;
     }
@@ -1117,7 +1354,7 @@ impl Link {
 
 /// Moves the portal to `Ended` when the pipe's task ends, however it ends: with the outcome
 /// it decided, or `Abandoned` if it was dropped first.
-struct Ending(Arc<Cell<PortalState>>);
+struct Ending(Arc<Cell<PortalState>>, Arc<Streams>);
 
 impl Drop for Ending {
     fn drop(&mut self) {
@@ -1126,6 +1363,11 @@ impl Drop for Ending {
             _ => End::Abandoned,
         };
         transition(&self.0, PortalStatus::Stopping(end));
+        let mut book = self.1.lock();
+        if book.outcome.is_none() {
+            book.end(end);
+        }
+        drop(book);
         transition(&self.0, PortalStatus::Ended(end));
     }
 }
@@ -1136,19 +1378,21 @@ fn transition(state: &Cell<PortalState>, status: PortalStatus) {
     debug_assert!(changed.is_ok(), "{changed:?}");
 }
 
-/// The session's state, owned by one task.
+/// The session's state, owned by one task, with its streams in the book it shares with the
+/// application.
 struct Pipe {
     /// This end's session key.
     key: SessionKey,
     state: Arc<Cell<PortalState>>,
+    streams: Arc<Streams>,
     /// `rejoin_budget_seconds`: how long a pair may go without an established link. A closed
-    /// portal lingers as long without progress.
+    /// session lingers as long without progress.
     patience: Duration,
     /// `handshake_budget_seconds`: how long a tunnel may take, from its handshake, to carry the
     /// session.
     budget: Duration,
-    /// Whether this side's `End` has been sent on any tunnel.
-    end_sent: bool,
+    /// `stream_window_bytes`.
+    window: u64,
     /// The far side this side is paired with, and the `rejoin_key` the two share.
     peer: Option<(Peer, DiscoveryKey)>,
     /// The group key the `rejoin_key` is derived under.
@@ -1164,17 +1408,10 @@ struct Pipe {
     current: Option<u64>,
     /// The connection of every tunnel whose task runs, set up or not.
     connections: HashMap<u64, quinn::Connection>,
-    /// This side's stream from `acked` to `written`, kept until acknowledged.
-    outbound: BytesMut,
     /// Published as it changes; `tunnels` also numbers the tunnels.
     progress: Progress,
-    /// How much of the peer's stream was acknowledged.
-    acknowledged: u64,
-    acknowledged_end: bool,
-    /// An acknowledgement may have been lost: resend it.
-    ack_due: bool,
-    peer_end: Option<u64>,
-    eof: bool,
+    /// The peer's `Finish` said it holds this side's.
+    peer_heard: bool,
     finished: bool,
 }
 
@@ -1183,8 +1420,8 @@ impl Pipe {
         key: SessionKey,
         group_key: Zeroizing<[u8; 32]>,
         (advert, keys): (Adverts, Arc<Mutex<Keys>>),
-        lifecycle: Lifecycle,
-        state: Arc<Cell<PortalState>>,
+        (lifecycle, session): (Lifecycle, Session),
+        (state, streams): (Arc<Cell<PortalState>>, Arc<Streams>),
     ) -> Self {
         Self {
             key,
@@ -1192,20 +1429,16 @@ impl Pipe {
             advert,
             keys,
             state,
+            streams,
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
-            end_sent: false,
+            window: session.stream_window_bytes,
             peer: None,
             links: HashMap::new(),
             current: None,
             connections: HashMap::new(),
-            outbound: BytesMut::new(),
             progress: Progress::default(),
-            acknowledged: 0,
-            acknowledged_end: false,
-            ack_due: false,
-            peer_end: None,
-            eof: false,
+            peer_heard: false,
             finished: false,
         }
     }
@@ -1213,29 +1446,21 @@ impl Pipe {
     async fn run(
         mut self,
         pitcher: Option<Arc<Pitcher>>,
-        far: DuplexStream,
         mut found: mpsc::Receiver<Found>,
         mut severs: mpsc::UnboundedReceiver<oneshot::Sender<u64>>,
         (publisher, catching): (JoinHandle<Vec<Observed<PublicationState>>>, JoinHandle<()>),
     ) {
-        let ending = Ending(self.state.clone());
+        let ending = Ending(self.state.clone(), self.streams.clone());
+        let streams = self.streams.clone();
         let mut state = self.state.observe();
-        let (mut local_read, mut local_write) = tokio::io::split(far);
         let (events_out, mut events) = mpsc::channel(EVENTS);
         let mut tunnels = JoinSet::new();
         let mut linger_until = None;
-        let mut last_moved = (0, 0, false);
+        let mut last_moved = (0, 0, 0);
         let mut rejoin_by = None;
-        let mut buffer = vec![0; DATA_LIMIT_BYTES];
-        // At most one chunk of the peer's bytes waits for the application.
-        let mut pending: Option<Bytes> = None;
-        // Whether the application's half still takes the peer's bytes.
-        let mut delivering = true;
         let mut waiting: Vec<oneshot::Sender<u64>> = Vec::new();
 
         let end = loop {
-            // Published before pump sends anything and before any delivery.
-            self.publish();
             let local = state.now().local;
             if local == Local::Aborted {
                 break End::Abandoned;
@@ -1248,31 +1473,25 @@ impl Pipe {
                     let _ = reply.send(severed);
                 }
             }
+            // Published after pump has sent what is due.
             self.pump();
+            self.publish();
             let progress = self.progress;
-            if self.peer_end == Some(progress.received) && !self.eof && pending.is_none() {
-                self.eof = true;
-                let _ = local_write.shutdown().await;
-            }
             let has_link = self.has_link();
-            if self.finished {
-                // Published at once, so finding stops.
-                self.publish();
-                if tunnels.is_empty() && pending.is_none() {
-                    break End::Delivered;
-                }
+            let (delivered, opened) = {
+                let book = streams.lock();
+                (book.delivered(), book.opened)
+            };
+            if self.finished && tunnels.is_empty() {
+                break End::Delivered;
             }
-            if local >= Local::Closed
-                && progress.local_ended
-                && progress.written == 0
-                && !progress.started()
-            {
+            if local >= Local::Closed && opened == 0 && !progress.started() {
                 // Nothing to deliver, and no one to deliver it to.
                 break End::Delivered;
             }
-            // A closed pipe lingers while it makes progress: its patience starts at the close and
-            // again with each byte acknowledged or received.
-            let moved = (progress.acked, progress.received, progress.end_acked);
+            // A closed session lingers while it makes progress: its patience starts at the
+            // close and again with each byte acknowledged or received, and each stream done.
+            let moved = (progress.acked, progress.received, progress.done);
             if local == Local::Closed && (linger_until.is_none() || moved != last_moved) {
                 linger_until = Some(later(Instant::now(), self.patience));
             }
@@ -1285,18 +1504,16 @@ impl Pipe {
                 rejoin_by = None;
             }
             let join_by = self.expire(Instant::now());
-            let room = WINDOW - self.outbound.len();
-            let take = room.min(DATA_LIMIT_BYTES);
             tokio::select! {
                 biased;
                 _ = state.until(|state| state.local > local) => {}
                 () = or_never(linger_until.map(tokio::time::sleep_until)) => {
-                    break if progress.end_acked { End::Delivered } else { End::Abandoned };
+                    break if delivered { End::Delivered } else { End::Abandoned };
                 }
                 () = or_never(rejoin_by.map(tokio::time::sleep_until)) => {
-                    // A closed pipe whose every byte and end were acknowledged owed nothing
-                    // more, as when its linger runs out; any other breaks.
-                    if local >= Local::Closed && progress.end_acked {
+                    // A closed session whose every half arrived owed nothing more, as when its
+                    // linger runs out; any other breaks.
+                    if local >= Local::Closed && delivered {
                         break End::Delivered;
                     }
                     self.state.fail(Failure::DeadlineExceeded);
@@ -1304,31 +1521,8 @@ impl Pipe {
                 }
                 () = or_never(join_by.map(tokio::time::sleep_until)) => {}
                 Some(reply) = severs.recv() => waiting.push(reply),
-                delivered = local_write.write(pending.as_deref().unwrap_or_default()),
-                    if pending.is_some() =>
-                {
-                    match delivered {
-                        Ok(length) if length > 0 => {
-                            let chunk = pending.as_mut().expect("a pending chunk");
-                            chunk.advance(length);
-                            if chunk.is_empty() {
-                                pending = None;
-                            }
-                        }
-                        // The application closed its half.
-                        _ => {
-                            pending = None;
-                            delivering = false;
-                        }
-                    }
-                }
-                Some(event) = events.recv(), if pending.is_none() => {
-                    if let Some(bytes) = self.on_event(event)
-                        && delivering
-                    {
-                        pending = Some(bytes);
-                    }
-                }
+                () = streams.notify.notified() => {}
+                Some(event) = events.recv() => self.on_event(event),
                 Some(done) = tunnels.join_next(), if !tunnels.is_empty() => {
                     if let Ok(id) = done {
                         self.connections.remove(&id);
@@ -1339,61 +1533,56 @@ impl Pipe {
                     let id = self.progress.tunnels;
                     self.progress.tunnels += 1;
                     self.connections.insert(id, tunnel.quic().clone());
-                    let (out, outgoing) = mpsc::unbounded_channel();
+                    let (out, control) = mpsc::unbounded_channel();
+                    let (opens, opening) = mpsc::unbounded_channel();
                     let pitched = matches!(tunnel, Tunnel::Pitched(_));
                     let join_by = later(tunnel.ready(), self.budget);
-                    let mut link = Link::new(tunnel.pins(), pitched, join_by, out);
+                    let mut link = Link::new(
+                        tunnel.pins(),
+                        pitched,
+                        join_by,
+                        out,
+                        (!pitched).then_some(opens),
+                    );
                     link.decided = decided;
                     link.send(Frame::Hello(self.key.hello(&link.pins)));
                     self.links.insert(id, link);
                     tunnels.spawn(run_tunnel(
                         id,
                         tunnel,
-                        outgoing,
+                        control,
+                        opening,
                         events_out.clone(),
                         self.state.observe(),
                     ));
                 }
-                read = local_read.read(&mut buffer[..take]),
-                    if !progress.local_ended && take > 0 =>
-                {
-                    match read {
-                        Ok(0) | Err(_) => self.progress.local_ended = true,
-                        Ok(length) => {
-                            self.outbound.put_slice(&buffer[..length]);
-                            self.progress.written += length as u64;
-                        }
-                    }
-                }
             }
         };
 
-        // 1. The outcome, before the halves drop, so a broken pipe never reads as an end; with
-        // it, finding stops.
+        // 1. The outcome, before the handles see the end, so a broken session never reads as
+        // an end; with it, finding stops.
         self.publish();
         transition(&self.state, PortalStatus::Stopping(end));
+        streams.lock().end(end);
         // 2. Every tunnel still open closes, linked or not.
         for connection in self.connections.values() {
             connection.close(SEVERED.into(), b"ended");
         }
         self.links.clear();
-        // 3. The application reads what is buffered, then the end (an error when broken), and
-        // its writes fail.
-        drop((local_read, local_write, pending));
-        // 4. Tasks waiting to hand the pipe a tunnel or an event return.
+        // 3. Tasks waiting to hand the pipe a tunnel or an event return.
         drop((found, events, events_out, severs, waiting));
-        // 5. The finders stop with finding, so no publication is made after this.
+        // 4. The finders stop with finding, so no publication is made after this.
         let _ = catching.await;
         let publications = publisher.await.unwrap_or_default();
-        // 6. Every write any publication launched has its outcome, aborted or not: each obeys
+        // 5. Every write any publication launched has its outcome, aborted or not: each obeys
         // its request deadline, so the writes in the final state add up.
         let written = async {
             for mut publication in publications {
                 publication.settled().await;
             }
         };
-        // 7 and 8. Every tunnel, then the pitcher, tells its peer within the grace, unless the
-        // pipe is aborted.
+        // 6 and 7. Every tunnel, then the pitcher, tells its peer within the grace, unless the
+        // session is aborted.
         let told = async {
             let telling = async {
                 while tunnels.join_next().await.is_some() {}
@@ -1408,14 +1597,24 @@ impl Pipe {
         };
         tokio::join!(written, told);
         drop((tunnels, pitcher));
-        // 9. Ended.
+        // 8. Ended.
         drop(ending);
     }
 
-    /// Publishes the pipe's progress, then its status, each only if it changed. A session that
-    /// started was linked, however briefly, so it leaves `Unpaired` only for `Linked`.
+    /// Publishes the session's progress, then its status, each only if it changed. A session
+    /// that started was linked, however briefly, so it leaves `Unpaired` only for `Linked`.
     fn publish(&mut self) {
-        self.progress.peer_ended = self.peer_end == Some(self.progress.received);
+        {
+            let book = self.streams.lock();
+            self.progress.opened = book.opened;
+            self.progress.arrived = book.arrived;
+            self.progress.done = book.done.len() as u64;
+            self.progress.written = book.written;
+            self.progress.acked = book.acked;
+            self.progress.received = book.received;
+            self.progress.finish_sent = book.closed;
+            self.progress.peer_finished = book.peer_finished;
+        }
         let progress = self.progress;
         self.state.update(|state| state.progress = progress);
         let status = if self.finished {
@@ -1478,43 +1677,71 @@ impl Pipe {
         self.on_down(id);
     }
 
-    /// Applies one tunnel event; returns the peer's new bytes to deliver.
-    fn on_event(&mut self, event: Event) -> Option<Bytes> {
-        match event {
-            Event::Down(id) => self.on_down(id),
+    /// Applies one tunnel event.
+    fn on_event(&mut self, event: Event) {
+        let (id, applied) = match event {
+            Event::Down(id) => {
+                self.on_down(id);
+                return;
+            }
             Event::Malformed(id) => {
                 self.state.fail(Failure::InvalidMessage);
                 self.on_down(id);
+                return;
             }
-            // Step 12 ends a body only once each side has acknowledged the other's `End`. One
-            // that ends before this side has seen that carries nothing more, so its tunnel
-            // closes; the peer's last `Ack` may still be on its way on another tunnel, so it is
-            // no failure.
-            Event::BodyEnded(id) => {
-                if !(self.progress.end_acked && self.acknowledged_end) {
-                    self.close(id, SEVERED, b"ended");
-                }
+            // A body ends only once its stream is done for the peer, or its session finished:
+            // whatever it carried has arrived, and the tunnel carries on until this side's
+            // bodies end too.
+            Event::BodyEnded => return,
+            Event::Request(id, wire, out) => (id, self.on_request(id, wire, out)),
+            Event::Frame(id, None, frame) => (id, self.on_control(id, frame)),
+            Event::Frame(id, Some(wire), frame) => (id, self.on_stream(id, wire, frame)),
+        };
+        match applied {
+            Ok(()) => {}
+            // A tunnel that met another session is closed; that is no failure.
+            Err(Closed::AnotherSession) => {
+                self.progress.refused += 1;
+                self.close(id, H3_NO_ERROR, b"another session");
             }
-            Event::Frame(id, frame) => match self.on_frame(id, frame) {
-                Ok(bytes) => return bytes,
-                // A tunnel that met another session is closed; that is no failure.
-                Err(Closed::AnotherSession) => {
-                    self.progress.refused += 1;
-                    self.close(id, H3_NO_ERROR, b"another session");
-                }
-                // A peer that breaks the session loses the tunnel.
-                Err(Closed::Broken(failure)) => {
-                    self.state.fail(failure);
-                    self.close(id, SEVERED, b"session");
-                }
-            },
+            // A peer that breaks the session loses the tunnel.
+            Err(Closed::Broken(failure)) => {
+                self.state.fail(failure);
+                self.close(id, SEVERED, b"session");
+            }
         }
-        None
     }
 
-    fn on_frame(&mut self, id: u64, frame: Frame) -> Result<Option<Bytes>, Closed> {
+    /// A stream's request on a tunnel this side pitched: the stream must be one the peer may
+    /// open, or one of this side's.
+    fn on_request(
+        &mut self,
+        id: u64,
+        wire: Wire,
+        out: mpsc::UnboundedSender<Frame>,
+    ) -> Result<(), Closed> {
         let Some(link) = self.links.get_mut(&id) else {
-            return Ok(None);
+            return Ok(());
+        };
+        let stream = wire.id(link.pitched);
+        if !link.established() || link.requests.contains_key(&stream) {
+            return Err(BROKEN);
+        }
+        let mut book = self.streams.lock();
+        if !book.streams.contains_key(&stream) && !book.done.contains_key(&stream) {
+            let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
+            if !arrived {
+                return Err(BROKEN);
+            }
+        }
+        drop(book);
+        link.requests.insert(stream, Request::new(out));
+        Ok(())
+    }
+
+    fn on_control(&mut self, id: u64, frame: Frame) -> Result<(), Closed> {
+        let Some(link) = self.links.get_mut(&id) else {
+            return Ok(());
         };
         match frame {
             Frame::Hello(hello) => {
@@ -1539,7 +1766,7 @@ impl Pipe {
                     None => self.peer = Some((peer, rejoin_key.clone())),
                 }
                 link.state = Carriage::Joined;
-                // The catcher answers at once; the pitcher, once the catcher's `Ack` arrives.
+                // The catcher answers at once; the pitcher, once the catcher's `Ready` arrives.
                 if !self.progress.started() {
                     let mut keys = self.keys.lock().expect("catcher key lock");
                     if link.pitched {
@@ -1551,87 +1778,161 @@ impl Pipe {
                             }
                         }
                     } else {
-                        // This side's `Ack` may start the peer's session before this side
+                        // This side's `Ready` may start the peer's session before this side
                         // hears of it, so it looks for the peer under their key from now.
                         keys.others.retain(|(key, _)| *key != rejoin_key);
                         keys.others.push((rejoin_key, None));
                     }
                 }
                 if !link.pitched {
-                    link.send(Frame::Ack {
-                        received: self.progress.received,
-                        ended: self.peer_end == Some(self.progress.received),
-                    });
+                    link.send(Frame::Ready);
                 }
-                Ok(None)
+                Ok(())
             }
-            Frame::Data(offset, bytes) => {
-                if !link.established() || offset > self.progress.received {
+            Frame::Ready => {
+                if link.state != Carriage::Joined {
                     return Err(BROKEN);
                 }
-                let skip = (self.progress.received - offset) as usize;
-                if skip >= bytes.len() {
-                    // Resent.
-                    self.ack_due = true;
-                    return Ok(None);
-                }
-                if self
-                    .peer_end
-                    .is_some_and(|end| offset + bytes.len() as u64 > end)
-                {
-                    return Err(BROKEN);
-                }
-                let fresh = bytes.slice(skip..);
-                self.progress.received += fresh.len() as u64;
-                Ok(Some(fresh))
-            }
-            Frame::Ack { received, ended } => {
-                if link.state == Carriage::Ready {
-                    return Err(BROKEN);
-                }
-                let (first, pitched) = (link.state == Carriage::Joined, link.pitched);
                 link.state = Carriage::Carrying;
-                self.on_ack(received, ended)?;
-                if first {
-                    if pitched && let Some(link) = self.links.get(&id) {
-                        link.send(Frame::Ack {
-                            received: self.progress.received,
-                            ended: self.peer_end == Some(self.progress.received),
-                        });
-                    }
-                    self.establish(id);
+                if link.pitched {
+                    link.send(Frame::Ready);
                 }
-                Ok(None)
+                self.establish(id);
+                Ok(())
             }
-            Frame::End(total) => {
-                if !link.established()
-                    || total < self.progress.received
-                    || self.peer_end.is_some_and(|end| end != total)
+            Frame::Open(number) => {
+                // Only a tunnel's pitcher asks for a request.
+                if !link.established() || link.pitched {
+                    return Err(BROKEN);
+                }
+                let stream = StreamId {
+                    opener: Opener::Peer,
+                    number,
+                };
+                let mut book = self.streams.lock();
+                if !book.streams.contains_key(&stream)
+                    && !book.done.contains_key(&stream)
+                    && !book.arrive(number)
                 {
                     return Err(BROKEN);
                 }
-                self.peer_end = Some(total);
-                self.ack_due = true;
-                Ok(None)
+                drop(book);
+                if !link.requests.contains_key(&stream) {
+                    link.open(stream);
+                }
+                Ok(())
             }
+            Frame::Finish { heard } => {
+                if !link.established() {
+                    return Err(BROKEN);
+                }
+                let mut book = self.streams.lock();
+                // The peer cannot hold a `Finish` this side never sent.
+                if heard && !book.closed {
+                    return Err(BROKEN);
+                }
+                book.peer_finished = true;
+                self.peer_heard |= heard;
+                Ok(())
+            }
+            Frame::Data(..) | Frame::Ack { .. } | Frame::End(_) | Frame::Reset(_) => Err(BROKEN),
         }
     }
 
-    fn on_ack(&mut self, received: u64, ended: bool) -> Result<(), Closed> {
-        // `ended` says the peer holds this side's whole stream, which needs its `End`.
-        let whole = self.end_sent && received == self.progress.written;
-        if received > self.progress.written || (ended && !whole) {
+    fn on_stream(&mut self, id: u64, wire: Wire, frame: Frame) -> Result<(), Closed> {
+        if frame.is_control() {
             return Err(BROKEN);
         }
-        if received > self.progress.acked {
-            self.outbound
-                .advance((received - self.progress.acked) as usize);
-            self.progress.acked = received;
+        let Some(link) = self.links.get(&id) else {
+            return Ok(());
+        };
+        let stream = wire.id(link.pitched);
+        let window = self.window;
+        let mut book = self.streams.lock();
+        let book = &mut *book;
+        // A done stream has nothing more to take: the request is answered with what ended it.
+        let Some(buffer) = book.streams.get_mut(&stream) else {
+            return Ok(());
+        };
+        let reset = buffer.reset_sent.is_some() || buffer.reset_received.is_some();
+        match frame {
+            Frame::Data(offset, bytes) => {
+                if reset {
+                    return Ok(());
+                }
+                if offset > buffer.received {
+                    return Err(BROKEN);
+                }
+                let length = bytes.len() as u64;
+                if buffer.peer_end.is_some_and(|end| offset + length > end)
+                    || offset + length > buffer.acknowledged.saturating_add(window)
+                {
+                    return Err(BROKEN);
+                }
+                let skip = buffer.received - offset;
+                if skip >= length {
+                    // Resent.
+                    return Ok(());
+                }
+                let fresh = bytes.slice(skip as usize..);
+                let fresh_length = fresh.len() as u64;
+                buffer.received += fresh_length;
+                book.received += fresh_length;
+                if buffer.discard {
+                    buffer.read = buffer.received;
+                } else {
+                    buffer.inbound.push_back(fresh);
+                    book.arrived_for(stream);
+                }
+                Ok(())
+            }
+            Frame::Ack { received, ended } => {
+                if reset {
+                    return Ok(());
+                }
+                // `ended` says the peer holds this side's whole half, which needs its `End`.
+                let whole = buffer.end_sent && received == buffer.written;
+                if received > buffer.written || (ended && !whole) {
+                    return Err(BROKEN);
+                }
+                if received > buffer.acked {
+                    let delta = received - buffer.acked;
+                    buffer.outbound.advance(delta as usize);
+                    buffer.acked = received;
+                    book.unacked -= delta;
+                    book.acked += delta;
+                }
+                if ended {
+                    buffer.end_acked = true;
+                }
+                book.acked_for(stream);
+                Ok(())
+            }
+            Frame::End(total) => {
+                if reset {
+                    return Ok(());
+                }
+                if total < buffer.received || buffer.peer_end.is_some_and(|end| end != total) {
+                    return Err(BROKEN);
+                }
+                buffer.peer_end = Some(total);
+                book.arrived_for(stream);
+                Ok(())
+            }
+            Frame::Reset(code) => {
+                if buffer.reset_received.is_none() {
+                    buffer.reset_received = Some(code);
+                    // Answered with the same code, unless this side reset it first.
+                    if buffer.reset_sent.is_none() {
+                        buffer.reset_by_peer = true;
+                        buffer.reset_sent = Some(code);
+                    }
+                    book.drop_halves(stream);
+                }
+                Ok(())
+            }
+            Frame::Hello(_) | Frame::Ready | Frame::Open(_) | Frame::Finish { .. } => Err(BROKEN),
         }
-        if ended {
-            self.progress.end_acked = true;
-        }
-        Ok(())
     }
 
     fn establish(&mut self, id: u64) {
@@ -1652,7 +1953,6 @@ impl Pipe {
         }
         self.progress.established += 1;
         if let Some(link) = self.links.get_mut(&id) {
-            link.sent = self.progress.acked;
             link.decided = None;
         }
         if self.current.is_none() {
@@ -1671,12 +1971,12 @@ impl Pipe {
         self.release();
     }
 
-    /// Frees a pipe paired only by hearing its peer, never exchanging a byte, once no tunnel is
-    /// left where this side's acceptance may still be answered: with each one closed, no late
-    /// answer can establish a second session, so every tunnel this side accepted is with the
-    /// session it pairs with now.
+    /// Frees a session paired only by hearing its peer, never exchanging a byte, once no tunnel
+    /// is left where this side's acceptance may still be answered: with each one closed, no
+    /// late answer can establish a second session, so every tunnel this side accepted is with
+    /// the session it pairs with now.
     ///
-    /// The peer may still have started the session on this side's `Ack`, so the catcher keeps
+    /// The peer may still have started the session on this side's `Ready`, so the catcher keeps
     /// their key for as long as that peer would look for this side.
     fn release(&mut self) {
         if self.progress.started()
@@ -1698,8 +1998,10 @@ impl Pipe {
         }
     }
 
-    /// Sends what is due: this side's unsent bytes and end on the current tunnel, an
-    /// acknowledgement of what arrived, and the ends of the bodies once everything has.
+    /// Sends what is due on every carrying tunnel: the stream requests and `Open`s its streams
+    /// need, `Finish`, each stream's acknowledgement and unsent bytes and end on the current
+    /// tunnel, the answer on a done stream's request, and the ends of the bodies once
+    /// everything has arrived.
     fn pump(&mut self) {
         if self
             .current
@@ -1710,50 +2012,111 @@ impl Pipe {
                 .iter()
                 .find(|(_, link)| link.established())
                 .map(|(id, _)| *id);
-            if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
-                link.sent = self.progress.acked;
-                link.end_sent = false;
-                // The last acknowledgement may have been lost with the old tunnel.
-                self.ack_due = true;
+        }
+        let streams = self.streams.clone();
+        let mut book = streams.lock();
+        let book = &mut *book;
+        book.settle();
+
+        // Each carrying tunnel has a request for every stream that is not done.
+        // In the order they were opened, so a peer meets them in that order.
+        let mut live: Vec<StreamId> = book.streams.keys().copied().collect();
+        live.sort();
+        let (closed, heard) = (book.closed, book.peer_finished);
+        for link in self.links.values_mut().filter(|link| link.established()) {
+            for &id in &live {
+                if link.requests.contains_key(&id) {
+                    continue;
+                }
+                if !link.pitched {
+                    link.open(id);
+                } else if id.opener == Opener::Local && link.announced.insert(id.number) {
+                    link.send(Frame::Open(id.number));
+                }
+            }
+            if closed && link.finish_said != Some(heard) && link.out.is_some() {
+                link.send(Frame::Finish { heard });
+                link.finish_said = Some(heard);
             }
         }
-        if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
-            link.sent = link.sent.max(self.progress.acked);
-            while link.sent < self.progress.written {
-                let start = (link.sent - self.progress.acked) as usize;
-                let end = (start + DATA_LIMIT_BYTES).min(self.outbound.len());
-                let bytes = Bytes::copy_from_slice(&self.outbound[start..end]);
-                link.send(Frame::Data(link.sent, bytes));
-                link.sent += (end - start) as u64;
+
+        for _pass in 0..2 {
+            for (link_id, link) in &mut self.links {
+                let current = self.current == Some(*link_id);
+                for (id, request) in &mut link.requests {
+                    if request.out.is_none() {
+                        continue;
+                    }
+                    let Some(buffer) = book.streams.get_mut(id) else {
+                        // Done: answered with what ended it, then this side's body ends.
+                        match book.done.get(id) {
+                            Some(Done::Finished { peer_total }) if !request.ended_acked => {
+                                request.send(Frame::Ack {
+                                    received: *peer_total,
+                                    ended: true,
+                                });
+                            }
+                            Some(Done::Reset { code, .. }) if !request.reset_sent => {
+                                request.send(Frame::Reset(*code));
+                            }
+                            _ => {}
+                        }
+                        request.out = None;
+                        continue;
+                    };
+                    if let Some(code) = buffer.reset_sent {
+                        if !request.reset_sent {
+                            request.send(Frame::Reset(code));
+                            request.reset_sent = true;
+                        }
+                        continue;
+                    }
+                    let ended = buffer.read_all();
+                    let changed =
+                        buffer.read != buffer.acknowledged || ended != buffer.acknowledged_end;
+                    if !request.acked || (current && changed) {
+                        request.send(Frame::Ack {
+                            received: buffer.read,
+                            ended,
+                        });
+                        request.acked = true;
+                        request.ended_acked = ended;
+                        buffer.acknowledged = buffer.read;
+                        buffer.acknowledged_end = ended;
+                    }
+                    if !current {
+                        continue;
+                    }
+                    request.sent = request.sent.max(buffer.acked);
+                    while request.sent < buffer.written {
+                        let start = (request.sent - buffer.acked) as usize;
+                        let end = (start + DATA_LIMIT_BYTES).min(buffer.outbound.len());
+                        let bytes = Bytes::copy_from_slice(&buffer.outbound[start..end]);
+                        request.send(Frame::Data(request.sent, bytes));
+                        request.sent += (end - start) as u64;
+                    }
+                    if buffer.local_ended && !request.end_sent {
+                        request.send(Frame::End(buffer.written));
+                        request.end_sent = true;
+                        buffer.end_sent = true;
+                    }
+                }
             }
-            if self.progress.local_ended && !link.end_sent {
-                link.send(Frame::End(self.progress.written));
-                link.end_sent = true;
-                self.end_sent = true;
-            }
-            let ended = self.peer_end == Some(self.progress.received);
-            if self.ack_due
-                || self.progress.received > self.acknowledged
-                || (ended && !self.acknowledged_end)
-            {
-                link.send(Frame::Ack {
-                    received: self.progress.received,
-                    ended,
-                });
-                self.acknowledged = self.progress.received;
-                self.acknowledged_end = ended;
-                self.ack_due = false;
-            }
+            // What this pass made done is answered and its bodies ended in the next.
+            book.settle();
         }
-        if self.progress.local_ended && self.progress.end_acked && self.acknowledged_end {
+
+        if !self.finished
+            && book.closed
+            && book.peer_finished
+            && self.peer_heard
+            && book.streams.is_empty()
+        {
             self.finished = true;
-            // Each established tunnel's body ends, the final acknowledgement repeated on it, so a
-            // tunnel that came up late is not left waiting for the other side's end.
+            // Each established tunnel's control body ends, the final `Finish` repeated on it,
+            // so a tunnel that came up late is not left waiting for the other side's.
             for link in self.links.values_mut().filter(|link| link.established()) {
-                link.send(Frame::Ack {
-                    received: self.progress.received,
-                    ended: true,
-                });
+                link.send(Frame::Finish { heard: true });
                 link.fin();
             }
         }
@@ -1771,6 +2134,7 @@ mod tests {
 
     use super::*;
     use crate::PortalKey;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn manifest() -> Manifest {
         Manifest::from_files(
@@ -1827,41 +2191,130 @@ mod tests {
 
     const GROUP_KEY: [u8; 32] = [5; 32];
 
-    /// A pipe handed `tunnels` tunnels it caught, numbered from 0, and what it sends on each.
-    fn pipe(tunnels: u64) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
+    /// Bounds small enough for a test to reach.
+    const LIMITS: Session = Session {
+        stream_limit: 2,
+        stream_total: 4,
+        stream_window_bytes: 1 << 16,
+        session_window_bytes: 1 << 20,
+    };
+
+    /// A pipe handed tunnels, numbered from 0, and what it sends on each: its control frames,
+    /// and on a tunnel it caught, the stream requests it opens.
+    struct Bench {
+        pipe: Pipe,
+        sent: Vec<mpsc::UnboundedReceiver<Frame>>,
+        opened: Vec<mpsc::UnboundedReceiver<Opening>>,
+    }
+
+    impl Bench {
+        /// Opens a stream of this side's.
+        async fn open(&self) -> PortalStream {
+            self.pipe.streams.open().await.unwrap()
+        }
+
+        /// Hands the pipe `event`, then lets it send what is due.
+        fn event(&mut self, event: Event) {
+            self.pipe.on_event(event);
+            self.pipe.pump();
+        }
+
+        /// `peer`'s `Hello` and `Ready` on tunnel `id`, which then carries the session.
+        fn carry(&mut self, peer: &SessionKey, id: u64) {
+            self.event(Event::Frame(id, None, hello(peer, id)));
+            self.event(Event::Frame(id, None, Frame::Ready));
+            assert!(self.pipe.links[&id].established());
+        }
+
+        /// Every control frame sent on tunnel `id` since the last look.
+        fn control(&mut self, id: u64) -> Vec<Frame> {
+            drain(&mut self.sent[id as usize])
+        }
+
+        /// Every stream request opened on tunnel `id` since the last look.
+        fn requests(&mut self, id: u64) -> Vec<Opening> {
+            let mut opened = Vec::new();
+            while let Ok(opening) = self.opened[id as usize].try_recv() {
+                opened.push(opening);
+            }
+            opened
+        }
+
+        /// The catcher's request for `wire` on pitched tunnel `id`, and what it receives.
+        fn request(&mut self, id: u64, wire: Wire) -> mpsc::UnboundedReceiver<Frame> {
+            let (out, received) = mpsc::unbounded_channel();
+            self.event(Event::Request(id, wire, out));
+            received
+        }
+
+        fn frame(&mut self, id: u64, wire: Wire, frame: Frame) {
+            self.event(Event::Frame(id, Some(wire), frame));
+        }
+    }
+
+    fn drain(receiver: &mut mpsc::UnboundedReceiver<Frame>) -> Vec<Frame> {
+        let mut frames = Vec::new();
+        while let Ok(frame) = receiver.try_recv() {
+            frames.push(frame);
+        }
+        frames
+    }
+
+    /// A pipe handed `tunnels` tunnels it caught.
+    fn pipe(tunnels: u64) -> Bench {
         pipe_of(tunnels, false)
     }
 
-    /// A pipe handed `tunnels` tunnels, all pitched or all caught, and what it sends on each.
-    fn pipe_of(tunnels: u64, pitched: bool) -> (Pipe, Vec<mpsc::UnboundedReceiver<Frame>>) {
+    /// A pipe handed `tunnels` tunnels, all pitched or all caught.
+    fn pipe_of(tunnels: u64, pitched: bool) -> Bench {
         let state = Arc::new(Cell::new(PortalState::default(), None));
+        let streams = Streams::new(LIMITS);
         let mut pipe = Pipe::new(
             key(),
             Zeroizing::new(GROUP_KEY),
             (Adverts::default(), Keys::group()),
-            Lifecycle::from_ordered([0; 5]),
-            state,
+            (Lifecycle::from_ordered([0; 5]), LIMITS),
+            (state, streams),
         );
-        let sent = (0..tunnels)
-            .map(|id| {
-                let (out, sent) = mpsc::unbounded_channel();
-                let far = later(Instant::now(), Duration::from_secs(3_600));
-                pipe.links
-                    .insert(id, Link::new(pins(id), pitched, far, out));
-                sent
-            })
-            .collect();
-        (pipe, sent)
+        let (mut sent, mut opened) = (Vec::new(), Vec::new());
+        for id in 0..tunnels {
+            let (out, control) = mpsc::unbounded_channel();
+            let (opens, opening) = mpsc::unbounded_channel();
+            let far = later(Instant::now(), Duration::from_secs(3_600));
+            let opens = (!pitched).then_some(opens);
+            pipe.links
+                .insert(id, Link::new(pins(id), pitched, far, out, opens));
+            sent.push(control);
+            opened.push(opening);
+        }
+        Bench { pipe, sent, opened }
     }
-
-    const ACCEPTED: Frame = Frame::Ack {
-        received: 0,
-        ended: false,
-    };
 
     /// The session key `pipe` is paired with.
     fn paired(pipe: &Pipe) -> Option<[u8; 32]> {
         pipe.peer.as_ref().map(|(peer, _)| peer.session)
+    }
+
+    /// Stream `number` as a tunnel names it, by whether its catcher opened it.
+    fn wire(by_catcher: bool, number: u64) -> Wire {
+        Wire { by_catcher, number }
+    }
+
+    fn data(offset: u64, bytes: &'static [u8]) -> Frame {
+        Frame::Data(offset, Bytes::from_static(bytes))
+    }
+
+    fn ack(received: u64, ended: bool) -> Frame {
+        Frame::Ack { received, ended }
+    }
+
+    /// The failures `state` has recorded.
+    fn failures(state: &Observed<PortalState>) -> Vec<crate::Event<PortalStatus>> {
+        state
+            .journal()
+            .into_iter()
+            .filter(|event| matches!(event, crate::Event::FailureOccurred(_)))
+            .collect()
     }
 
     #[test]
@@ -1875,6 +2328,10 @@ mod tests {
                 ended: true,
             },
             Frame::End(14),
+            Frame::Ready,
+            Frame::Open(3),
+            Frame::Finish { heard: true },
+            Frame::Reset(7),
         ];
         let body: Vec<u8> = frames.iter().flat_map(|frame| frame.encode()).collect();
         for size in [1, 3, 64, body.len()] {
@@ -1898,6 +2355,9 @@ mod tests {
         bare_hello.extend([1; 32]);
         let empty_data = [0, 0, 0, 9, DATA, 0, 0, 0, 0, 0, 0, 0, 0];
         let bad_ack = [0, 0, 0, 10, ACK, 0, 0, 0, 0, 0, 0, 0, 1, 2];
+        let long_ready = [0, 0, 0, 2, READY, 0];
+        let bad_finish = [0, 0, 0, 2, FINISH, 2];
+        let short_open = [0, 0, 0, 2, OPEN, 1];
         for body in [
             &oversized[..],
             &empty,
@@ -1905,6 +2365,9 @@ mod tests {
             &bare_hello,
             &empty_data,
             &bad_ack,
+            &long_ready,
+            &bad_finish,
+            &short_open,
         ] {
             assert!(Decoder::default().push(body).is_none(), "{body:?}");
         }
@@ -2007,14 +2470,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_tunnel_joins_a_session_only_by_the_peers_signature_of_its_own_pins() {
-        let (mut pipe, mut sent) = pipe(5);
-        let mut state = pipe.state.observe();
+        let mut bench = pipe(5);
+        let mut state = bench.pipe.state.observe();
         let (peer, member) = (key(), key());
         // The session starts with `peer` on tunnel 0.
-        for frame in [hello(&peer, 0), ACCEPTED] {
-            assert_eq!(pipe.on_event(Event::Frame(0, frame)), None);
-        }
-        assert!(pipe.links[&0].established());
+        bench.carry(&peer, 0);
 
         // The peer's `Hello` of tunnel 0, replayed on tunnel 1.
         let replayed = hello(&peer, 0);
@@ -2024,20 +2484,18 @@ mod tests {
         };
         renamed[..peer.public().len()].copy_from_slice(peer.public());
         // This side's own `Hello` of tunnel 3, sent back to it.
-        let returned = Frame::Hello(pipe.key.hello(&pins(3)));
+        let returned = Frame::Hello(bench.pipe.key.hello(&pins(3)));
         for (id, frame) in [(1, replayed), (2, Frame::Hello(renamed)), (3, returned)] {
-            assert_eq!(pipe.on_event(Event::Frame(id, frame)), None);
-            assert!(!pipe.links.contains_key(&id), "tunnel {id} is cut");
-            assert!(sent[id as usize].try_recv().is_err(), "nothing answers it");
+            bench.event(Event::Frame(id, None, frame));
+            assert!(!bench.pipe.links.contains_key(&id), "tunnel {id} is cut");
+            assert!(bench.control(id).is_empty(), "nothing answers it");
         }
 
         // The peer's `Hello` of tunnel 4 joins it.
-        for frame in [hello(&peer, 4), ACCEPTED] {
-            assert_eq!(pipe.on_event(Event::Frame(4, frame)), None);
-        }
-        assert!(pipe.links[&4].established());
-        assert_eq!(paired(&pipe), Some(*peer.public()));
-        assert_eq!((pipe.progress.established, pipe.progress.refused), (2, 0));
+        bench.carry(&peer, 4);
+        assert_eq!(paired(&bench.pipe), Some(*peer.public()));
+        let progress = bench.pipe.progress;
+        assert_eq!((progress.established, progress.refused), (2, 0));
         assert_eq!(
             state.wait_for_failure().await.ok(),
             Some(Failure::PeerNotAuthorized)
@@ -2059,42 +2517,42 @@ mod tests {
 
     #[test]
     fn a_session_finds_its_peer_under_their_own_key_once_it_starts() {
-        let (mut pipe, _sent) = pipe(2);
+        let mut bench = pipe(2);
         let (peer, member) = (key(), key());
         let shared = peer
-            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .rejoin_key(&bench.pipe.key.public_keys(), &GROUP_KEY)
             .unwrap();
 
         // Paired, with nothing passed: it publishes under the group key, and catches under it
         // and under the key its peer would start the session with.
-        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
         assert_eq!(
-            discovery(&pipe),
+            discovery(&bench.pipe),
             (None, true, vec![(shared.clone(), false)])
         );
         // A tunnel is established: the session has started, and uses its own key alone.
-        pipe.on_event(Event::Frame(0, ACCEPTED));
+        bench.event(Event::Frame(0, None, Frame::Ready));
         let started = (Some(shared.clone()), false, vec![(shared, false)]);
-        assert_eq!(discovery(&pipe), started);
+        assert_eq!(discovery(&bench.pipe), started);
         // Another member's `Hello` changes nothing.
-        pipe.on_event(Event::Frame(1, hello(&member, 1)));
-        assert_eq!(discovery(&pipe), started);
+        bench.event(Event::Frame(1, None, hello(&member, 1)));
+        assert_eq!(discovery(&bench.pipe), started);
     }
 
     #[test]
     fn an_end_keeps_looking_for_a_peer_that_may_have_started_without_it() {
-        let (mut pipe, _sent) = pipe(1);
+        let mut bench = pipe(1);
         let peer = key();
         let shared = peer
-            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .rejoin_key(&bench.pipe.key.public_keys(), &GROUP_KEY)
             .unwrap();
         // This end accepted the peer, and the tunnel was lost before the peer's answer came.
-        // The peer may hold this side's `Ack`, and so have started.
-        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
-        pipe.on_event(Event::Down(0));
-        assert_eq!(paired(&pipe), None);
+        // The peer may hold this side's `Ready`, and so have started.
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
+        bench.event(Event::Down(0));
+        assert_eq!(paired(&bench.pipe), None);
         // It is free to pair with anyone, and still catches under that peer's key for a while.
-        assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+        assert_eq!(discovery(&bench.pipe), (None, true, vec![(shared, true)]));
     }
 
     #[tokio::test]
@@ -2106,19 +2564,19 @@ mod tests {
             .publish_with(pitcher.local_addresses().to_vec(), None, None)
             .unwrap();
         let published = publication.state();
-        let (mut pipe, _sent) = pipe(1);
-        pipe.advert.lock().unwrap().publication = Some(publication);
+        let mut bench = pipe(1);
+        bench.pipe.advert.lock().unwrap().publication = Some(publication);
         let peer = key();
 
-        // Joined, with no `Ack` yet: the session has not started, and its publication stands.
-        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        // Joined, with no `Ready` yet: the session has not started, and its publication stands.
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
         assert_eq!(published.now().status, PublicationStatus::Active);
-        // The `Ack` starts the session. By the time the pipe has taken it in, with no publisher
-        // running at all, nothing is published under the group key.
-        pipe.on_event(Event::Frame(0, ACCEPTED));
+        // The `Ready` starts the session. By the time the pipe has taken it in, with no
+        // publisher running at all, nothing is published under the group key.
+        bench.event(Event::Frame(0, None, Frame::Ready));
         assert_eq!(published.now().status, PublicationStatus::Retired);
         assert!(member.publications.lock().unwrap().is_empty());
-        let advert = pipe.advert.lock().unwrap();
+        let advert = bench.pipe.advert.lock().unwrap();
         assert!(advert.publication.is_none());
         assert!(
             advert.key.is_some(),
@@ -2127,45 +2585,44 @@ mod tests {
     }
 
     #[test]
-    fn every_ack_sent_before_the_start_leaves_the_end_looking_for_that_peer() {
-        // The peer is heard first on a tunnel this side pitched, where this side sends no `Ack`
-        // yet, and then on one it caught, where it does.
-        let (mut pipe, mut sent) = pipe(2);
-        pipe.links.get_mut(&0).unwrap().pitched = true;
+    fn every_ready_sent_before_the_start_leaves_the_end_looking_for_that_peer() {
+        // The peer is heard first on a tunnel this side pitched, where this side sends no
+        // `Ready` yet, and then on one it caught, where it does.
+        let mut bench = pipe(2);
+        bench.pipe.links.get_mut(&0).unwrap().pitched = true;
         let peer = key();
         let shared = peer
-            .rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
+            .rejoin_key(&bench.pipe.key.public_keys(), &GROUP_KEY)
             .unwrap();
 
-        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
-        assert!(sent[0].try_recv().is_err());
-        assert_eq!(discovery(&pipe), (None, true, vec![]));
-        pipe.on_event(Event::Frame(1, hello(&peer, 1)));
-        assert_eq!(sent[1].try_recv().ok(), Some(ACCEPTED));
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
+        assert!(bench.control(0).is_empty());
+        assert_eq!(discovery(&bench.pipe), (None, true, vec![]));
+        bench.event(Event::Frame(1, None, hello(&peer, 1)));
+        assert_eq!(bench.control(1), [Frame::Ready]);
         assert_eq!(
-            discovery(&pipe),
+            discovery(&bench.pipe),
             (None, true, vec![(shared.clone(), false)])
         );
-        // Both tunnels are lost before the peer answers: it may have started on that `Ack`.
-        pipe.on_event(Event::Down(0));
-        pipe.on_event(Event::Down(1));
-        assert_eq!(paired(&pipe), None);
-        assert_eq!(discovery(&pipe), (None, true, vec![(shared, true)]));
+        // Both tunnels are lost before the peer answers: it may have started on that `Ready`.
+        bench.event(Event::Down(0));
+        bench.event(Event::Down(1));
+        assert_eq!(paired(&bench.pipe), None);
+        assert_eq!(discovery(&bench.pipe), (None, true, vec![(shared, true)]));
     }
 
     #[tokio::test]
     async fn a_tunnel_that_does_not_come_to_carry_the_session_in_time_is_closed() {
-        let (mut pipe, _sent) = pipe(3);
-        let mut state = pipe.state.observe();
+        let mut bench = pipe(3);
+        let mut state = bench.pipe.state.observe();
         let peer = key();
         let now = Instant::now();
         let (due, later_on) = (now + Duration::from_secs(1), now + Duration::from_secs(5));
-        // Tunnel 0 carries the session. Tunnel 1 is joined and waits for the peer's `Ack`, and
-        // tunnel 2 has heard nothing.
-        for frame in [hello(&peer, 0), ACCEPTED] {
-            pipe.on_event(Event::Frame(0, frame));
-        }
-        pipe.on_event(Event::Frame(1, hello(&peer, 1)));
+        // Tunnel 0 carries the session. Tunnel 1 is joined and waits for the peer's `Ready`,
+        // and tunnel 2 has heard nothing.
+        bench.carry(&peer, 0);
+        bench.event(Event::Frame(1, None, hello(&peer, 1)));
+        let pipe = &mut bench.pipe;
         for (id, join_by) in [(0, due), (1, due), (2, later_on)] {
             pipe.links.get_mut(&id).unwrap().join_by = join_by;
         }
@@ -2189,30 +2646,30 @@ mod tests {
     fn a_caught_tunnels_catcher_hears_once_it_is_established_or_gone() {
         use oneshot::error::TryRecvError;
 
-        let (mut pipe, _sent) = pipe(2);
+        let mut bench = pipe(2);
         let peer = key();
         let mut settled: Vec<_> = (0..2)
             .map(|id| {
                 let (decided, settled) = oneshot::channel();
-                pipe.links.get_mut(&id).unwrap().decided = Some(decided);
+                bench.pipe.links.get_mut(&id).unwrap().decided = Some(decided);
                 settled
             })
             .collect();
 
-        // Joined, with the peer's `Ack` still to come: its catcher still waits.
-        pipe.on_event(Event::Frame(0, hello(&peer, 0)));
+        // Joined, with the peer's `Ready` still to come: its catcher still waits.
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
         assert_eq!(settled[0].try_recv(), Err(TryRecvError::Empty));
-        // Established: the catcher may knock again once the pipe has no tunnel.
-        pipe.on_event(Event::Frame(0, ACCEPTED));
+        // Established: the catcher may knock again once the session has no tunnel.
+        bench.event(Event::Frame(0, None, Frame::Ready));
         assert_eq!(settled[0].try_recv(), Err(TryRecvError::Closed));
         // Gone before it was established: the catcher knocks again.
         assert_eq!(settled[1].try_recv(), Err(TryRecvError::Empty));
-        pipe.on_event(Event::Down(1));
+        bench.event(Event::Down(1));
         assert_eq!(settled[1].try_recv(), Err(TryRecvError::Closed));
     }
 
     #[test]
-    fn a_pitcher_acknowledges_only_once_its_catcher_has() {
+    fn a_pitcher_says_ready_only_once_its_catcher_has() {
         let peer = key();
         let shared = |pipe: &Pipe| {
             peer.rejoin_key(&pipe.key.public_keys(), &GROUP_KEY)
@@ -2221,25 +2678,28 @@ mod tests {
 
         // The catcher answers the pitcher's `Hello` at once, and from then looks for a peer that
         // may start without it.
-        let (mut caught, mut sent) = pipe_of(1, false);
-        caught.on_event(Event::Frame(0, hello(&peer, 0)));
-        assert_eq!(sent[0].try_recv().ok(), Some(ACCEPTED));
-        let candidate = shared(&caught);
-        assert_eq!(discovery(&caught), (None, true, vec![(candidate, false)]));
-
-        // The pitcher says nothing to the catcher's `Hello`: no `Ack` of its own can start the
-        // catcher's session before its own, so it has no one to look for yet.
-        let (mut pitched, mut sent) = pipe_of(1, true);
-        pitched.on_event(Event::Frame(0, hello(&peer, 0)));
-        assert!(sent[0].try_recv().is_err());
-        assert_eq!(discovery(&pitched), (None, true, vec![]));
-        // The catcher's `Ack` starts the pitcher's session, and only then does it answer.
-        pitched.on_event(Event::Frame(0, ACCEPTED));
-        assert!(pitched.links[&0].established());
-        assert_eq!(sent[0].try_recv().ok(), Some(ACCEPTED));
-        let started = shared(&pitched);
+        let mut caught = pipe_of(1, false);
+        caught.event(Event::Frame(0, None, hello(&peer, 0)));
+        assert_eq!(caught.control(0), [Frame::Ready]);
+        let candidate = shared(&caught.pipe);
         assert_eq!(
-            discovery(&pitched),
+            discovery(&caught.pipe),
+            (None, true, vec![(candidate, false)])
+        );
+
+        // The pitcher says nothing to the catcher's `Hello`: no `Ready` of its own can start the
+        // catcher's session before its own, so it has no one to look for yet.
+        let mut pitched = pipe_of(1, true);
+        pitched.event(Event::Frame(0, None, hello(&peer, 0)));
+        assert!(pitched.control(0).is_empty());
+        assert_eq!(discovery(&pitched.pipe), (None, true, vec![]));
+        // The catcher's `Ready` starts the pitcher's session, and only then does it answer.
+        pitched.event(Event::Frame(0, None, Frame::Ready));
+        assert!(pitched.pipe.links[&0].established());
+        assert_eq!(pitched.control(0), [Frame::Ready]);
+        let started = shared(&pitched.pipe);
+        assert_eq!(
+            discovery(&pitched.pipe),
             (Some(started.clone()), false, vec![(started, false)])
         );
     }
@@ -2247,47 +2707,93 @@ mod tests {
     #[tokio::test]
     async fn a_message_outside_the_rules_closes_its_tunnel() {
         let peer = key();
-        let joined = || hello(&peer, 0);
-        let data = |offset| Frame::Data(offset, Bytes::from_static(b"x"));
-        // What reaches one tunnel, the last message breaking a rule of Step 12.
+        let joined = || Event::Frame(0, None, hello(&peer, 0));
+        let ready = || Event::Frame(0, None, Frame::Ready);
+        let control = |frame| Event::Frame(0, None, frame);
+        let theirs = wire(false, 1);
+        let on_theirs = |frame| Event::Frame(0, Some(theirs), frame);
+        // What reaches one tunnel this side caught, the last message breaking a rule of
+        // Step 12. On it, the peer's stream 1 is `p/1`.
         let cases = [
-            // The conversation, or its acknowledgement, before any `Hello`.
-            vec![data(0)],
-            vec![Frame::End(0)],
-            vec![ACCEPTED],
-            // A second `Hello`.
+            // The control conversation before any `Hello`, or out of turn.
+            vec![ready()],
+            vec![control(Frame::Open(1))],
             vec![joined(), joined()],
-            // `Data` before this side's `Ack` could arrive.
-            vec![joined(), data(0)],
+            vec![joined(), control(Frame::Open(1))],
+            vec![joined(), ready(), ready()],
+            vec![joined(), control(Frame::Finish { heard: false })],
+            // A `Finish` that says it holds one this side never sent.
+            vec![joined(), ready(), control(Frame::Finish { heard: true })],
+            // A stream's message on the control request.
+            vec![joined(), ready(), control(data(0, b"x"))],
+            vec![joined(), ready(), control(Frame::Reset(0))],
+            // An `Open` of a number past `stream_total`, or of none.
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(LIMITS.stream_total + 1)),
+            ],
+            vec![joined(), ready(), control(Frame::Open(0))],
+            // A control message on a stream's request.
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(Frame::Ready),
+            ],
+            // `Data` that leaves a gap, runs past the half's end, or past the window.
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(data(1, b"x")),
+            ],
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(Frame::End(0)),
+                on_theirs(data(0, b"x")),
+            ],
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(Frame::Data(
+                    0,
+                    Bytes::from(vec![0; LIMITS.stream_window_bytes as usize + 1]),
+                )),
+            ],
+            // A half whose length changes.
+            vec![
+                joined(),
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(Frame::End(1)),
+                on_theirs(Frame::End(2)),
+            ],
             // An `Ack` of bytes never sent, or of an end never sent.
             vec![
                 joined(),
-                Frame::Ack {
-                    received: 1,
-                    ended: false,
-                },
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(ack(1, false)),
             ],
             vec![
                 joined(),
-                Frame::Ack {
-                    received: 0,
-                    ended: true,
-                },
+                ready(),
+                control(Frame::Open(1)),
+                on_theirs(ack(0, true)),
             ],
-            // `Data` that leaves a gap, or runs past the stream's end.
-            vec![joined(), ACCEPTED, data(1)],
-            vec![joined(), ACCEPTED, Frame::End(0), data(0)],
-            // A stream whose length changes.
-            vec![joined(), ACCEPTED, Frame::End(1), Frame::End(2)],
         ];
-        for frames in cases {
-            let (mut pipe, _sent) = pipe(1);
-            let mut state = pipe.state.observe();
-            let shown = format!("{frames:?}");
-            for frame in frames {
-                assert_eq!(pipe.on_event(Event::Frame(0, frame)), None, "{shown}");
+        for (case, events) in cases.into_iter().enumerate() {
+            let mut bench = pipe(1);
+            let mut state = bench.pipe.state.observe();
+            let shown = format!("case {case}");
+            for event in events {
+                bench.event(event);
             }
-            assert!(pipe.links.is_empty(), "the tunnel is closed: {shown}");
+            assert!(bench.pipe.links.is_empty(), "the tunnel is closed: {shown}");
             assert_eq!(
                 state.wait_for_failure().await.ok(),
                 Some(Failure::InvalidMessage),
@@ -2295,44 +2801,331 @@ mod tests {
             );
         }
 
-        // A body that leaves the schema fails. One that ends before both `End`s are
-        // acknowledged closes its tunnel with no failure: the peer's last `Ack` may be on
-        // another tunnel.
-        for (event, fails) in [(Event::Malformed(0), true), (Event::BodyEnded(0), false)] {
-            let (mut pipe, _sent) = pipe(1);
-            let state = pipe.state.observe();
-            for frame in [joined(), ACCEPTED] {
-                assert_eq!(pipe.on_event(Event::Frame(0, frame)), None);
-            }
-            assert_eq!(pipe.on_event(event), None);
-            assert!(pipe.links.is_empty());
-            let failures: Vec<_> = state
-                .journal()
-                .into_iter()
-                .filter(|event| matches!(event, crate::Event::FailureOccurred(_)))
-                .collect();
+        // A body that leaves the schema fails. One that ends changes nothing: the peer ends a
+        // body only once nothing more is due on it.
+        for (event, fails) in [(Event::Malformed(0), true), (Event::BodyEnded, false)] {
+            let mut bench = pipe(1);
+            let state = bench.pipe.state.observe();
+            bench.carry(&peer, 0);
+            bench.event(event);
+            assert_eq!(bench.pipe.links.is_empty(), fails);
             let expected = fails.then_some(crate::Event::FailureOccurred(Failure::InvalidMessage));
-            assert_eq!(failures, Vec::from_iter(expected));
+            assert_eq!(failures(&state), Vec::from_iter(expected));
         }
+    }
+
+    #[tokio::test]
+    async fn a_pitched_tunnel_takes_requests_only_for_streams_that_may_be_open() {
+        let peer = key();
+        // On a tunnel this side pitched, the catcher's streams are `c/n` and this side's `p/n`.
+        let cases: [(&str, Vec<Wire>); 4] = [
+            (
+                "one of this side's that it never opened",
+                vec![wire(false, 1)],
+            ),
+            ("the same stream twice", vec![wire(true, 1), wire(true, 1)]),
+            (
+                "more than stream_limit at once",
+                vec![wire(true, 1), wire(true, 2), wire(true, 3)],
+            ),
+            (
+                "a number past stream_total",
+                vec![wire(true, LIMITS.stream_total + 1)],
+            ),
+        ];
+        for (what, wires) in cases {
+            let mut bench = pipe_of(1, true);
+            let mut state = bench.pipe.state.observe();
+            bench.carry(&peer, 0);
+            let _requests: Vec<_> = wires
+                .into_iter()
+                .map(|wire| bench.request(0, wire))
+                .collect();
+            assert!(bench.pipe.links.is_empty(), "the tunnel is closed: {what}");
+            assert_eq!(
+                state.wait_for_failure().await.ok(),
+                Some(Failure::InvalidMessage),
+                "{what}"
+            );
+        }
+
+        // A request before the tunnel carries the session is refused too.
+        let mut bench = pipe_of(1, true);
+        bench.event(Event::Frame(0, None, hello(&peer, 0)));
+        let _request = bench.request(0, wire(true, 1));
+        assert!(bench.pipe.links.is_empty());
+    }
+
+    #[test]
+    fn a_tunnel_names_a_stream_by_who_opened_it_from_its_own_roles() {
+        let local = StreamId {
+            opener: Opener::Local,
+            number: 3,
+        };
+        let peer = StreamId {
+            opener: Opener::Peer,
+            number: 3,
+        };
+        // On a tunnel this side caught, its own stream is the catcher's; on one it pitched, the
+        // pitcher's. The peer's is the other.
+        assert_eq!(Wire::of(local, false).path(), "/c/3");
+        assert_eq!(Wire::of(local, true).path(), "/p/3");
+        assert_eq!(Wire::of(peer, false).path(), "/p/3");
+        assert_eq!(Wire::of(peer, true).path(), "/c/3");
+        // Each side reads the other's name back as the same stream.
+        for pitched in [false, true] {
+            for id in [local, peer] {
+                let named = Wire::parse(&Wire::of(id, pitched).path()).unwrap();
+                assert_eq!(named.id(pitched), id);
+                let mirrored = StreamId {
+                    opener: match id.opener {
+                        Opener::Local => Opener::Peer,
+                        Opener::Peer => Opener::Local,
+                    },
+                    ..id
+                };
+                assert_eq!(named.id(!pitched), mirrored);
+            }
+        }
+        for path in [
+            "/",
+            "/c/0",
+            "/c/01",
+            "/x/1",
+            "/c/1/",
+            "/c/",
+            "/c/+1",
+            "/c/18446744073709551616",
+        ] {
+            assert_eq!(Wire::parse(path), None, "{path}");
+        }
+    }
+
+    /// Takes every frame on each of `requests`, keyed by the stream's wire name.
+    fn take(requests: &mut [Opening]) -> HashMap<Wire, Vec<Frame>> {
+        requests
+            .iter_mut()
+            .map(|(wire, frames)| (*wire, drain(frames)))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn each_stream_travels_on_its_own_request_and_a_stalled_one_holds_back_no_other() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.control(0);
+        let (mut first, mut second) = (bench.open().await, bench.open().await);
+        first.write_all(b"one").await.unwrap();
+        second.write_all(b"two").await.unwrap();
+        bench.pipe.pump();
+
+        // The catcher opens a request for each of its streams, and each carries its own bytes,
+        // after its first `Ack`.
+        let mut requests = bench.requests(0);
+        let (one, two) = (wire(true, 1), wire(true, 2));
+        let sent = take(&mut requests);
+        assert_eq!(sent[&one], [ack(0, false), data(0, b"one")]);
+        assert_eq!(sent[&two], [ack(0, false), data(0, b"two")]);
+
+        // The peer fills the first stream's window, which its application never reads, and
+        // writes to the second, whose application reads at once.
+        let full = Bytes::from(vec![7; LIMITS.stream_window_bytes as usize]);
+        for offset in (0..full.len()).step_by(DATA_LIMIT_BYTES) {
+            let chunk = full.slice(offset..offset + DATA_LIMIT_BYTES);
+            bench.frame(0, one, Frame::Data(offset as u64, chunk));
+        }
+        bench.frame(0, two, data(0, b"hello"));
+        let mut read = [0; 5];
+        second.read_exact(&mut read).await.unwrap();
+        assert_eq!(&read, b"hello");
+        bench.pipe.pump();
+
+        // The second is acknowledged; the first, never read, holds its window and no more.
+        let sent = take(&mut requests);
+        assert_eq!(sent[&two], [ack(5, false)]);
+        assert!(sent[&one].is_empty());
+        bench.frame(0, one, data(LIMITS.stream_window_bytes, b"x"));
+        assert!(
+            bench.pipe.links.is_empty(),
+            "past the window breaks the rules"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_finishes_once_each_side_holds_the_others_end() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let mut stream = bench.open().await;
+        stream.write_all(b"hi").await.unwrap();
+        stream.shutdown().await.unwrap();
+        bench.pipe.pump();
+        let mut requests = bench.requests(0);
+        let ours = wire(true, 1);
+        assert_eq!(
+            take(&mut requests)[&ours],
+            [ack(0, false), data(0, b"hi"), Frame::End(2)]
+        );
+
+        // The peer acknowledges every byte and the end, and ends its own half empty.
+        bench.frame(0, ours, ack(2, true));
+        bench.frame(0, ours, Frame::End(0));
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty());
+        bench.pipe.pump();
+        // Done: this side acknowledged the peer's end, and its body on the request ended.
+        let book = bench.pipe.streams.lock();
+        assert!(book.streams.is_empty());
+        assert_eq!(
+            book.done.get(&stream.id()),
+            Some(&Done::Finished { peer_total: 0 })
+        );
+        drop(book);
+        let (_, frames) = &mut requests[0];
+        assert_eq!(drain(frames), [ack(0, true)]);
+        assert!(frames.is_closed() || frames.try_recv().is_err());
+        assert!(bench.pipe.links[&0].requests[&stream.id()].out.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_peers_streams_arrive_by_open_or_request_and_count_against_its_limit() {
+        let peer = key();
+        // On a tunnel this side catches, the pitcher's `Open` makes this side open the request.
+        let mut caught = pipe(1);
+        caught.carry(&peer, 0);
+        caught.event(Event::Frame(0, None, Frame::Open(1)));
+        let requests = caught.requests(0);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, wire(false, 1));
+        let taken = caught.pipe.streams.accept().await.unwrap();
+        assert_eq!(
+            taken.id(),
+            StreamId {
+                opener: Opener::Peer,
+                number: 1
+            }
+        );
+
+        // On one it pitches, the catcher's request brings the stream; a stream the peer resets
+        // no longer counts, so another may arrive in its place.
+        let mut pitched = pipe_of(1, true);
+        pitched.carry(&peer, 0);
+        let mut first = pitched.request(0, wire(true, 1));
+        let _second = pitched.request(0, wire(true, 2));
+        pitched.frame(0, wire(true, 1), Frame::Reset(9));
+        assert_eq!(drain(&mut first), [ack(0, false), Frame::Reset(9)]);
+        let _third = pitched.request(0, wire(true, 3));
+        assert!(pitched.pipe.links.contains_key(&0));
+        let book = pitched.pipe.streams.lock();
+        assert_eq!(book.arrived, 3);
+        assert_eq!(
+            book.done.get(&StreamId {
+                opener: Opener::Peer,
+                number: 1
+            }),
+            Some(&Done::Reset {
+                code: 9,
+                by_peer: true
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn opening_waits_while_this_side_holds_stream_limit_of_its_own() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let (first, _second) = (bench.open().await, bench.open().await);
+        let streams = bench.pipe.streams.clone();
+        let third = tokio::spawn(async move { streams.open().await.map(|stream| stream.id()) });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!third.is_finished(), "a third waits for room");
+
+        // The first is reset, and the peer answers: it no longer counts.
+        first.reset(5);
+        bench.pipe.pump();
+        let id = first.id();
+        let ours = Wire::of(id, false);
+        bench.frame(0, ours, Frame::Reset(5));
+        let opened = within("the third stream opened", third).await.unwrap();
+        assert_eq!(opened.unwrap().number, 3);
+        assert_eq!(
+            first.reset_by_peer(),
+            None,
+            "this side reset it, and the peer answered"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_and_reset_are_said_again_on_the_next_tunnel() {
+        let mut bench = pipe_of(2, true);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.control(0);
+        let (announced, reset) = (bench.open().await, bench.open().await);
+        bench.pipe.pump();
+        assert_eq!(bench.control(0), [Frame::Open(1), Frame::Open(2)]);
+        // The catcher opens the second's request, and this side resets it there; then the
+        // tunnel is lost before either answer comes.
+        let mut first = bench.request(0, wire(false, 2));
+        reset.reset(4);
+        bench.pipe.pump();
+        assert_eq!(drain(&mut first), [ack(0, false), Frame::Reset(4)]);
+        bench.event(Event::Down(0));
+
+        // On the next tunnel, `Open` again for both, and the `Reset` on its new request.
+        bench.carry(&peer, 1);
+        let control = bench.control(1);
+        assert!(control.contains(&Frame::Open(1)) && control.contains(&Frame::Open(2)));
+        let mut again = bench.request(1, wire(false, 2));
+        assert_eq!(drain(&mut again), [Frame::Reset(4)]);
+        let mut carried = bench.request(1, wire(false, 1));
+        assert_eq!(drain(&mut carried), [ack(0, false)]);
+        drop(announced);
+    }
+
+    #[tokio::test]
+    async fn a_session_finishes_once_each_side_heard_the_others_finish() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.control(0);
+        // Closed with nothing open: it says so, and waits to hear the peer's.
+        bench.pipe.streams.close();
+        bench.pipe.pump();
+        assert_eq!(bench.control(0), [Frame::Finish { heard: false }]);
+        assert!(!bench.pipe.finished);
+        // The peer's `Finish`, before it has heard this side's: this side says it heard.
+        bench.event(Event::Frame(0, None, Frame::Finish { heard: false }));
+        assert_eq!(bench.control(0), [Frame::Finish { heard: true }]);
+        assert!(!bench.pipe.finished);
+        // Now each has heard the other's: finished, and the control body ends.
+        bench.event(Event::Frame(0, None, Frame::Finish { heard: true }));
+        assert!(bench.pipe.finished);
+        assert_eq!(bench.control(0), [Frame::Finish { heard: true }]);
+        assert!(bench.pipe.links[&0].out.is_none());
     }
 
     #[test]
     fn a_late_acceptance_never_establishes_a_second_session() {
-        let (mut pipe, _sent) = pipe(3);
+        let mut bench = pipe(3);
         let (x, y) = (key(), key());
         // X is heard on tunnels 0 and 1 and closes tunnel 0 on this side before anything was
         // exchanged; Y, heard on 2, is another session, so its tunnel is closed, and its
         // acceptance, already on its way, lands nowhere; X's answer on 1 comes last.
         for event in [
-            Event::Frame(0, hello(&x, 0)),
-            Event::Frame(1, hello(&x, 1)),
+            Event::Frame(0, None, hello(&x, 0)),
+            Event::Frame(1, None, hello(&x, 1)),
             Event::Down(0),
-            Event::Frame(2, hello(&y, 2)),
-            Event::Frame(2, ACCEPTED),
-            Event::Frame(1, ACCEPTED),
+            Event::Frame(2, None, hello(&y, 2)),
+            Event::Frame(2, None, Frame::Ready),
+            Event::Frame(1, None, Frame::Ready),
         ] {
-            assert_eq!(pipe.on_event(event), None);
+            bench.event(event);
         }
+        let pipe = &bench.pipe;
         assert!(
             !pipe.links.contains_key(&2),
             "another session's tunnel is closed"
@@ -2346,26 +3139,26 @@ mod tests {
             .map(|(id, _)| *id)
             .collect();
         assert_eq!(carrying, [1]);
-        assert_eq!(paired(&pipe), Some(*x.public()));
+        assert_eq!(paired(pipe), Some(*x.public()));
     }
 
     #[test]
     fn a_pairing_whose_answer_can_no_longer_come_is_freed() {
-        let (mut pipe, _sent) = pipe(3);
+        let mut bench = pipe(3);
         let (x, y) = (key(), key());
         // X is heard on tunnels 0 and 1 and closes both before it answers on either, so nothing
         // can still establish with X, and Y pairs.
         for event in [
-            Event::Frame(0, hello(&x, 0)),
-            Event::Frame(1, hello(&x, 1)),
+            Event::Frame(0, None, hello(&x, 0)),
+            Event::Frame(1, None, hello(&x, 1)),
             Event::Down(0),
             Event::Down(1),
-            Event::Frame(2, hello(&y, 2)),
-            Event::Frame(2, ACCEPTED),
+            Event::Frame(2, None, hello(&y, 2)),
+            Event::Frame(2, None, Frame::Ready),
         ] {
-            assert_eq!(pipe.on_event(event), None);
+            bench.event(event);
         }
-        assert_eq!(paired(&pipe), Some(*y.public()));
-        assert!(pipe.links[&2].established());
+        assert_eq!(paired(&bench.pipe), Some(*y.public()));
+        assert!(bench.pipe.links[&2].established());
     }
 }

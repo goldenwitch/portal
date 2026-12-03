@@ -7,12 +7,14 @@ but cannot tell a pitch from random bytes
 
 ## Open a portal
 
-A portal is a pipe to one other member of its group. A member opens it with
-its group's secret `portal.key`, minted from a community
+A portal is a session with one other member of its group, and the session
+carries streams. A member opens a portal with its group's secret `portal.key`,
+minted from a community
 ([Step 1](spec/steps/01-mint-community.md),
 [Step 2](spec/steps/02-mint-portal.md)) by
 [`portal-cli`](portal-cli/README.md#workflow), and says how it finds its peer.
-The bytes written into one portal come out of the other.
+Either side can then open a stream, and the other side accepts it. Bytes
+written into a stream on one side come out of it on the other.
 
 ```text
 # Alice and Bob each hold a copy of the same portal.key.
@@ -20,8 +22,9 @@ The bytes written into one portal come out of the other.
 
 # Alice                                          # Bob
 portal = open("portal.key", pitch(alice_addr))   portal = open("portal.key", catch())
-portal.write("hello")                            text = portal.read()       # "hello"
-reply = portal.read()    # "hi"                  portal.write("hi")
+stream = portal.open_stream()                    stream = portal.accept_stream()
+stream.write("hello")                            text = stream.read()       # "hello"
+reply = stream.read()    # "hi"                  stream.write("hi")
 portal.close()                                   portal.close()
 ```
 
@@ -35,12 +38,18 @@ portal.close()                                   portal.close()
 Two portals meet when one pitches and the other catches. A portal that does
 both meets its peer whichever of the two can be reached.
 
-- `open` does not wait for the peer, and `write` waits only once about a
-  megabyte is unacknowledged: the bytes leave when the peer is found.
-- `read` waits for the peer's next bytes. A portal carries a stream, so one
-  `write` may arrive across several reads.
-- `close` ends the portal once what was written has arrived, and reports if
-  it did not.
+- `open` does not wait for the peer, and neither does `open_stream`. A
+  stream's `write` waits only once its community's `stream_window_bytes` are
+  unacknowledged on it, or `session_window_bytes` across the session: the
+  bytes leave when the peer is found.
+- Each stream is its own HTTP/3 request, and so its own QUIC stream. A stream
+  whose reader falls behind holds back only itself.
+- `read` waits for the peer's next bytes on that stream. A stream carries
+  bytes, so one `write` may arrive across several reads. `shutdown` ends this
+  side's half of a stream, and `reset` ends the whole stream at once.
+- `close` ends the session once its streams are done, and reports if they
+  were not. A side holds at most `stream_limit` of its own streams open at
+  once, and opens at most `stream_total` in all.
 - If the path between the two breaks, the portal finds its peer again. That
   shows as a pause, with no byte lost or repeated. It gives up after its
   community's `rejoin_budget_seconds`.
@@ -49,13 +58,16 @@ The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
 
 ```rust
 let find = Find::pitch(&["192.0.2.10:7000".parse()?]).and(Find::catch());
-let mut portal = Portal::open("portal.key", find)?;
-portal.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
+let portal = Portal::open("portal.key", find)?;
+let mut stream = portal.open_stream().await?;
+stream.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
+let theirs = portal.accept_stream().await; // the next stream the peer opened
 ```
 
 The [`open` example](portal/examples/open.rs) runs a portal as a pipe between
-standard input and standard output, and
-[`Portal`](portal/src/pipe.rs) says how a portal ends. The
+standard input and standard output, a stream each way.
+[`Portal`](portal/src/pipe.rs) says how a session ends, and
+[`PortalStream`](portal/src/stream.rs) how a stream does. The
 [specification](spec/index.md) says what happens inside.
 
 ## Repository map

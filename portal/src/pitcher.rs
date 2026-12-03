@@ -456,7 +456,7 @@ impl Pitcher {
             // handshake replaces it with one for its own keys, so this one never completes.
             let unreachable = TunnelKey::generate(member.parameters.protocol.pin)
                 .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?
-                .accept_config([0; 32], idle)
+                .accept_config([0; 32], idle, 1)
                 .0;
             let endpoint = quinn::Endpoint::new_with_abstract_socket(
                 EndpointConfig::default(),
@@ -897,6 +897,13 @@ async fn accept_handshakes(
     while handshakes.join_next().await.is_some() {}
 }
 
+/// The HTTP/3 requests a catcher may hold open on one tunnel: Step 12's control request, and one
+/// for each stream that either side may hold open.
+fn tunnel_requests(member: &Member) -> u64 {
+    let limit = member.key.manifest().settings().session.stream_limit;
+    limit.saturating_mul(2).saturating_add(1)
+}
+
 /// Step 11's `accept(admission)`, while the admission's publication is active.
 async fn handshake(
     member: &Member,
@@ -916,7 +923,10 @@ async fn handshake(
         incoming.ignore();
         return Err(inactive("before the handshake began"));
     }
-    let (config, check) = admission.tunnel_key.accept_config(admission.pin_c, idle);
+    let (config, check) =
+        admission
+            .tunnel_key
+            .accept_config(admission.pin_c, idle, tunnel_requests(member));
     let connecting = incoming
         .accept_with(Arc::new(config))
         .map_err(|error| Error::new(Failure::InvalidState, error.to_string()))?;

@@ -9,6 +9,7 @@ mod pitcher;
 mod platform;
 mod scrivener;
 mod state;
+mod stream;
 pub mod transport;
 mod tunnel;
 
@@ -45,6 +46,7 @@ pub use portal_core::{
 };
 pub use quinn;
 pub use state::{Contract, Event, Observed, Status, Unreachable};
+pub use stream::{Opener, PortalStream, StreamId};
 pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
 use portal_core::parameters::Parameters;

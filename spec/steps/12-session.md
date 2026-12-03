@@ -92,8 +92,8 @@ says the sender has taken its peer's half below `received`, and, with `ended`
 1, all of it. A side MAY acknowledge less than it holds, and so bounds what
 its peer sends next.
 
-- A side MUST send an `Ack` first on each stream request, and again whenever
-  what it says changes.
+- A side MUST send an `Ack` first on each stream request, unless it sends a
+  `Reset` there, and again whenever what it says changes.
 - A side MUST send its half of a stream on a request in order, from an offset
   its peer has acknowledged, and MUST NOT send a byte at or past the offset its
   peer has acknowledged plus `stream_window_bytes`.
@@ -123,8 +123,8 @@ it: the `Ack` of the peer's whole half, or a `Reset`.
   pitcher MUST send `Open` for each stream it opened that is not done for it
   and has no request there.
 - A catcher MUST NOT open a stream request on a tunnel that is not carrying.
-  A pitcher MUST fail a stream request for a `p/n` it has not sent in an
-  `Open`, with `InvalidMessage`.
+  A pitcher MUST fail a second request for one stream on a tunnel, and a
+  request for a `p/n` it has not opened, with `InvalidMessage`.
 - A stream counts against its opener's `stream_limit` until the opener holds
   the other side's `End` and that side's `Ack` of its own `End`, or until the
   opener has received a `Reset` on it. The other side counts it until it has

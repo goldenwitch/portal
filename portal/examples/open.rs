@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! A portal as a pipe between standard input and standard output. `--listen` has it be found,
-//! `--catch` has it look for its peer, and it can do both:
+//! A portal as a pipe between standard input and standard output: each side opens one stream and
+//! writes standard input to it, and copies the stream its peer opened to standard output.
+//! `--listen` has it be found, `--catch` has it look for its peer, and it can do both:
 //!
 //! ```sh
 //! echo hello | cargo run -p portal --example open -- portal.key --listen 192.0.2.10:7000
@@ -8,10 +9,10 @@
 //! ```
 //!
 //! It needs the community's Dropspots running, and reports to standard error, ending with the
-//! pipe's final state.
+//! session's final state.
 
 use std::{
-    error::Error, net::SocketAddr, path::Path, path::PathBuf, process::ExitCode, time::Duration,
+    error::Error, io, net::SocketAddr, path::Path, path::PathBuf, process::ExitCode, time::Duration,
 };
 
 use clap::Parser;
@@ -32,7 +33,7 @@ struct Arguments {
     /// Look for the peer.
     #[arg(long)]
     catch: bool,
-    /// Give up when the pipe has not ended after this many seconds.
+    /// Give up when the session has not ended after this many seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 600)]
     timeout: u64,
 }
@@ -63,9 +64,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// Carries both directions until each has ended and the pipe has.
+/// Carries both directions until each has ended and the session has.
 async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn Error>> {
-    let mut portal = Portal::open(key, find)?;
+    let portal = Portal::open(key, find)?;
     let mut state = portal.state();
     if !portal.local_addresses().is_empty() {
         eprintln!(
@@ -83,14 +84,20 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
     let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let carried = {
-        let (mut from_portal, mut into_portal) = tokio::io::split(&mut portal);
+        // This side's stream carries standard input; the peer reads it and writes nothing back.
         let input = async {
-            tokio::io::copy(&mut tokio::io::stdin(), &mut into_portal).await?;
-            into_portal.shutdown().await
+            let mut ours = portal.open_stream().await?;
+            tokio::io::copy(&mut tokio::io::stdin(), &mut ours).await?;
+            ours.shutdown().await
         };
+        // The peer's stream carries its standard input to standard output.
         let output = async {
+            let mut theirs = portal.accept_stream().await.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "the session ended first")
+            })?;
+            theirs.shutdown().await?;
             let mut stdout = tokio::io::stdout();
-            tokio::io::copy(&mut from_portal, &mut stdout).await?;
+            tokio::io::copy(&mut theirs, &mut stdout).await?;
             stdout.flush().await
         };
         tokio::select! {
@@ -103,7 +110,7 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
         Some(Ok(_)) => portal.close(),
         _ => portal.abort(),
     }
-    // Once aborted, the pipe settles by the time the writes still in flight pass their request
+    // Once aborted, the session settles by the time the writes still in flight pass their request
     // deadline.
     let report = tokio::select! {
         report = state.settled() => report,
@@ -119,11 +126,11 @@ async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn E
             Ok(())
         }
         _ if timed_out => Err(format!(
-            "the pipe did not end within {} s: {report:?}",
+            "the session did not end within {} s: {report:?}",
             timeout.as_secs()
         )
         .into()),
         (Some(Err(error)), _) => Err(format!("{error}: {report:?}").into()),
-        (_, end) => Err(format!("the pipe ended {end:?}: {report:?}").into()),
+        (_, end) => Err(format!("the session ended {end:?}: {report:?}").into()),
     }
 }

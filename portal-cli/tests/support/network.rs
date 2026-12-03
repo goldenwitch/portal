@@ -23,8 +23,8 @@ use portal::{
     },
     h3, h3_quinn, http,
     manifest::{
-        Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum, Session,
-        Version,
+        Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum,
+        Session, Version,
     },
     quinn,
     transport::TunnelKey,

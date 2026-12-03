@@ -642,6 +642,34 @@ fn constraints_reject_settings_the_grammar_admits() {
             .iter()
             .any(|violation| violation.contains("window_rounds"))
     );
+    for (change, expected) in [
+        (
+            (|settings: &mut ManifestSettings| settings.session.stream_limit = 0)
+                as fn(&mut ManifestSettings),
+            "every [session] setting must be positive",
+        ),
+        (
+            |settings| settings.session.stream_total = settings.session.stream_limit - 1,
+            "stream_limit must be at most stream_total",
+        ),
+        (
+            |settings| {
+                settings.session.session_window_bytes = settings.session.stream_window_bytes - 1
+            },
+            "stream_window_bytes must be at most session_window_bytes",
+        ),
+        (
+            |settings| settings.session.stream_window_bytes = 16_383,
+            "stream_window_bytes must be at least data_limit_bytes",
+        ),
+    ] {
+        assert!(
+            violations(change)
+                .iter()
+                .any(|violation| violation == expected),
+            "{expected}"
+        );
+    }
 }
 
 #[test]

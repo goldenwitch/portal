@@ -60,6 +60,10 @@ fn crypto_provider() -> Arc<CryptoProvider> {
 
 /// QUIC transport settings: a `max_idle_timeout`, and with `keep_alive`, Step 11's keep-alive.
 fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
+    Arc::new(transport_config(idle_timeout, keep_alive))
+}
+
+fn transport_config(idle_timeout: Duration, keep_alive: bool) -> TransportConfig {
     let mut transport = TransportConfig::default();
     transport.max_idle_timeout(Some(
         IdleTimeout::try_from(idle_timeout).unwrap_or(IdleTimeout::from(VarInt::MAX)),
@@ -68,7 +72,7 @@ fn transport(idle_timeout: Duration, keep_alive: bool) -> Arc<TransportConfig> {
     if keep_alive && !idle_timeout.is_zero() {
         transport.keep_alive_interval(Some(idle_timeout / 2));
     }
-    Arc::new(transport)
+    transport
 }
 
 /// The unspecified address of `peer`'s family, on any port.
@@ -297,11 +301,14 @@ impl TunnelKey {
         (finish_client(tls, transport(idle_timeout, true)), check)
     }
 
-    /// The pitcher's side of Step 11: present this key and require the catcher's `pin_c`.
+    /// The pitcher's side of Step 11: present this key and require the catcher's `pin_c`. The
+    /// catcher may hold `requests` HTTP/3 requests open at once: Step 12's control request and
+    /// one for each stream.
     pub fn accept_config(
         &self,
         pin_c: Pin,
         idle_timeout: Duration,
+        requests: u64,
     ) -> (quinn::ServerConfig, PinCheck) {
         let check = PinCheck::new(pin_c, self.hash);
         let tls = rustls::ServerConfig::builder_with_provider(crypto_provider())
@@ -309,7 +316,9 @@ impl TunnelKey {
             .expect("the provider supports TLS 1.3")
             .with_client_cert_verifier(Arc::new(check.clone()))
             .with_cert_resolver(self.slot.clone());
-        (finish_server(tls, transport(idle_timeout, true)), check)
+        let mut transport = transport_config(idle_timeout, true);
+        transport.max_concurrent_bidi_streams(VarInt::from_u64(requests).unwrap_or(VarInt::MAX));
+        (finish_server(tls, Arc::new(transport)), check)
     }
 }
 
@@ -513,7 +522,7 @@ mod tests {
             TunnelKey::generate(Sha256).unwrap(),
             TunnelKey::generate(Sha256).unwrap(),
         );
-        let (server, server_check) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (server, server_check) = pitcher.accept_config(*catcher.pin(), IDLE, 1);
         let (address, served) = serve(server).await;
         let (client, client_check) = catcher.dial_config(*pitcher.pin(), IDLE);
         let _connection = dial(client, address).await.expect("a connection");
@@ -529,14 +538,14 @@ mod tests {
         );
         let other = TunnelKey::generate(Sha256).unwrap();
 
-        let (server, server_check) = pitcher.accept_config(*other.pin(), IDLE);
+        let (server, server_check) = pitcher.accept_config(*other.pin(), IDLE, 1);
         let (address, served) = serve(server).await;
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
         let _connection = dial(client, address).await;
         assert!(!served.await.unwrap());
         assert!(server_check.mismatched());
 
-        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE, 1);
         let (address, served) = serve(server).await;
         let (client, client_check) = catcher.dial_config(*other.pin(), IDLE);
         assert!(dial(client, address).await.is_none());
@@ -550,7 +559,7 @@ mod tests {
             TunnelKey::generate(Sha256).unwrap(),
             TunnelKey::generate(Sha256).unwrap(),
         );
-        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE, 1);
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
         drop(catcher);
         let (address, served) = serve(server).await;
@@ -558,7 +567,7 @@ mod tests {
         assert!(!served.await.unwrap(), "the catcher's key is gone");
 
         let catcher = TunnelKey::generate(Sha256).unwrap();
-        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE, 1);
         let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
         drop(pitcher);
         let (address, served) = serve(server).await;
@@ -575,7 +584,7 @@ mod tests {
             TunnelKey::generate(Sha256).unwrap(),
             TunnelKey::generate(Sha256).unwrap(),
         );
-        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE);
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE, 1);
         let (address, served) = serve(server).await;
         let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin(), Sha256))).with_no_client_auth();
         let _connection = dial(finish_client(tls, transport(IDLE, false)), address).await;
@@ -595,7 +604,7 @@ mod tests {
             &Sha256,
             &rcgen::PublicKeyData::subject_public_key_info(&key),
         );
-        let (server, _) = pitcher.accept_config(pin_c, IDLE);
+        let (server, _) = pitcher.accept_config(pin_c, IDLE, 1);
         let (address, served) = serve(server).await;
         let tls = client_tls(Arc::new(PinCheck::new(*pitcher.pin(), Sha256)))
             .with_client_auth_cert(
