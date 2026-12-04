@@ -5,6 +5,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use super::{MAX_DROPSPOTS, ManifestSettings, syntax};
+use crate::session::DATA_LIMIT_BYTES;
 
 /// The bound on every `uint`.
 pub(super) const MAX_UINT: u64 = i64::MAX as u64;
@@ -17,6 +18,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         }
     };
     let community = &settings.community;
+    let session = &settings.session;
 
     require(
         syntax::uri(&settings.name),
@@ -50,6 +52,7 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
         numbers
             .into_iter()
             .chain(settings.lifecycle.named().map(|(_, value)| value))
+            .chain(settings.session.named().map(|(_, value)| value))
             .all(|number| number <= MAX_UINT),
         "every integer must be at most 2^63 - 1",
     );
@@ -119,6 +122,22 @@ pub(super) fn violations(settings: &ManifestSettings) -> Vec<String> {
     require(
         dropspots.contains(&community.dropspots_read_per_poll),
         "dropspots_read_per_poll must be in 1..dropspot_count",
+    );
+    require(
+        session.named().iter().all(|(_, value)| *value > 0),
+        "every [session] setting must be positive",
+    );
+    require(
+        session.stream_limit <= session.stream_total,
+        "stream_limit must be at most stream_total",
+    );
+    require(
+        session.stream_window_bytes <= session.session_window_bytes,
+        "stream_window_bytes must be at most session_window_bytes",
+    );
+    require(
+        session.stream_window_bytes >= DATA_LIMIT_BYTES as u64,
+        "stream_window_bytes must be at least data_limit_bytes",
     );
     violations
 }

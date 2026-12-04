@@ -225,12 +225,12 @@ mod tests {
         let manifest = manifest();
         assert_eq!(
             manifest.hash_file(),
-            "6b68459b08ddd7ff209d5b90a3e9b4a2adc203a4522ef5b54ee8d12f3da3c47b"
+            "c16cc5129c24987f3564f5ad9eb0192961c386a0a6a582f6f5077cf0c7cb3094"
         );
         let key = portal_key(manifest, "group-a", 0x33);
         assert_eq!(
             encoding::hex(key.group_key()),
-            "857457948749bd1ac752e6f848e9067d141d0afc835c656d1d1cbc428d4ace7e"
+            "674b0407fbe41e4740a09b96e7488232067b8023f009daaf67bde62f8b361465"
         );
     }
 
@@ -253,7 +253,7 @@ mod tests {
         // `spec/extensions.md`'s test vector.
         assert_eq!(
             encoding::hex(key.group_key()),
-            "e9d86fe441491f647ba6ec20f4598f94e865067e7a1a1856660742b856472550"
+            "22ce249f35cce97506a59d767d74f32c74b2eb25d1c61473e0f856b178df6945"
         );
         let opened = PortalKey::from_file(&key.to_file()).unwrap();
         assert_eq!(opened.group_extensions(), &example);

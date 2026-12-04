@@ -17,7 +17,7 @@ manifest ends with the `LF` of its last line.
 ```abnf
 manifest          = manifest-table 1*65536dropspot community-table
                     quorum-table round-quorum-table protocol lifecycle
-                    [extensions]
+                    session [extensions]
 
 manifest-table    = %s"[manifest]" LF
                     %s"name = " DQUOTE URI DQUOTE LF
@@ -59,6 +59,12 @@ lifecycle         = LF %s"[lifecycle]" LF
                     %s"idle_timeout_seconds = " uint LF
                     %s"rejoin_budget_seconds = " uint LF
                     %s"max_active_publications = " uint LF
+
+session           = LF %s"[session]" LF
+                    %s"stream_limit = " uint LF
+                    %s"stream_total = " uint LF
+                    %s"stream_window_bytes = " uint LF
+                    %s"session_window_bytes = " uint LF
 
 extensions        = LF %s"[extensions]" LF 1*extension
 extension         = extension-name %s" = " ( hex-value / secret-value ) LF
@@ -237,6 +243,9 @@ A manifest that matches the grammar is valid when it also satisfies:
   `numerator` is at most `denominator`.
 - `dropspots_written_per_round` and `dropspots_read_per_poll` are each in
   1..`dropspot_count`.
+- Every `[session]` setting is positive, `stream_limit` is at most
+  `stream_total`, and `stream_window_bytes` is in
+  `data_limit_bytes`..`session_window_bytes`.
 - The `[extensions]` entries are in strictly ascending order of their names'
   bytes ([extensions](extensions.md)).
 
@@ -279,5 +288,5 @@ holds, and accepts a `.hash` file only when it matches.
 Minting the example source gives a community whose hash is:
 
 ```text
-6b68459b08ddd7ff209d5b90a3e9b4a2adc203a4522ef5b54ee8d12f3da3c47b
+c16cc5129c24987f3564f5ad9eb0192961c386a0a6a582f6f5077cf0c7cb3094
 ```

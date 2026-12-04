@@ -118,8 +118,8 @@ impl Invariants for PortalState {
             (progress.lost <= progress.established, "lost <= established"),
             (progress.acked <= progress.written, "acked <= written"),
             (
-                !progress.end_acked || (progress.local_ended && progress.acked == progress.written),
-                "end_acked ⇒ local_ended && acked == written",
+                progress.done <= progress.opened + progress.arrived,
+                "done <= opened + arrived",
             ),
         ];
         checks.extend(writes(&self.writes));

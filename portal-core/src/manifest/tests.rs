@@ -51,6 +51,7 @@ pub(crate) fn settings() -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([3_600, 30, 30, 120, 64]),
+        session: Session::from_ordered([64, constraints::MAX_UINT, 1 << 20, 1 << 24]),
         extensions: Extensions::none(),
     }
 }
@@ -641,6 +642,34 @@ fn constraints_reject_settings_the_grammar_admits() {
             .iter()
             .any(|violation| violation.contains("window_rounds"))
     );
+    for (change, expected) in [
+        (
+            (|settings: &mut ManifestSettings| settings.session.stream_limit = 0)
+                as fn(&mut ManifestSettings),
+            "every [session] setting must be positive",
+        ),
+        (
+            |settings| settings.session.stream_total = settings.session.stream_limit - 1,
+            "stream_limit must be at most stream_total",
+        ),
+        (
+            |settings| {
+                settings.session.session_window_bytes = settings.session.stream_window_bytes - 1
+            },
+            "stream_window_bytes must be at most session_window_bytes",
+        ),
+        (
+            |settings| settings.session.stream_window_bytes = 16_383,
+            "stream_window_bytes must be at least data_limit_bytes",
+        ),
+    ] {
+        assert!(
+            violations(change)
+                .iter()
+                .any(|violation| violation == expected),
+            "{expected}"
+        );
+    }
 }
 
 #[test]
@@ -687,7 +716,7 @@ fn extensions_close_the_manifest_in_name_order_and_round_trip() {
     let manifest = extended();
     let text = core::str::from_utf8(manifest.as_bytes()).unwrap();
     assert!(text.ends_with(
-        "max_active_publications = 64\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n"
+        "session_window_bytes = 16777216\n\n[extensions]\nexample = \"68656c6c6f\"\nexample-empty = { secret = \"\" }\n"
     ));
     let parsed = Manifest::parse(manifest.as_bytes()).unwrap();
     assert_eq!(parsed, manifest);
@@ -697,7 +726,7 @@ fn extensions_close_the_manifest_in_name_order_and_round_trip() {
     );
     assert_eq!(
         manifest.hash_file(),
-        "df0d1faceae834da858cc16d344dae2c6b07822de8ce362dd9c67b113f25af0d"
+        "e100898395a7b757c9841ed77dd19675a382e01fd4efdd631b08fb8bb0908308"
     );
 }
 

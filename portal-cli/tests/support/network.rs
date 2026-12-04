@@ -23,7 +23,8 @@ use portal::{
     },
     h3, h3_quinn, http,
     manifest::{
-        Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum, Version,
+        Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum,
+        Session, Version,
     },
     quinn,
     transport::TunnelKey,
@@ -74,6 +75,7 @@ pub fn settings(dropspots: usize, port: u16) -> ManifestSettings {
             },
         },
         lifecycle: Lifecycle::from_ordered([600, 10, 10, 10, 4]),
+        session: Session::from_ordered([16, 1 << 20, 1 << 20, 1 << 24]),
         extensions: Extensions::none(),
     }
 }

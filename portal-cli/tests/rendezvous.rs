@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! Portals of one group find each other through a deployed community and carry bytes,
+//! Portals of one group find each other through a deployed community and carry streams,
 //! whichever tunnels form between them.
 
 mod support;
 
 use std::{io::ErrorKind, sync::Arc};
 
-use portal::{End, Event, Failure, Find, Local, Member, Portal, PortalState, PortalStatus};
+use portal::{
+    End, Ending, Event, Failure, Find, Local, Member, Opener, Portal, PortalState, PortalStatus,
+    PortalStream,
+};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use support::{
@@ -15,35 +18,34 @@ use support::{
     watchdog::{Dog, WATCHDOG, watched},
 };
 
-/// Writes `message` and ends this side while reading the peer's bytes to their end, then closes:
-/// everything the other side wrote, and the state the pipe settled in. The watchdog shows the
-/// pipe as `pipe`.
+/// Writes `message` on a stream this side opens and reads the stream the peer opened to its end,
+/// as the `open` example does, then closes: everything the other side wrote, and the state the
+/// session settled in. The watchdog shows the session as `pipe`.
 async fn exchange(
     dog: &Dog,
     pipe: &str,
-    mut connection: Portal,
+    connection: Portal,
     message: Vec<u8>,
 ) -> (Vec<u8>, PortalState) {
     let mut state = dog.show(pipe, connection.state());
-    let received = {
-        let (mut reader, mut writer) = tokio::io::split(&mut connection);
-        let write = async {
-            writer.write_all(&message).await.unwrap();
-            writer.shutdown().await.unwrap();
-        };
-        let read = async {
-            let mut received = Vec::new();
-            reader.read_to_end(&mut received).await.unwrap();
-            received
-        };
-        let ((), received) = dog
-            .event(
-                &format!("{pipe}: its bytes written and the peer's read to their end"),
-                async { tokio::join!(write, read) },
-            )
-            .await;
+    let write = async {
+        let mut ours = connection.open_stream().await.unwrap();
+        ours.write_all(&message).await.unwrap();
+        ours.shutdown().await.unwrap();
+    };
+    let read = async {
+        let mut theirs = connection.accept_stream().await.unwrap();
+        theirs.shutdown().await.unwrap();
+        let mut received = Vec::new();
+        theirs.read_to_end(&mut received).await.unwrap();
         received
     };
+    let ((), received) = dog
+        .event(
+            &format!("{pipe}: its bytes written and the peer's read to their end"),
+            async { tokio::join!(write, read) },
+        )
+        .await;
     connection.close();
     let ended = dog.settled(&format!("{pipe} ended"), &mut state).await;
     (received, ended)
@@ -125,59 +127,61 @@ async fn request_and_reply(dog: Dog, server_finds: Find, client_finds: Find) {
     let mut asked = dog.show("the client's portal", asking.state());
 
     let serve = async {
-        let mut portal = BufReader::new(serving);
+        // The client opens one stream and asks on it; the server answers on the same stream.
+        let stream = dog
+            .event("the client's stream", serving.accept_stream())
+            .await
+            .unwrap();
+        let mut stream = BufReader::new(stream);
         let (mut line, mut answered) = (String::new(), 0);
         // Each request is two numbers, and its answer their sum.
-        while portal.read_line(&mut line).await.unwrap() > 0 {
+        while stream.read_line(&mut line).await.unwrap() > 0 {
             let sum: u64 = line
                 .split_whitespace()
                 .map(|n| n.parse::<u64>().unwrap())
                 .sum();
             let answer = format!("{sum}\n");
-            portal.get_mut().write_all(answer.as_bytes()).await.unwrap();
+            stream.get_mut().write_all(answer.as_bytes()).await.unwrap();
             answered += 1;
             line.clear();
         }
-        // The client's stream ended: the server ends its own.
-        portal.get_mut().shutdown().await.unwrap();
-        let mut portal = portal.into_inner();
-        portal.close();
+        // The client's half ended: the server ends its own.
+        stream.get_mut().shutdown().await.unwrap();
+        drop(stream);
+        serving.close();
         answered
     };
     let ask = async {
-        let mut portal = BufReader::new(asking);
+        let mut stream = BufReader::new(asking.open_stream().await.unwrap());
         let (mut line, mut severed) = (String::new(), 0);
         for round in 0..ROUNDS {
             if round == ROUNDS / 2 {
                 severed = dog
-                    .event(
-                        "every established link severed",
-                        portal.get_ref().sever_tunnels(),
-                    )
+                    .event("every established link severed", asking.sever_tunnels())
                     .await;
                 assert!(severed >= 1);
             }
             let request = format!("{round} {}\n", 2 * round);
-            portal
+            stream
                 .get_mut()
                 .write_all(request.as_bytes())
                 .await
                 .unwrap();
             line.clear();
-            dog.event("the answer to a request", portal.read_line(&mut line))
+            dog.event("the answer to a request", stream.read_line(&mut line))
                 .await
                 .unwrap();
             // Every answer is its own request's: none lost, repeated, or out of turn.
             assert_eq!(line, format!("{}\n", 3 * round), "round {round}");
         }
-        portal.get_mut().shutdown().await.unwrap();
+        stream.get_mut().shutdown().await.unwrap();
         line.clear();
         let rest = dog
-            .event("the server's end", portal.read_line(&mut line))
+            .event("the server's end", stream.read_line(&mut line))
             .await;
         assert_eq!(rest.unwrap(), 0, "{line:?}");
-        let mut portal = portal.into_inner();
-        portal.close();
+        drop(stream);
+        asking.close();
         severed
     };
     let (answered, severed) = tokio::join!(serve, ask);
@@ -254,7 +258,7 @@ fn a_lone_portal_never_knocks_itself() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [member] = members(&community.manifest);
-        let mut connection = member.connect(both()).unwrap();
+        let connection = member.connect(both()).unwrap();
         let mut state = dog.show("the lone pipe", connection.state());
         // A discovery is counted before it is handed off to be knocked, so a knock of the
         // portal's own window would come only after it. The pipe runs on past several of them,
@@ -298,18 +302,19 @@ fn a_severed_pipe_rejoins_when_the_writer_only_catches_and_the_reader_only_pitch
 async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) {
     let community = deploy(4, |_| {});
     let [writer, reader] = members(&community.manifest);
-    let mut writing = writer.connect(writer_finds).unwrap();
-    let mut reading = reader.connect(reader_finds).unwrap();
+    let writing = writer.connect(writer_finds).unwrap();
+    let reading = reader.connect(reader_finds).unwrap();
     let mut writer_state = dog.show("the writer's pipe", writing.state());
     let mut reader_state = dog.show("the reader's pipe", reading.state());
-    // What a failed write reports: where both pipes stood.
+    // What a failed write reports: where both sessions stood.
     let (writer_view, reader_view) = (writing.state(), reading.state());
 
     let sent = pattern(5, 3_000_000);
     let write = async {
+        let mut stream = writing.open_stream().await.unwrap();
         let mut severed = 0;
         for (index, chunk) in sent.chunks(100_000).enumerate() {
-            dog.event("the writer's pipe took a chunk", writing.write_all(chunk))
+            dog.event("the writer's stream took a chunk", stream.write_all(chunk))
                 .await
                 .unwrap_or_else(|error| {
                     panic!(
@@ -319,7 +324,7 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
                     )
                 });
             if index == 10 {
-                // The pipe buffers this much before any peer is found, so the severing comes
+                // A stream holds less than this unacknowledged, so the severing comes
                 // mid-stream.
                 severed = dog
                     .event("every established link severed", writing.sever_tunnels())
@@ -327,9 +332,10 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
                 assert!(severed >= 1);
             }
         }
-        dog.event("the writer's end", writing.shutdown())
+        dog.event("the writer's end", stream.shutdown())
             .await
             .unwrap();
+        drop(stream);
         writing.close();
         (
             severed,
@@ -338,13 +344,19 @@ async fn severed_and_rejoined(dog: Dog, writer_finds: Find, reader_finds: Find) 
         )
     };
     let read = async {
+        let mut stream = dog
+            .event("the writer's stream", reading.accept_stream())
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
         let mut received = Vec::new();
         dog.event(
             "every byte and the end arrived",
-            reading.read_to_end(&mut received),
+            stream.read_to_end(&mut received),
         )
         .await
         .unwrap();
+        drop(stream);
         reading.close();
         (
             received,
@@ -371,8 +383,8 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [first, second, outsider] = members(&community.manifest);
-        let mut first = first.connect(both()).unwrap();
-        let mut second = second.connect(both()).unwrap();
+        let first = first.connect(both()).unwrap();
+        let second = second.connect(both()).unwrap();
         let mut first_state = dog.show("the first pipe", first.state());
         let mut second_state = dog.show("the second pipe", second.state());
         for (what, state) in [
@@ -403,12 +415,17 @@ fn an_outsider_never_finds_a_sessions_rejoin() {
         })
         .await
         .expect("the second pipe is still finding its peer");
-        // It finds its peer again, under its own key, and carries bytes.
-        dog.event("the first pipe took bytes", first.write_all(b"again"))
+        // It finds its peer again, under its own key, and carries a stream.
+        let mut stream = first.open_stream().await.unwrap();
+        dog.event("the first pipe took bytes", stream.write_all(b"again"))
+            .await
+            .unwrap();
+        let mut arrived = dog
+            .event("the stream arrived", second.accept_stream())
             .await
             .unwrap();
         let mut buffer = [0; 5];
-        dog.event("the bytes arrived", second.read_exact(&mut buffer))
+        dog.event("the bytes arrived", arrived.read_exact(&mut buffer))
             .await
             .unwrap();
         assert_eq!(&buffer, b"again");
@@ -430,18 +447,23 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [staying, leaving] = members(&community.manifest);
-        let mut staying = staying.connect(both()).unwrap();
-        let mut gone = leaving.connect(both()).unwrap();
+        let staying = staying.connect(both()).unwrap();
+        let gone = leaving.connect(both()).unwrap();
         let mut stays = dog.show("the staying pipe", staying.state());
         let mut went = dog.show("the vanishing pipe", gone.state());
+        let mut sending = gone.open_stream().await.unwrap();
         dog.event(
             "the vanishing pipe took the first bytes",
-            gone.write_all(b"first"),
+            sending.write_all(b"first"),
         )
         .await
         .unwrap();
+        let mut stream = dog
+            .event("the stream arrived", staying.accept_stream())
+            .await
+            .unwrap();
         let mut buffer = [0; 5];
-        dog.event("the first bytes arrived", staying.read_exact(&mut buffer))
+        dog.event("the first bytes arrived", stream.read_exact(&mut buffer))
             .await
             .unwrap();
 
@@ -449,10 +471,11 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
         gone.abort();
         let mut rest = Vec::new();
         let read = dog
-            .event("the pipe broke", staying.read_to_end(&mut rest))
+            .event("the pipe broke", stream.read_to_end(&mut rest))
             .await;
         assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let broken = dog.settled("the staying pipe ended", &mut stays).await;
+        assert_eq!(stream.ending(), Some(Ending::Unfinished(End::Broken)));
         assert_eq!(broken.ended(), Some(End::Broken), "{broken:?}");
         // The rejoin budget ran out, which is a failure of its own category.
         let failure = dog
@@ -460,7 +483,7 @@ fn a_peer_that_vanishes_breaks_the_pipe() {
             .await;
         assert_eq!(failure.ok(), Some(Failure::DeadlineExceeded));
         let write = dog
-            .event("a write to the broken pipe", staying.write_all(b"more"))
+            .event("a write to the broken pipe", stream.write_all(b"more"))
             .await;
         assert_eq!(write.unwrap_err().kind(), ErrorKind::ConnectionAborted);
         let abandoned = dog.settled("the vanished pipe ended", &mut went).await;
@@ -480,36 +503,40 @@ fn a_pipe_closed_before_any_peer_still_delivers() {
             settings.lifecycle.rejoin_budget_seconds = 2 * WATCHDOG.as_secs()
         });
         let [early, late] = members(&community.manifest);
-        let mut early = early.connect(both()).unwrap();
+        let early = early.connect(both()).unwrap();
         let mut closing = dog.show("the early pipe", early.state());
-        dog.event("the early pipe took its bytes", early.write_all(EARLY))
+        let mut stream = early.open_stream().await.unwrap();
+        dog.event("the early pipe took its bytes", stream.write_all(EARLY))
             .await
             .unwrap();
-        // Closed before the late portal exists.
+        // The stream let go, and the session closed, before the late portal exists.
+        drop(stream);
         early.close();
         let closed = dog
-            .reach(
-                "the early pipe read every byte and the end",
-                &mut closing,
-                |state| state.progress.local_ended,
-            )
+            .reach("the early pipe took every byte", &mut closing, |state| {
+                state.progress.written == EARLY.len() as u64
+            })
             .await;
-        assert_eq!(closed.progress.written, EARLY.len() as u64, "{closed:?}");
         assert_eq!(closed.progress.tunnels, 0, "{closed:?}");
 
-        let mut late = late.connect(both()).unwrap();
+        let late = late.connect(both()).unwrap();
         let mut lately = dog.show("the late pipe", late.state());
-        dog.event("the late pipe's end", late.shutdown())
+        let mut arrived = dog
+            .event("the early stream arrived", late.accept_stream())
+            .await
+            .unwrap();
+        dog.event("the late pipe's end", arrived.shutdown())
             .await
             .unwrap();
         let mut received = Vec::new();
         dog.event(
             "the early bytes and their end arrived",
-            late.read_to_end(&mut received),
+            arrived.read_to_end(&mut received),
         )
         .await
         .unwrap();
         assert_eq!(received, EARLY);
+        drop(arrived);
         late.close();
         let early = dog.settled("the early pipe ended", &mut closing).await;
         assert_eq!(early.ended(), Some(End::Delivered), "{early:?}");
@@ -558,7 +585,7 @@ fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
         // Its Dropspots never answer, so every write is in flight until its request deadline.
         let manifest = silent(4, |_| {});
         let [member] = members(&manifest);
-        let mut connection = member.connect(both()).unwrap();
+        let connection = member.connect(both()).unwrap();
         let mut state = dog.show("the pipe", connection.state());
         let launched = dog
             .reach("the first round's writes launched", &mut state, |state| {
@@ -577,34 +604,50 @@ fn an_aborted_pipe_settles_with_an_outcome_for_every_write() {
     });
 }
 
-/// Pairs two connections, writes and ends one side's stream, and waits until the other side
-/// read it and acknowledged its end. The watchdog shows both pipes.
+/// Pairs two sessions, writes and ends a stream one side opens, and waits until the stream is
+/// done for the writer: the reader read it and acknowledged its end, and ended its own half.
+/// The watchdog shows both sessions.
 async fn delivered_one_way(
     dog: &Dog,
     writer: &Arc<Member>,
     reader: &Arc<Member>,
 ) -> (Portal, Portal) {
-    let mut writing = writer.connect(both()).unwrap();
-    let mut reading = reader.connect(both()).unwrap();
+    let writing = writer.connect(both()).unwrap();
+    let reading = reader.connect(both()).unwrap();
     let mut written = dog.show("the writer's pipe", writing.state());
     dog.show("the reader's pipe", reading.state());
+    let mut stream = writing.open_stream().await.unwrap();
     dog.event(
-        "the writer's pipe took its bytes",
-        writing.write_all(b"hello"),
+        "the writer's stream took its bytes",
+        stream.write_all(b"hello"),
     )
     .await
     .unwrap();
-    dog.event("the writer's end", writing.shutdown())
+    dog.event("the writer's end", stream.shutdown())
         .await
         .unwrap();
-    let mut buffer = [0; 5];
-    dog.event("the bytes arrived", reading.read_exact(&mut buffer))
+    let mut arrived = dog
+        .event("the stream arrived", reading.accept_stream())
         .await
         .unwrap();
-    assert_eq!(&buffer, b"hello");
-    dog.reach("the writer's end acknowledged", &mut written, |state| {
-        state.progress.end_acked
-    })
+    let mut received = Vec::new();
+    dog.event(
+        "the bytes and the end arrived",
+        arrived.read_to_end(&mut received),
+    )
+    .await
+    .unwrap();
+    assert_eq!(received, b"hello");
+    arrived.shutdown().await.unwrap();
+    // The writer learns the reader's application read every byte, and lets the stream go.
+    let ending = dog.event("the writer's stream done", stream.close()).await;
+    assert_eq!(ending, Ending::Finished);
+    // The session's own state follows on its next pass.
+    dog.reach(
+        "the writer's session counts it done",
+        &mut written,
+        |state| state.progress.done == 1,
+    )
     .await;
     (writing, reading)
 }
@@ -614,7 +657,7 @@ fn a_pipe_closed_after_its_peer_is_lost_is_delivered_if_its_end_arrived() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [writer, reader] = members(&community.manifest);
-        let (mut writing, mut reading) = delivered_one_way(&dog, &writer, &reader).await;
+        let (writing, reading) = delivered_one_way(&dog, &writer, &reader).await;
         let (mut written, mut read) = (writing.state(), reading.state());
         // The peer vanishes without ending its side: its pipe aborts, which closes every tunnel
         // and stops it finding, so nothing links the two again.
@@ -638,33 +681,40 @@ fn bytes_written_before_a_drop_are_still_delivered() {
     watched(|dog| async move {
         let community = deploy(4, |_| {});
         let [writer, reader] = members(&community.manifest);
-        let mut writing = writer.connect(both()).unwrap();
-        let mut reading = reader.connect(both()).unwrap();
+        let writing = writer.connect(both()).unwrap();
+        let reading = reader.connect(both()).unwrap();
         // Taken first: it outlives the handle.
         let mut written = dog.show("the dropped pipe", writing.state());
         let mut read = dog.show("the reading pipe", reading.state());
 
+        let mut stream = writing.open_stream().await.unwrap();
         dog.event(
-            "the writer's pipe took the first byte",
-            writing.write_all(b"x"),
+            "the writer's stream took the first byte",
+            stream.write_all(b"x"),
         )
         .await
         .unwrap();
+        let mut arrived = dog
+            .event("the stream arrived", reading.accept_stream())
+            .await
+            .unwrap();
         let mut first = [0; 1];
-        dog.event("the first byte arrived", reading.read_exact(&mut first))
+        dog.event("the first byte arrived", arrived.read_exact(&mut first))
             .await
             .unwrap();
-        // Written, then dropped at once: the bytes are still in flight.
+        // Written, then the stream and the session dropped at once: the bytes are still in
+        // flight.
         let rest = pattern(3, 400_000);
-        dog.event("the writer's pipe took the rest", writing.write_all(&rest))
+        dog.event("the writer's stream took the rest", stream.write_all(&rest))
             .await
             .unwrap();
+        drop(stream);
         drop(writing);
 
         let mut received = Vec::new();
         dog.event(
             "the rest and the end arrived",
-            reading.read_to_end(&mut received),
+            arrived.read_to_end(&mut received),
         )
         .await
         .unwrap();
@@ -674,11 +724,201 @@ fn bytes_written_before_a_drop_are_still_delivered() {
             received.len(),
             rest.len()
         );
+        drop(arrived);
         reading.close();
         let read = dog.settled("the reading pipe ended", &mut read).await;
         assert_eq!(read.ended(), Some(End::Delivered), "{read:?}");
         let written = dog.settled("the dropped pipe ended", &mut written).await;
         assert_eq!(written.ended(), Some(End::Delivered), "{written:?}");
         assert_eq!(written.local, Local::Closed, "{written:?}");
+    });
+}
+
+/// The first byte of each of `count` streams names it; the rest is its pattern.
+fn numbered(index: u8, length: usize) -> Vec<u8> {
+    let mut bytes = vec![index];
+    bytes.extend(pattern(index, length));
+    bytes
+}
+
+/// Opens `count` streams at once, writing `numbered` bytes on each, and reads every stream the
+/// peer opens to its end; returns what arrived on each, by the number its first byte gives.
+async fn many_streams(
+    dog: &Dog,
+    connection: &Portal,
+    count: u8,
+    length: usize,
+) -> Vec<(u8, Vec<u8>)> {
+    let write = async {
+        let mut writes = tokio::task::JoinSet::new();
+        for index in 0..count {
+            let mut stream = connection.open_stream().await.unwrap();
+            writes.spawn(async move {
+                stream.write_all(&numbered(index, length)).await.unwrap();
+                stream.shutdown().await.unwrap();
+            });
+        }
+        while let Some(written) = writes.join_next().await {
+            written.unwrap();
+        }
+    };
+    let read = async {
+        let mut reads = tokio::task::JoinSet::new();
+        for _ in 0..count {
+            let mut stream: PortalStream = connection.accept_stream().await.unwrap();
+            assert_eq!(stream.opener(), Opener::Peer);
+            reads.spawn(async move {
+                stream.shutdown().await.unwrap();
+                let mut received = Vec::new();
+                stream.read_to_end(&mut received).await.unwrap();
+                (received[0], received)
+            });
+        }
+        let mut arrived = Vec::new();
+        while let Some(read) = reads.join_next().await {
+            arrived.push(read.unwrap());
+        }
+        arrived.sort();
+        arrived
+    };
+    let ((), arrived) = dog
+        .event("every stream written, and the peer's read", async {
+            tokio::join!(write, read)
+        })
+        .await;
+    arrived
+}
+
+#[test]
+fn many_streams_cross_one_session_both_ways_and_survive_a_lost_tunnel() {
+    const STREAMS: u8 = 8;
+    const LENGTH: usize = 200_000;
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [first, second] = members(&community.manifest);
+        let first = first.connect(both()).unwrap();
+        let second = second.connect(both()).unwrap();
+        let mut first_state = dog.show("the first pipe", first.state());
+        let mut second_state = dog.show("the second pipe", second.state());
+        let cut = async {
+            dog.wait_for(
+                "the first pipe linked",
+                &mut first.state(),
+                PortalStatus::Linked,
+            )
+            .await;
+            first.sever_tunnels().await
+        };
+        let (at_first, at_second, severed) = tokio::join!(
+            many_streams(&dog, &first, STREAMS, LENGTH),
+            many_streams(&dog, &second, STREAMS, LENGTH),
+            cut,
+        );
+        assert!(severed >= 1);
+        for arrived in [at_first, at_second] {
+            assert_eq!(arrived.len(), STREAMS as usize);
+            for (index, (number, bytes)) in arrived.into_iter().enumerate() {
+                assert_eq!(number, index as u8);
+                assert!(bytes == numbered(number, LENGTH), "stream {number}");
+            }
+        }
+        first.close();
+        second.close();
+        for (what, state) in [
+            ("the first pipe ended", &mut first_state),
+            ("the second pipe ended", &mut second_state),
+        ] {
+            let ended = dog.settled(what, state).await;
+            assert_eq!(ended.ended(), Some(End::Delivered), "{ended:?}");
+            let progress = ended.progress;
+            assert_eq!(
+                (progress.opened, progress.arrived, progress.done),
+                (STREAMS as u64, STREAMS as u64, 2 * STREAMS as u64),
+                "{ended:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_reset_ends_one_stream_and_leaves_the_session_and_its_other_streams() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [first, second] = members(&community.manifest);
+        let first = first.connect(both()).unwrap();
+        let second = second.connect(both()).unwrap();
+        let mut first_state = dog.show("the first pipe", first.state());
+        let mut second_state = dog.show("the second pipe", second.state());
+
+        let mut cancelled = first.open_stream().await.unwrap();
+        let mut kept = first.open_stream().await.unwrap();
+        cancelled.write_all(b"never mind").await.unwrap();
+        kept.write_all(b"kept").await.unwrap();
+        kept.shutdown().await.unwrap();
+        let mut arrived = Vec::new();
+        for _ in 0..2 {
+            arrived.push(
+                dog.event("a stream arrived", second.accept_stream())
+                    .await
+                    .unwrap(),
+            );
+        }
+        arrived.sort_by_key(PortalStream::number);
+        let [mut cancelled_there, mut kept_there] = <[_; 2]>::try_from(arrived).unwrap();
+        let mut start = [0; 5];
+        dog.event(
+            "the first bytes arrived",
+            cancelled_there.read_exact(&mut start),
+        )
+        .await
+        .unwrap();
+
+        cancelled.reset(42);
+        let mut rest = Vec::new();
+        let read = dog
+            .event("the reset arrived", cancelled_there.read_to_end(&mut rest))
+            .await;
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionReset);
+        assert_eq!(cancelled_there.reset_by_peer(), Some(42));
+        // Each side learns how it ended: reset, by whom, and with what code.
+        let reset_here = Ending::Reset {
+            code: 42,
+            by_peer: false,
+        };
+        let reset_there = Ending::Reset {
+            code: 42,
+            by_peer: true,
+        };
+        assert_eq!(
+            dog.event("the reset answered", cancelled.done()).await,
+            reset_here
+        );
+        assert_eq!(
+            dog.event("the reset taken", cancelled_there.done()).await,
+            reset_there
+        );
+        let write = cancelled.write_all(b"more").await;
+        assert_eq!(write.unwrap_err().kind(), ErrorKind::ConnectionReset);
+
+        // The other stream carries on.
+        let mut kept_bytes = Vec::new();
+        kept_there.shutdown().await.unwrap();
+        dog.event(
+            "the kept stream's bytes",
+            kept_there.read_to_end(&mut kept_bytes),
+        )
+        .await
+        .unwrap();
+        assert_eq!(kept_bytes, b"kept");
+        drop((cancelled, kept, cancelled_there, kept_there));
+        first.close();
+        second.close();
+        for (what, state) in [
+            ("the first pipe ended", &mut first_state),
+            ("the second pipe ended", &mut second_state),
+        ] {
+            let ended = dog.settled(what, state).await;
+            assert_eq!(ended.ended(), Some(End::Delivered), "{ended:?}");
+        }
     });
 }

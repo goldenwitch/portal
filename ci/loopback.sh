@@ -28,7 +28,7 @@ open_portal() {
     echo "$message" | "$bin/examples/open" "$work/$key/portal.key" --listen "127.0.0.1:$port" --catch \
         --timeout "$timeout" >"$work/$name.out" 2>"$work/$name.err"
 }
-# The outsider's pipe can end only at its timeout, so its timeout is how long it reads; the
+# The outsider's session can end only at its timeout, so its timeout is how long it reads; the
 # members' bound how long their rendezvous may take.
 open_portal first member 7000 "hello from the first member" 120 &
 first=$!

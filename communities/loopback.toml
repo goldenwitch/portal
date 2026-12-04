@@ -60,3 +60,9 @@ handshake_budget_seconds = 30
 idle_timeout_seconds = 30
 rejoin_budget_seconds = 120
 max_active_publications = 64
+
+[session]
+stream_limit = 64
+stream_total = 9223372036854775807
+stream_window_bytes = 1048576
+session_window_bytes = 16777216

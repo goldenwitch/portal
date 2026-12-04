@@ -28,4 +28,4 @@ workspace = true
 # For the `open` example: its command line, and its standard input and output.
 [dev-dependencies]
 clap.workspace = true
-tokio = { workspace = true, features = ["io-std"] }
+tokio = { workspace = true, features = ["io-std", "test-util"] }

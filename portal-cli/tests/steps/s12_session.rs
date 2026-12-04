@@ -113,7 +113,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
                 .await,
         );
 
-        // The session's request and a `Hello` that joins the tunnel, and then no `Ack`: the
+        // The session's request and a `Hello` that joins the tunnel, and then no `Ready`: the
         // tunnel never comes to carry the session.
         let tunnel = dog
             .event("a third tunnel to the session's pitcher", catcher.catch())
@@ -136,7 +136,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         frame.extend_from_slice(&hello);
         stream.send_data(Bytes::from(frame)).await.unwrap();
         closed_by_pitcher(
-            dog.event("the tunnel with no `Ack` closed", tunnel.quic().closed())
+            dog.event("the tunnel with no `Ready` closed", tunnel.quic().closed())
                 .await,
         );
     });

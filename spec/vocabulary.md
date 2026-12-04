@@ -83,6 +83,9 @@ shown here.
   an observed window's key.
 - **Session**: one conversation between two portals that outlives the tunnels
   that carry it (Step 12).
+- **Stream**: one ordered, reliable byte stream each way within a session,
+  opened by either side and independent of the session's other streams
+  (Step 12).
 
 ## Handoffs
 

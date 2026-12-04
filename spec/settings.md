@@ -36,6 +36,10 @@ version marker.
 | [Components and roles](manifest.md#composition) | SHA-256, HMAC over it, ChaCha20-Poly1305, Shamir over the Ed25519 scalar field, Ed25519, and X25519, one for each role |
 | `salt_bytes` | 32 |
 | `data_limit_bytes`, the most bytes one `Data` carries | 16384 |
+| `stream_limit`, the most streams one side of a session holds open at once | 64 |
+| `stream_total`, the most streams one side opens over its session's life | 9223372036854775807 |
+| `stream_window_bytes`, the most bytes a side holds unacknowledged on one stream | 1048576 |
+| `session_window_bytes`, the most bytes a side holds unacknowledged across its streams | 16777216 |
 | Index encoding | `U16` |
 | Addresses schema and publication id width | Address list, 32-byte id |
 | Tunnel keys | P-256, ECDSA-SHA256, RFC 7250 raw public keys |
