@@ -614,7 +614,7 @@ async fn delivered_one_way(
 ) -> (Portal, Portal) {
     let writing = writer.connect(both()).unwrap();
     let reading = reader.connect(both()).unwrap();
-    let written = dog.show("the writer's pipe", writing.state());
+    let mut written = dog.show("the writer's pipe", writing.state());
     dog.show("the reader's pipe", reading.state());
     let mut stream = writing.open_stream().await.unwrap();
     dog.event(
@@ -642,7 +642,13 @@ async fn delivered_one_way(
     // The writer learns the reader's application read every byte, and lets the stream go.
     let ending = dog.event("the writer's stream done", stream.close()).await;
     assert_eq!(ending, Ending::Finished);
-    assert_eq!(written.now().progress.done, 1);
+    // The session's own state follows on its next pass.
+    dog.reach(
+        "the writer's session counts it done",
+        &mut written,
+        |state| state.progress.done == 1,
+    )
+    .await;
     (writing, reading)
 }
 

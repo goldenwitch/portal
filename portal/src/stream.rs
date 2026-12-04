@@ -137,6 +137,8 @@ impl Buffer {
 pub(crate) struct Book {
     pub limits: Session,
     pub streams: HashMap<StreamId, Buffer>,
+    /// Every done stream, for the session's life: it answers a late request, and it is each
+    /// handle's `ending`. Compacting it would need a handle to keep its own `Ending`.
     pub done: HashMap<StreamId, Done>,
     /// Bytes this side holds unacknowledged across its streams.
     pub unacked: u64,
@@ -308,6 +310,12 @@ impl Book {
         wake_all(&mut self.opening);
         wake_all(&mut self.windowed);
         wake_all(&mut self.ending);
+    }
+
+    /// How many handles wait on a stream's ending.
+    #[cfg(test)]
+    pub fn ending_waiters(&self) -> usize {
+        self.ending.len()
     }
 
     /// How `id` ended, once it has: done, or not done when the session ended.
@@ -581,13 +589,17 @@ impl PortalStream {
 }
 
 /// Resolves with how `id` ended, once it has.
-fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Output = Ending> {
+pub(crate) fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Output = Ending> {
     poll_fn(move |context| {
         let mut book = streams.lock();
         match book.ending(id) {
             Some(ending) => Poll::Ready(ending),
             None => {
-                book.ending.push(context.waker().clone());
+                // A future polled again, as one in a `select!` is, keeps one place in the list.
+                let waker = context.waker();
+                if !book.ending.iter().any(|waiting| waiting.will_wake(waker)) {
+                    book.ending.push(waker.clone());
+                }
                 Poll::Pending
             }
         }

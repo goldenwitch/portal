@@ -2194,8 +2194,10 @@ mod tests {
         portal_key::GROUP_SECRET_BYTES,
     };
 
+    use std::task::Context;
+
     use super::*;
-    use crate::{Ending, PortalKey};
+    use crate::{Ending, PortalKey, stream::until_done};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn manifest() -> Manifest {
@@ -3116,6 +3118,45 @@ mod tests {
                 code: 9,
                 by_peer: true
             })
+        );
+    }
+
+    #[test]
+    fn waiting_on_a_streams_ending_again_and_again_keeps_one_waker() {
+        use std::{
+            sync::atomic::{AtomicUsize, Ordering},
+            task::{Poll, Wake, Waker},
+        };
+
+        /// A waker as a runtime makes one: its clones wake the same task.
+        #[derive(Default)]
+        struct Task(AtomicUsize);
+        impl Wake for Task {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let streams = Streams::new(LIMITS);
+        let id = StreamId {
+            opener: Opener::Local,
+            number: 1,
+        };
+        let mut waiting = Box::pin(until_done(streams.clone(), id));
+        let task = Arc::new(Task::default());
+        let waker = Waker::from(task.clone());
+        let mut context = Context::from_waker(&waker);
+        // Polled as a future in a `select!` is, once per wake-up.
+        for _ in 0..100 {
+            assert!(waiting.as_mut().poll(&mut context).is_pending());
+        }
+        assert_eq!(streams.lock().ending_waiters(), 1);
+        // The one place still wakes it when the session ends.
+        streams.lock().end(End::Abandoned);
+        assert_eq!(task.0.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            waiting.as_mut().poll(&mut context),
+            Poll::Ready(Ending::Unfinished(End::Abandoned))
         );
     }
 
