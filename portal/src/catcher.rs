@@ -18,12 +18,12 @@ use portal_core::{
     observe::{Discovery, Observer},
     pitch,
 };
-use quinn::{EndpointConfig, TokioRuntime};
-use tokio::{net::UdpSocket, task::JoinSet, time::Instant};
+use tokio::{task::JoinSet, time::Instant};
 
 use crate::{
     Error, Member, OsEntropy,
     dropspot::DropspotReader,
+    net::{Knocker, Net},
     pitcher::DiscoveryKey,
     platform::later,
     scrivener::{Scrivener, Tail},
@@ -162,7 +162,7 @@ impl Keys {
 struct Contact {
     window: u64,
     address: SocketAddr,
-    socket: UdpSocket,
+    socket: Knocker,
     tunnel_key: TunnelKey,
     pin_p: Pin,
     replied: Instant,
@@ -205,7 +205,7 @@ impl Catcher {
         let discoveries = discovered.tail();
 
         let mut work = JoinSet::new();
-        let reader = DropspotReader::new(member.key.manifest());
+        let reader = DropspotReader::on(member.key.manifest(), member.net.clone());
         for _ in 0..parameters.dropspots_read_per_poll {
             work.spawn(read_loop(
                 member.clone(),
@@ -271,6 +271,7 @@ impl Catcher {
                     } else {
                         knocks.spawn(knock(
                             discovered.clone(),
+                            self.member.net.clone(),
                             self.member.parameters.protocol,
                             self.budget,
                             guard.clone(),
@@ -392,6 +393,7 @@ async fn open_and_observe(
 /// Step 10's `knock(discovery)`.
 async fn knock(
     discovered: Arc<Discovered>,
+    net: Net,
     protocol: Protocol,
     budget: Duration,
     guard: Guard<CatcherState>,
@@ -400,11 +402,12 @@ async fn knock(
     let knock_key = KnockKey::new(&discovery.key, &protocol);
     let mut replies = JoinSet::new();
     for address in discovery.addresses.iter().copied() {
-        let (knock_key, guard, window) = (knock_key.clone(), guard.clone(), discovery.w);
+        let (knock_key, guard, window, net) =
+            (knock_key.clone(), guard.clone(), discovery.w, net.clone());
         replies.spawn(async move {
             let sent = async {
                 let tunnel_key = TunnelKey::generate(protocol.pin).ok()?;
-                let socket = UdpSocket::bind(unspecified(address)).await.ok()?;
+                let socket = net.knocker(unspecified(address)).await.ok()?;
                 socket
                     .send_to(&knock_key.knock(tunnel_key.pin()), address)
                     .await
@@ -454,14 +457,10 @@ async fn knock(
 async fn dial(contact: Contact, budget: Duration, idle: Duration) -> Result<CatcherTunnel, Error> {
     let invalid =
         |error: &dyn std::fmt::Display| Error::new(Failure::InvalidState, error.to_string());
-    let socket = contact.socket.into_std().map_err(|error| invalid(&error))?;
-    let endpoint = quinn::Endpoint::new(
-        EndpointConfig::default(),
-        None,
-        socket,
-        Arc::new(TokioRuntime),
-    )
-    .map_err(|error| invalid(&error))?;
+    let endpoint = contact
+        .socket
+        .into_endpoint()
+        .map_err(|error| invalid(&error))?;
     let (config, check) = contact.tunnel_key.dial_config(contact.pin_p, idle);
     let pins = Pins {
         catcher: *contact.tunnel_key.pin(),

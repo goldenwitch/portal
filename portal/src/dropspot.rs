@@ -8,7 +8,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use http::{Method, Request, StatusCode};
 use portal_core::manifest::{Host, Manifest};
 
-use crate::{transport, tunnel::h3_client};
+use crate::{net::Net, transport, tunnel::h3_client};
 
 /// Why a Dropspot request did not complete.
 #[derive(Debug)]
@@ -41,10 +41,11 @@ struct Dropspots {
     deadline: Duration,
     snapshot_bytes: usize,
     client: quinn::ClientConfig,
+    net: Net,
 }
 
 impl Dropspots {
-    fn new(manifest: &Manifest) -> Self {
+    fn new(manifest: &Manifest, net: Net) -> Self {
         let community = &manifest.settings().community;
         let port = community.well_known_port;
         Self {
@@ -68,6 +69,7 @@ impl Dropspots {
             client: transport::dropspot_client(Duration::from_millis(
                 community.request_deadline_ms,
             )),
+            net,
         }
     }
 
@@ -92,7 +94,9 @@ impl Dropspots {
         body: Option<Bytes>,
         limit: usize,
     ) -> Result<(StatusCode, Bytes), RequestError> {
-        let endpoint = quinn::Endpoint::client(transport::unspecified(target))
+        let endpoint = self
+            .net
+            .client(transport::unspecified(target))
             .map_err(|error| RequestError::Connect(error.to_string()))?;
         let result = async {
             let connection = endpoint
@@ -180,7 +184,11 @@ pub struct DropspotWriter(Dropspots);
 
 impl DropspotWriter {
     pub fn new(manifest: &Manifest) -> Self {
-        Self(Dropspots::new(manifest))
+        Self::on(manifest, Net::Os)
+    }
+
+    pub(crate) fn on(manifest: &Manifest, net: Net) -> Self {
+        Self(Dropspots::new(manifest, net))
     }
 
     /// Step 6's `write(y, body)`.
@@ -196,7 +204,11 @@ pub struct DropspotReader(Dropspots);
 
 impl DropspotReader {
     pub fn new(manifest: &Manifest) -> Self {
-        Self(Dropspots::new(manifest))
+        Self::on(manifest, Net::Os)
+    }
+
+    pub(crate) fn on(manifest: &Manifest, net: Net) -> Self {
+        Self(Dropspots::new(manifest, net))
     }
 
     /// Step 7's `read(y)`.

@@ -14,3 +14,7 @@ portal-dropspot --bind 0.0.0.0:443 --slots 16 --slot-size 65536
 
 Every Dropspot of a community must use the community's settings; `--community`
 reads them from the minted files.
+
+With the `testing` feature, `Dropspot::serve_on` serves a Dropspot on a
+`portal::testing::Network` in memory, and `testing::Community` deploys a
+community for a test: its Dropspots, its manifest, and a group's key.

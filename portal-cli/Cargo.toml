@@ -16,7 +16,9 @@ zeroize.workspace = true
 [lints]
 workspace = true
 
+# The testing surface, as a crate built on Portal uses it. A workspace test run builds
+# portal-dropspot with it too, and so runs its own `testing` tests.
 [dev-dependencies]
-portal = { path = "../portal", features = ["manual-clock"] }
-portal-dropspot = { path = "../portal-dropspot" }
+portal = { path = "../portal", features = ["testing"] }
+portal-dropspot = { path = "../portal-dropspot", features = ["testing"] }
 tokio.workspace = true

@@ -75,6 +75,29 @@ standard input and standard output, a stream each way.
 [`PortalStream`](portal/src/stream.rs) how a stream does. The
 [specification](spec/index.md) says what happens inside.
 
+## Test a crate built on Portal
+
+The `testing` feature of `portal` runs members on a clock a test moves.
+`Clock::manual` makes a portal clock that moves only when the test advances
+its `ManualTime`, for a member made with `Member::from_key_with`. A
+[`testing::Network`](portal/src/testing.rs) carries Dropspot requests, knocks,
+and tunnels between members of one process, in memory, so every one of
+Portal's timers, QUIC's included, waits on Tokio's paused clock. The `testing`
+feature of `portal-dropspot` deploys a community for a test, on that network or
+on loopback: its Dropspots, its manifest, and a group's key.
+
+```rust
+#[tokio::test(start_paused = true)]
+async fn a_session_on_the_paused_clock() {
+    let community = Community::in_memory(settings(2)).unwrap();
+    let (one, other) = (community.portal().unwrap(), community.portal().unwrap());
+    let mut stream = one.open_stream().await.unwrap();
+    // ...
+}
+```
+
+A session over the operating system's sockets runs on real time.
+
 ## Repository map
 
 - [Specification index](spec/index.md) is the entry point for the Portal
