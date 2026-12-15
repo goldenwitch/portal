@@ -1,0 +1,8 @@
+% SPDX-License-Identifier: BUSL-1.1
+% Included in the LaTeX header by ci/spec-pdf.sh.
+% DejaVu has no ℓ: it is drawn as math's \ell.
+\usepackage{newunicodechar}
+\newunicodechar{ℓ}{\ensuremath{\ell}}
+% Long lines of code wrap, highlighted or not (ci/spec-pdf.lua wraps the others).
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}
