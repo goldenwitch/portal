@@ -810,6 +810,7 @@ dependencies = [
  "portal",
  "quinn",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

@@ -444,14 +444,10 @@ impl Pitcher {
             let bind_error = |error: std::io::Error| {
                 Error::new(Failure::InvalidState, format!("bind {address}: {error}"))
             };
-            let socket = std::net::UdpSocket::bind(address).map_err(bind_error)?;
+            let socket = member.net.bind(*address).map_err(bind_error)?;
             let local = socket.local_addr().map_err(bind_error)?;
             let (knock_sender, knocks) = mpsc::channel(KNOCK_QUEUE);
-            let gate = Arc::new(Gate::new(
-                runtime.wrap_udp_socket(socket).map_err(bind_error)?,
-                knock_sender,
-                cell.clone(),
-            ));
+            let gate = Arc::new(Gate::new(socket, knock_sender, cell.clone()));
             // QUIC needs a server configuration to see a handshake at all; each admitted
             // handshake replaces it with one for its own keys, so this one never completes.
             let unreachable = TunnelKey::generate(member.parameters.protocol.pin)
@@ -567,7 +563,7 @@ impl Pitcher {
         let task = tokio::spawn(emit_rounds(
             member.clone(),
             shared.clone(),
-            DropspotWriter::new(member.key.manifest()),
+            DropspotWriter::on(member.key.manifest(), member.net.clone()),
             first_due,
         ));
         Ok(Publication {

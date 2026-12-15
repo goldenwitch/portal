@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! A Dropspot: the store of Steps 6 and 7.
 
+#[cfg(feature = "testing")]
+pub mod testing;
+
 use std::{
     io,
     net::SocketAddr,
@@ -94,7 +97,28 @@ impl Dropspot {
     /// Serves fresh slots at `bind`.
     pub fn serve(bind: SocketAddr, settings: Settings) -> io::Result<Self> {
         let config = transport::dropspot_server().map_err(io::Error::other)?;
-        let endpoint = quinn::Endpoint::server(config, bind)?;
+        Self::on(quinn::Endpoint::server(config, bind)?, settings)
+    }
+
+    /// Serves fresh slots at `bind` on `network`, a network in memory.
+    #[cfg(feature = "testing")]
+    pub fn serve_on(
+        network: &portal::testing::Network,
+        bind: SocketAddr,
+        settings: Settings,
+    ) -> io::Result<Self> {
+        let config = transport::dropspot_server().map_err(io::Error::other)?;
+        let endpoint = quinn::Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            Some(config),
+            Arc::new(network.bind(bind)?),
+            Arc::new(quinn::TokioRuntime),
+        )?;
+        Self::on(endpoint, settings)
+    }
+
+    /// Serves fresh slots at `endpoint`.
+    fn on(endpoint: quinn::Endpoint, settings: Settings) -> io::Result<Self> {
         let slots = Arc::new(Slots::new(settings)?);
         tokio::spawn(accept(endpoint.clone(), slots.clone()));
         Ok(Self { endpoint, slots })

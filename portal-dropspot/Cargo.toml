@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# `testing`: Dropspots served on a network in memory, and a community deployed for a test.
+testing = ["portal/testing", "dep:zeroize"]
+
 [dependencies]
 bytes.workspace = true
 clap.workspace = true
@@ -16,6 +20,14 @@ http.workspace = true
 portal = { path = "../portal" }
 quinn.workspace = true
 tokio = { workspace = true, features = ["signal"] }
+zeroize = { workspace = true, optional = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+
+[[test]]
+name = "testing"
+required-features = ["testing"]

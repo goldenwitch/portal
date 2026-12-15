@@ -4,12 +4,15 @@
 mod catcher;
 mod dropspot;
 mod gate;
+mod net;
 mod pipe;
 mod pitcher;
 mod platform;
 mod scrivener;
 mod state;
 mod stream;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod transport;
 mod tunnel;
 
@@ -34,7 +37,7 @@ pub use pitcher::{
     PitchTelemetry, Pitcher, PitcherState, PitcherStatus, Publication, PublicationState,
     PublicationStatus, WriteTelemetry,
 };
-#[cfg(feature = "manual-clock")]
+#[cfg(feature = "testing")]
 pub use platform::ManualTime;
 pub use platform::{Clock, OsEntropy};
 pub use portal_core as core;
@@ -49,6 +52,7 @@ pub use state::{Contract, Event, Observed, Status, Unreachable};
 pub use stream::{Ending, Opener, PortalStream, StreamId};
 pub use tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
 
+use net::Net;
 use portal_core::parameters::Parameters;
 
 /// How many of its own most recent publication ids a member remembers, from when it publishes
@@ -62,6 +66,8 @@ pub struct Member {
     key: PortalKey,
     parameters: Parameters,
     clock: Clock,
+    /// Where its sockets bind: the operating system's network, or a test's network in memory.
+    net: Net,
     publications: Mutex<Vec<Arc<pitcher::PublicationShared>>>,
     published: Mutex<VecDeque<[u8; 32]>>,
 }
@@ -78,17 +84,22 @@ impl Member {
 
     /// A member for a turned `PortalKey`.
     pub fn from_key(key: PortalKey) -> Arc<Self> {
-        Self::from_key_with(key, Clock::new())
+        Self::build(key, Clock::new(), Net::Os)
     }
 
-    /// A member whose clock is `clock`. Hidden: outside this crate, only the
-    /// tests' `Clock::manual` makes a clock to pass.
-    #[doc(hidden)]
+    /// A member whose portal clock is `clock`, such as one from `Clock::manual`, which moves
+    /// only when a test moves it. Its sockets bind on the operating system's network.
+    #[cfg(feature = "testing")]
     pub fn from_key_with(key: PortalKey, clock: Clock) -> Arc<Self> {
+        Self::build(key, clock, Net::Os)
+    }
+
+    pub(crate) fn build(key: PortalKey, clock: Clock, net: Net) -> Arc<Self> {
         Arc::new(Self {
             parameters: Parameters::of(key.manifest()),
             key,
             clock,
+            net,
             publications: Mutex::new(Vec::new()),
             published: Mutex::new(VecDeque::new()),
         })
