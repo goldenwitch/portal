@@ -168,3 +168,32 @@ jobs:
 
       - name: Check the formulas
         run: ci/math.sh
+
+  # The spec, joined into one PDF and kept as the run's artifact: index.md first, then the
+  # documents in the order it links them. ci/spec-pdf.sh says how it is built.
+  spec-pdf:
+    name: Spec PDF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pandoc and XeLaTeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pandoc texlive-xetex \
+            texlive-latex-recommended texlive-latex-extra lmodern fonts-dejavu-core
+
+      # Links outside spec/ lead to the files of the commit the PDF was built from.
+      - name: Build the spec PDF
+        env:
+          REPO_BLOB: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+        run: ci/spec-pdf.sh "$RUNNER_TEMP/portal-spec.pdf"
+
+      - name: Upload the spec PDF
+        uses: actions/upload-artifact@v4
+        with:
+          name: portal-spec
+          path: ${{ runner.temp }}/portal-spec.pdf
+          if-no-files-found: error
