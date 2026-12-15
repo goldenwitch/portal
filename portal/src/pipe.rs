@@ -391,6 +391,10 @@ pub struct Progress {
     pub written: u64,
     /// Bytes of those the peer acknowledged.
     pub acked: u64,
+    /// Bytes this side holds unacknowledged across its streams, as `session_window_bytes`
+    /// counts them. A reset drops a stream's unacknowledged bytes, so this falls by them while
+    /// `written - acked` does not.
+    pub unacked: u64,
     /// Bytes of the peer's that arrived, over every stream.
     pub received: u64,
     /// This side sent `Finish`: its application closed the session.
@@ -1639,6 +1643,7 @@ impl Pipe {
             self.progress.done = book.done.len() as u64;
             self.progress.written = book.written;
             self.progress.acked = book.acked;
+            self.progress.unacked = book.unacked;
             self.progress.received = book.received;
             self.progress.finish_sent = book.closed;
             self.progress.peer_finished = book.peer_opened.is_some();
@@ -3193,6 +3198,37 @@ mod tests {
             None,
             "this side reset it, and the peer answered"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reset_lowers_the_published_bytes_held_unacknowledged() {
+        let mut bench = pipe(1);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let (mut first, mut second) = (bench.open().await, bench.open().await);
+        first.write_all(b"hello").await.unwrap();
+        second.write_all(b"abc").await.unwrap();
+        bench.pipe.pump();
+        let (one, two) = (wire(true, 1), wire(true, 2));
+        let published = |bench: &mut Bench| {
+            bench.pipe.publish();
+            let progress = bench.pipe.state.now().progress;
+            (progress.written, progress.acked, progress.unacked)
+        };
+        assert_eq!(published(&mut bench), (8, 0, 8));
+
+        // The peer acknowledges part of the first stream: those bytes are no longer held.
+        bench.frame(0, one, ack(2, false));
+        assert_eq!(published(&mut bench), (8, 2, 6));
+
+        // This side resets the first stream: its 3 unacknowledged bytes are dropped. `acked`
+        // stays where it was, so `written - acked` still counts them.
+        first.reset(3);
+        assert_eq!(published(&mut bench), (8, 2, 3));
+
+        // The peer resets the second: its 3 are dropped too, and nothing is held.
+        bench.frame(0, two, Frame::Reset(7));
+        assert_eq!(published(&mut bench), (8, 2, 0));
     }
 
     #[tokio::test]
