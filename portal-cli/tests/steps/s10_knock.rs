@@ -8,7 +8,9 @@ use std::{
 };
 
 use portal::{
-    Failure, OsEntropy, core::publication::Publication as Rounds, quinn, transport::TunnelKey,
+    Failure, OsEntropy,
+    core::publication::Publication as Rounds,
+    testing::{TunnelKey, quinn},
 };
 
 use crate::support::{

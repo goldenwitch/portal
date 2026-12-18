@@ -12,7 +12,7 @@ use std::{
 
 use bytes::{BufMut, Bytes};
 use http::{Method, Response, StatusCode};
-use portal::{OsEntropy, core::entropy, manifest::Community, transport};
+use portal::{OsEntropy, core::entropy, dropspot_server, manifest::Community};
 
 /// The settings a Dropspot's operator sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,7 @@ pub struct Dropspot {
 impl Dropspot {
     /// Serves fresh slots at `bind`.
     pub fn serve(bind: SocketAddr, settings: Settings) -> io::Result<Self> {
-        let config = transport::dropspot_server().map_err(io::Error::other)?;
+        let config = dropspot_server().map_err(io::Error::other)?;
         Self::on(quinn::Endpoint::server(config, bind)?, settings)
     }
 
@@ -107,7 +107,7 @@ impl Dropspot {
         bind: SocketAddr,
         settings: Settings,
     ) -> io::Result<Self> {
-        let config = transport::dropspot_server().map_err(io::Error::other)?;
+        let config = dropspot_server().map_err(io::Error::other)?;
         let endpoint = quinn::Endpoint::new_with_abstract_socket(
             quinn::EndpointConfig::default(),
             Some(config),

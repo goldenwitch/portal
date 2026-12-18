@@ -12,33 +12,39 @@ carries streams. A member opens a portal with its group's secret `portal.key`,
 minted from a community
 ([Step 1](spec/steps/01-mint-community.md),
 [Step 2](spec/steps/02-mint-portal.md)) by
-[`portal-cli`](portal-cli/README.md#workflow), and says how it finds its peer.
-Either side can then open a stream, and the other side accepts it. Bytes
-written into a stream on one side come out of it on the other.
+[`portal-cli`](portal-cli/README.md#workflow), and says where it can be
+reached: its surface. Either side can then open a stream, and the other side
+accepts it. Bytes written into a stream on one side come out of it on the
+other.
 
 ```text
 # Alice and Bob each hold a copy of the same portal.key.
 # Alice can be reached at an address. Bob cannot.
 
-# Alice                                          # Bob
-portal = open("portal.key", pitch(alice_addr))   portal = open("portal.key", catch())
-stream = portal.open_stream()                    stream = portal.accept_stream()
-stream.write("hello")                            text = stream.read()       # "hello"
-reply = stream.read()    # "hi"                  stream.write("hi")
-portal.close()                                   portal.close()
+# Alice                                            # Bob
+key = turn("portal.key")                           key = turn("portal.key")
+portal = open(key, listen(alice_addr))             portal = open(key, none())
+stream = portal.open_stream()                      stream = portal.accept_stream()
+stream.write("hello")                              text = stream.read()       # "hello"
+reply = stream.read()    # "hi"                    stream.write("hi")
+portal.close()                                     portal.close()
 ```
 
-`open` composes how the portal finds its peer from these parts:
+Every portal looks for its peer, and publishes where it can be reached, so two
+portals meet whichever of them can be reached. Where both can, each finds the
+other, and every link either makes carries the one session. A surface is
+composed from these parts:
 
 | Part | Meaning |
 | --- | --- |
-| `pitch(address)` | Be found at `address`, a UDP address where the peer can reach the portal, which listens there and publishes it. A portal behind a forwarded port gives two: the address it listens at, and the one its peer reaches. |
-| `catch()` | Look for the peer. It needs no address. |
+| `listen(address)` | Read knocks at `address`, a UDP address where the peer can reach the portal, and publish it. At an unspecified address, such as `0.0.0.0:7000`, it listens on every address of its host, and publishes the ones that lead to the community's Dropspots. |
+| `advertise(address)` | Publish `address` in place of the listening one: a portal behind a forwarded port listens at one address, and its peer reaches it at another. |
+| `none()` | The portal can be reached nowhere. It publishes nothing, and finds its peer only by looking. |
 
-Two portals meet when one pitches and the other catches. A portal that does
-both meets its peer whichever of the two can be reached.
-
-- `open` does not wait for the peer, and neither does `open_stream`. A
+- `open` does not wait for the peer, and neither does `open_stream`. The
+  portal's state says when the session has started, once a link with the
+  peer carries it, and how it ended. A portal looks for its first peer until
+  it is closed: a deadline is the application's to keep. A
   stream's `write` waits only once its community's `stream_window_bytes` are
   unacknowledged on it, or `session_window_bytes` across the session: the
   bytes leave when the peer is found.
@@ -59,11 +65,14 @@ both meets its peer whichever of the two can be reached.
   shows as a pause, with no byte lost or repeated. It gives up after its
   community's `rejoin_budget_seconds`.
 
-The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
+The same in Rust, with the [`portal`](portal/Cargo.toml) crate, on a Tokio
+runtime, where a portal runs its session:
 
 ```rust
-let find = Find::pitch(&["192.0.2.10:7000".parse()?]).and(Find::catch());
-let portal = Portal::open("portal.key", find)?;
+let key = portal::turn("portal.key")?;
+let portal = Portal::open(key, Surface::listen(&["192.0.2.10:7000".parse()?]))?;
+let state = portal.state();
+state.started().await?; // once a link with the peer carries the session; or how it ended
 let mut stream = portal.open_stream().await?;
 stream.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 let theirs = portal.accept_stream().await; // the next stream the peer opened
@@ -79,7 +88,7 @@ standard input and standard output, a stream each way.
 
 The `testing` feature of `portal` runs members on a clock a test moves.
 `Clock::manual` makes a portal clock that moves only when the test advances
-its `ManualTime`, for a member made with `Member::from_key_with`. A
+its `ManualTime`, for a member made with `testing::Member::from_key_with`. A
 [`testing::Network`](portal/src/testing.rs) carries Dropspot requests, knocks,
 and tunnels between members of one process, in memory, so every one of
 Portal's timers, QUIC's included, waits on Tokio's paused clock. The `testing`

@@ -10,9 +10,7 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, DropspotWriter, Find, GROUP_SECRET_BYTES, Member, Observed,
-    OsEntropy, Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState,
-    bytes::{BufMut, Bytes},
+    GROUP_SECRET_BYTES, Observed, OsEntropy, PortalKey, Surface,
     core::{
         extensions::Extensions,
         knock::{KnockKey, Pin},
@@ -21,13 +19,16 @@ use portal::{
         pitch::{self, Pitch},
         publication::Publication as Rounds,
     },
-    h3, h3_quinn, http,
     manifest::{
         Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum,
         Session, Version,
     },
-    quinn,
-    transport::TunnelKey,
+    testing::{
+        CatcherTunnel, DropspotReader, DropspotWriter, Member, Pitcher, PitcherTunnel, Publication,
+        PublicationState, TunnelKey,
+        bytes::{BufMut, Bytes},
+        dropspot_client, h3, h3_quinn, http, quinn,
+    },
 };
 use portal_dropspot::{Dropspot, Settings};
 use tokio::{net::UdpSocket, task::JoinHandle};
@@ -173,9 +174,9 @@ pub fn loopback() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
 }
 
-/// How a pipe finds its peer by both roles: found at a loopback address, and looking.
-pub fn both() -> Find {
-    Find::pitch(&[loopback()]).and(Find::catch())
+/// Where a pipe can be reached in a test: knocks read at an address of loopback.
+pub fn surface() -> Surface {
+    Surface::listen(&[loopback()])
 }
 
 /// A pitcher by hand: writes each round of `rounds`, sealed under `portal`'s group, to its
@@ -454,7 +455,7 @@ pub async fn request(
     let endpoint = quinn::Endpoint::client(loopback()).unwrap();
     let connection = endpoint
         .connect_with(
-            portal::transport::dropspot_client(Duration::from_secs(5)),
+            dropspot_client(Duration::from_secs(5)),
             target,
             &target.ip().to_string(),
         )

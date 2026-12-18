@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Step 7: Poll
 
-use portal::{DropspotReader, RequestError, manifest::Manifest};
+use portal::{
+    manifest::Manifest,
+    testing::{DropspotReader, RequestError},
+};
 
 use crate::support::{
     network::{deploy, echo, exchange, members, publishing},

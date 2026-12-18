@@ -20,12 +20,11 @@
 //!
 //! ```
 //! # use std::net::SocketAddr;
-//! # use portal::{testing::Network, Find, PortalKey};
+//! # use portal::{testing::Network, PortalKey, Surface};
 //! # fn portals(network: &Network, key: impl Fn() -> PortalKey) -> Result<(), portal::Error> {
-//! let pitch = SocketAddr::from(([127, 0, 0, 1], 0));
-//! let find = || Find::pitch(&[pitch]).and(Find::catch());
-//! let one = network.member(key()).connect(find())?;
-//! let other = network.member(key()).connect(find())?;
+//! let surface = || Surface::listen(&[SocketAddr::from(([127, 0, 0, 1], 0))]);
+//! let one = network.member(key()).open(surface())?;
+//! let other = network.member(key()).open(surface())?;
 //! # Ok(())
 //! # }
 //! ```
@@ -47,7 +46,25 @@ use quinn::{
 };
 use tokio::time::{Instant, Sleep};
 
-use crate::{Clock, Member, PortalKey, net::Net};
+// The roles of a rendezvous, its tunnels, and the Dropspot caller, one step at a time, with the
+// crates their types come from, for tests of the steps themselves.
+pub use bytes;
+pub use h3;
+pub use h3_quinn;
+pub use http;
+pub use quinn;
+
+pub use crate::catcher::{Catcher, CatcherState, CatcherStatus};
+pub use crate::dropspot::{DropspotReader, DropspotWriter, RequestError};
+pub use crate::member::Member;
+pub use crate::pitcher::{
+    Pitcher, PitcherState, PitcherStatus, Publication, PublicationState, PublicationStatus,
+};
+pub use crate::platform::{Clock, ManualTime};
+pub use crate::transport::{PinCheck, TunnelKey, dropspot_client};
+pub use crate::tunnel::{CatcherTunnel, PitcherTunnel, SendRequest, ServerStream};
+
+use crate::{PortalKey, net::Net};
 
 /// How long a datagram takes to arrive on a `Network::new`.
 pub const LATENCY: Duration = Duration::from_millis(1);

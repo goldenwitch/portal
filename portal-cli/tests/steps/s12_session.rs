@@ -3,10 +3,14 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use portal::{OsEntropy, bytes::Bytes, core::session::SessionKey, http, quinn};
+use portal::{
+    OsEntropy,
+    core::session::SessionKey,
+    testing::{bytes::Bytes, http, quinn},
+};
 
 use crate::support::{
-    network::{both, deploy, members, publishing},
+    network::{deploy, members, publishing, surface},
     watchdog::watched,
 };
 
@@ -75,7 +79,7 @@ fn a_tunnel_without_the_sessions_request_is_closed() {
         });
         let [member, other] = members(&community.manifest);
         // One end of a session, which finds no peer here: the other member only catches.
-        let session = member.connect(both()).unwrap();
+        let session = member.open(surface()).unwrap();
         dog.show("the session's end", session.state());
         let catcher = other.catcher();
         dog.show("the catcher", catcher.state());

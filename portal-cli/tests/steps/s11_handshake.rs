@@ -4,8 +4,8 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use portal::{
-    Failure, PitchTelemetry, PublicationStatus, quinn, quinn::rustls::pki_types::CertificateDer,
-    transport::TunnelKey,
+    Failure, PitchTelemetry,
+    testing::{PublicationStatus, TunnelKey, quinn, quinn::rustls::pki_types::CertificateDer},
 };
 use tokio::{
     net::UdpSocket,

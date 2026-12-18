@@ -130,8 +130,8 @@ jobs:
         run: ci/loopback.sh
 
       # The hard case: Dropspots on IPv4 and IPv6 addresses, at partial coverage and
-      # the reference values of spec/settings.md. A member that only pitches and one
-      # that only catches hold a conversation, and the catching one is taken off the
+      # the reference values of spec/settings.md. A member that can be reached and one
+      # that cannot hold a conversation, and the one that cannot is taken off the
       # network partway through for longer than a tunnel survives silence.
       - name: Bridge community, one Dropspot container per index
         run: ci/bridge.sh

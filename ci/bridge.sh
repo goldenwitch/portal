@@ -4,8 +4,9 @@
 # network, each at its listed address, and runs the hard case through it, each portal in a
 # container of its own:
 #
-# - Two members with one role each. The server only pitches, at its listed addresses. The
-#   asker only catches, and has no address of its own to list.
+# - Two members, only one of which can be reached. The server can, at its listed addresses.
+#   The asker can be reached nowhere, has no address of its own to list, and finds the server
+#   only by looking.
 # - A conversation between them, ci/ask.sh's and ci/serve.sh's: one request and its answer
 #   at a time.
 # - A path broken for real partway through. The asker is taken off the network for longer
@@ -72,18 +73,17 @@ echo "Deployed $index Dropspots; $running running"
 ((running == index))
 mint_keys bridge
 
-# The server, at 10.77.0.100 and fd77:77::100, listening on both and catching no one.
+# The server, at 10.77.0.100 and fd77:77::100, listening on both.
 run --name server --ip 10.77.0.100 --ip6 fd77:77::100 -v "$work/member:/key:ro" "$image" \
     sh /ci/serve.sh /opt/portal/examples/open /key/portal.key \
     --listen 10.77.0.100:7000 --listen '[fd77:77::100]:7000' --timeout 300
 # The asker, at whatever address the network gives it, listening nowhere.
 run --name asker -v "$work/member:/key:ro" "$image" \
-    sh /ci/ask.sh /opt/portal/examples/open "$rounds" "$pause" /key/portal.key --catch --timeout 300
-# The outsider both pitches and catches, as in ci/loopback.sh, and its timeout is how long it
-# reads.
+    sh /ci/ask.sh /opt/portal/examples/open "$rounds" "$pause" /key/portal.key --timeout 300
+# The outsider can be reached, as in ci/loopback.sh, and its timeout is how long it reads.
 outsider_listen="--listen 10.77.0.102:7000 --listen '[fd77:77::102]:7000'"
 run --name outsider --ip 10.77.0.102 --ip6 fd77:77::102 -v "$work/outsider:/key:ro" "$image" sh -c \
-    "echo 'hello from an outsider' | /opt/portal/examples/open /key/portal.key $outsider_listen --catch --timeout 15"
+    "echo 'hello from an outsider' | /opt/portal/examples/open /key/portal.key $outsider_listen --timeout 15"
 
 # The path breaks once the conversation is under way, and comes back after the tunnel is lost.
 deadline=$((SECONDS + 180))
@@ -123,13 +123,13 @@ if grep -q "^Listening at" "$work/asker.err"; then
     exit 1
 fi
 
-# The server ended its side too, and lost the same tunnel. It only pitched, so it read no
-# Dropspot.
+# The server ended its side too, and lost the same tunnel. Like every portal, it looked for its
+# peer as well as publishing.
 echo "--- server"
 cat "$work/server.err"
 grep -q "^Closed: " "$work/server.err"
 grep -Eq "[^_]lost: [1-9]" "$work/server.err"
-grep -Eq "[^_]reads: 0," "$work/server.err"
+grep -Eq "[^_]reads: [1-9]" "$work/server.err"
 
 outsider_found_no_one
 ((status[server] == 0 && status[asker] == 0 && status[outsider] != 0))

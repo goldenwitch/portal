@@ -7,12 +7,15 @@ use std::{
 };
 
 use portal::{
-    DropspotWriter,
-    bytes::Bytes,
-    h3, h3_quinn,
-    http::{self, StatusCode},
+    dropspot_server,
     manifest::Manifest,
-    quinn,
+    testing::{
+        DropspotWriter,
+        bytes::Bytes,
+        h3, h3_quinn,
+        http::{self, StatusCode},
+        quinn,
+    },
 };
 use portal_dropspot::{Dropspot, Settings};
 
@@ -140,8 +143,7 @@ fn recorder() -> (
     Arc<Mutex<Vec<http::HeaderMap>>>,
     tokio::task::JoinHandle<()>,
 ) {
-    let endpoint =
-        quinn::Endpoint::server(portal::transport::dropspot_server().unwrap(), loopback()).unwrap();
+    let endpoint = quinn::Endpoint::server(dropspot_server().unwrap(), loopback()).unwrap();
     let address = endpoint.local_addr().unwrap();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let headers = recorded.clone();

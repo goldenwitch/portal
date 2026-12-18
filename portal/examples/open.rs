@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! A portal as a pipe between standard input and standard output: each side opens one stream and
 //! writes standard input to it, and copies the stream its peer opened to standard output.
-//! `--listen` has it be found, `--catch` has it look for its peer, and it can do both:
+//! Each looks for its peer, and `--listen` lets it be found too, so that the two meet whichever
+//! can be reached:
 //!
 //! ```sh
 //! echo hello | cargo run -p portal --example open -- portal.key --listen 192.0.2.10:7000
-//! cargo run -p portal --example open -- portal.key --catch
+//! cargo run -p portal --example open -- portal.key
 //! ```
 //!
 //! It needs the community's Dropspots running, and reports to standard error, ending with the
@@ -16,23 +17,20 @@ use std::{
 };
 
 use clap::Parser;
-use portal::{End, Find, Portal};
+use portal::{End, Portal, Surface};
 use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, Parser)]
 struct Arguments {
     #[arg(value_name = "KEY")]
     key: PathBuf,
-    /// Be found: an address to read knocks at; repeat for more.
-    #[arg(long, value_name = "ADDRESS", required_unless_present = "catch")]
+    /// Be found as well: an address to read knocks at; repeat for more.
+    #[arg(long, value_name = "ADDRESS")]
     listen: Vec<SocketAddr>,
     /// An address to publish, where knocks reach a listening address; the listening
     /// addresses by default. A portal behind address translation publishes its public one.
     #[arg(long, value_name = "ADDRESS", requires = "listen")]
     advertise: Vec<SocketAddr>,
-    /// Look for the peer.
-    #[arg(long)]
-    catch: bool,
     /// Give up when the session has not ended after this many seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 600)]
     timeout: u64,
@@ -41,16 +39,10 @@ struct Arguments {
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime builds");
-    let find = match (arguments.listen.is_empty(), arguments.catch) {
-        (true, _) => Find::catch(),
-        (false, false) => Find::pitch(&arguments.listen).advertise(arguments.advertise),
-        (false, true) => Find::pitch(&arguments.listen)
-            .advertise(arguments.advertise)
-            .and(Find::catch()),
-    };
+    let surface = Surface::listen(&arguments.listen).advertise(&arguments.advertise);
     let opened = runtime.block_on(open(
         &arguments.key,
-        find,
+        surface,
         Duration::from_secs(arguments.timeout),
     ));
     // A read of standard input cannot be cancelled; the process ends without it.
@@ -65,14 +57,14 @@ fn main() -> ExitCode {
 }
 
 /// Carries both directions until each has ended and the session has.
-async fn open(key: &Path, find: Find, timeout: Duration) -> Result<(), Box<dyn Error>> {
-    let portal = Portal::open(key, find)?;
+async fn open(key: &Path, surface: Surface, timeout: Duration) -> Result<(), Box<dyn Error>> {
+    let portal = Portal::open(portal::turn(key)?, surface)?;
     let mut state = portal.state();
-    if !portal.local_addresses().is_empty() {
+    if !portal.listening_at().is_empty() {
         eprintln!(
             "Listening at {}",
             portal
-                .local_addresses()
+                .listening_at()
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()

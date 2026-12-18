@@ -8,7 +8,7 @@ sources mint.
 | Community | Script | What it runs |
 | --- | --- | --- |
 | [`loopback`](loopback.toml) | [`ci/loopback.sh`](../ci/loopback.sh) | The simple case: Dropspots as processes on one host, and two members that both pitch and catch exchanging a message. |
-| [`bridge`](bridge.toml) | [`ci/bridge.sh`](../ci/bridge.sh) | The hard case: Dropspots as containers on IPv4 and IPv6, a member that only pitches and one that only catches holding a conversation, and the catching one taken off the network partway through. |
+| [`bridge`](bridge.toml) | [`ci/bridge.sh`](../ci/bridge.sh) | The hard case: Dropspots as containers on IPv4 and IPv6, a member that can be reached and one that cannot holding a conversation, and the one that cannot taken off the network partway through. |
 
 In both, an outsider of another group reads the same Dropspots and finds no one.
 

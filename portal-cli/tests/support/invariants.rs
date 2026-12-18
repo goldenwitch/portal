@@ -4,8 +4,8 @@
 use std::fmt::Debug;
 
 use portal::{
-    CatchTelemetry, CatcherState, PitchTelemetry, PitcherState, PortalState, PublicationState,
-    PublicationStatus, WriteTelemetry,
+    CatchTelemetry, PitchTelemetry, PortalState, WriteTelemetry,
+    testing::{CatcherState, PitcherState, PublicationState, PublicationStatus},
 };
 
 /// A state whose snapshots each satisfy a fixed set of relations.

@@ -2,9 +2,8 @@
 //! Step 8: Open slots
 
 use portal::{
-    DropspotReader, DropspotWriter, Member,
-    bytes::Bytes,
     core::{parameters::Parameters, pitch},
+    testing::{DropspotReader, DropspotWriter, Member, bytes::Bytes},
 };
 
 use crate::support::{
