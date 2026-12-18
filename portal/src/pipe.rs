@@ -37,9 +37,10 @@ use std::{
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use http::{Method, Request as HttpRequest, Response, StatusCode};
 use portal_core::{
+    extensions::Extensions,
     failure::Failure,
     knock::Pins,
-    manifest::{Host, Lifecycle, Session},
+    manifest::{Host, Lifecycle, Manifest, Session},
     session::{DATA_LIMIT_BYTES, HELLO_BYTES, Peer, SessionKey},
 };
 use tokio::{
@@ -488,6 +489,8 @@ fn sink<C: Counts>(
 /// it. Either side opens streams on it, and takes the ones the other side opened. `close`,
 /// `abort`, and dropping it are synchronous; `state` shows how the session ends.
 pub struct Portal {
+    /// The member it was opened as, which holds the group's key.
+    member: Arc<Member>,
     streams: Arc<Streams>,
     state: Arc<Cell<PortalState>>,
     addresses: Vec<SocketAddr>,
@@ -682,6 +685,7 @@ impl Member {
         let finders = (publisher, catching);
         tokio::spawn(pipe.run(pitcher, found, orders, finders));
         Ok(Portal {
+            member: self.clone(),
             streams,
             state,
             addresses,
@@ -733,6 +737,19 @@ impl Portal {
     /// or has ended, or the peer closed its side and every stream it opened has been taken.
     pub async fn accept_stream(&self) -> Option<PortalStream> {
         self.streams.accept().await
+    }
+
+    /// The community the portal's group belongs to: its manifest, whose settings, such as the
+    /// `[session]` table, every member shares. It is no secret.
+    pub fn manifest(&self) -> &Manifest {
+        self.member.key.manifest()
+    }
+
+    /// The group's extensions, which every member's `portal.key` carries and its `group_key`
+    /// covers: what an extension layer, such as a protocol the group speaks over its sessions,
+    /// agreed on when the group was minted. A diagnostic shows no secret value of them.
+    pub fn group_extensions(&self) -> &Extensions {
+        self.member.key.group_extensions()
     }
 
     /// The session's state: its status and telemetry now, its history, and its two events,

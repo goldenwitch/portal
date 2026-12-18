@@ -12,8 +12,8 @@ use std::{
 };
 
 use portal::{
-    End, Ending, Event, Failure, Local, NotStarted, Opener, Portal, PortalState, PortalStatus,
-    PortalStream, Surface, testing::Member,
+    End, Ending, Event, Extension, Extensions, Failure, GROUP_SECRET_BYTES, Local, NotStarted,
+    Opener, Portal, PortalKey, PortalState, PortalStatus, PortalStream, Surface, testing::Member,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -346,6 +346,33 @@ fn a_portal_opened_outside_a_tokio_runtime_fails() {
     let [member] = members(&community.manifest);
     let failure = member.open(Surface::none()).err().unwrap();
     assert_eq!(failure.failure(), Failure::InvalidState, "{failure}");
+}
+
+/// A portal says what its group agreed on when it was minted: its community's manifest, and the
+/// group's extensions, for an extension layer to read.
+#[test]
+fn a_portal_shows_its_community_and_its_groups_extensions() {
+    watched(|_dog| async move {
+        let community = deploy(4, |_| {});
+        let extensions =
+            Extensions::new([("layer".to_owned(), Extension::new(b"agreed".to_vec()))].into())
+                .unwrap();
+        let mut secret = [7; GROUP_SECRET_BYTES];
+        let key = PortalKey::with_extensions(
+            community.manifest.clone(),
+            "layered".to_owned(),
+            extensions,
+            &mut secret,
+        )
+        .unwrap();
+        let portal = Portal::open(key, Surface::none()).unwrap();
+        assert_eq!(
+            portal.manifest().hash_file(),
+            community.manifest.hash_file()
+        );
+        let layer = portal.group_extensions().get("layer").unwrap();
+        assert_eq!(layer.value(), b"agreed");
+    });
 }
 
 #[test]
