@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use portal::{Extensions, Failure, GROUP_SECRET_BYTES, Member, PortalKey, manifest::Manifest};
+use portal::{Extensions, Failure, GROUP_SECRET_BYTES, PortalKey, manifest::Manifest};
 use zeroize::Zeroizing;
 
 pub(super) fn mint(
@@ -57,15 +57,14 @@ pub(super) fn mint(
 }
 
 pub(super) fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
-    let member = Member::turn(path)?;
-    let portal_key = member.key();
+    let portal_key = portal::turn(path)?;
     let manifest = portal_key.manifest();
     println!(
         "Validated PortalKey for group {:?} in {} v{}: {} Dropspots, community hash {}",
         portal_key.group_label(),
         manifest.settings().name,
         manifest.settings().version,
-        member.parameters().dropspot_count,
+        manifest.settings().dropspots.len(),
         manifest.hash_file()
     );
     super::report_extensions("Community", manifest.extensions());

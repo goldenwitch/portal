@@ -25,13 +25,13 @@ use std::{
 };
 
 use portal::{
-    Clock, Error, Find, GROUP_SECRET_BYTES, Member, Portal, PortalKey,
+    Clock, Error, GROUP_SECRET_BYTES, Portal, PortalKey, Surface,
     core::extensions::Extensions,
     manifest::{
         Community as Settings, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings,
         Quorum, Session, Version,
     },
-    testing::Network,
+    testing::{Member, Network},
 };
 use zeroize::Zeroizing;
 
@@ -183,15 +183,14 @@ impl Community {
         }
     }
 
-    /// How a member pitches and catches in a test: knocks read at an address of loopback, and
-    /// the peer looked for at once.
-    pub fn find() -> Find {
-        Find::pitch(&[SocketAddr::from((Ipv4Addr::LOCALHOST, 0))]).and(Find::catch())
+    /// Where a member is reached in a test: knocks read at an address of loopback.
+    pub fn surface() -> Surface {
+        Surface::listen(&[SocketAddr::from((Ipv4Addr::LOCALHOST, 0))])
     }
 
-    /// A portal of a new member of the group, finding its peer as `Community::find` says.
+    /// A portal of a new member of the group, reached at `Community::surface`.
     pub fn portal(&self) -> Result<Portal, Error> {
-        self.member().connect(Self::find())
+        self.member().open(Self::surface())
     }
 
     /// The network in memory the community is deployed on, or `None` on loopback.

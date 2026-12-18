@@ -7,7 +7,7 @@ repository.workspace = true
 
 [features]
 # The testing surface for crates built on Portal: `Clock::manual`, `ManualTime`,
-# `Member::from_key_with`, and `testing::Network`, a network in memory.
+# `testing::Member`, and `testing::Network`, a network in memory.
 testing = []
 
 [dependencies]

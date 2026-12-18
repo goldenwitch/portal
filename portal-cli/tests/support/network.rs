@@ -10,8 +10,8 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, DropspotWriter, Find, GROUP_SECRET_BYTES, Member, Observed,
-    OsEntropy, Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState,
+    CatcherTunnel, DropspotReader, DropspotWriter, GROUP_SECRET_BYTES, Observed, OsEntropy,
+    Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState, Surface,
     bytes::{BufMut, Bytes},
     core::{
         extensions::Extensions,
@@ -27,6 +27,7 @@ use portal::{
         Session, Version,
     },
     quinn,
+    testing::Member,
     transport::TunnelKey,
 };
 use portal_dropspot::{Dropspot, Settings};
@@ -173,9 +174,9 @@ pub fn loopback() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
 }
 
-/// How a pipe finds its peer by both roles: found at a loopback address, and looking.
-pub fn both() -> Find {
-    Find::pitch(&[loopback()]).and(Find::catch())
+/// Where a pipe can be reached in a test: knocks read at an address of loopback.
+pub fn surface() -> Surface {
+    Surface::listen(&[loopback()])
 }
 
 /// A pitcher by hand: writes each round of `rounds`, sealed under `portal`'s group, to its

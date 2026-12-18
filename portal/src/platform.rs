@@ -43,10 +43,10 @@ impl Clock {
     }
 
     /// A clock that reads `start_ms` until its `ManualTime` advances it, and moves only then.
-    /// Pass it to `Member::from_key_with`, or to `testing::Network::member_with`, so that the
-    /// member's round ticks, publication expiry, window liveness, and catcher staleness happen
-    /// exactly when a test moves the clock. Budgets, deadlines, and patience still run on the
-    /// runtime's timer: pause Tokio's clock for those.
+    /// Pass it to `testing::Member::from_key_with`, or to `testing::Network::member_with`, so
+    /// that the member's round ticks, publication expiry, window liveness, and catcher
+    /// staleness happen exactly when a test moves the clock. Budgets, deadlines, and patience
+    /// still run on the runtime's timer: pause Tokio's clock for those.
     ///
     /// A clock whose `ManualTime` is dropped stands still for good.
     #[cfg(feature = "testing")]

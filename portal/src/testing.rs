@@ -20,12 +20,11 @@
 //!
 //! ```
 //! # use std::net::SocketAddr;
-//! # use portal::{testing::Network, Find, PortalKey};
+//! # use portal::{testing::Network, PortalKey, Surface};
 //! # fn portals(network: &Network, key: impl Fn() -> PortalKey) -> Result<(), portal::Error> {
-//! let pitch = SocketAddr::from(([127, 0, 0, 1], 0));
-//! let find = || Find::pitch(&[pitch]).and(Find::catch());
-//! let one = network.member(key()).connect(find())?;
-//! let other = network.member(key()).connect(find())?;
+//! let surface = || Surface::listen(&[SocketAddr::from(([127, 0, 0, 1], 0))]);
+//! let one = network.member(key()).open(surface())?;
+//! let other = network.member(key()).open(surface())?;
 //! # Ok(())
 //! # }
 //! ```
@@ -47,7 +46,8 @@ use quinn::{
 };
 use tokio::time::{Instant, Sleep};
 
-use crate::{Clock, Member, PortalKey, net::Net};
+pub use crate::member::Member;
+use crate::{Clock, PortalKey, net::Net};
 
 /// How long a datagram takes to arrive on a `Network::new`.
 pub const LATENCY: Duration = Duration::from_millis(1);

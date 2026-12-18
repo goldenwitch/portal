@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 
 use portal::{
-    Clock, DropspotReader, Failure, Member, PublicationStatus, RequestError, Unreachable,
+    Clock, DropspotReader, Failure, PublicationStatus, RequestError, Unreachable, testing::Member,
 };
 
 use crate::support::{

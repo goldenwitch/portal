@@ -3,8 +3,6 @@
 
 use std::{ffi::OsStr, fs};
 
-use portal::Member;
-
 use crate::support::{
     Scratch, from_hex, mint_example, mint_key, mint_key_with, minted_key, stderr, to_hex,
 };
@@ -76,8 +74,8 @@ fn group_extensions_follow_the_secret_and_enter_the_group_key() {
         fields.len() + group_secret_bytes() + encoded.len()
     );
 
-    let member = Member::turn(scratch.path("portal.key")).unwrap();
-    let extensions = member.key().group_extensions();
+    let key = portal::turn(scratch.path("portal.key")).unwrap();
+    let extensions = key.group_extensions();
     let (layer_a, layer_b) = (
         extensions.get("layer-a").unwrap(),
         extensions.get("layer-b").unwrap(),
@@ -165,7 +163,7 @@ fn a_portal_key_redacts_its_diagnostics() {
     let key = from_hex(&minted_key(&scratch, LABEL));
     let secret = &key[key.len() - group_secret_bytes()..];
 
-    let shown = format!("{:?}", Member::turn(scratch.path("portal.key")).unwrap());
+    let shown = format!("{:?}", portal::turn(scratch.path("portal.key")).unwrap());
     let listed = format!("{secret:?}");
     assert!(!shown.contains(&to_hex(secret)));
     assert!(!shown.contains(&listed[1..listed.len() - 1]));

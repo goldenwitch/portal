@@ -16,10 +16,10 @@
 //!   the reader drops what it already has. `End` gives a half's length, and `Reset` ends a
 //!   stream at once.
 //! - A portal is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
-//!   it publishes, polls, or both, as its `Find` says, until it is `Linked`, then retires its
-//!   publication and stops polling, and starts again when its last established tunnel is
-//!   lost. Once a tunnel was established the session has started: what it published under the
-//!   group key retires at that moment, and from then it publishes and polls under its
+//!   it polls, and publishes where its `Surface` can be reached, until it is `Linked`, then
+//!   retires its publication and stops polling, and starts again when its last established
+//!   tunnel is lost. Once a tunnel was established the session has started: what it published
+//!   under the group key retires at that moment, and from then it publishes and polls under its
 //!   `rejoin_key`, so only its peer finds it.
 //! - A side ends a stream's bodies once the stream is done for it, and the control bodies once
 //!   each side has heard the other's `Finish`, every stream the peer's `Finish` counts has
@@ -30,7 +30,6 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     net::SocketAddr,
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -52,11 +51,11 @@ use zeroize::Zeroizing;
 
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, Member, OsEntropy, PitchTelemetry, Pitcher,
-    PitcherTunnel, Publication, PublicationState, PublicationStatus, WriteTelemetry,
+    PitcherTunnel, PortalKey, Publication, PublicationState, PublicationStatus, WriteTelemetry,
     catcher::Keys,
     pitcher::DiscoveryKey,
     platform::{later, or_never},
-    state::{Cell, Component, Contract, Counts, Observed, Sink, Status},
+    state::{Cell, Component, Contract, Counts, Observed, Sink, Status, Unreachable},
     stream::{Done, Opener, PortalStream, StreamId, Streams},
     tunnel::H3_NO_ERROR,
 };
@@ -406,6 +405,29 @@ impl Progress {
     }
 }
 
+impl Observed<PortalState> {
+    /// The state once the session has started, as Step 12 says: once a tunnel with its peer
+    /// came to carry it. It resolves at once if it already has, whatever the session's status
+    /// is now. If the session ends without starting, it is how it ended.
+    pub async fn started(&self) -> Result<PortalState, End> {
+        let mut observed = self.clone();
+        observed
+            .until(|state| state.progress.started())
+            .await
+            .map_err(|Unreachable(state)| state.ended().unwrap_or(End::Abandoned))
+    }
+
+    /// How the session ended, once it has. A session whose task is gone before it decided is
+    /// `Abandoned`.
+    pub async fn ended(&self) -> End {
+        self.clone()
+            .settled()
+            .await
+            .ended()
+            .unwrap_or(End::Abandoned)
+    }
+}
+
 impl Contract for PortalState {
     type Status = PortalStatus;
 
@@ -449,56 +471,63 @@ pub struct Portal {
     severs: mpsc::UnboundedSender<oneshot::Sender<u64>>,
 }
 
-/// How a portal finds its peer, composed of its parts: `pitch` to be found, `catch` to look,
-/// and `and` for both. Two portals meet when one pitches and the other catches. A portal looks
-/// for its first peer until it is closed.
-#[derive(Debug, Clone)]
-pub struct Find {
-    /// Where it reads knocks, and what it publishes: the bound addresses when empty.
-    pitch: Option<(Vec<SocketAddr>, Vec<SocketAddr>)>,
-    catch: bool,
+/// Where a portal can be reached: the addresses it accepts knocks at, which it publishes
+/// (Step 10). It is composed from parts: `listen` binds and publishes, `advertise` publishes
+/// other addresses in place of those bound, and `none` is a portal that can be reached nowhere,
+/// which publishes nothing and finds its peer only by polling.
+#[derive(Debug, Clone, Default)]
+pub struct Surface {
+    /// Where it binds a socket to read knocks.
+    listen: Vec<SocketAddr>,
+    /// What it publishes in place of the bound addresses; those when empty.
+    advertise: Vec<SocketAddr>,
 }
 
-impl Find {
-    /// Be found: read knocks at sockets bound at `listen`, and publish their addresses.
-    pub fn pitch(listen: &[SocketAddr]) -> Self {
-        Self {
-            pitch: Some((listen.to_vec(), Vec::new())),
-            catch: false,
-        }
+impl Surface {
+    /// A portal that can be reached nowhere: it publishes nothing, and finds its peer only by
+    /// polling the Dropspots.
+    pub fn none() -> Self {
+        Self::default()
     }
 
-    /// Look for the peer. It needs no address.
-    pub fn catch() -> Self {
+    /// Read knocks at sockets bound at `addresses`, and publish where they were bound. A port of
+    /// 0 is given one by the system; `Portal::surface` says which.
+    pub fn listen(addresses: &[SocketAddr]) -> Self {
         Self {
-            pitch: None,
-            catch: true,
-        }
-    }
-
-    /// Every part of this and of `other`; where both have one, `other`'s.
-    pub fn and(self, other: Self) -> Self {
-        Self {
-            pitch: other.pitch.or(self.pitch),
-            catch: self.catch || other.catch,
+            listen: addresses.to_vec(),
+            advertise: Vec::new(),
         }
     }
 
     /// Publish `addresses`, where knocks reach a listening address, in place of the listening
     /// addresses: a portal behind a forwarded port publishes its public one. It changes nothing
-    /// without `pitch`.
+    /// on a surface with nowhere to listen.
     pub fn advertise(mut self, addresses: Vec<SocketAddr>) -> Self {
-        if let Some((_, advertise)) = &mut self.pitch {
-            *advertise = addresses;
-        }
+        self.advertise = addresses;
         self
+    }
+
+    /// Whether the portal can be reached anywhere.
+    fn is_none(&self) -> bool {
+        self.listen.is_empty()
     }
 }
 
 impl Member {
-    /// Opens a session, finding its peer as `find` says, for as long as no tunnel carries it.
-    /// Streams can be opened and written at once; their bytes leave once a peer is found.
-    pub fn connect(self: &Arc<Self>, find: Find) -> Result<Portal, Error> {
+    /// Opens a session that finds its peer for as long as no tunnel carries it: it polls the
+    /// Dropspots, and publishes where `surface` says it can be reached. It returns at once,
+    /// before any peer is found; `Observed::started` waits for that. Streams can be opened and
+    /// written at once; their bytes leave once a peer is found.
+    pub fn open(self: &Arc<Self>, surface: Surface) -> Result<Portal, Error> {
+        self.open_finding(surface, true)
+    }
+
+    /// As `open`, polling only if `catch`: a test's session that finds no one.
+    pub(crate) fn open_finding(
+        self: &Arc<Self>,
+        surface: Surface,
+        catch: bool,
+    ) -> Result<Portal, Error> {
         let state = Arc::new(Cell::new(PortalState::default(), None));
         let session = SessionKey::generate(&self.parameters.protocol, &mut OsEntropy)
             .map_err(|_| Error::new(Failure::InvalidState, "secure entropy unavailable"))?;
@@ -518,7 +547,8 @@ impl Member {
 
         // The pitching part: sockets, a publication, and the task that keeps one.
         let mut addresses = Vec::new();
-        let (pitcher, publisher) = match find.pitch {
+        let pitch = (!surface.is_none()).then_some((surface.listen, surface.advertise));
+        let (pitcher, publisher) = match pitch {
             Some((listen, advertise)) => {
                 let pitcher = Pitcher::bind(
                     self,
@@ -562,7 +592,7 @@ impl Member {
             None => (None, tokio::spawn(async { Vec::new() })),
         };
         // The catching part: the task that polls.
-        let catching = if find.catch {
+        let catching = if catch {
             let catch = sink(&state, |connection| &mut connection.catch);
             tokio::spawn(catch_while_unlinked(
                 self.clone(),
@@ -588,10 +618,13 @@ impl Member {
 }
 
 impl Portal {
-    /// Turns the `portal.key` at `path` and opens a portal to another member of its group, as
-    /// `Member::turn` and `Member::connect` do.
-    pub fn open(path: impl AsRef<Path>, find: Find) -> Result<Self, Error> {
-        Member::turn(path)?.connect(find)
+    /// Opens a session with another member of `key`'s group, which the portal holds for its
+    /// life. It polls the Dropspots, and publishes where `surface` says it can be reached; when
+    /// both members find each other, every link either makes carries the one session (Step 12).
+    /// It returns at once, before any peer is found: `Observed::started` waits for that, and
+    /// streams can be opened and written meanwhile, their bytes leaving once the peer is found.
+    pub fn open(key: PortalKey, surface: Surface) -> Result<Self, Error> {
+        Member::from_key(key).open(surface)
     }
 
     /// Opens a stream to the peer. It waits only while this side holds `stream_limit` streams
@@ -611,8 +644,9 @@ impl Portal {
         self.state.observe()
     }
 
-    /// The addresses the portal reads knocks at: none unless it pitches.
-    pub fn local_addresses(&self) -> &[SocketAddr] {
+    /// The addresses the portal reads knocks at, with the ports it was given: none if its
+    /// surface is `Surface::none()`.
+    pub fn surface(&self) -> &[SocketAddr] {
         &self.addresses
     }
 
@@ -3389,12 +3423,7 @@ mod tests {
     async fn a_closed_session_keeps_a_stream_its_application_holds_however_idle() {
         let member = member();
         // It finds no one, so nothing ends the session but its own patience.
-        let portal = member
-            .connect(Find {
-                pitch: None,
-                catch: false,
-            })
-            .unwrap();
+        let portal = member.open_finding(Surface::none(), false).unwrap();
         let mut state = portal.state();
         let mut stream = portal.open_stream().await.unwrap();
         stream.write_all(b"x").await.unwrap();
