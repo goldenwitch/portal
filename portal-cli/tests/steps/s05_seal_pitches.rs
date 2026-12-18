@@ -2,8 +2,8 @@
 //! Step 5: Seal pitches
 
 use portal::{
-    DropspotReader,
     core::{parameters::Parameters, pitch},
+    testing::DropspotReader,
 };
 
 use crate::support::{

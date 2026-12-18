@@ -25,13 +25,13 @@ use std::{
 };
 
 use portal::{
-    Clock, Error, GROUP_SECRET_BYTES, Portal, PortalKey, Surface,
+    Error, GROUP_SECRET_BYTES, Portal, PortalKey, Surface,
     core::extensions::Extensions,
     manifest::{
         Community as Settings, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings,
         Quorum, Session, Version,
     },
-    testing::{Member, Network},
+    testing::{Clock, Member, Network},
 };
 use zeroize::Zeroizing;
 

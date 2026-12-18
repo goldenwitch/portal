@@ -20,9 +20,10 @@ use crate::{Error, Pitcher};
 const REMEMBERED_PUBLICATIONS: usize = 256;
 
 /// A member of a group: one turned `portal.key`. `open` opens a portal to another member, as
-/// `Portal::open` does, and `pitcher` and `catcher` play one role of a rendezvous. Applications
-/// open portals; a test reaches members through `testing`, for a clock it moves, the network in
-/// memory, or one role of a rendezvous.
+/// `Portal::open` does. Applications open portals with `Portal::open`; a test reaches a member
+/// through `testing`, for a clock it moves or the network in memory, and for the steps of a
+/// rendezvous one at a time: `pitcher` writes to the Dropspots and answers knocks, and `catcher`
+/// reads them and knocks.
 pub struct Member {
     pub(crate) key: PortalKey,
     pub(crate) parameters: Parameters,

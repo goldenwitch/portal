@@ -3,7 +3,11 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use portal::{OsEntropy, bytes::Bytes, core::session::SessionKey, http, quinn};
+use portal::{
+    OsEntropy,
+    core::session::SessionKey,
+    testing::{bytes::Bytes, http, quinn},
+};
 
 use crate::support::{
     network::{deploy, members, publishing, surface},

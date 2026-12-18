@@ -10,9 +10,7 @@ use std::{
 };
 
 use portal::{
-    CatcherTunnel, DropspotReader, DropspotWriter, GROUP_SECRET_BYTES, Observed, OsEntropy,
-    Pitcher, PitcherTunnel, PortalKey, Publication, PublicationState, Surface,
-    bytes::{BufMut, Bytes},
+    GROUP_SECRET_BYTES, Observed, OsEntropy, PortalKey, Surface,
     core::{
         extensions::Extensions,
         knock::{KnockKey, Pin},
@@ -21,14 +19,16 @@ use portal::{
         pitch::{self, Pitch},
         publication::Publication as Rounds,
     },
-    h3, h3_quinn, http,
     manifest::{
         Community, Dropspot as Listed, Host, Lifecycle, Manifest, ManifestSettings, Quorum,
         Session, Version,
     },
-    quinn,
-    testing::Member,
-    transport::TunnelKey,
+    testing::{
+        CatcherTunnel, DropspotReader, DropspotWriter, Member, Pitcher, PitcherTunnel, Publication,
+        PublicationState, TunnelKey,
+        bytes::{BufMut, Bytes},
+        dropspot_client, h3, h3_quinn, http, quinn,
+    },
 };
 use portal_dropspot::{Dropspot, Settings};
 use tokio::{net::UdpSocket, task::JoinHandle};
@@ -455,7 +455,7 @@ pub async fn request(
     let endpoint = quinn::Endpoint::client(loopback()).unwrap();
     let connection = endpoint
         .connect_with(
-            portal::transport::dropspot_client(Duration::from_secs(5)),
+            dropspot_client(Duration::from_secs(5)),
             target,
             &target.ip().to_string(),
         )

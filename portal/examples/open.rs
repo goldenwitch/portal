@@ -39,7 +39,7 @@ struct Arguments {
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime builds");
-    let surface = Surface::listen(&arguments.listen).advertise(arguments.advertise);
+    let surface = Surface::listen(&arguments.listen).advertise(&arguments.advertise);
     let opened = runtime.block_on(open(
         &arguments.key,
         surface,
@@ -60,11 +60,11 @@ fn main() -> ExitCode {
 async fn open(key: &Path, surface: Surface, timeout: Duration) -> Result<(), Box<dyn Error>> {
     let portal = Portal::open(portal::turn(key)?, surface)?;
     let mut state = portal.state();
-    if !portal.surface().is_empty() {
+    if !portal.listening_at().is_empty() {
         eprintln!(
             "Listening at {}",
             portal
-                .surface()
+                .listening_at()
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()

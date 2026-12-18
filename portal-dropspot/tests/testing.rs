@@ -5,8 +5,9 @@
 use std::{net::SocketAddr, time::Duration};
 
 use portal::{
-    Clock, End, Event, GROUP_SECRET_BYTES, PortalKey, PortalStatus, PublicationStatus,
-    manifest::Manifest, testing::Network,
+    End, Event, GROUP_SECRET_BYTES, PortalKey, PortalStatus,
+    manifest::Manifest,
+    testing::{Clock, Network, PublicationStatus},
 };
 use portal_dropspot::testing::{Community, settings};
 use tokio::{

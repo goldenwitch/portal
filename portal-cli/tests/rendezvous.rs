@@ -4,11 +4,16 @@
 
 mod support;
 
-use std::{future::Future, io::ErrorKind, sync::Arc};
+use std::{
+    future::Future,
+    io::ErrorKind,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+};
 
 use portal::{
-    End, Ending, Event, Failure, Local, Opener, Portal, PortalState, PortalStatus, PortalStream,
-    Surface, testing::Member,
+    End, Ending, Event, Failure, Local, NotStarted, Opener, Portal, PortalState, PortalStatus,
+    PortalStream, Surface, testing::Member,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -204,8 +209,8 @@ fn a_portal_that_can_be_reached_and_one_that_cannot_carry_bytes() {
         let pitching = pitching.open(surface()).unwrap();
         let catching = catching.open(Surface::none()).unwrap();
         // Only a portal with a surface reads knocks anywhere.
-        assert_eq!(pitching.surface().len(), 1);
-        assert!(catching.surface().is_empty());
+        assert_eq!(pitching.listening_at().len(), 1);
+        assert!(catching.listening_at().is_empty());
 
         let (from_pitcher, from_catcher) = (pattern(3, 200_000), pattern(4, 300_000));
         let ((at_catcher, caught), (at_pitcher, pitched)) = tokio::join!(
@@ -255,11 +260,14 @@ fn a_sessions_state_says_when_it_started_and_how_it_ended() {
 
         let second = second.open(surface()).unwrap();
         let other = second.state();
-        let at = dog
-            .event("the first session started", started.started())
+        dog.event("the first session started", started.started())
             .await
             .unwrap();
-        assert!(at.progress.established > 0, "{at:?}");
+        assert!(
+            started.now().progress.established > 0,
+            "{:?}",
+            started.now()
+        );
         let ((_, _), (_, _)) = tokio::join!(
             exchange(&dog, "the second pipe", second, b"hi".to_vec()),
             exchange(&dog, "the first pipe", first, b"hello".to_vec())
@@ -281,9 +289,63 @@ fn a_session_aborted_before_it_starts_says_how_it_ended() {
         let state = lone.state();
         lone.abort();
         let started = dog.event("the start given up", state.started()).await;
-        assert_eq!(started.map(|_| ()), Err(End::Abandoned));
+        assert_eq!(started, Err(NotStarted(End::Abandoned)));
         assert_eq!(state.ended().await, End::Abandoned);
     });
+}
+
+/// A portal listening at every address of its host is found at the one that leads to the
+/// community's Dropspots: here, loopback.
+#[test]
+fn a_portal_listening_on_every_address_is_found_where_the_dropspots_are_reached() {
+    watched(|dog| async move {
+        let community = deploy(4, |_| {});
+        let [everywhere, nowhere] = members(&community.manifest);
+        let any = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+        let everywhere = everywhere.open(Surface::listen(&[any])).unwrap();
+        assert!(everywhere.listening_at()[0].ip().is_unspecified());
+        let nowhere = nowhere.open(Surface::none()).unwrap();
+        let ((at_nowhere, _), (at_everywhere, _)) = tokio::join!(
+            exchange(&dog, "the unreachable pipe", nowhere, b"hi".to_vec()),
+            exchange(
+                &dog,
+                "the pipe on every address",
+                everywhere,
+                b"hello".to_vec()
+            )
+        );
+        assert_eq!(
+            (at_nowhere.as_slice(), at_everywhere.as_slice()),
+            (&b"hello"[..], &b"hi"[..])
+        );
+    });
+}
+
+/// A portal listening at every address of a family no Dropspot of its community has cannot say
+/// where it is reached, and says so.
+#[test]
+fn listening_on_every_address_of_a_family_with_no_dropspot_fails_to_open() {
+    watched(|_dog| async move {
+        let community = deploy(4, |_| {});
+        let [member] = members(&community.manifest);
+        let any = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
+        let failure = member.open(Surface::listen(&[any])).err().unwrap();
+        assert_eq!(failure.failure(), Failure::InvalidState, "{failure}");
+    });
+}
+
+/// A portal runs on Tokio's tasks: opened outside a runtime, it fails rather than panics.
+#[test]
+fn a_portal_opened_outside_a_tokio_runtime_fails() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // The community's Dropspots run on the runtime; the portal is opened once it is left.
+    let community = {
+        let _inside = runtime.enter();
+        deploy(4, |_| {})
+    };
+    let [member] = members(&community.manifest);
+    let failure = member.open(Surface::none()).err().unwrap();
+    assert_eq!(failure.failure(), Failure::InvalidState, "{failure}");
 }
 
 #[test]

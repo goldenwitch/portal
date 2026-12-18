@@ -2,7 +2,11 @@
 //! Where a member's sockets bind: the operating system's network, or, with the `testing`
 //! feature, a test's network in memory.
 
-use std::{io, net::SocketAddr, sync::Arc};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+};
 
 use quinn::{AsyncUdpSocket, EndpointConfig, Runtime, TokioRuntime};
 
@@ -20,6 +24,27 @@ pub(crate) enum Net {
 }
 
 impl Net {
+    /// The local address this host sends from toward `destination`, as its routes choose: a
+    /// connected UDP socket that sends nothing. A network in memory sends from loopback.
+    pub(crate) fn source_toward(&self, destination: SocketAddr) -> io::Result<IpAddr> {
+        match self {
+            Self::Os => {
+                let any = match destination {
+                    SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+                    SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
+                };
+                let socket = std::net::UdpSocket::bind(any)?;
+                socket.connect(destination)?;
+                Ok(socket.local_addr()?.ip())
+            }
+            #[cfg(feature = "testing")]
+            Self::Memory(_) => Ok(match destination {
+                SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            }),
+        }
+    }
+
     /// A socket for QUIC bound at `address`.
     pub(crate) fn bind(&self, address: SocketAddr) -> io::Result<Arc<dyn AsyncUdpSocket>> {
         match self {

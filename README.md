@@ -37,13 +37,14 @@ composed from these parts:
 
 | Part | Meaning |
 | --- | --- |
-| `listen(address)` | Read knocks at `address`, a UDP address where the peer can reach the portal, and publish it. |
+| `listen(address)` | Read knocks at `address`, a UDP address where the peer can reach the portal, and publish it. At an unspecified address, such as `0.0.0.0:7000`, it listens on every address of its host, and publishes the ones that lead to the community's Dropspots. |
 | `advertise(address)` | Publish `address` in place of the listening one: a portal behind a forwarded port listens at one address, and its peer reaches it at another. |
 | `none()` | The portal can be reached nowhere. It publishes nothing, and finds its peer only by looking. |
 
 - `open` does not wait for the peer, and neither does `open_stream`. The
   portal's state says when the session has started, once a link with the
-  peer carries it, and how it ended. A
+  peer carries it, and how it ended. A portal looks for its first peer until
+  it is closed: a deadline is the application's to keep. A
   stream's `write` waits only once its community's `stream_window_bytes` are
   unacknowledged on it, or `session_window_bytes` across the session: the
   bytes leave when the peer is found.
@@ -64,13 +65,14 @@ composed from these parts:
   shows as a pause, with no byte lost or repeated. It gives up after its
   community's `rejoin_budget_seconds`.
 
-The same in Rust, with the [`portal`](portal/Cargo.toml) crate:
+The same in Rust, with the [`portal`](portal/Cargo.toml) crate, on a Tokio
+runtime, where a portal runs its session:
 
 ```rust
 let key = portal::turn("portal.key")?;
 let portal = Portal::open(key, Surface::listen(&["192.0.2.10:7000".parse()?]))?;
 let state = portal.state();
-state.started().await?; // once a link with the peer carries the session
+state.started().await?; // once a link with the peer carries the session; or how it ended
 let mut stream = portal.open_stream().await?;
 stream.write_all(b"hello").await?; // tokio AsyncWrite; reading is AsyncRead
 let theirs = portal.accept_stream().await; // the next stream the peer opened
