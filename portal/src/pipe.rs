@@ -740,14 +740,16 @@ impl Portal {
     }
 
     /// The community the portal's group belongs to: its manifest, whose settings, such as the
-    /// `[session]` table, every member shares. It is no secret.
+    /// `[session]` table, and whose extensions, such as the contract Portal Contracts reads, every
+    /// member shares and its community hash covers. It is no secret.
     pub fn manifest(&self) -> &Manifest {
         self.member.key.manifest()
     }
 
     /// The group's extensions, which every member's `portal.key` carries and its `group_key`
-    /// covers: what an extension layer, such as a protocol the group speaks over its sessions,
-    /// agreed on when the group was minted. A diagnostic shows no secret value of them.
+    /// covers: what an extension layer agreed on for this group alone, when it was minted, apart
+    /// from the community's (`manifest().extensions()`). A diagnostic shows no secret value of
+    /// them.
     pub fn group_extensions(&self) -> &Extensions {
         self.member.key.group_extensions()
     }
