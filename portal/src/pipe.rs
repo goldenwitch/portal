@@ -3293,7 +3293,7 @@ mod tests {
             opener: Opener::Local,
             number: 1,
         };
-        let mut waiting = Box::pin(until_done(streams.clone(), id));
+        let mut waiting = std::pin::pin!(until_done(streams.clone(), id));
         let task = Arc::new(Task::default());
         let waker = Waker::from(task.clone());
         let mut context = Context::from_waker(&waker);
