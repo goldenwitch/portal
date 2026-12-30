@@ -10,7 +10,7 @@
 //! which then holds back every stream of the peer's.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     future::poll_fn,
     io,
     pin::Pin,
@@ -93,6 +93,19 @@ pub(crate) struct Buffer {
     pub discard: bool,
     reader: Option<Waker>,
     writer: Option<Waker>,
+    /// What it adds to the book's totals.
+    tallied: Tally,
+}
+
+/// What a stream adds to its book's totals, kept so that no one goes through every stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    /// It counts against its opener's `stream_limit`.
+    counted: bool,
+    /// The application holds it: it has not let it go, and it is not being reset.
+    held: bool,
+    /// This side's half has not all arrived.
+    undelivered: bool,
 }
 
 impl Buffer {
@@ -123,6 +136,14 @@ impl Buffer {
         self.end_acked || self.reset_sent.is_some() || self.reset_received.is_some()
     }
 
+    fn tally(&self, opener: Opener) -> Tally {
+        Tally {
+            counted: self.counts(opener),
+            held: !self.discard && self.reset_sent.is_none() && self.reset_received.is_none(),
+            undelivered: !self.delivered(),
+        }
+    }
+
     fn wake(&mut self) {
         for waker in [self.reader.take(), self.writer.take()]
             .into_iter()
@@ -136,7 +157,16 @@ impl Buffer {
 /// Every stream of one session.
 pub(crate) struct Book {
     pub limits: Session,
-    pub streams: HashMap<StreamId, Buffer>,
+    pub streams: BTreeMap<StreamId, Buffer>,
+    /// The streams that changed since the pipe last went through them, and those a request came
+    /// for: the only ones its next pass visits.
+    pub due: BTreeSet<StreamId>,
+    /// How many of `streams` each opener counts, by `Opener`.
+    counted: [u64; 2],
+    /// How many of `streams` the application holds.
+    held: u64,
+    /// How many of `streams` have a half of this side's that has not all arrived.
+    undelivered: u64,
     /// Every done stream, for the session's life: it answers a late request, and it is each
     /// handle's `ending`. Compacting it would need a handle to keep its own `Ending`.
     pub done: HashMap<StreamId, Done>,
@@ -165,15 +195,19 @@ pub(crate) struct Book {
     opening: Vec<Waker>,
     /// Writers waiting for room in `session_window_bytes`.
     windowed: Vec<Waker>,
-    /// Handles waiting for their stream to be done.
-    ending: Vec<Waker>,
+    /// Handles waiting for their stream to be done, by the stream.
+    ending: HashMap<StreamId, Vec<Waker>>,
 }
 
 impl Book {
     fn new(limits: Session) -> Self {
         Self {
             limits,
-            streams: HashMap::new(),
+            streams: BTreeMap::new(),
+            due: BTreeSet::new(),
+            counted: [0; 2],
+            held: 0,
+            undelivered: 0,
             done: HashMap::new(),
             unacked: 0,
             written: 0,
@@ -189,16 +223,50 @@ impl Book {
             accepting: Vec::new(),
             opening: Vec::new(),
             windowed: Vec::new(),
-            ending: Vec::new(),
+            ending: HashMap::new(),
         }
     }
 
-    /// How many streams opened by `opener` this side counts against `stream_limit`.
+    /// How many streams opened by `opener` this side counts against `stream_limit`, as of the
+    /// pipe's last pass over what changed.
     pub fn counted(&self, opener: Opener) -> u64 {
-        self.streams
-            .iter()
-            .filter(|(id, buffer)| id.opener == opener && buffer.counts(opener))
-            .count() as u64
+        self.counted[opener as usize]
+    }
+
+    fn begin(&mut self, id: StreamId, buffer: Buffer) {
+        self.streams.insert(id, buffer);
+        self.tally(id);
+        self.due.insert(id);
+    }
+
+    /// The buffer of a stream that is to be changed.
+    pub fn change(&mut self, id: StreamId) -> Option<&mut Buffer> {
+        let buffer = self.streams.get_mut(&id)?;
+        self.due.insert(id);
+        Some(buffer)
+    }
+
+    /// Brings the totals up to date with a stream.
+    fn tally(&mut self, id: StreamId) {
+        if let Some(buffer) = self.streams.get_mut(&id) {
+            let now = buffer.tally(id.opener);
+            let before = std::mem::replace(&mut buffer.tallied, now);
+            self.count(id.opener, before, now);
+        }
+    }
+
+    fn count(&mut self, opener: Opener, before: Tally, now: Tally) {
+        for (total, before, now) in [
+            (
+                &mut self.counted[opener as usize],
+                before.counted,
+                now.counted,
+            ),
+            (&mut self.held, before.held, now.held),
+            (&mut self.undelivered, before.undelivered, now.undelivered),
+        ] {
+            *total = *total + u64::from(now) - u64::from(before);
+        }
     }
 
     /// Takes in a stream the peer opened, if the session's limits allow it.
@@ -222,21 +290,23 @@ impl Book {
             self.incoming.push_back(id);
             wake_all(&mut self.accepting);
         }
-        self.streams.insert(id, buffer);
+        self.begin(id, buffer);
         self.arrived += 1;
         self.peer_highest = self.peer_highest.max(number);
         true
     }
 
-    /// Moves every stream that is done out of `streams`, and wakes whoever waits on it.
-    pub fn settle(&mut self) {
-        let done: Vec<StreamId> = self
-            .streams
-            .iter()
-            .filter(|(_, buffer)| buffer.is_done())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in done {
+    /// Moves each of `changed` that is done out of `streams`, wakes whoever waits on it, and
+    /// returns them.
+    pub fn settle(&mut self, changed: &BTreeSet<StreamId>) -> BTreeSet<StreamId> {
+        let mut done = BTreeSet::new();
+        for &id in changed {
+            self.tally(id);
+            if self.streams.get(&id).is_some_and(Buffer::is_done) {
+                done.insert(id);
+            }
+        }
+        for &id in &done {
             let mut buffer = self.streams.remove(&id).expect("a stream just listed");
             buffer.wake();
             let ended = match (buffer.reset_received, buffer.reset_sent) {
@@ -252,15 +322,40 @@ impl Book {
                     peer_total: buffer.read,
                 },
             };
+            self.count(id.opener, buffer.tallied, Tally::default());
             self.unacked -= buffer.outbound.len() as u64;
             self.done.insert(id, ended);
-            wake_all(&mut self.ending);
+            wake_all(&mut self.ending.remove(&id).unwrap_or_default());
         }
-        wake_all(&mut self.opening);
-        wake_all(&mut self.windowed);
+        if !done.is_empty() {
+            wake_all(&mut self.opening);
+            wake_all(&mut self.windowed);
+        }
         if self.closed || self.outcome.is_some() || self.no_more_arrive() {
             wake_all(&mut self.accepting);
         }
+        #[cfg(test)]
+        self.check();
+        done
+    }
+
+    /// The totals are those that going through every stream gives, but for one that changed since.
+    #[cfg(test)]
+    fn check(&self) {
+        let (mut counted, mut held, mut undelivered) = ([0; 2], 0, 0);
+        for (id, buffer) in &self.streams {
+            assert!(
+                self.due.contains(id) || buffer.tallied == buffer.tally(id.opener),
+                "{id:?} changed, and is not due: {buffer:?}"
+            );
+            counted[id.opener as usize] += u64::from(buffer.tallied.counted);
+            held += u64::from(buffer.tallied.held);
+            undelivered += u64::from(buffer.tallied.undelivered);
+        }
+        assert_eq!(
+            (counted, held, undelivered),
+            (self.counted, self.held, self.undelivered)
+        );
     }
 
     /// The peer's `Finish` arrived, saying it opened `opened` streams.
@@ -277,19 +372,18 @@ impl Book {
     /// Whether the application holds a stream that is not done: one it has not let go, and
     /// that is not being reset.
     pub fn held(&self) -> bool {
-        self.streams.values().any(|buffer| {
-            !buffer.discard && buffer.reset_sent.is_none() && buffer.reset_received.is_none()
-        })
+        self.held > 0
     }
 
     /// Whether every byte this side wrote, and every end, arrived.
     pub fn delivered(&self) -> bool {
-        self.streams.values().all(Buffer::delivered)
+        self.undelivered == 0
     }
 
     /// Drops this side's half of a stream, as a `Reset` does.
     pub fn drop_halves(&mut self, id: StreamId) {
         if let Some(buffer) = self.streams.get_mut(&id) {
+            self.due.insert(id);
             self.unacked -= buffer.outbound.len() as u64;
             buffer.acked = buffer.written;
             buffer.outbound.clear();
@@ -297,7 +391,6 @@ impl Book {
             buffer.wake();
         }
         wake_all(&mut self.windowed);
-        wake_all(&mut self.opening);
     }
 
     /// Records how the session ended, and wakes every handle so it sees it.
@@ -309,13 +402,15 @@ impl Book {
         wake_all(&mut self.accepting);
         wake_all(&mut self.opening);
         wake_all(&mut self.windowed);
-        wake_all(&mut self.ending);
+        for (_, mut waiting) in self.ending.drain() {
+            wake_all(&mut waiting);
+        }
     }
 
     /// How many handles wait on a stream's ending.
     #[cfg(test)]
     pub fn ending_waiters(&self) -> usize {
-        self.ending.len()
+        self.ending.values().map(Vec::len).sum()
     }
 
     /// How `id` ended, once it has: done, or not done when the session ended.
@@ -351,7 +446,6 @@ impl Book {
             writer.wake();
         }
         wake_all(&mut self.windowed);
-        wake_all(&mut self.opening);
     }
 }
 
@@ -403,7 +497,7 @@ impl Streams {
                 opener: Opener::Local,
                 number: book.opened,
             };
-            book.streams.insert(id, Buffer::default());
+            book.begin(id, Buffer::default());
             Poll::Ready(Ok(id))
         })
         .await?;
@@ -445,7 +539,7 @@ impl Streams {
         book.closed = true;
         let untaken: Vec<StreamId> = book.incoming.drain(..).collect();
         for id in untaken {
-            if let Some(buffer) = book.streams.get_mut(&id) {
+            if let Some(buffer) = book.change(id) {
                 buffer.reset_sent.get_or_insert(0);
             }
             book.drop_halves(id);
@@ -562,7 +656,7 @@ impl PortalStream {
             return;
         }
         let mut book = self.streams.lock();
-        if let Some(buffer) = book.streams.get_mut(&self.id) {
+        if let Some(buffer) = book.change(self.id) {
             buffer.local_ended = true;
             buffer.discard = true;
             buffer.read = buffer.received;
@@ -597,8 +691,9 @@ pub(crate) fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Out
             None => {
                 // A future polled again, as one in a `select!` is, keeps one place in the list.
                 let waker = context.waker();
-                if !book.ending.iter().any(|waiting| waiting.will_wake(waker)) {
-                    book.ending.push(waker.clone());
+                let waiting = book.ending.entry(id).or_default();
+                if !waiting.iter().any(|waiting| waiting.will_wake(waker)) {
+                    waiting.push(waker.clone());
                 }
                 Poll::Pending
             }
@@ -662,6 +757,7 @@ impl AsyncRead for PortalStream {
             // of its window is: often enough that the peer never waits on it.
             let due = buffer.inbound.is_empty()
                 || buffer.read - buffer.acknowledged >= (window / 4).max(1);
+            book.due.insert(this.id);
             drop(book);
             if due {
                 this.streams.notify.notify_one();
@@ -728,6 +824,7 @@ impl AsyncWrite for PortalStream {
         }
         buffer.outbound.extend_from_slice(&bytes[..room]);
         buffer.written += room as u64;
+        book.due.insert(this.id);
         book.unacked += room as u64;
         book.written += room as u64;
         drop(book);
@@ -749,7 +846,7 @@ impl AsyncWrite for PortalStream {
         if let Some(error) = PortalStream::finished(&book, this.id) {
             return Poll::Ready(Err(error));
         }
-        if let Some(buffer) = book.streams.get_mut(&this.id) {
+        if let Some(buffer) = book.change(this.id) {
             buffer.local_ended = true;
         }
         drop(book);

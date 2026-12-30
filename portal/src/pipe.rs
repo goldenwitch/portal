@@ -27,7 +27,7 @@
 //!   way.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -57,7 +57,7 @@ use crate::{
     pitcher::DiscoveryKey,
     platform::{later, or_never},
     state::{Cell, Component, Contract, Counts, Observed, Sink, Status, Unreachable},
-    stream::{Done, Opener, PortalStream, StreamId, Streams},
+    stream::{Book, Done, Opener, PortalStream, StreamId, Streams},
     tunnel::H3_NO_ERROR,
 };
 
@@ -1413,8 +1413,8 @@ enum Carriage {
 
 /// One stream's request on one tunnel, as the pipe sees it.
 struct Request {
-    /// Where its frames go; `None` once this side's body on it ends.
-    out: Option<mpsc::UnboundedSender<Frame>>,
+    /// Where its frames go. This side's body on it ends as the request is dropped.
+    out: mpsc::UnboundedSender<Frame>,
     /// How far this side's half has been sent on it.
     sent: u64,
     end_sent: bool,
@@ -1426,7 +1426,7 @@ struct Request {
 impl Request {
     fn new(out: mpsc::UnboundedSender<Frame>) -> Self {
         Self {
-            out: Some(out),
+            out,
             sent: 0,
             end_sent: false,
             reset_sent: false,
@@ -1435,9 +1435,7 @@ impl Request {
     }
 
     fn send(&self, frame: Frame) {
-        if let Some(out) = &self.out {
-            let _ = out.send(frame);
-        }
+        let _ = self.out.send(frame);
     }
 }
 
@@ -1460,6 +1458,8 @@ struct Link {
     /// The streams whose request on it this side's body has ended, kept so a second request
     /// for one is refused.
     retired: HashSet<StreamId>,
+    /// Whether a pass has gone through every stream since it came to carry the session.
+    caught_up: bool,
     /// The streams it asked for with `Open`, on a tunnel it pitched.
     announced: HashSet<StreamId>,
     /// The `heard` of the last `Finish` this side sent on it.
@@ -1490,6 +1490,7 @@ impl Link {
             requests: HashMap::new(),
             retired: HashSet::new(),
             announced: HashSet::new(),
+            caught_up: false,
             finish_said: None,
             decided: None,
         }
@@ -1579,6 +1580,8 @@ struct Pipe {
     keys: Arc<Mutex<Keys>>,
     links: HashMap<u64, Link>,
     current: Option<u64>,
+    /// The tunnel that the last pass sent this side's halves on.
+    sent_on: Option<u64>,
     /// The connection of every tunnel whose task runs, set up or not.
     connections: HashMap<u64, quinn::Connection>,
     /// Published as it changes; `tunnels` also numbers the tunnels.
@@ -1611,6 +1614,7 @@ impl Pipe {
             peer: None,
             links: HashMap::new(),
             current: None,
+            sent_on: None,
             connections: HashMap::new(),
             progress: Progress::default(),
             peer_heard: false,
@@ -1915,6 +1919,7 @@ impl Pipe {
                 return Err(BROKEN);
             }
         }
+        book.due.insert(stream);
         drop(book);
         link.requests.insert(stream, Request::new(out));
         Ok(())
@@ -1996,8 +2001,8 @@ impl Pipe {
                         return Err(BROKEN);
                     }
                 }
-                drop(book);
                 if !link.has_request(&stream) {
+                    book.due.insert(stream);
                     link.open(stream);
                 }
                 Ok(())
@@ -2038,6 +2043,7 @@ impl Pipe {
         let Some(buffer) = book.streams.get_mut(&stream) else {
             return Ok(());
         };
+        book.due.insert(stream);
         let reset = buffer.reset_sent.is_some() || buffer.reset_received.is_some();
         match frame {
             Frame::Data(offset, bytes) => {
@@ -2182,6 +2188,81 @@ impl Pipe {
         }
     }
 
+    /// A stream is done: only a live one needs asking for.
+    fn forget(&mut self, id: StreamId) {
+        for link in self.links.values_mut() {
+            link.announced.remove(&id);
+        }
+    }
+
+    /// Sends what each of `due` has to say on its request on each tunnel. A request whose body
+    /// that ends is set aside.
+    fn serve(&mut self, book: &mut Book, due: &BTreeSet<StreamId>) {
+        for (link_id, link) in &mut self.links {
+            let current = self.current == Some(*link_id);
+            for id in due {
+                let Some(request) = link.requests.get_mut(id) else {
+                    continue;
+                };
+                let Some(buffer) = book.streams.get_mut(id) else {
+                    // Done: answered with what ended it, then this side's body ends.
+                    match book.done.get(id) {
+                        Some(Done::Finished { peer_total })
+                            if request.said != Some((*peer_total, true)) =>
+                        {
+                            request.send(Frame::Ack {
+                                received: *peer_total,
+                                ended: true,
+                            });
+                        }
+                        Some(Done::Reset { code, .. }) if !request.reset_sent => {
+                            request.send(Frame::Reset(*code));
+                        }
+                        _ => {}
+                    }
+                    link.requests.remove(id);
+                    link.retired.insert(*id);
+                    continue;
+                };
+                if let Some(code) = buffer.reset_sent {
+                    if !request.reset_sent {
+                        request.send(Frame::Reset(code));
+                        request.reset_sent = true;
+                    }
+                    continue;
+                }
+                // Every request says each change, so a peer that sends on another tunnel
+                // hears it too.
+                let saying = (buffer.read, buffer.read_all());
+                if request.said != Some(saying) {
+                    request.send(Frame::Ack {
+                        received: saying.0,
+                        ended: saying.1,
+                    });
+                    request.said = Some(saying);
+                    buffer.acknowledged = buffer.acknowledged.max(saying.0);
+                    buffer.acknowledged_end |= saying.1;
+                }
+                if !current {
+                    continue;
+                }
+                request.sent = request.sent.max(buffer.acked);
+                while request.sent < buffer.written {
+                    let start = (request.sent - buffer.acked) as usize;
+                    let end = (start + DATA_LIMIT_BYTES).min(buffer.outbound.len());
+                    let bytes = Bytes::copy_from_slice(&buffer.outbound[start..end]);
+                    request.send(Frame::Data(request.sent, bytes));
+                    request.sent += (end - start) as u64;
+                }
+                if buffer.local_ended && !request.end_sent {
+                    request.send(Frame::End(buffer.written));
+                    request.end_sent = true;
+                    buffer.end_sent = true;
+                }
+            }
+        }
+    }
+
     /// Sends what is due on every carrying tunnel: the stream requests and `Open`s its streams
     /// need, `Finish`, each stream's acknowledgement and unsent bytes and end on the current
     /// tunnel, the answer on a done stream's request, and the ends of the bodies once
@@ -2200,17 +2281,27 @@ impl Pipe {
         let streams = self.streams.clone();
         let mut book = streams.lock();
         let book = &mut *book;
-        book.settle();
+        // What changed is all a pass visits, so what it costs follows from what happened and not
+        // from how many streams are open. A tunnel that came to carry the session has yet to hear
+        // of every stream, and this side's halves go on from what is acknowledged on another.
+        let mut due = std::mem::take(&mut book.due);
+        let moved = self.sent_on != self.current;
+        self.sent_on = self.current;
+        for link in self.links.values_mut().filter(|link| link.established()) {
+            if moved || !link.caught_up {
+                link.caught_up = true;
+                due.extend(book.streams.keys());
+            }
+        }
+        for id in book.settle(&due) {
+            self.forget(id);
+        }
 
         // Each carrying tunnel has a request for every stream that is not done, asked for in the
         // order the streams were opened. The requests may still arrive in another order.
-        let mut live: Vec<StreamId> = book.streams.keys().copied().collect();
-        live.sort();
         let (closed, heard, opened) = (book.closed, book.peer_opened.is_some(), book.opened);
         for link in self.links.values_mut().filter(|link| link.established()) {
-            // Only a live stream needs asking for.
-            link.announced.retain(|id| book.streams.contains_key(id));
-            for &id in &live {
+            for &id in due.iter().filter(|id| book.streams.contains_key(id)) {
                 if link.has_request(&id) {
                     continue;
                 }
@@ -2229,85 +2320,13 @@ impl Pipe {
             }
         }
 
-        for _pass in 0..2 {
-            for (link_id, link) in &mut self.links {
-                let current = self.current == Some(*link_id);
-                for (id, request) in &mut link.requests {
-                    if request.out.is_none() {
-                        continue;
-                    }
-                    let Some(buffer) = book.streams.get_mut(id) else {
-                        // Done: answered with what ended it, then this side's body ends.
-                        match book.done.get(id) {
-                            Some(Done::Finished { peer_total })
-                                if request.said != Some((*peer_total, true)) =>
-                            {
-                                request.send(Frame::Ack {
-                                    received: *peer_total,
-                                    ended: true,
-                                });
-                            }
-                            Some(Done::Reset { code, .. }) if !request.reset_sent => {
-                                request.send(Frame::Reset(*code));
-                            }
-                            _ => {}
-                        }
-                        request.out = None;
-                        continue;
-                    };
-                    if let Some(code) = buffer.reset_sent {
-                        if !request.reset_sent {
-                            request.send(Frame::Reset(code));
-                            request.reset_sent = true;
-                        }
-                        continue;
-                    }
-                    // Every request says each change, so a peer that sends on another tunnel
-                    // hears it too.
-                    let saying = (buffer.read, buffer.read_all());
-                    if request.said != Some(saying) {
-                        request.send(Frame::Ack {
-                            received: saying.0,
-                            ended: saying.1,
-                        });
-                        request.said = Some(saying);
-                        buffer.acknowledged = buffer.acknowledged.max(saying.0);
-                        buffer.acknowledged_end |= saying.1;
-                    }
-                    if !current {
-                        continue;
-                    }
-                    request.sent = request.sent.max(buffer.acked);
-                    while request.sent < buffer.written {
-                        let start = (request.sent - buffer.acked) as usize;
-                        let end = (start + DATA_LIMIT_BYTES).min(buffer.outbound.len());
-                        let bytes = Bytes::copy_from_slice(&buffer.outbound[start..end]);
-                        request.send(Frame::Data(request.sent, bytes));
-                        request.sent += (end - start) as u64;
-                    }
-                    if buffer.local_ended && !request.end_sent {
-                        request.send(Frame::End(buffer.written));
-                        request.end_sent = true;
-                        buffer.end_sent = true;
-                    }
-                }
-            }
-            // What this pass made done is answered and its bodies ended in the next.
-            book.settle();
+        self.serve(book, &due);
+        // What this made done is answered, and its bodies ended.
+        let done = book.settle(&due);
+        for &id in &done {
+            self.forget(id);
         }
-        // A request whose body ended is set aside, so each pass walks only live ones.
-        for link in self.links.values_mut() {
-            let ended: Vec<StreamId> = link
-                .requests
-                .iter()
-                .filter(|(_, request)| request.out.is_none())
-                .map(|(id, _)| *id)
-                .collect();
-            for id in ended {
-                link.requests.remove(&id);
-                link.retired.insert(id);
-            }
-        }
+        self.serve(book, &done);
 
         // Every stream the peer's `Finish` counts has arrived, so none is still on its way.
         if book.closed
@@ -3207,6 +3226,33 @@ mod tests {
             take(&mut requests)[&ours],
             [ack(8, false), data(0, b"answer")]
         );
+    }
+
+    /// So what a session costs follows from what happens in it, and not from what is open.
+    #[tokio::test]
+    async fn a_pass_visits_only_the_streams_that_changed() {
+        let mut bench = pipe(2);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let (idle, mut busy) = (bench.open().await, bench.open().await);
+        bench.pipe.pump();
+        assert!(bench.pipe.streams.lock().due.is_empty());
+
+        busy.write_all(b"news").await.unwrap();
+        assert_eq!(
+            bench.pipe.streams.lock().due,
+            BTreeSet::from([busy.id()]),
+            "{idle:?} did nothing"
+        );
+        bench.pipe.pump();
+        let requests = bench.requests(0);
+        assert_eq!(requests.len(), 2);
+        assert!(bench.pipe.streams.lock().due.is_empty());
+
+        // Another tunnel hears of each.
+        bench.carry(&peer, 1);
+        bench.pipe.pump();
+        assert_eq!(bench.requests(1).len(), 2);
     }
 
     #[tokio::test]
