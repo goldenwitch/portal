@@ -3186,6 +3186,29 @@ mod tests {
         );
     }
 
+    /// A layer that bounds what a side holds unacknowledged counts on this: an answer shows that
+    /// what it answers is acknowledged.
+    #[tokio::test]
+    async fn what_was_read_is_acknowledged_before_what_is_written_after() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let mut stream = bench.open().await;
+        bench.pipe.pump();
+        let mut requests = bench.requests(0);
+        let ours = wire(true, 1);
+        assert_eq!(take(&mut requests)[&ours], [ack(0, false)]);
+
+        bench.frame(0, ours, data(0, b"question"));
+        let mut read = [0; 8];
+        stream.read_exact(&mut read).await.unwrap();
+        stream.write_all(b"answer").await.unwrap();
+        bench.pipe.pump();
+        assert_eq!(
+            take(&mut requests)[&ours],
+            [ack(8, false), data(0, b"answer")]
+        );
+    }
+
     #[tokio::test]
     async fn a_stream_finishes_once_each_side_holds_the_others_end() {
         let mut bench = pipe(1);
@@ -3293,7 +3316,7 @@ mod tests {
             opener: Opener::Local,
             number: 1,
         };
-        let mut waiting = Box::pin(until_done(streams.clone(), id));
+        let mut waiting = std::pin::pin!(until_done(streams.clone(), id));
         let task = Arc::new(Task::default());
         let waker = Waker::from(task.clone());
         let mut context = Context::from_waker(&waker);
