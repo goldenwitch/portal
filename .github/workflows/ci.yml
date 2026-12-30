@@ -8,7 +8,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# The jobs only read the repository.
+# The jobs only read the repository, but for the one that makes a prerelease of main.
 permissions:
   contents: read
 
@@ -168,3 +168,27 @@ jobs:
 
       - name: Check the formulas
         run: ci/math.sh
+
+  # Each push to main whose every check passed is a prerelease on GitHub, `v0.1.0-preview.<run>`, by the
+  # crates' version and the run's number. Merging is releasing.
+  release:
+    name: Prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, e2e, communities, repeated, formulas]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # To make the release and its tag.
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Release it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' $(git ls-files '*Cargo.toml') | head -1)
+          version="$crate-preview.$GITHUB_RUN_NUMBER"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Portal $version" --prerelease \
+            --notes "Built from ${GITHUB_SHA::7} on main after every check passed." --generate-notes
