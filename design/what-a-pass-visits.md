@@ -8,50 +8,63 @@ many things at once, each on a stream of its own, and pay for each about what it
 [Step 12](../spec/steps/12-session.md) has the rules that both portals follow. This page is about how this
 implementation finds what they ask of it next.
 
-## What is kept
+## Where a stream is
 
-The *book* ([`stream.rs`](../portal/src/stream.rs)) holds each stream that isn't done, behind one lock. The
-application's handles change it, and so does the pipe. Beside the streams it keeps:
-
-- **`due`:** the streams that changed, or that a request came for, since the last pass.
-- **Totals:** how many streams count against each opener's `stream_limit`, how many the application holds, and how many
-  have something of this side's that hasn't arrived.
-- **Who waits:** for a stream of the peer's, for room to open one, for room in the session's window, and for one stream
-  to be done.
-
-## A stream from first to last
+The *book* ([`book.rs`](../portal/src/book.rs)) holds each stream that isn't done, behind one lock. Where a stream is on
+this side is one value there, which has the parts that there are at that point and no others.
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    state "In the book" as live
-    state "Its request answered" as answered
-    [*] --> live : opened here, or it arrived
-    live --> live : a change makes it due,<br/>and a pass sends what it owes
-    live --> done : each end acknowledged,<br/>or a reset each way
-    done --> answered : a request that comes late<br/>makes it due once more
-    answered --> [*]
+    state "Live" as live
+    state "Reset" as reset
+    state "Done" as done
+    [*] --> live : opened here,<br/>or it arrived
+    [*] --> reset : it arrived after<br/>the session was closed
+    live --> done : each end acknowledged,<br/>or the peer resets it
+    live --> reset : this side resets it
+    reset --> done : the peer answers
+    done --> [*] : the next pass<br/>moves it out
 ```
 
-A pass does this, for the streams that are due:
+A live stream has two halves. The end of this side's goes one way: *open*, *ended* by the application, *sent* to the
+peer, *acknowledged* by it. A stream that is reset has only its code, since nothing more is read or written.
 
-1. It moves those that are done out of the book, and wakes whoever waited for each.
-2. It asks for a request on each tunnel that has none for the stream.
-3. It sends what the stream owes on each request: an acknowledgement on every tunnel, and bytes and their end on the
-   *current* one.
-4. It does the first and third again for those which that made done.
+What the book keeps of a stream after it is done is how it ended, which answers a request that comes late.
+
+## What follows from a change
+
+A stream changes in one way, `Book::update`. That compares the stream before and after, and does what follows:
+
+- **It keeps the totals:** how many streams count against each opener's `stream_limit`, how many the application holds,
+  how many have something of this side's that hasn't arrived, and how much is unacknowledged.
+- **It wakes those who wait for it:** its reader when more arrived or no more will, its writer when the peer acknowledged
+  some or no more can be written, and the writers that wait for the session's window when there is room in it.
+- **It ends the stream** once each end is acknowledged.
+
+The parts of a stream are private to `book.rs`. The application's handles and the pipe reach them through
+`Book::change`, which also puts the stream in `due`, the list of those for the next pass. What a pass itself sends goes
+through `Book::sent`, which doesn't.
+
+## A pass
+
+For the streams that are due, a pass:
+
+1. moves those that are done out of the book, and wakes whoever waited for that;
+2. asks for a request on each tunnel that has none for the stream;
+3. sends what the stream owes on each request: an acknowledgement on every tunnel, and bytes and their end on the
+   *current* one;
+4. does the first and third again for those which that made done.
 
 A tunnel that has just come to carry the session has heard of no stream, and one that has just become the current has
 sent none of this side's bytes. The next pass visits every stream for either.
 
 ## Changing it
 
-- **Whatever changes a stream puts it in `due`.** `Book::change` gives a stream to be changed and does that. A stream
-  that changes otherwise waits until something else happens to it.
+- **A new thing that a stream can have** goes in the value, or the half, that has it.
+- **Something new that is counted** goes in `Totals`.
 - **Something new that a stream can owe** is sent in `Pipe::serve`, and checked in `Pipe::check`.
-- **Something new that is counted** goes in `Tally`, and a pass brings the total up to date.
 - **One that waits gives up its place as it is dropped,** so waiting again and again leaves nothing behind.
 
 In the unit tests, every pass first checks each stream that isn't due: it has a request on each tunnel, and nothing
-unsaid on any. It then compares the totals with a count of every stream. A forgotten step fails there, in whichever test
-comes across it.
+unsaid on any. It also compares the totals with a count of every stream.

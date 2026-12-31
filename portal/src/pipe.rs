@@ -55,11 +55,12 @@ use zeroize::Zeroizing;
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, Member, OsEntropy, PitchTelemetry, Pitcher,
     PitcherTunnel, PortalKey, Publication, PublicationState, PublicationStatus, WriteTelemetry,
+    book::{Book, Broken, Done, Live, Stream},
     catcher::Keys,
     pitcher::DiscoveryKey,
     platform::{later, or_never},
     state::{Cell, Component, Contract, Counts, Observed, Sink, Status, Unreachable},
-    stream::{Book, Done, Opener, PortalStream, StreamId, Streams},
+    stream::{Opener, PortalStream, StreamId, Streams},
     tunnel::H3_NO_ERROR,
 };
 
@@ -1439,6 +1440,33 @@ impl Request {
     fn send(&self, frame: Frame) {
         let _ = self.out.send(frame);
     }
+
+    /// Sends what a live stream has yet to say on it: an acknowledgement, and, on the `current`
+    /// tunnel, this side's half.
+    fn serve(&mut self, live: &mut Live, current: bool) {
+        // Every request says each change, so a peer that sends on another tunnel hears it too.
+        let saying = live.to_say();
+        if self.said != Some(saying) {
+            let (received, ended) = saying;
+            self.send(Frame::Ack { received, ended });
+            self.said = Some(saying);
+            live.said(saying);
+        }
+        if !current {
+            return;
+        }
+        let (acked, unacked) = live.unacked();
+        self.sent = self.sent.max(acked);
+        for part in unacked[(self.sent - acked) as usize..].chunks(DATA_LIMIT_BYTES) {
+            self.send(Frame::Data(self.sent, Bytes::copy_from_slice(part)));
+            self.sent += part.len() as u64;
+        }
+        if live.ended() && !self.end_sent {
+            self.send(Frame::End(live.written()));
+            self.end_sent = true;
+            live.sent_end();
+        }
+    }
 }
 
 /// One tunnel as the pipe sees it, from when the tunnel is handed to the pipe.
@@ -1795,7 +1823,7 @@ impl Pipe {
             let book = self.streams.lock();
             self.progress.opened = book.opened;
             self.progress.arrived = book.arrived;
-            self.progress.done = book.done.len() as u64;
+            self.progress.done = book.done_total();
             self.progress.written = book.written;
             self.progress.acked = book.acked;
             self.progress.received = book.received;
@@ -1917,13 +1945,13 @@ impl Pipe {
             return Err(BROKEN);
         }
         let mut book = self.streams.lock();
-        if !book.streams.contains_key(&stream) && !book.done.contains_key(&stream) {
+        if !book.knows(stream) {
             let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
             if !arrived {
                 return Err(BROKEN);
             }
         }
-        book.due.insert(stream);
+        book.visit(stream);
         drop(book);
         link.requests.insert(stream, Request::new(out));
         Ok(())
@@ -1997,7 +2025,7 @@ impl Pipe {
                 }
                 let stream = wire.id(link.pitched);
                 let mut book = self.streams.lock();
-                if !book.streams.contains_key(&stream) && !book.done.contains_key(&stream) {
+                if !book.knows(stream) {
                     // A stream of this side's that it never opened, or one of the peer's that
                     // its limits refuse.
                     let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
@@ -2006,7 +2034,7 @@ impl Pipe {
                     }
                 }
                 if !link.has_request(&stream) {
-                    book.due.insert(stream);
+                    book.visit(stream);
                     link.open(stream);
                 }
                 Ok(())
@@ -2043,90 +2071,22 @@ impl Pipe {
         let window = self.window;
         let mut book = self.streams.lock();
         let book = &mut *book;
-        // A done stream has nothing more to take: the request is answered with what ended it.
-        let Some(buffer) = book.streams.get_mut(&stream) else {
-            return Ok(());
-        };
-        book.due.insert(stream);
-        let reset = buffer.reset_sent.is_some() || buffer.reset_received.is_some();
-        match frame {
+        // One that is not live has nothing more to take: the request is answered with what ended it.
+        let heard = match frame {
             Frame::Data(offset, bytes) => {
-                if reset {
-                    return Ok(());
-                }
-                if offset > buffer.received {
-                    return Err(BROKEN);
-                }
-                let length = bytes.len() as u64;
-                if buffer.peer_end.is_some_and(|end| offset + length > end)
-                    || offset + length > buffer.acknowledged.saturating_add(window)
-                {
-                    return Err(BROKEN);
-                }
-                let skip = buffer.received - offset;
-                if skip >= length {
-                    // Resent.
-                    return Ok(());
-                }
-                let fresh = bytes.slice(skip as usize..);
-                let fresh_length = fresh.len() as u64;
-                buffer.received += fresh_length;
-                book.received += fresh_length;
-                if buffer.discard {
-                    buffer.read = buffer.received;
-                } else {
-                    buffer.inbound.push_back(fresh);
-                    book.arrived_for(stream);
-                }
-                Ok(())
+                book.change(stream, |live| live.data(offset, &bytes, window))
             }
-            Frame::Ack { received, ended } => {
-                if reset {
-                    return Ok(());
-                }
-                // `ended` says the peer holds this side's whole half, which needs its `End`.
-                let whole = buffer.end_sent && received == buffer.written;
-                if received > buffer.written || (ended && !whole) {
-                    return Err(BROKEN);
-                }
-                if received > buffer.acked {
-                    let delta = received - buffer.acked;
-                    buffer.outbound.advance(delta as usize);
-                    buffer.acked = received;
-                    book.unacked -= delta;
-                    book.acked += delta;
-                }
-                if ended {
-                    buffer.end_acked = true;
-                }
-                book.acked_for(stream);
-                Ok(())
-            }
-            Frame::End(total) => {
-                if reset {
-                    return Ok(());
-                }
-                if total < buffer.received || buffer.peer_end.is_some_and(|end| end != total) {
-                    return Err(BROKEN);
-                }
-                buffer.peer_end = Some(total);
-                book.arrived_for(stream);
-                Ok(())
-            }
+            Frame::Ack { received, ended } => book.change(stream, |live| live.ack(received, ended)),
+            Frame::End(total) => book.change(stream, |live| live.end(total)),
             Frame::Reset(code) => {
-                if buffer.reset_received.is_none() {
-                    buffer.reset_received = Some(code);
-                    // Answered with the same code, unless this side reset it first.
-                    if buffer.reset_sent.is_none() {
-                        buffer.reset_by_peer = true;
-                        buffer.reset_sent = Some(code);
-                    }
-                    book.drop_halves(stream);
-                }
-                Ok(())
+                book.peer_reset(stream, code);
+                None
             }
-            Frame::Hello(_) | Frame::Ready | Frame::Open(_) | Frame::Finish { .. } => Err(BROKEN),
-        }
+            Frame::Hello(_) | Frame::Ready | Frame::Open(_) | Frame::Finish { .. } => {
+                return Err(BROKEN);
+            }
+        };
+        heard.unwrap_or(Ok(())).map_err(|Broken| BROKEN)
     }
 
     fn establish(&mut self, id: u64) {
@@ -2197,25 +2157,25 @@ impl Pipe {
     fn check(&self, book: &Book, due: &BTreeSet<StreamId>) {
         for (link_id, link) in &self.links {
             let caught_up = link.established() && link.caught_up;
-            for (id, buffer) in book.streams.iter().filter(|(id, _)| !due.contains(id)) {
+            for id in book.ids().filter(|id| !due.contains(id)) {
                 assert!(
-                    !caught_up || link.has_request(id) || link.announced.contains(id),
+                    !caught_up || link.has_request(&id) || link.announced.contains(&id),
                     "{id:?} has no request, and is not due"
                 );
-                let Some(request) = link.requests.get(id).filter(|_| caught_up) else {
+                let Some(request) = link.requests.get(&id).filter(|_| caught_up) else {
                     continue;
                 };
                 let current = self.current == Some(*link_id);
-                let said = match buffer.reset_sent {
-                    Some(_) => request.reset_sent,
-                    None => {
-                        request.said == Some((buffer.read, buffer.read_all()))
-                            && (!current
-                                || (request.sent.max(buffer.acked) == buffer.written
-                                    && request.end_sent == buffer.local_ended))
+                let said = match book.stream(id) {
+                    Some(Stream::Live(live)) => {
+                        let sent = request.sent.max(live.unacked().0) == live.written()
+                            && request.end_sent == live.ended();
+                        request.said == Some(live.to_say()) && (!current || sent)
                     }
+                    Some(Stream::Reset { .. }) => request.reset_sent,
+                    Some(Stream::Done(_)) | None => false,
                 };
-                assert!(said, "{id:?} changed, and is not due: {buffer:?}");
+                assert!(said, "{id:?} changed, and is not due");
             }
         }
     }
@@ -2236,60 +2196,36 @@ impl Pipe {
                 let Some(request) = link.requests.get_mut(id) else {
                     continue;
                 };
-                let Some(buffer) = book.streams.get_mut(id) else {
-                    // Done: answered with what ended it, then this side's body ends.
-                    match book.done.get(id) {
-                        Some(Done::Finished { peer_total })
-                            if request.said != Some((*peer_total, true)) =>
-                        {
-                            request.send(Frame::Ack {
-                                received: *peer_total,
-                                ended: true,
-                            });
-                        }
-                        Some(Done::Reset { code, .. }) if !request.reset_sent => {
+                match book.stream(*id) {
+                    Some(Stream::Live(_)) => {
+                        book.sent(*id, |live| request.serve(live, current));
+                    }
+                    Some(Stream::Reset { code }) => {
+                        if !std::mem::replace(&mut request.reset_sent, true) {
                             request.send(Frame::Reset(*code));
                         }
-                        _ => {}
                     }
-                    link.requests.remove(id);
-                    link.retired.insert(*id);
-                    continue;
-                };
-                if let Some(code) = buffer.reset_sent {
-                    if !request.reset_sent {
-                        request.send(Frame::Reset(code));
-                        request.reset_sent = true;
+                    // Serving another request for it made it done.
+                    Some(Stream::Done(_)) => {}
+                    None => {
+                        // Answered with what ended it, then this side's body ends.
+                        match book.done(*id) {
+                            Some(Done::Finished { peer_total })
+                                if request.said != Some((peer_total, true)) =>
+                            {
+                                request.send(Frame::Ack {
+                                    received: peer_total,
+                                    ended: true,
+                                });
+                            }
+                            Some(Done::Reset { code, .. }) if !request.reset_sent => {
+                                request.send(Frame::Reset(code));
+                            }
+                            _ => {}
+                        }
+                        link.requests.remove(id);
+                        link.retired.insert(*id);
                     }
-                    continue;
-                }
-                // Every request says each change, so a peer that sends on another tunnel
-                // hears it too.
-                let saying = (buffer.read, buffer.read_all());
-                if request.said != Some(saying) {
-                    request.send(Frame::Ack {
-                        received: saying.0,
-                        ended: saying.1,
-                    });
-                    request.said = Some(saying);
-                    buffer.acknowledged = buffer.acknowledged.max(saying.0);
-                    buffer.acknowledged_end |= saying.1;
-                }
-                if !current {
-                    continue;
-                }
-                request.sent = request.sent.max(buffer.acked);
-                while request.sent < buffer.written {
-                    let start = (request.sent - buffer.acked) as usize;
-                    let end = (start + DATA_LIMIT_BYTES).min(buffer.outbound.len());
-                    let bytes = Bytes::copy_from_slice(&buffer.outbound[start..end]);
-                    request.send(Frame::Data(request.sent, bytes));
-                    request.sent += (end - start) as u64;
-                }
-                if buffer.local_ended && !request.end_sent {
-                    request.send(Frame::End(buffer.written));
-                    request.end_sent = true;
-                    buffer.end_sent = true;
                 }
             }
         }
@@ -2320,13 +2256,13 @@ impl Pipe {
         // What changed is all a pass visits, so what it costs follows from what happened and not
         // from how many streams are open. A tunnel that has just come to carry the session, or to
         // carry this side's halves, has yet to hear of every stream.
-        let mut due = std::mem::take(&mut book.due);
+        let mut due = book.take_due();
         #[cfg(test)]
         self.check(book, &due);
         for link in self.links.values_mut().filter(|link| link.established()) {
             if !link.caught_up {
                 link.caught_up = true;
-                due.extend(book.streams.keys());
+                due.extend(book.ids());
             }
         }
         #[cfg(test)]
@@ -2341,7 +2277,7 @@ impl Pipe {
         // order the streams were opened. The requests may still arrive in another order.
         let (closed, heard, opened) = (book.closed, book.peer_opened.is_some(), book.opened);
         for link in self.links.values_mut().filter(|link| link.established()) {
-            for &id in due.iter().filter(|id| book.streams.contains_key(id)) {
+            for &id in due.iter().filter(|&&id| book.stream(id).is_some()) {
                 if link.has_request(&id) {
                     continue;
                 }
@@ -2372,7 +2308,7 @@ impl Pipe {
         if book.closed
             && book.peer_opened == Some(book.arrived)
             && self.peer_heard
-            && book.streams.is_empty()
+            && book.is_empty()
         {
             self.finished = true;
         }
@@ -3308,6 +3244,22 @@ mod tests {
         assert_eq!(visits(&mut bench), 0);
     }
 
+    #[test]
+    fn the_acknowledgement_that_finishes_a_stream_counts_its_bytes() {
+        let mut book = Book::new(LIMITS);
+        let id = book.open();
+        book.change(id, |live| {
+            live.write(b"news");
+            live.finish();
+            live.sent_end();
+            live.end(0).unwrap();
+            live.said((0, true));
+        });
+        book.change(id, |live| live.ack(4, true).unwrap());
+        assert!(matches!(book.stream(id), Some(Stream::Done(_))));
+        assert_eq!((book.written, book.acked), (4, 4));
+    }
+
     #[tokio::test]
     async fn what_was_sent_on_a_lost_tunnel_is_sent_again_on_one_that_carries_already() {
         let mut bench = pipe(2);
@@ -3405,10 +3357,10 @@ mod tests {
         // Done: this side acknowledged the peer's end, and its body on the request ended.
         {
             let book = bench.pipe.streams.lock();
-            assert!(book.streams.is_empty());
+            assert!(book.is_empty());
             assert_eq!(
-                book.done.get(&stream.id()),
-                Some(&Done::Finished { peer_total: 0 })
+                book.done(stream.id()),
+                Some(Done::Finished { peer_total: 0 })
             );
         }
         // Its handle sees it too.
@@ -3454,11 +3406,11 @@ mod tests {
         let book = pitched.pipe.streams.lock();
         assert_eq!(book.arrived, 3);
         assert_eq!(
-            book.done.get(&StreamId {
+            book.done(StreamId {
                 opener: Opener::Peer,
                 number: 1
             }),
-            Some(&Done::Reset {
+            Some(Done::Reset {
                 code: 9,
                 by_peer: true
             })

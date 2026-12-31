@@ -4,6 +4,7 @@
 // The catcher, the Dropspot caller, the pitcher, and the tunnels show their own API only through
 // `testing`; without it, what a session does not use of them goes unread.
 #[cfg_attr(not(feature = "testing"), allow(dead_code))]
+mod book;
 mod catcher;
 #[cfg_attr(not(feature = "testing"), allow(dead_code))]
 mod dropspot;
