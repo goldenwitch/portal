@@ -42,7 +42,7 @@ use portal_core::{
     extensions::Extensions,
     failure::Failure,
     knock::Pins,
-    manifest::{Host, Lifecycle, Manifest, Session},
+    manifest::{Host, Lifecycle, Manifest},
     session::{DATA_LIMIT_BYTES, HELLO_BYTES, Peer, SessionKey},
 };
 use tokio::{
@@ -397,7 +397,7 @@ pub struct Progress {
     pub acked: u64,
     /// Bytes of the peer's that arrived, over every stream.
     pub received: u64,
-    /// This side sent `Finish`: its application closed the session.
+    /// This side's application closed the session, so it says `Finish`.
     pub finish_sent: bool,
     /// The peer's `Finish` arrived.
     pub peer_finished: bool,
@@ -619,7 +619,7 @@ impl Member {
             session,
             group_key,
             discovery,
-            (settings.lifecycle, settings.session),
+            settings.lifecycle,
             (state.clone(), streams.clone()),
         );
         let (tunnels, found) = mpsc::channel(EVENTS);
@@ -1596,7 +1596,6 @@ struct Pipe {
     /// session.
     budget: Duration,
     /// `stream_window_bytes`.
-    window: u64,
     /// The far side this side is paired with, and the `rejoin_key` the two share.
     peer: Option<(Peer, DiscoveryKey)>,
     /// The group key the `rejoin_key` is derived under.
@@ -1629,7 +1628,7 @@ impl Pipe {
         key: SessionKey,
         group_key: Zeroizing<[u8; 32]>,
         (advert, keys): (Adverts, Arc<Mutex<Keys>>),
-        (lifecycle, session): (Lifecycle, Session),
+        lifecycle: Lifecycle,
         (state, streams): (Arc<Cell<PortalState>>, Arc<Streams>),
     ) -> Self {
         Self {
@@ -1641,7 +1640,6 @@ impl Pipe {
             streams,
             patience: Duration::from_secs(lifecycle.rejoin_budget_seconds),
             budget: Duration::from_secs(lifecycle.handshake_budget_seconds),
-            window: session.stream_window_bytes,
             peer: None,
             links: HashMap::new(),
             current: None,
@@ -2068,10 +2066,10 @@ impl Pipe {
             return Ok(());
         };
         let stream = wire.id(link.pitched);
-        let window = self.window;
         let mut book = self.streams.lock();
         let book = &mut *book;
-        // One that is not live has nothing more to take: the request is answered with what ended it.
+        let window = book.limits.stream_window_bytes;
+        // One that is not live has nothing more to take: its request is answered with what ended it.
         let heard = match frame {
             Frame::Data(offset, bytes) => {
                 book.change(stream, |live| live.data(offset, &bytes, window))
@@ -2188,7 +2186,7 @@ impl Pipe {
     }
 
     /// Sends what each of `due` has to say on its request on each tunnel. A request whose body
-    /// that ends is set aside.
+    /// this ends is set aside.
     fn serve(&mut self, book: &mut Book, due: &BTreeSet<StreamId>) {
         for (link_id, link) in &mut self.links {
             let current = self.current == Some(*link_id);
@@ -2336,13 +2334,13 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use portal_core::{
-        manifest::{Manifest, Protocol},
+        manifest::{Manifest, Protocol, Session},
         portal_key::GROUP_SECRET_BYTES,
     };
 
     use std::{
-        sync::atomic::{AtomicBool, Ordering},
-        task::{Context, Poll, Waker},
+        sync::atomic::{AtomicUsize, Ordering},
+        task::{Context, Poll, Wake, Waker},
     };
 
     use super::*;
@@ -2493,7 +2491,7 @@ mod tests {
             key(),
             Zeroizing::new(GROUP_KEY),
             (Adverts::default(), Keys::group()),
-            (Lifecycle::from_ordered([0; 5]), LIMITS),
+            Lifecycle::from_ordered([0; 5]),
             (state, streams),
         );
         let (mut sent, mut opened) = (Vec::new(), Vec::new());
@@ -3247,20 +3245,23 @@ mod tests {
         assert_eq!(visits(&mut bench), 0);
     }
 
+    /// A waker as a runtime makes one: its clones wake the same task. It counts how often.
+    #[derive(Default)]
+    struct Task(AtomicUsize);
+    impl Wake for Task {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Whatever ends a wait for a stream wakes who waits.
     #[test]
     fn who_waits_for_a_stream_is_woken_by_all_that_ends_the_wait() {
-        #[derive(Default)]
-        struct Woken(AtomicBool);
-        impl std::task::Wake for Woken {
-            fn wake(self: Arc<Self>) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         type Cause = fn(&mut Book, StreamId);
-        let resets: [Cause; 2] = [
+        let always: [Cause; 3] = [
             |book, id| assert!(book.reset(id, 7)),
             |book, id| book.peer_reset(id, 7),
+            |book, _| book.end(End::Broken),
         ];
         let reads: [Cause; 2] = [
             |book, id| {
@@ -3279,13 +3280,13 @@ mod tests {
             (false, 4, 8, writes),
             (false, 8, 4, writes),
         ] {
-            for cause in causes.into_iter().chain(resets) {
+            for cause in causes.into_iter().chain(always) {
                 let streams = Streams::new(Session {
                     stream_window_bytes: stream_window,
                     session_window_bytes: session_window,
                     ..LIMITS
                 });
-                let woken = Arc::new(Woken::default());
+                let woken = Arc::new(Task::default());
                 let waker = Waker::from(woken.clone());
                 let mut context = Context::from_waker(&waker);
                 let mut opening = std::pin::pin!(streams.open());
@@ -3303,11 +3304,74 @@ mod tests {
                     assert!(matches!(first, Poll::Ready(Ok(4))));
                     assert!(stream.poll_write(&mut context, b"more").is_pending());
                 }
-                assert!(!woken.0.load(Ordering::SeqCst));
+                assert_eq!(woken.0.load(Ordering::Relaxed), 0);
                 cause(&mut streams.lock(), id);
-                assert!(woken.0.load(Ordering::SeqCst));
+                assert_eq!(woken.0.load(Ordering::Relaxed), 1);
             }
         }
+    }
+
+    /// The end of the session, from either side, ends each wait to open a stream or to take one.
+    #[test]
+    fn who_waits_for_a_stream_to_begin_is_woken_as_the_session_ends() {
+        let causes: [fn(&mut Book); 2] = [|book| book.end(End::Broken), Book::close];
+        for cause in causes {
+            let streams = Streams::new(Session {
+                stream_limit: 0,
+                ..LIMITS
+            });
+            let woken = Arc::new(Task::default());
+            let waker = Waker::from(woken.clone());
+            let mut context = Context::from_waker(&waker);
+            let mut opening = std::pin::pin!(streams.open());
+            let mut accepting = std::pin::pin!(streams.accept());
+            assert!(opening.as_mut().poll(&mut context).is_pending());
+            assert!(accepting.as_mut().poll(&mut context).is_pending());
+            cause(&mut streams.lock());
+            assert_eq!(woken.0.load(Ordering::Relaxed), 2);
+        }
+    }
+
+    /// Those that wait for the session's window are woken in the order that they came, and one that
+    /// has written waits behind the others.
+    #[test]
+    fn writers_wait_for_the_sessions_window_in_turn() {
+        struct Named(usize, Arc<Mutex<Vec<usize>>>);
+        impl Wake for Named {
+            fn wake(self: Arc<Self>) {
+                self.1.lock().unwrap().push(self.0);
+            }
+        }
+        let streams = Streams::new(Session {
+            stream_limit: 3,
+            stream_window_bytes: 8,
+            session_window_bytes: 1,
+            ..LIMITS
+        });
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let ids = [0; 3].map(|_| streams.lock().open());
+        let wait = |which: usize| {
+            let waker = Waker::from(Arc::new(Named(which, woken.clone())));
+            streams.lock().wait_to_write(ids[which], true, &waker);
+        };
+        let write = |which: usize| {
+            let mut book = streams.lock();
+            book.change(ids[which], |live| live.write(b"n")).unwrap();
+        };
+        let acknowledge = |which: usize| {
+            let mut book = streams.lock();
+            let written = book.live(ids[which]).unwrap().written();
+            let ack = book.change(ids[which], |live| live.ack(written, false));
+            ack.unwrap().unwrap();
+            std::mem::take(&mut *woken.lock().unwrap())
+        };
+        write(1);
+        [2, 0, 1].into_iter().for_each(wait);
+        assert_eq!(acknowledge(1), [2, 0, 1]);
+        write(2);
+        // Whichever asks first, they keep their places.
+        [2, 1, 0].into_iter().for_each(wait);
+        assert_eq!(acknowledge(2), [0, 1, 2]);
     }
 
     /// One that waits for a stream to be done is woken by the pass that finds it so.
@@ -3475,7 +3539,7 @@ mod tests {
         assert_eq!(stream.done().await, Ending::Finished);
         let (_, frames) = &mut requests[0];
         assert_eq!(drain(frames), [ack(0, true)]);
-        assert!(frames.is_closed() || frames.try_recv().is_err());
+        assert!(frames.is_closed());
         let link = &bench.pipe.links[&0];
         assert!(!link.requests.contains_key(&stream.id()));
         assert!(link.retired.contains(&stream.id()));
@@ -3526,20 +3590,6 @@ mod tests {
 
     #[test]
     fn waiting_on_a_streams_ending_again_and_again_keeps_one_waker() {
-        use std::{
-            sync::atomic::{AtomicUsize, Ordering},
-            task::{Poll, Wake, Waker},
-        };
-
-        /// A waker as a runtime makes one: its clones wake the same task.
-        #[derive(Default)]
-        struct Task(AtomicUsize);
-        impl Wake for Task {
-            fn wake(self: Arc<Self>) {
-                self.0.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-
         let streams = Streams::new(LIMITS);
         let id = StreamId {
             opener: Opener::Local,

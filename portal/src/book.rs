@@ -38,7 +38,7 @@ pub(crate) enum Stream {
     Live(Live),
     /// This side reset it with `code`, and the peer has yet to answer.
     Reset { code: u64 },
-    /// It is done, and the next pass moves it out of the book.
+    /// It is done, and a pass moves it out of the book.
     Done(Done),
 }
 
@@ -272,7 +272,8 @@ impl Stream {
     }
 
     /// What it adds to the totals. Its opener counts it until it is done, so a stream's requests
-    /// never outnumber what the limit allows; the other side stops at what it sent.
+    /// never outnumber what the limit allows. The other side counts it until it resets it, or has
+    /// sent its end and acknowledged the opener's.
     fn totals(&self, opener: Opener) -> Totals {
         let live = self.live();
         let counts = match opener {
@@ -308,6 +309,8 @@ struct Entry {
     stream: Stream,
     reader: Option<Waker>,
     writer: Option<Waker>,
+    /// The place among [`Book::windowed`] of a writer that waited there and has not written since.
+    windowed: Option<u64>,
 }
 
 /// Every stream of one session.
@@ -315,7 +318,7 @@ pub(crate) struct Book {
     pub limits: Session,
     streams: BTreeMap<StreamId, Entry>,
     /// The streams that changed since the pipe last went through them, and those a request came
-    /// for: the only ones its next pass visits.
+    /// for, which its next pass visits.
     due: BTreeSet<StreamId>,
     /// Of `streams`.
     totals: Totals,
@@ -343,13 +346,14 @@ pub(crate) struct Book {
     pub outcome: Option<End>,
     pub accepting: Waiters,
     pub opening: Waiters,
-    /// The streams whose writer waits for room in `session_window_bytes`.
-    windowed: BTreeMap<StreamId, Waker>,
+    /// The writers that wait for room in `session_window_bytes`, in the order that they came.
+    windowed: Waiters,
     /// Handles waiting for their stream to be done, by the stream.
     ending: HashMap<StreamId, Waiters>,
 }
 
-/// Those that wait for one thing, each with one waker for as long as it waits.
+/// Those that wait for one thing, each with one waker for as long as it waits. They are woken in
+/// the order that they came.
 #[derive(Default)]
 pub(crate) struct Waiters {
     next: u64,
@@ -426,7 +430,7 @@ impl Book {
             outcome: None,
             accepting: Waiters::default(),
             opening: Waiters::default(),
-            windowed: BTreeMap::new(),
+            windowed: Waiters::default(),
             ending: HashMap::new(),
         }
     }
@@ -501,6 +505,7 @@ impl Book {
             stream,
             reader: None,
             writer: None,
+            windowed: None,
         };
         self.streams.insert(id, entry);
         self.due.insert(id);
@@ -522,6 +527,9 @@ impl Book {
             self.received += live.theirs.received - readable.map_or(0, |(received, _)| received);
             self.acked += live.ours.acked - writable.map_or(0, |(acked, _)| acked);
             self.written += live.written() - written;
+            if live.written() > written {
+                entry.windowed = None;
+            }
             if live.is_done() {
                 let peer_total = live.theirs.read;
                 entry.stream = Stream::Done(Done::Finished { peer_total });
@@ -538,14 +546,15 @@ impl Book {
         }
         // One that waits for the session's window has no more use for it.
         if writes.is_none_or(|(_, ended)| ended) {
-            wakers.extend(self.windowed.remove(&id));
+            let place = entry.windowed.take();
+            wakers.extend(place.and_then(|place| self.windowed.wakers.remove(&place)));
         }
         self.add(before, now);
         for waker in wakers {
             waker.wake();
         }
         if now.unacked < before.unacked {
-            self.wake_windowed();
+            self.windowed.wake();
         }
         Some(result)
     }
@@ -599,9 +608,12 @@ impl Book {
 
     /// The stream's writer waits for room in the stream's window, or in the `session`'s.
     pub fn wait_to_write(&mut self, id: StreamId, session: bool, waker: &Waker) {
+        let Some(entry) = self.streams.get_mut(&id) else {
+            return;
+        };
         if session {
-            self.windowed.insert(id, waker.clone());
-        } else if let Some(entry) = self.streams.get_mut(&id) {
+            self.windowed.wait(&mut entry.windowed, waker);
+        } else {
             entry.writer = Some(waker.clone());
         }
     }
@@ -702,8 +714,13 @@ impl Book {
             let ended = live.is_none_or(Live::ended);
             let writes = entry.writer.is_some() && (ended || !full);
             assert!(!writes, "{id:?} can be written, or has ended");
-            assert!(!ended || !self.windowed.contains_key(id), "{id:?} ended");
+            let place = entry.windowed.as_ref();
+            let waits = place.is_some_and(|place| self.windowed.wakers.contains_key(place));
+            assert!(!ended || !waits, "{id:?} ended");
         }
+        assert!(self.windowed.wakers.is_empty() || self.session_room() == 0);
+        let full = self.counted(Opener::Local) >= self.limits.stream_limit;
+        assert!(self.opening.wakers.is_empty() || full);
     }
 
     /// The peer's `Finish` arrived, saying it opened `opened` streams.
@@ -727,27 +744,20 @@ impl Book {
         }
         self.accepting.wake();
         self.opening.wake();
-        self.wake_windowed();
+        self.windowed.wake();
         for (_, mut waiting) in self.ending.drain() {
             waiting.wake();
         }
     }
 
-    /// How many wait for anything in the book.
+    /// How many wait for anything in the book, but for a stream's own reader and writer.
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
         let ending = self.ending.values().map(|waiting| waiting.wakers.len());
         self.accepting.wakers.len()
             + self.opening.wakers.len()
-            + self.windowed.len()
+            + self.windowed.wakers.len()
             + ending.sum::<usize>()
-    }
-
-    /// There may be room in the session's window.
-    fn wake_windowed(&mut self) {
-        for writer in std::mem::take(&mut self.windowed).into_values() {
-            writer.wake();
-        }
     }
 
     /// Someone is to wait for a stream to be done.

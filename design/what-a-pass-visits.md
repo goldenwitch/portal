@@ -24,7 +24,7 @@ stateDiagram-v2
     live --> done : each end acknowledged,<br/>or the peer resets it
     live --> reset : this side resets it
     reset --> done : the peer answers
-    done --> [*] : the next pass<br/>moves it out
+    done --> [*] : a pass<br/>moves it out
 ```
 
 A live stream has two halves. The end of this side's goes one way: *open*, *ended* by the application, *sent* to the
@@ -39,7 +39,8 @@ A stream changes in one way, `Book::update`. That compares the stream before and
 - **It keeps the totals:** how many streams count against each opener's `stream_limit`, how many the application holds,
   how many have something of this side's that hasn't arrived, and how much is unacknowledged.
 - **It wakes those who wait for it:** its reader when more arrived or no more will, its writer when the peer acknowledged
-  some or no more can be written, and the writers that wait for the session's window when there is room in it.
+  some or no more can be written, and the writers that wait for the session's window when there is room in it, in the
+  order that they came.
 - **It ends the stream** once each end is acknowledged.
 
 The parts of a stream are private to `book.rs`. The application's handles and the pipe reach them through
@@ -51,7 +52,7 @@ through `Book::sent`, which doesn't.
 For the streams that are due, a pass:
 
 1. moves those that are done out of the book, and wakes whoever waited for that;
-2. asks for a request on each tunnel that has none for the stream;
+2. opens a request, or asks the peer for one, on each tunnel that has none for the stream;
 3. sends what the stream owes on each request: an acknowledgement on every tunnel, and bytes and their end on the
    *current* one;
 4. does the first and third again for those which that made done.
@@ -64,7 +65,8 @@ sent none of this side's bytes. The next pass visits every stream for either.
 - **A new thing that a stream can have** goes in the value, or the half, that has it.
 - **Something new that is counted** goes in `Totals`.
 - **Something new that a stream can owe** is sent in `Pipe::serve`, and checked in `Pipe::check`.
-- **One that waits gives up its place as it is dropped,** so waiting again and again leaves nothing behind.
+- **What waits doesn't pile up.** A stream has one place for its reader and one for its writer. One that waits for
+  something else gives up its place as it is dropped.
 
 In the unit tests, every pass first checks each stream that isn't due: it has a request on each tunnel, and nothing
 unsaid on any. It also compares the totals with a count of every stream, and checks that no one waits for what is there.
