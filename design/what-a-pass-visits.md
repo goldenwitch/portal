@@ -67,4 +67,4 @@ sent none of this side's bytes. The next pass visits every stream for either.
 - **One that waits gives up its place as it is dropped,** so waiting again and again leaves nothing behind.
 
 In the unit tests, every pass first checks each stream that isn't due: it has a request on each tunnel, and nothing
-unsaid on any. It also compares the totals with a count of every stream.
+unsaid on any. It also compares the totals with a count of every stream, and checks that no one waits for what is there.

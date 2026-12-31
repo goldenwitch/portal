@@ -685,13 +685,25 @@ impl Book {
         settled
     }
 
-    /// The totals are those that going through every stream gives.
+    /// The totals are those that going through every stream gives, and no one waits for what is
+    /// there.
     #[cfg(test)]
     fn check(&self) {
         let all = self.streams.iter();
         let each = all.map(|(id, entry)| entry.stream.totals(id.opener));
         let sum = |a: Totals, b| a.each([b], |a, [b]| a + b);
         assert_eq!(each.fold(Totals::default(), sum), self.totals);
+        for (id, entry) in &self.streams {
+            let live = entry.stream.live();
+            let to_read = live.is_none_or(|live| live.has_unread() || live.to_say().1);
+            assert!(entry.reader.is_none() || !to_read, "{id:?} can be read");
+            let window = self.limits.stream_window_bytes;
+            let full = live.is_some_and(|live| live.unacked().1.len() as u64 >= window);
+            let ended = live.is_none_or(Live::ended);
+            let writes = entry.writer.is_some() && (ended || !full);
+            assert!(!writes, "{id:?} can be written, or has ended");
+            assert!(!ended || !self.windowed.contains_key(id), "{id:?} ended");
+        }
     }
 
     /// The peer's `Finish` arrived, saying it opened `opened` streams.

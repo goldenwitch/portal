@@ -2340,11 +2340,14 @@ mod tests {
         portal_key::GROUP_SECRET_BYTES,
     };
 
-    use std::task::Context;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        task::{Context, Poll, Waker},
+    };
 
     use super::*;
     use crate::{Ending, PortalKey, stream::until_done};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
     fn manifest() -> Manifest {
         Manifest::from_files(
@@ -3242,6 +3245,91 @@ mod tests {
         assert_eq!(visits(&mut bench), 21);
         assert_eq!(bench.requests(1).len(), 21);
         assert_eq!(visits(&mut bench), 0);
+    }
+
+    /// Whatever ends a wait for a stream wakes who waits.
+    #[test]
+    fn who_waits_for_a_stream_is_woken_by_all_that_ends_the_wait() {
+        #[derive(Default)]
+        struct Woken(AtomicBool);
+        impl std::task::Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        type Cause = fn(&mut Book, StreamId);
+        let resets: [Cause; 2] = [
+            |book, id| assert!(book.reset(id, 7)),
+            |book, id| book.peer_reset(id, 7),
+        ];
+        let reads: [Cause; 2] = [
+            |book, id| {
+                let news = Bytes::from_static(b"news");
+                book.change(id, |live| live.data(0, &news, 4).unwrap());
+            },
+            |book, id| book.change(id, |live| live.end(0).unwrap()).unwrap(),
+        ];
+        let writes: [Cause; 2] = [
+            |book, id| book.change(id, |live| live.ack(1, false).unwrap()).unwrap(),
+            |book, id| book.change(id, Live::finish).unwrap(),
+        ];
+        // What waits: a reader, a writer for the stream's window, a writer for the session's.
+        for (reader, stream_window, session_window, causes) in [
+            (true, 4, 8, reads),
+            (false, 4, 8, writes),
+            (false, 8, 4, writes),
+        ] {
+            for cause in causes.into_iter().chain(resets) {
+                let streams = Streams::new(Session {
+                    stream_window_bytes: stream_window,
+                    session_window_bytes: session_window,
+                    ..LIMITS
+                });
+                let woken = Arc::new(Woken::default());
+                let waker = Waker::from(woken.clone());
+                let mut context = Context::from_waker(&waker);
+                let mut opening = std::pin::pin!(streams.open());
+                let Poll::Ready(Ok(mut stream)) = opening.as_mut().poll(&mut context) else {
+                    panic!("there is room");
+                };
+                let id = stream.id();
+                let mut stream = std::pin::Pin::new(&mut stream);
+                if reader {
+                    let mut room = [0; 4];
+                    let mut out = tokio::io::ReadBuf::new(&mut room);
+                    assert!(stream.poll_read(&mut context, &mut out).is_pending());
+                } else {
+                    let first = stream.as_mut().poll_write(&mut context, b"news");
+                    assert!(matches!(first, Poll::Ready(Ok(4))));
+                    assert!(stream.poll_write(&mut context, b"more").is_pending());
+                }
+                assert!(!woken.0.load(Ordering::SeqCst));
+                cause(&mut streams.lock(), id);
+                assert!(woken.0.load(Ordering::SeqCst));
+            }
+        }
+    }
+
+    /// The side that didn't open a stream counts it until it has both ended its half and
+    /// acknowledged the other's end.
+    #[test]
+    fn a_stream_of_the_peers_counts_until_this_side_sent_all_it_had_to() {
+        let sent: fn(&mut Live) = Live::sent_end;
+        let said: fn(&mut Live) = |live| live.said((0, true));
+        for order in [[sent, said], [said, sent]] {
+            let mut book = Book::new(LIMITS);
+            assert!(book.arrive(1));
+            let id = StreamId {
+                opener: Opener::Peer,
+                number: 1,
+            };
+            book.change(id, |live| live.end(0).unwrap());
+            for change in order {
+                assert_eq!(book.counted(Opener::Peer), 1);
+                book.change(id, change);
+            }
+            assert_eq!(book.counted(Opener::Peer), 0);
+        }
     }
 
     #[test]
