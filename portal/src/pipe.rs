@@ -3370,7 +3370,7 @@ mod tests {
         for _ in 0..100 {
             assert!(waiting.as_mut().poll(&mut context).is_pending());
         }
-        assert_eq!(streams.lock().ending_waiters(), 1);
+        assert_eq!(streams.lock().waiting(), 1);
         // The one place still wakes it when the session ends.
         streams.lock().end(End::Abandoned);
         assert_eq!(task.0.load(Ordering::Relaxed), 1);
@@ -3378,6 +3378,32 @@ mod tests {
             waiting.as_mut().poll(&mut context),
             Poll::Ready(Ending::Unfinished(End::Abandoned))
         );
+    }
+
+    /// As in a `select!` in a loop, where the others go on being ready.
+    #[tokio::test]
+    async fn what_waited_and_was_dropped_is_forgotten() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let streams = bench.pipe.streams.clone();
+        let (mut one, mut other) = (bench.open().await, bench.open().await);
+        streams.lock().limits.session_window_bytes = 3;
+        one.write_all(b"now").await.unwrap();
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        for _ in 0..100 {
+            let mut opening = std::pin::pin!(streams.open());
+            let mut accepting = std::pin::pin!(streams.accept());
+            let mut done = std::pin::pin!(one.done());
+            let mut writing = std::pin::pin!(other.write_all(b"later"));
+            assert!(opening.as_mut().poll(&mut context).is_pending());
+            assert!(accepting.as_mut().poll(&mut context).is_pending());
+            assert!(done.as_mut().poll(&mut context).is_pending());
+            assert!(writing.as_mut().poll(&mut context).is_pending());
+            assert_eq!(streams.lock().waiting(), 4);
+            bench.pipe.pump();
+        }
+        // A stream has one writer, whose place stays with it.
+        assert_eq!(streams.lock().waiting(), 1);
     }
 
     #[tokio::test]

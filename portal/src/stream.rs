@@ -191,12 +191,69 @@ pub(crate) struct Book {
     pub peer_opened: Option<u64>,
     /// How the session ended, once it has.
     pub outcome: Option<End>,
-    accepting: Vec<Waker>,
-    opening: Vec<Waker>,
-    /// Writers waiting for room in `session_window_bytes`.
-    windowed: Vec<Waker>,
+    accepting: Waiters,
+    opening: Waiters,
+    /// The streams whose writer waits for room in `session_window_bytes`.
+    windowed: BTreeMap<StreamId, Waker>,
     /// Handles waiting for their stream to be done, by the stream.
-    ending: HashMap<StreamId, Vec<Waker>>,
+    ending: HashMap<StreamId, Waiters>,
+}
+
+/// Those that wait for one thing, each with one waker for as long as it waits.
+#[derive(Default)]
+struct Waiters {
+    next: u64,
+    wakers: BTreeMap<u64, Waker>,
+}
+
+impl Waiters {
+    /// Waits, in `place` if it waited before.
+    fn wait(&mut self, place: &mut Option<u64>, waker: &Waker) {
+        let place = *place.get_or_insert_with(|| {
+            self.next += 1;
+            self.next
+        });
+        self.wakers.insert(place, waker.clone());
+    }
+
+    fn wake(&mut self) {
+        for waker in std::mem::take(&mut self.wakers).into_values() {
+            waker.wake();
+        }
+    }
+}
+
+/// A place among `Waiters` of the book, given up as the future that waits is dropped.
+struct Place<F: Fn(&mut Book) -> Option<&mut Waiters>> {
+    streams: Arc<Streams>,
+    waiters: F,
+    place: Option<u64>,
+}
+
+impl<F: Fn(&mut Book) -> Option<&mut Waiters>> Place<F> {
+    fn new(streams: Arc<Streams>, waiters: F) -> Self {
+        Self {
+            streams,
+            waiters,
+            place: None,
+        }
+    }
+
+    fn wait(&mut self, book: &mut Book, waker: &Waker) {
+        if let Some(waiters) = (self.waiters)(book) {
+            waiters.wait(&mut self.place, waker);
+        }
+    }
+}
+
+impl<F: Fn(&mut Book) -> Option<&mut Waiters>> Drop for Place<F> {
+    fn drop(&mut self) {
+        if let Some(place) = self.place
+            && let Some(waiters) = (self.waiters)(&mut self.streams.lock())
+        {
+            waiters.wakers.remove(&place);
+        }
+    }
 }
 
 impl Book {
@@ -220,9 +277,9 @@ impl Book {
             closed: false,
             peer_opened: None,
             outcome: None,
-            accepting: Vec::new(),
-            opening: Vec::new(),
-            windowed: Vec::new(),
+            accepting: Waiters::default(),
+            opening: Waiters::default(),
+            windowed: BTreeMap::new(),
             ending: HashMap::new(),
         }
     }
@@ -288,7 +345,7 @@ impl Book {
             buffer.reset_sent = Some(0);
         } else {
             self.incoming.push_back(id);
-            wake_all(&mut self.accepting);
+            self.accepting.wake();
         }
         self.begin(id, buffer);
         self.arrived += 1;
@@ -325,14 +382,14 @@ impl Book {
             self.count(id.opener, buffer.tallied, Tally::default());
             self.unacked -= buffer.outbound.len() as u64;
             self.done.insert(id, ended);
-            wake_all(&mut self.ending.remove(&id).unwrap_or_default());
+            self.ending.remove(&id).unwrap_or_default().wake();
         }
         if !done.is_empty() {
-            wake_all(&mut self.opening);
-            wake_all(&mut self.windowed);
+            self.opening.wake();
+            self.wake_windowed();
         }
         if self.closed || self.outcome.is_some() || self.no_more_arrive() {
-            wake_all(&mut self.accepting);
+            self.accepting.wake();
         }
         #[cfg(test)]
         self.check();
@@ -361,7 +418,7 @@ impl Book {
     /// The peer's `Finish` arrived, saying it opened `opened` streams.
     pub fn finish_heard(&mut self, opened: u64) {
         self.peer_opened = Some(opened);
-        wake_all(&mut self.accepting);
+        self.accepting.wake();
     }
 
     /// Whether every stream the peer will open has arrived.
@@ -390,7 +447,7 @@ impl Book {
             buffer.inbound.clear();
             buffer.wake();
         }
-        wake_all(&mut self.windowed);
+        self.wake_windowed();
     }
 
     /// Records how the session ended, and wakes every handle so it sees it.
@@ -399,18 +456,29 @@ impl Book {
         for buffer in self.streams.values_mut() {
             buffer.wake();
         }
-        wake_all(&mut self.accepting);
-        wake_all(&mut self.opening);
-        wake_all(&mut self.windowed);
+        self.accepting.wake();
+        self.opening.wake();
+        self.wake_windowed();
         for (_, mut waiting) in self.ending.drain() {
-            wake_all(&mut waiting);
+            waiting.wake();
         }
     }
 
-    /// How many handles wait on a stream's ending.
+    /// How many wait for anything in the book.
     #[cfg(test)]
-    pub fn ending_waiters(&self) -> usize {
-        self.ending.values().map(Vec::len).sum()
+    pub fn waiting(&self) -> usize {
+        let ending = self.ending.values().map(|waiting| waiting.wakers.len());
+        self.accepting.wakers.len()
+            + self.opening.wakers.len()
+            + self.windowed.len()
+            + ending.sum::<usize>()
+    }
+
+    /// There may be room in the session's window.
+    fn wake_windowed(&mut self) {
+        for writer in std::mem::take(&mut self.windowed).into_values() {
+            writer.wake();
+        }
     }
 
     /// How `id` ended, once it has: done, or not done when the session ended.
@@ -445,13 +513,7 @@ impl Book {
         {
             writer.wake();
         }
-        wake_all(&mut self.windowed);
-    }
-}
-
-fn wake_all(wakers: &mut Vec<Waker>) {
-    for waker in wakers.drain(..) {
-        waker.wake();
+        self.wake_windowed();
     }
 }
 
@@ -475,6 +537,7 @@ impl Streams {
 
     /// Opens a stream, once this side holds fewer than `stream_limit` of its own.
     pub async fn open(self: &Arc<Self>) -> io::Result<PortalStream> {
+        let mut place = Place::new(self.clone(), |book| Some(&mut book.opening));
         let id = poll_fn(|context| {
             let mut book = self.lock();
             if let Some(outcome) = book.outcome {
@@ -489,7 +552,7 @@ impl Streams {
                 )));
             }
             if book.counted(Opener::Local) >= book.limits.stream_limit {
-                book.opening.push(context.waker().clone());
+                place.wait(&mut book, context.waker());
                 return Poll::Pending;
             }
             book.opened += 1;
@@ -513,6 +576,7 @@ impl Streams {
     /// or has ended, or the peer's `Finish` said it opens no more and every one it opened has
     /// been taken.
     pub async fn accept(self: &Arc<Self>) -> Option<PortalStream> {
+        let mut place = Place::new(self.clone(), |book| Some(&mut book.accepting));
         let id = poll_fn(|context| {
             let mut book = self.lock();
             if let Some(id) = book.incoming.pop_front() {
@@ -521,7 +585,7 @@ impl Streams {
             if book.closed || book.outcome.is_some() || book.no_more_arrive() {
                 return Poll::Ready(None);
             }
-            book.accepting.push(context.waker().clone());
+            place.wait(&mut book, context.waker());
             Poll::Pending
         })
         .await?;
@@ -544,8 +608,8 @@ impl Streams {
             }
             book.drop_halves(id);
         }
-        wake_all(&mut book.accepting);
-        wake_all(&mut book.opening);
+        book.accepting.wake();
+        book.opening.wake();
         drop(book);
         self.notify.notify_one();
     }
@@ -684,17 +748,14 @@ impl PortalStream {
 
 /// Resolves with how `id` ended, once it has.
 pub(crate) fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Output = Ending> {
+    let mut place = Place::new(streams.clone(), move |book| book.ending.get_mut(&id));
     poll_fn(move |context| {
         let mut book = streams.lock();
         match book.ending(id) {
             Some(ending) => Poll::Ready(ending),
             None => {
-                // A future polled again, as one in a `select!` is, keeps one place in the list.
-                let waker = context.waker();
-                let waiting = book.ending.entry(id).or_default();
-                if !waiting.iter().any(|waiting| waiting.will_wake(waker)) {
-                    waiting.push(waker.clone());
-                }
+                book.ending.entry(id).or_default();
+                place.wait(&mut book, context.waker());
                 Poll::Pending
             }
         }
@@ -818,7 +879,7 @@ impl AsyncWrite for PortalStream {
             if stream_room == 0 {
                 buffer.writer = Some(context.waker().clone());
             } else {
-                book.windowed.push(context.waker().clone());
+                book.windowed.insert(this.id, context.waker().clone());
             }
             return Poll::Pending;
         }
@@ -848,6 +909,11 @@ impl AsyncWrite for PortalStream {
         }
         if let Some(buffer) = book.change(this.id) {
             buffer.local_ended = true;
+            // A write that waits fails now.
+            buffer.wake();
+        }
+        if let Some(writer) = book.windowed.remove(&this.id) {
+            writer.wake();
         }
         drop(book);
         this.streams.notify.notify_one();
