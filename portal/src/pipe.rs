@@ -3310,6 +3310,25 @@ mod tests {
         }
     }
 
+    /// One that waits for a stream to be done is woken by the pass that finds it so.
+    #[tokio::test]
+    async fn who_waits_for_a_stream_to_be_done_is_woken() {
+        let mut bench = pipe(2);
+        let stream = bench.open().await;
+        let waits = tokio::spawn(stream.done());
+        tokio::task::yield_now().await;
+        bench.pipe.streams.lock().peer_reset(stream.id(), 7);
+        bench.pipe.pump();
+        let ending = within("the stream is done", waits).await.unwrap();
+        assert_eq!(
+            ending,
+            Ending::Reset {
+                code: 7,
+                by_peer: true
+            }
+        );
+    }
+
     /// The side that didn't open a stream counts it until it has both ended its half and
     /// acknowledged the other's end.
     #[test]
