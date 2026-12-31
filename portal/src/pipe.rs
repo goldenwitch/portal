@@ -2074,7 +2074,7 @@ impl Pipe {
             Frame::Data(offset, bytes) => {
                 book.change(stream, |live| live.data(offset, &bytes, window))
             }
-            Frame::Ack { received, ended } => book.change(stream, |live| live.ack(received, ended)),
+            Frame::Ack { received, ended } => book.acknowledged(stream, received, ended),
             Frame::End(total) => book.change(stream, |live| live.end(total)),
             Frame::Reset(code) => {
                 book.peer_reset(stream, code);
@@ -2198,7 +2198,7 @@ impl Pipe {
                     Some(Stream::Live(_)) => {
                         book.sent(*id, |live| request.serve(live, current));
                     }
-                    Some(Stream::Reset { code }) => {
+                    Some(Stream::Reset { code, .. }) => {
                         if !std::mem::replace(&mut request.reset_sent, true) {
                             request.send(Frame::Reset(*code));
                         }
@@ -2339,9 +2339,11 @@ mod tests {
     };
 
     use std::{
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         task::{Context, Poll, Wake, Waker},
     };
+
+    mod random;
 
     use super::*;
     use crate::{Ending, PortalKey, stream::until_done};
@@ -3372,6 +3374,27 @@ mod tests {
         // Whichever asks first, they keep their places.
         [2, 1, 0].into_iter().for_each(wait);
         assert_eq!(acknowledge(2), [0, 1, 2]);
+    }
+
+    /// The peer was done as it sent its last acknowledgement, so it answers the reset with nothing
+    /// else.
+    #[tokio::test]
+    async fn a_reset_that_crosses_the_last_acknowledgement_is_done_with_it() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let mut stream = bench.open().await;
+        stream.shutdown().await.unwrap();
+        bench.pipe.pump();
+        let ours = wire(true, 1);
+        bench.frame(0, ours, Frame::End(0));
+        let mut requests = bench.requests(0);
+        let said = drain(&mut requests[0].1);
+        assert_eq!(said, [ack(0, false), Frame::End(0), ack(0, true)]);
+        stream.reset(9);
+        bench.pipe.pump();
+        bench.frame(0, ours, ack(0, true));
+        let by_peer = false;
+        assert_eq!(stream.ending(), Some(Ending::Reset { code: 9, by_peer }));
     }
 
     /// One that waits for a stream to be done is woken by the pass that finds it so.

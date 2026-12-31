@@ -36,8 +36,10 @@ pub(crate) enum Done {
 pub(crate) enum Stream {
     /// Neither side reset it, and an end has yet to be acknowledged.
     Live(Live),
-    /// This side reset it with `code`, and the peer has yet to answer.
-    Reset { code: u64 },
+    /// This side reset it with `code`, and the peer has yet to answer. Where it had `ended` both
+    /// ways and only the peer's acknowledgement was left, that answers it too: the peer is done
+    /// as it sends that, and never hears of the reset.
+    Reset { code: u64, ended: bool },
     /// It is done, and a pass moves it out of the book.
     Done(Done),
 }
@@ -581,7 +583,12 @@ impl Book {
             return false;
         }
         self.due.insert(id);
-        self.update(id, |stream| *stream = Stream::Reset { code });
+        self.update(id, |stream| {
+            let ended = stream
+                .live()
+                .is_some_and(|live| live.ours.end >= OurEnd::Sent && live.theirs.acknowledged_end);
+            *stream = Stream::Reset { code, ended };
+        });
         true
     }
 
@@ -592,11 +599,30 @@ impl Book {
         self.update(id, |stream| {
             let (code, by_peer) = match stream {
                 Stream::Live(_) => (code, true),
-                Stream::Reset { code } => (*code, false),
+                Stream::Reset { code, .. } => (*code, false),
                 Stream::Done(_) => return,
             };
             *stream = Stream::Done(Done::Reset { code, by_peer });
         });
+    }
+
+    /// The peer acknowledged this side's half, and its end if `ended`.
+    pub fn acknowledged(
+        &mut self,
+        id: StreamId,
+        received: u64,
+        ended: bool,
+    ) -> Option<Result<(), Broken>> {
+        if let Some(&Stream::Reset { code, ended: true }) = self.stream(id)
+            && ended
+        {
+            self.due.insert(id);
+            let by_peer = false;
+            self.update(id, |stream| {
+                *stream = Stream::Done(Done::Reset { code, by_peer });
+            });
+        }
+        self.change(id, |live| live.ack(received, ended))
     }
 
     /// The stream's reader waits until there is more to read, or no more will come.
@@ -644,7 +670,8 @@ impl Book {
         };
         let stream = if self.closed {
             // No one will take it: it is reset at once.
-            Stream::Reset { code: 0 }
+            let ended = false;
+            Stream::Reset { code: 0, ended }
         } else {
             self.incoming.push_back(id);
             self.accepting.wake();
@@ -782,7 +809,7 @@ impl Book {
     /// The code of a stream that was reset, and whether the peer did it.
     pub fn was_reset(&self, id: StreamId) -> Option<(u64, bool)> {
         match (self.stream(id), self.done.get(&id)) {
-            (Some(Stream::Reset { code }), _) => Some((*code, false)),
+            (Some(Stream::Reset { code, .. }), _) => Some((*code, false)),
             (Some(Stream::Done(Done::Reset { code, by_peer })), _)
             | (None, Some(Done::Reset { code, by_peer })) => Some((*code, *by_peer)),
             _ => None,

@@ -13,7 +13,7 @@ use std::{
     future::poll_fn,
     io,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll},
 };
 
@@ -70,7 +70,8 @@ impl Streams {
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Book> {
-        self.book.lock().expect("stream book lock")
+        // After a panic under the lock, the session still ends for whoever holds a stream.
+        self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Opens a stream, once this side holds fewer than `stream_limit` of its own.

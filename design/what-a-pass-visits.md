@@ -23,12 +23,14 @@ stateDiagram-v2
     [*] --> reset : it arrived after<br/>the session was closed
     live --> done : each end acknowledged,<br/>or the peer resets it
     live --> reset : this side resets it
-    reset --> done : the peer answers
+    reset --> done : the peer answers, or its<br/>last acknowledgement comes
     done --> [*] : a pass<br/>moves it out
 ```
 
 A live stream has two halves. The end of this side's goes one way: *open*, *ended* by the application, *sent* to the
-peer, *acknowledged* by it. A stream that is reset has only its code, since nothing more is read or written.
+peer, *acknowledged* by it. A stream that is reset has its code, since nothing more is read or
+written, and whether it had ended both ways before that. The peer can be done with one that had, and then its last
+acknowledgement is all that comes.
 
 What the book keeps of a stream after it is done is how it ended, which answers a request that comes late.
 
