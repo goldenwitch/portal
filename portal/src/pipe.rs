@@ -25,6 +25,8 @@
 //!   each side has heard the other's `Finish`, every stream the peer's `Finish` counts has
 //!   arrived, and every stream is done, so a tunnel closes knowing nothing is in flight either
 //!   way.
+//!
+//! `design/what-a-pass-visits.md` says how it finds what is to be sent.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
