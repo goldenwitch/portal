@@ -1580,8 +1580,6 @@ struct Pipe {
     keys: Arc<Mutex<Keys>>,
     links: HashMap<u64, Link>,
     current: Option<u64>,
-    /// The tunnel that the last pass sent this side's halves on.
-    sent_on: Option<u64>,
     /// The connection of every tunnel whose task runs, set up or not.
     connections: HashMap<u64, quinn::Connection>,
     /// Published as it changes; `tunnels` also numbers the tunnels.
@@ -1591,6 +1589,9 @@ struct Pipe {
     /// This side has sent `Finish` on some tunnel.
     finish_sent: bool,
     finished: bool,
+    /// How many streams its passes have gone through.
+    #[cfg(test)]
+    visited: usize,
 }
 
 impl Pipe {
@@ -1614,12 +1615,13 @@ impl Pipe {
             peer: None,
             links: HashMap::new(),
             current: None,
-            sent_on: None,
             connections: HashMap::new(),
             progress: Progress::default(),
             peer_heard: false,
             finish_sent: false,
             finished: false,
+            #[cfg(test)]
+            visited: 0,
         }
     }
 
@@ -2188,6 +2190,34 @@ impl Pipe {
         }
     }
 
+    /// Each stream that isn't due has said all there is to say on each tunnel's request for it.
+    #[cfg(test)]
+    fn check(&self, book: &Book, due: &BTreeSet<StreamId>) {
+        for (link_id, link) in &self.links {
+            let caught_up = link.established() && link.caught_up;
+            for (id, buffer) in book.streams.iter().filter(|(id, _)| !due.contains(id)) {
+                assert!(
+                    !caught_up || link.has_request(id) || link.announced.contains(id),
+                    "{id:?} has no request, and is not due"
+                );
+                let Some(request) = link.requests.get(id).filter(|_| caught_up) else {
+                    continue;
+                };
+                let current = self.current == Some(*link_id);
+                let said = match buffer.reset_sent {
+                    Some(_) => request.reset_sent,
+                    None => {
+                        request.said == Some((buffer.read, buffer.read_all()))
+                            && (!current
+                                || (request.sent.max(buffer.acked) == buffer.written
+                                    && request.end_sent == buffer.local_ended))
+                    }
+                };
+                assert!(said, "{id:?} changed, and is not due: {buffer:?}");
+            }
+        }
+    }
+
     /// A stream is done: only a live one needs asking for.
     fn forget(&mut self, id: StreamId) {
         for link in self.links.values_mut() {
@@ -2277,21 +2307,29 @@ impl Pipe {
                 .iter()
                 .find(|(_, link)| link.established())
                 .map(|(id, _)| *id);
+            // This side's halves go on there from what is acknowledged, which it has yet to hear.
+            if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
+                link.caught_up = false;
+            }
         }
         let streams = self.streams.clone();
         let mut book = streams.lock();
         let book = &mut *book;
         // What changed is all a pass visits, so what it costs follows from what happened and not
-        // from how many streams are open. A tunnel that came to carry the session has yet to hear
-        // of every stream, and this side's halves go on from what is acknowledged on another.
+        // from how many streams are open. A tunnel that has just come to carry the session, or to
+        // carry this side's halves, has yet to hear of every stream.
         let mut due = std::mem::take(&mut book.due);
-        let moved = self.sent_on != self.current;
-        self.sent_on = self.current;
+        #[cfg(test)]
+        self.check(book, &due);
         for link in self.links.values_mut().filter(|link| link.established()) {
-            if moved || !link.caught_up {
+            if !link.caught_up {
                 link.caught_up = true;
                 due.extend(book.streams.keys());
             }
+        }
+        #[cfg(test)]
+        {
+            self.visited += due.len();
         }
         for id in book.settle(&due) {
             self.forget(id);
@@ -2483,6 +2521,13 @@ mod tests {
 
         fn frame(&mut self, id: u64, wire: Wire, frame: Frame) {
             self.event(Event::Frame(id, Some(wire), frame));
+        }
+    }
+
+    fn reset_here(code: u64) -> Ending {
+        Ending::Reset {
+            code,
+            by_peer: false,
         }
     }
 
@@ -3234,25 +3279,102 @@ mod tests {
         let mut bench = pipe(2);
         let peer = key();
         bench.carry(&peer, 0);
-        let (idle, mut busy) = (bench.open().await, bench.open().await);
-        bench.pipe.pump();
-        assert!(bench.pipe.streams.lock().due.is_empty());
-
+        bench.pipe.streams.lock().limits = Session {
+            stream_limit: 50,
+            stream_total: 50,
+            ..LIMITS
+        };
+        let mut busy = bench.open().await;
+        let mut idle = Vec::new();
+        for _ in 0..20 {
+            idle.push(bench.open().await);
+        }
+        let visits = |bench: &mut Bench| {
+            bench.pipe.pump();
+            std::mem::take(&mut bench.pipe.visited)
+        };
+        assert_eq!(visits(&mut bench), 21);
+        assert_eq!(visits(&mut bench), 0);
         busy.write_all(b"news").await.unwrap();
-        assert_eq!(
-            bench.pipe.streams.lock().due,
-            BTreeSet::from([busy.id()]),
-            "{idle:?} did nothing"
-        );
-        bench.pipe.pump();
-        let requests = bench.requests(0);
-        assert_eq!(requests.len(), 2);
-        assert!(bench.pipe.streams.lock().due.is_empty());
+        assert_eq!(visits(&mut bench), 1);
 
-        // Another tunnel hears of each.
+        // Another tunnel hears of each, once.
+        bench.requests(0);
         bench.carry(&peer, 1);
+        assert_eq!(visits(&mut bench), 21);
+        assert_eq!(bench.requests(1).len(), 21);
+        assert_eq!(visits(&mut bench), 0);
+    }
+
+    #[tokio::test]
+    async fn what_was_sent_on_a_lost_tunnel_is_sent_again_on_one_that_carries_already() {
+        let mut bench = pipe(2);
+        let peer = key();
+        bench.carry(&peer, 0);
+        bench.carry(&peer, 1);
+        let mut stream = bench.open().await;
         bench.pipe.pump();
-        assert_eq!(bench.requests(1).len(), 2);
+        let (first, other) = match bench.pipe.current {
+            Some(0) => (0, 1),
+            _ => (1, 0),
+        };
+        let ours = wire(true, 1);
+        let mut requests = [bench.requests(first), bench.requests(other)];
+        stream.write_all(b"news").await.unwrap();
+        bench.pipe.pump();
+        let sent = [ack(0, false), data(0, b"news")];
+        assert_eq!(take(&mut requests[0])[&ours], sent);
+        assert_eq!(take(&mut requests[1])[&ours], sent[..1]);
+        bench.event(Event::Down(first));
+        bench.pipe.pump();
+        assert_eq!(take(&mut requests[1])[&ours], sent[1..]);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_half_is_sent_though_nothing_else_happens() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let mut stream = bench.open().await;
+        bench.pipe.pump();
+        let mut requests = bench.requests(0);
+        take(&mut requests);
+        stream.shutdown().await.unwrap();
+        bench.pipe.pump();
+        assert_eq!(take(&mut requests)[&wire(true, 1)], [Frame::End(0)]);
+    }
+
+    #[tokio::test]
+    async fn a_request_asked_for_after_its_stream_is_done_is_answered() {
+        let mut bench = pipe(2);
+        let peer = key();
+        bench.carry(&peer, 0);
+        let stream = bench.open().await;
+        bench.pipe.pump();
+        stream.reset(7);
+        // It isn't held from then, though it is not done.
+        bench.pipe.pump();
+        assert!(!bench.pipe.streams.lock().held());
+        bench.frame(0, wire(true, 1), Frame::Reset(7));
+        assert_eq!(stream.done().await, reset_here(7));
+        bench.carry(&peer, 1);
+        assert!(bench.requests(1).is_empty());
+        bench.event(Event::Frame(1, None, Frame::Open(wire(true, 1))));
+        let mut requests = bench.requests(1);
+        assert_eq!(take(&mut requests)[&wire(true, 1)], [Frame::Reset(7)]);
+    }
+
+    #[tokio::test]
+    async fn a_reset_makes_room_in_the_sessions_window() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        bench.pipe.streams.lock().limits.session_window_bytes = 4;
+        let (mut full, mut waits) = (bench.open().await, bench.open().await);
+        full.write_all(b"full").await.unwrap();
+        let writing = tokio::spawn(async move { waits.write_all(b"more").await });
+        tokio::task::yield_now().await;
+        assert!(!writing.is_finished());
+        full.reset(0);
+        within("room", writing).await.unwrap().unwrap();
     }
 
     #[tokio::test]

@@ -386,7 +386,6 @@ impl Book {
         }
         if !done.is_empty() {
             self.opening.wake();
-            self.wake_windowed();
         }
         if self.closed || self.outcome.is_some() || self.no_more_arrive() {
             self.accepting.wake();
