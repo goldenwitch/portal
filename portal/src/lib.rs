@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 #![forbid(unsafe_code)]
 
+mod book;
 // The catcher, the Dropspot caller, the pitcher, and the tunnels show their own API only through
 // `testing`; without it, what a session does not use of them goes unread.
 #[cfg_attr(not(feature = "testing"), allow(dead_code))]

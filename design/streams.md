@@ -17,8 +17,7 @@ Where the result differs from what follows:
 - Each side counts a stream against `stream_limit` by its own evidence, and
   the rules make the receiving side never count more than the opener, so an
   opener that obeys the limit is never refused for a close still in flight.
-  A `Reset` is answered with one, for the same reason. Nothing in `spec/` changes until a
-human approves the Step 12 and manifest amendments below.
+  A `Reset` is answered with one, for the same reason.
 
 ## Need
 
@@ -45,7 +44,7 @@ peer is rejoined, the stream is unaffected: it only pauses.
    HTTP/3 because it costs nothing we need.
 5. `stream_total` stands as the lifetime cap.
 6. Portal keeps the abstraction simple: either side may open, and streams
-   share the session window round-robin. Policy beyond the manifest's limits,
+   share the session window. Policy beyond the manifest's limits,
    such as who may open or priorities, belongs to extension layers such as
    portal-contracts. See
    [What extension layers build on](#what-extension-layers-build-on).
@@ -254,6 +253,6 @@ layer to impose its own policy, without adding any hook:
 
 ## Scheduling
 
-When `session_window_bytes` binds, streams with bytes waiting take turns
-round-robin, one `Data` each. That is a local choice and not a wire rule, and
+When `session_window_bytes` binds, writers wait for room and are woken in the
+order that they came. That is a local choice and not a wire rule, and
 the spec says only that a side MUST NOT exceed either window.

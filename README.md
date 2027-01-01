@@ -112,6 +112,8 @@ A session over the operating system's sockets runs on real time.
 - [Specification index](spec/index.md) is the entry point for the Portal
 	contracts and canonical vocabulary.
 - [Guidance](guidance/README.md) helps a community minter choose safe values.
+- [What a pass visits](design/what-a-pass-visits.md) says how the library finds what a
+	session's streams need next.
 - [`portal-core`](portal-core/src/lib.rs) holds Portal's own constructions,
 	for any platform that supplies the
 	[platform boundary](spec/trust.md#platform-boundary).
