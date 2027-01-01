@@ -46,8 +46,8 @@ A stream changes in one way, `Book::update`. That compares the stream before and
 - **It ends the stream** once each end is acknowledged.
 
 The parts of a stream are private to `book.rs`. The application's handles and the pipe reach them through
-`Book::change`, which also puts the stream in `due`, the list of those for the next pass. What a pass itself sends goes
-through `Book::sent`, which doesn't.
+`Book::change`, which also puts the stream in `due`, the list of those for the next pass. A pass tells the book what it
+sent of a stream with `Book::sent`, which doesn't.
 
 ## A pass
 
@@ -66,7 +66,9 @@ sent none of this side's bytes. The next pass visits every stream for either.
 
 - **A new thing that a stream can have** goes in the value, or the half, that has it.
 - **Something new that is counted** goes in `Totals`.
-- **Something new that a stream can owe** is sent in `Pipe::serve`, and checked in `Pipe::check`.
+- **Something new that a stream can owe** is sent in `Request::serve`, goes in `Sent` if the stream keeps that it was,
+  and is checked in `Pipe::check`. The compiler doesn't ask for the check, and without it a stream that owes this and
+  isn't due goes unnoticed.
 - **What waits doesn't pile up.** A stream has one place for its reader and one for its writer. One that waits for
   something else gives up its place as it is dropped.
 

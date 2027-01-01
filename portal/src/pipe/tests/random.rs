@@ -222,7 +222,7 @@ impl Side {
         }
         let (closed, opened) = {
             let book = streams.lock();
-            (book.closed, book.opened)
+            (book.closed(), book.opened)
         };
         if self.opening.is_none() && !all && !closed && opened < STREAM_TOTAL {
             let streams = streams.clone();
@@ -398,7 +398,7 @@ fn session(seed: u64) {
                 did |= side.held[which].go(&mut random, all);
             }
             let closes = if all { idle > 2 } else { random.one_in(1_500) };
-            if closes && !side.pipe.streams.lock().closed {
+            if closes && !side.pipe.streams.lock().closed() {
                 did = true;
                 side.pipe.streams.close();
             }

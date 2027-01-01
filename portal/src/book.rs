@@ -82,11 +82,29 @@ struct Theirs {
     unread: Option<VecDeque<Bytes>>,
     received: u64,
     read: u64,
-    /// How long it is, once `End` said so.
-    total: Option<u64>,
-    /// The most that this side acknowledged on any request, and whether it did so for the end.
+    /// The most that this side acknowledged on any request.
     acknowledged: u64,
-    acknowledged_end: bool,
+    end: TheirEnd,
+}
+
+/// How far the end of the peer's half is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum TheirEnd {
+    #[default]
+    Unknown,
+    /// `End` said how long it is.
+    At(u64),
+    /// This side acknowledged on some request that it read the whole half, which is this long.
+    Acknowledged(u64),
+}
+
+impl TheirEnd {
+    fn total(self) -> Option<u64> {
+        match self {
+            Self::Unknown => None,
+            Self::At(total) | Self::Acknowledged(total) => Some(total),
+        }
+    }
 }
 
 impl Default for Theirs {
@@ -95,9 +113,8 @@ impl Default for Theirs {
             unread: Some(VecDeque::new()),
             received: 0,
             read: 0,
-            total: None,
             acknowledged: 0,
-            acknowledged_end: false,
+            end: TheirEnd::Unknown,
         }
     }
 }
@@ -112,7 +129,10 @@ impl Live {
         let theirs = &mut self.theirs;
         let length = bytes.len() as u64;
         if offset > theirs.received
-            || theirs.total.is_some_and(|total| offset + length > total)
+            || theirs
+                .end
+                .total()
+                .is_some_and(|total| offset + length > total)
             || offset + length > theirs.acknowledged.saturating_add(window)
         {
             return Err(Broken);
@@ -132,10 +152,11 @@ impl Live {
     /// The peer said how long its half is.
     pub fn end(&mut self, total: u64) -> Result<(), Broken> {
         let theirs = &mut self.theirs;
-        if total < theirs.received || theirs.total.is_some_and(|said| said != total) {
-            return Err(Broken);
+        match theirs.end.total() {
+            None if total >= theirs.received => theirs.end = TheirEnd::At(total),
+            Some(said) if said == total => {}
+            _ => return Err(Broken),
         }
-        theirs.total = Some(total);
         Ok(())
     }
 
@@ -158,9 +179,13 @@ impl Live {
         Ok(())
     }
 
-    /// The application writes. It has room for these.
-    pub fn write(&mut self, bytes: &[u8]) {
-        self.ours.unacked.extend_from_slice(bytes);
+    /// The application writes. It has room for these. Whether it may: not once it ended this half.
+    pub fn write(&mut self, bytes: &[u8]) -> bool {
+        let open = self.ours.end == OurEnd::Open;
+        if open {
+            self.ours.unacked.extend_from_slice(bytes);
+        }
+        open
     }
 
     /// The application ends this side's half.
@@ -196,18 +221,20 @@ impl Live {
     /// What this side has to acknowledge: how much was read, and whether that is all.
     pub fn to_say(&self) -> (u64, bool) {
         let theirs = &self.theirs;
-        (theirs.read, theirs.total == Some(theirs.read))
+        (theirs.read, theirs.end.total() == Some(theirs.read))
     }
 
-    /// This side acknowledged this on some request.
-    pub fn said(&mut self, (read, end): (u64, bool)) {
-        self.theirs.acknowledged = self.theirs.acknowledged.max(read);
-        self.theirs.acknowledged_end |= end;
-    }
-
-    /// This side sent `End` on some request.
-    pub fn sent_end(&mut self) {
-        self.ours.end = self.ours.end.max(OurEnd::Sent);
+    /// A request carried this.
+    fn sent(&mut self, sent: Sent) {
+        if let Some((read, whole)) = sent.acknowledged {
+            self.theirs.acknowledged = self.theirs.acknowledged.max(read);
+            if whole {
+                self.theirs.end = TheirEnd::Acknowledged(read);
+            }
+        }
+        if sent.end {
+            self.ours.end = self.ours.end.max(OurEnd::Sent);
+        }
     }
 
     /// How much was read that this side has yet to acknowledge on any request.
@@ -234,10 +261,24 @@ impl Live {
         self.ours.acked + self.ours.unacked.len() as u64
     }
 
+    /// Whether this side acknowledged the peer's end.
+    fn acknowledged_end(&self) -> bool {
+        matches!(self.theirs.end, TheirEnd::Acknowledged(_))
+    }
+
     /// Whether each side acknowledged the other's end.
     fn is_done(&self) -> bool {
-        self.ours.end == OurEnd::Acked && self.theirs.acknowledged_end
+        self.ours.end == OurEnd::Acked && self.acknowledged_end()
     }
+}
+
+/// What a pass sent of a stream on one request, beside bytes.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Sent {
+    /// An `Ack`: how much was read, and whether that is all.
+    pub acknowledged: Option<(u64, bool)>,
+    /// `End`.
+    pub end: bool,
 }
 
 /// What a side counts over its streams.
@@ -280,23 +321,25 @@ impl Stream {
         let live = self.live();
         let counts = match opener {
             Opener::Local => true,
-            Opener::Peer => live
-                .is_some_and(|live| live.ours.end < OurEnd::Sent || !live.theirs.acknowledged_end),
+            Opener::Peer => {
+                live.is_some_and(|live| live.ours.end < OurEnd::Sent || !live.acknowledged_end())
+            }
         };
-        let mut totals = Totals::default();
-        totals.counted[opener as usize] = u64::from(counts);
-        if let Some(live) = live {
-            totals.held = u64::from(live.theirs.unread.is_some());
-            totals.undelivered = u64::from(live.ours.end != OurEnd::Acked);
-            totals.unacked = live.ours.unacked.len() as u64;
+        let mut counted = [0; 2];
+        counted[opener as usize] = u64::from(counts);
+        let when = |is: fn(&Live) -> bool| u64::from(live.is_some_and(is));
+        Totals {
+            counted,
+            held: when(|live| live.theirs.unread.is_some()),
+            undelivered: when(|live| live.ours.end != OurEnd::Acked),
+            unacked: live.map_or(0, |live| live.ours.unacked.len() as u64),
         }
-        totals
     }
 
     /// What its reader waits for a change in.
     fn readable(&self) -> Option<(u64, Option<u64>)> {
         let theirs = &self.live()?.theirs;
-        Some((theirs.received, theirs.total))
+        Some((theirs.received, theirs.end.total()))
     }
 
     /// What its writer waits for a change in.
@@ -313,6 +356,8 @@ struct Entry {
     writer: Option<Waker>,
     /// The place among [`Book::windowed`] of a writer that waited there and has not written since.
     windowed: Option<u64>,
+    /// Handles that wait for it to be done.
+    ending: Waiters,
 }
 
 /// Every stream of one session.
@@ -341,17 +386,15 @@ pub(crate) struct Book {
     /// Streams the peer opened that the application has not taken.
     incoming: VecDeque<StreamId>,
     /// The application closed the session: this side opens no more streams.
-    pub closed: bool,
+    closed: bool,
     /// How many streams the peer opened, once its `Finish` said so: it opens no more.
-    pub peer_opened: Option<u64>,
+    peer_opened: Option<u64>,
     /// How the session ended, once it has.
-    pub outcome: Option<End>,
+    outcome: Option<End>,
     pub accepting: Waiters,
     pub opening: Waiters,
     /// The writers that wait for room in `session_window_bytes`, in the order that they came.
     windowed: Waiters,
-    /// Handles waiting for their stream to be done, by the stream.
-    ending: HashMap<StreamId, Waiters>,
 }
 
 /// Those that wait for one thing, each with one waker for as long as it waits. They are woken in
@@ -433,7 +476,6 @@ impl Book {
             accepting: Waiters::default(),
             opening: Waiters::default(),
             windowed: Waiters::default(),
-            ending: HashMap::new(),
         }
     }
 
@@ -455,9 +497,19 @@ impl Book {
         self.done.len() as u64
     }
 
-    /// Whether there has been such a stream.
-    pub fn knows(&self, id: StreamId) -> bool {
-        self.streams.contains_key(&id) || self.done.contains_key(&id)
+    /// Whether the application closed the session.
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
+    /// How many streams the peer opened, once its `Finish` said so.
+    pub fn peer_opened(&self) -> Option<u64> {
+        self.peer_opened
+    }
+
+    /// How the session ended, once it has.
+    pub fn outcome(&self) -> Option<End> {
+        self.outcome
     }
 
     pub fn ids(&self) -> impl Iterator<Item = StreamId> {
@@ -508,6 +560,7 @@ impl Book {
             reader: None,
             writer: None,
             windowed: None,
+            ending: Waiters::default(),
         };
         self.streams.insert(id, entry);
         self.due.insert(id);
@@ -565,11 +618,15 @@ impl Book {
     pub fn change<R>(&mut self, id: StreamId, change: impl FnOnce(&mut Live) -> R) -> Option<R> {
         self.live(id)?;
         self.due.insert(id);
-        self.sent(id, change)
+        self.update_live(id, change)
     }
 
-    /// Changes a live stream by what a pass sent of it, which leaves nothing for the next.
-    pub fn sent<R>(&mut self, id: StreamId, change: impl FnOnce(&mut Live) -> R) -> Option<R> {
+    /// A pass sent this of a live stream, which leaves nothing for the next.
+    pub fn sent(&mut self, id: StreamId, sent: Sent) {
+        self.update_live(id, |live| live.sent(sent));
+    }
+
+    fn update_live<R>(&mut self, id: StreamId, change: impl FnOnce(&mut Live) -> R) -> Option<R> {
         let change = |stream: &mut Stream| match stream {
             Stream::Live(live) => Some(change(live)),
             Stream::Reset { .. } | Stream::Done(_) => None,
@@ -586,7 +643,7 @@ impl Book {
         self.update(id, |stream| {
             let ended = stream
                 .live()
-                .is_some_and(|live| live.ours.end >= OurEnd::Sent && live.theirs.acknowledged_end);
+                .is_some_and(|live| live.ours.end >= OurEnd::Sent && live.acknowledged_end());
             *stream = Stream::Reset { code, ended };
         });
         true
@@ -655,8 +712,15 @@ impl Book {
         id
     }
 
-    /// Takes in a stream the peer opened, if the session's limits allow it.
-    pub fn arrive(&mut self, number: u64) -> bool {
+    /// The peer names a stream: one that there has been, or else one that it opens with that, if the
+    /// session's limits allow it. Whether it may.
+    pub fn named(&mut self, id: StreamId) -> bool {
+        self.streams.contains_key(&id)
+            || self.done.contains_key(&id)
+            || (id.opener == Opener::Peer && self.arrive(id.number))
+    }
+
+    fn arrive(&mut self, number: u64) -> bool {
         if number == 0
             || number > self.limits.stream_total
             || self.peer_opened.is_some_and(|opened| number > opened)
@@ -708,16 +772,14 @@ impl Book {
                 continue;
             };
             self.add(Stream::Done(done).totals(id.opener), Totals::default());
-            self.streams.remove(&id);
             self.done.insert(id, done);
-            self.ending.remove(&id).unwrap_or_default().wake();
+            if let Some(mut entry) = self.streams.remove(&id) {
+                entry.ending.wake();
+            }
             settled.insert(id);
         }
         if !settled.is_empty() {
             self.opening.wake();
-        }
-        if self.closed || self.outcome.is_some() || self.no_more_arrive() {
-            self.accepting.wake();
         }
         #[cfg(test)]
         self.check();
@@ -768,33 +830,26 @@ impl Book {
             for waker in entry.reader.take().into_iter().chain(entry.writer.take()) {
                 waker.wake();
             }
+            entry.ending.wake();
         }
         self.accepting.wake();
         self.opening.wake();
         self.windowed.wake();
-        for (_, mut waiting) in self.ending.drain() {
-            waiting.wake();
-        }
     }
 
     /// How many wait for anything in the book, but for a stream's own reader and writer.
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
-        let ending = self.ending.values().map(|waiting| waiting.wakers.len());
+        let ending = self.streams.values().map(|entry| entry.ending.wakers.len());
         self.accepting.wakers.len()
             + self.opening.wakers.len()
             + self.windowed.wakers.len()
             + ending.sum::<usize>()
     }
 
-    /// Someone is to wait for a stream to be done.
-    pub fn await_end(&mut self, id: StreamId) {
-        self.ending.entry(id).or_default();
-    }
-
     /// Those that wait for a stream to be done.
     pub fn awaiting_end(&mut self, id: StreamId) -> Option<&mut Waiters> {
-        self.ending.get_mut(&id)
+        Some(&mut self.streams.get_mut(&id)?.ending)
     }
 
     /// How `id` ended, once it has: done, or not done when the session ended.

@@ -79,10 +79,10 @@ impl Streams {
         let mut place = Place::new(self.clone(), |book| Some(&mut book.opening));
         let id = poll_fn(|context| {
             let mut book = self.lock();
-            if let Some(outcome) = book.outcome {
+            if let Some(outcome) = book.outcome() {
                 return Poll::Ready(Err(ended(outcome)));
             }
-            if book.closed {
+            if book.closed() {
                 return Poll::Ready(Err(not_connected()));
             }
             if book.opened >= book.limits.stream_total {
@@ -115,7 +115,7 @@ impl Streams {
             if let Some(id) = book.take_incoming() {
                 return Poll::Ready(Some(id));
             }
-            if book.closed || book.outcome.is_some() || book.no_more_arrive() {
+            if book.closed() || book.outcome().is_some() || book.no_more_arrive() {
                 return Poll::Ready(None);
             }
             place.wait(&mut book, context.waker());
@@ -242,7 +242,6 @@ pub(crate) fn until_done(streams: Arc<Streams>, id: StreamId) -> impl Future<Out
         match book.ending(id) {
             Some(ending) => Poll::Ready(ending),
             None => {
-                book.await_end(id);
                 place.wait(&mut book, context.waker());
                 Poll::Pending
             }
@@ -304,7 +303,7 @@ impl AsyncRead for PortalStream {
         if read_all {
             return Poll::Ready(Ok(()));
         }
-        if let Some(outcome) = book.outcome {
+        if let Some(outcome) = book.outcome() {
             return Poll::Ready(Err(ended(outcome)));
         }
         book.wait_to_read(this.id, context.waker());
@@ -326,7 +325,7 @@ impl AsyncWrite for PortalStream {
         if let Some(error) = PortalStream::was_reset(&book, this.id) {
             return Poll::Ready(Err(error));
         }
-        if let Some(outcome) = book.outcome {
+        if let Some(outcome) = book.outcome() {
             return Poll::Ready(Err(ended(outcome)));
         }
         let Some(live) = book.live(this.id) else {
@@ -335,11 +334,12 @@ impl AsyncWrite for PortalStream {
                 "the stream is done",
             )));
         };
+        let ended = || {
+            let error = "this side of the stream has ended";
+            Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, error)))
+        };
         if live.ended() {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "this side of the stream has ended",
-            )));
+            return ended();
         }
         if bytes.is_empty() {
             return Poll::Ready(Ok(0));
@@ -352,7 +352,9 @@ impl AsyncWrite for PortalStream {
             book.wait_to_write(this.id, stream_room > 0, context.waker());
             return Poll::Pending;
         }
-        book.change(this.id, |live| live.write(&bytes[..room]));
+        if book.change(this.id, |live| live.write(&bytes[..room])) != Some(true) {
+            return ended();
+        }
         drop(book);
         this.streams.notify.notify_one();
         Poll::Ready(Ok(room))

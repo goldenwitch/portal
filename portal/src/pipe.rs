@@ -29,7 +29,7 @@
 //! `design/what-a-pass-visits.md` says how it finds what is to be sent.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, hash_map::Entry},
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -55,7 +55,7 @@ use zeroize::Zeroizing;
 use crate::{
     CatchTelemetry, Catcher, CatcherTunnel, Error, Member, OsEntropy, PitchTelemetry, Pitcher,
     PitcherTunnel, PortalKey, Publication, PublicationState, PublicationStatus, WriteTelemetry,
-    book::{Book, Broken, Done, Live, Stream},
+    book::{Book, Broken, Done, Live, Sent, Stream},
     catcher::Keys,
     pitcher::DiscoveryKey,
     platform::{later, or_never},
@@ -1443,17 +1443,18 @@ impl Request {
 
     /// Sends what a live stream has yet to say on it: an acknowledgement, and, on the `current`
     /// tunnel, this side's half.
-    fn serve(&mut self, live: &mut Live, current: bool) {
+    fn serve(&mut self, live: &Live, current: bool) -> Sent {
+        let mut sent = Sent::default();
         // Every request says each change, so a peer that sends on another tunnel hears it too.
         let saying = live.to_say();
         if self.said != Some(saying) {
             let (received, ended) = saying;
             self.send(Frame::Ack { received, ended });
             self.said = Some(saying);
-            live.said(saying);
+            sent.acknowledged = Some(saying);
         }
         if !current {
-            return;
+            return sent;
         }
         let (acked, unacked) = live.unacked();
         self.sent = self.sent.max(acked);
@@ -1464,9 +1465,19 @@ impl Request {
         if live.ended() && !self.end_sent {
             self.send(Frame::End(live.written()));
             self.end_sent = true;
-            live.sent_end();
+            sent.end = true;
         }
+        sent
     }
+}
+
+/// How far a stream's request on a tunnel is.
+enum Carried {
+    /// This side asked for it with `Open`, on a tunnel it pitched.
+    Asked,
+    Open(Request),
+    /// This side's body on it has ended. It is kept so that a second request is refused.
+    Ended,
 }
 
 /// One tunnel as the pipe sees it, from when the tunnel is handed to the pipe.
@@ -1483,15 +1494,10 @@ struct Link {
     /// Every tunnel past `Ready` is with the session's one peer: a pair is released only once
     /// none is.
     state: Carriage,
-    /// Its stream requests whose body this side has not ended.
-    requests: HashMap<StreamId, Request>,
-    /// The streams whose request on it this side's body has ended, kept so a second request
-    /// for one is refused.
-    retired: HashSet<StreamId>,
+    /// How far each stream's request on it is, for those that have come to need one.
+    streams: HashMap<StreamId, Carried>,
     /// Whether a pass has gone through every stream since it came to carry the session.
     caught_up: bool,
-    /// The streams it asked for with `Open`, on a tunnel it pitched.
-    announced: HashSet<StreamId>,
     /// The `heard` of the last `Finish` this side sent on it.
     finish_said: Option<bool>,
     /// What a caught tunnel's catcher waits on before it knocks again: dropped once the tunnel
@@ -1517,9 +1523,7 @@ impl Link {
             out: Some(out),
             opens,
             state: Carriage::Ready,
-            requests: HashMap::new(),
-            retired: HashSet::new(),
-            announced: HashSet::new(),
+            streams: HashMap::new(),
             caught_up: false,
             finish_said: None,
             decided: None,
@@ -1532,7 +1536,8 @@ impl Link {
 
     /// Whether `id` has had a request on it.
     fn has_request(&self, id: &StreamId) -> bool {
-        self.requests.contains_key(id) || self.retired.contains(id)
+        let carried = self.streams.get(id);
+        matches!(carried, Some(Carried::Open(_) | Carried::Ended))
     }
 
     fn send(&self, frame: Frame) {
@@ -1547,7 +1552,7 @@ impl Link {
         if let Some(opens) = &self.opens {
             let _ = opens.send((Wire::of(id, self.pitched), outgoing));
         }
-        self.requests.insert(id, Request::new(out));
+        self.streams.insert(id, Carried::Open(Request::new(out)));
     }
 
     /// Ends this side's control body once the frames already sent are written.
@@ -1568,7 +1573,7 @@ impl Drop for Ending {
         };
         transition(&self.0, PortalStatus::Stopping(end));
         let mut book = self.1.lock();
-        if book.outcome.is_none() {
+        if book.outcome().is_none() {
             book.end(end);
         }
         drop(book);
@@ -1595,7 +1600,6 @@ struct Pipe {
     /// `handshake_budget_seconds`: how long a tunnel may take, from its handshake, to carry the
     /// session.
     budget: Duration,
-    /// `stream_window_bytes`.
     /// The far side this side is paired with, and the `rejoin_key` the two share.
     peer: Option<(Peer, DiscoveryKey)>,
     /// The group key the `rejoin_key` is derived under.
@@ -1825,8 +1829,8 @@ impl Pipe {
             self.progress.written = book.written;
             self.progress.acked = book.acked;
             self.progress.received = book.received;
-            self.progress.finish_sent = book.closed;
-            self.progress.peer_finished = book.peer_opened.is_some();
+            self.progress.finish_sent = book.closed();
+            self.progress.peer_finished = book.peer_opened().is_some();
         }
         let progress = self.progress;
         self.state.update(|state| state.progress = progress);
@@ -1943,15 +1947,13 @@ impl Pipe {
             return Err(BROKEN);
         }
         let mut book = self.streams.lock();
-        if !book.knows(stream) {
-            let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
-            if !arrived {
-                return Err(BROKEN);
-            }
+        if !book.named(stream) {
+            return Err(BROKEN);
         }
         book.visit(stream);
         drop(book);
-        link.requests.insert(stream, Request::new(out));
+        link.streams
+            .insert(stream, Carried::Open(Request::new(out)));
         Ok(())
     }
 
@@ -2023,13 +2025,10 @@ impl Pipe {
                 }
                 let stream = wire.id(link.pitched);
                 let mut book = self.streams.lock();
-                if !book.knows(stream) {
-                    // A stream of this side's that it never opened, or one of the peer's that
-                    // its limits refuse.
-                    let arrived = stream.opener == Opener::Peer && book.arrive(stream.number);
-                    if !arrived {
-                        return Err(BROKEN);
-                    }
+                // It can be a stream of this side's that it never opened, or one of the peer's that
+                // its limits refuse.
+                if !book.named(stream) {
+                    return Err(BROKEN);
                 }
                 if !link.has_request(&stream) {
                     book.visit(stream);
@@ -2045,7 +2044,7 @@ impl Pipe {
                 // The peer cannot hold a `Finish` this side never sent, change how many streams
                 // it opened, or have opened fewer than have arrived.
                 if (heard && !self.finish_sent)
-                    || book.peer_opened.is_some_and(|said| said != opened)
+                    || book.peer_opened().is_some_and(|said| said != opened)
                     || book.peer_highest > opened
                 {
                     return Err(BROKEN);
@@ -2157,10 +2156,11 @@ impl Pipe {
             let caught_up = link.established() && link.caught_up;
             for id in book.ids().filter(|id| !due.contains(id)) {
                 assert!(
-                    !caught_up || link.has_request(&id) || link.announced.contains(&id),
+                    !caught_up || link.streams.contains_key(&id),
                     "{id:?} has no request, and is not due"
                 );
-                let Some(request) = link.requests.get(&id).filter(|_| caught_up) else {
+                let Some(Carried::Open(request)) = link.streams.get(&id).filter(|_| caught_up)
+                else {
                     continue;
                 };
                 let current = self.current == Some(*link_id);
@@ -2178,25 +2178,19 @@ impl Pipe {
         }
     }
 
-    /// A stream is done: only a live one needs asking for.
-    fn forget(&mut self, id: StreamId) {
-        for link in self.links.values_mut() {
-            link.announced.remove(&id);
-        }
-    }
-
     /// Sends what each of `due` has to say on its request on each tunnel. A request whose body
     /// this ends is set aside.
     fn serve(&mut self, book: &mut Book, due: &BTreeSet<StreamId>) {
         for (link_id, link) in &mut self.links {
             let current = self.current == Some(*link_id);
             for id in due {
-                let Some(request) = link.requests.get_mut(id) else {
+                let Some(Carried::Open(request)) = link.streams.get_mut(id) else {
                     continue;
                 };
                 match book.stream(*id) {
-                    Some(Stream::Live(_)) => {
-                        book.sent(*id, |live| request.serve(live, current));
+                    Some(Stream::Live(live)) => {
+                        let sent = request.serve(live, current);
+                        book.sent(*id, sent);
                     }
                     Some(Stream::Reset { code, .. }) => {
                         if !std::mem::replace(&mut request.reset_sent, true) {
@@ -2221,8 +2215,7 @@ impl Pipe {
                             }
                             _ => {}
                         }
-                        link.requests.remove(id);
-                        link.retired.insert(*id);
+                        link.streams.insert(*id, Carried::Ended);
                     }
                 }
             }
@@ -2267,13 +2260,11 @@ impl Pipe {
         {
             self.visited += due.len();
         }
-        for id in book.settle(&due) {
-            self.forget(id);
-        }
+        book.settle(&due);
 
         // Each carrying tunnel has a request for every stream that is not done, asked for in the
         // order the streams were opened. The requests may still arrive in another order.
-        let (closed, heard, opened) = (book.closed, book.peer_opened.is_some(), book.opened);
+        let (closed, heard, opened) = (book.closed(), book.peer_opened().is_some(), book.opened);
         for link in self.links.values_mut().filter(|link| link.established()) {
             for &id in due.iter().filter(|&&id| book.stream(id).is_some()) {
                 if link.has_request(&id) {
@@ -2283,7 +2274,8 @@ impl Pipe {
                 // stream, since the peer may be done with it and so not open it.
                 if !link.pitched {
                     link.open(id);
-                } else if link.announced.insert(id) {
+                } else if let Entry::Vacant(carried) = link.streams.entry(id) {
+                    carried.insert(Carried::Asked);
                     link.send(Frame::Open(Wire::of(id, true)));
                 }
             }
@@ -2297,17 +2289,10 @@ impl Pipe {
         self.serve(book, &due);
         // What this made done is answered, and its bodies ended.
         let done = book.settle(&due);
-        for &id in &done {
-            self.forget(id);
-        }
         self.serve(book, &done);
 
         // Every stream the peer's `Finish` counts has arrived, so none is still on its way.
-        if book.closed
-            && book.peer_opened == Some(book.arrived)
-            && self.peer_heard
-            && book.is_empty()
-        {
+        if book.closed() && book.no_more_arrive() && self.peer_heard && book.is_empty() {
             self.finished = true;
         }
         if self.finished {
@@ -3397,6 +3382,93 @@ mod tests {
         assert_eq!(stream.ending(), Some(Ending::Reset { code: 9, by_peer }));
     }
 
+    #[tokio::test]
+    async fn a_stream_that_is_dropped_is_ended() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let stream = bench.open().await;
+        bench.pipe.pump();
+        let mut requests = bench.requests(0);
+        take(&mut requests);
+        drop(stream);
+        bench.pipe.pump();
+        assert_eq!(take(&mut requests)[&wire(true, 1)], [Frame::End(0)]);
+    }
+
+    /// Nobody will take them, and one left open would keep the session from ending.
+    #[tokio::test]
+    async fn closing_resets_the_streams_that_were_not_taken() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let theirs = wire(false, 1);
+        bench.event(Event::Frame(0, None, Frame::Open(theirs)));
+        let mut requests = bench.requests(0);
+        take(&mut requests);
+        bench.pipe.streams.close();
+        bench.pipe.pump();
+        assert_eq!(take(&mut requests)[&theirs], [Frame::Reset(0)]);
+    }
+
+    #[tokio::test]
+    async fn who_waits_for_a_stream_is_told_that_the_peer_opens_no_more() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let streams = bench.pipe.streams.clone();
+        let accepting = tokio::spawn(async move { streams.accept().await.is_none() });
+        tokio::task::yield_now().await;
+        let (heard, opened) = (false, 0);
+        bench.event(Event::Frame(0, None, Frame::Finish { heard, opened }));
+        assert!(within("no more come", accepting).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_finish_that_counts_fewer_streams_than_arrived_is_refused() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        // In another order than they were opened in.
+        for number in [2, 1] {
+            bench.event(Event::Frame(0, None, Frame::Open(wire(false, number))));
+        }
+        let (heard, opened) = (false, 1);
+        bench.event(Event::Frame(0, None, Frame::Finish { heard, opened }));
+        assert_eq!(bench.pipe.streams.lock().peer_opened(), None);
+    }
+
+    /// Where more is left to read, too, so that the peer doesn't wait on a reader that pauses.
+    #[tokio::test]
+    async fn a_quarter_of_the_window_read_is_acknowledged() {
+        let mut bench = pipe(1);
+        bench.carry(&key(), 0);
+        let mut stream = bench.open().await;
+        bench.pipe.pump();
+        let quarter = LIMITS.stream_window_bytes as usize / 4;
+        let bytes: &'static [u8] = Box::leak(vec![0; 2 * quarter].into_boxed_slice());
+        bench.frame(0, wire(true, 1), data(0, bytes));
+        // What opening it told.
+        bench.pipe.streams.notify.notified().await;
+        stream.read_exact(&mut vec![0; quarter]).await.unwrap();
+        let told = bench.pipe.streams.notify.notified();
+        within("the pipe is told", told).await;
+    }
+
+    #[test]
+    fn nothing_is_written_after_the_end() {
+        let mut book = Book::new(LIMITS);
+        let id = book.open();
+        book.change(id, Live::finish);
+        assert_eq!(book.change(id, |live| live.write(b"late")), Some(false));
+        assert_eq!(book.live(id).unwrap().written(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_write_after_the_end_fails() {
+        let bench = pipe(1);
+        let mut stream = bench.open().await;
+        stream.shutdown().await.unwrap();
+        let error = stream.write_all(b"late").await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
     /// One that waits for a stream to be done is woken by the pass that finds it so.
     #[tokio::test]
     async fn who_waits_for_a_stream_to_be_done_is_woken() {
@@ -3420,19 +3492,26 @@ mod tests {
     /// acknowledged the other's end.
     #[test]
     fn a_stream_of_the_peers_counts_until_this_side_sent_all_it_had_to() {
-        let sent: fn(&mut Live) = Live::sent_end;
-        let said: fn(&mut Live) = |live| live.said((0, true));
-        for order in [[sent, said], [said, sent]] {
+        let acknowledged = Some((0, true));
+        let end = Sent {
+            end: true,
+            ..Sent::default()
+        };
+        let ack = Sent {
+            acknowledged,
+            end: false,
+        };
+        for order in [[end, ack], [ack, end]] {
             let mut book = Book::new(LIMITS);
-            assert!(book.arrive(1));
             let id = StreamId {
                 opener: Opener::Peer,
                 number: 1,
             };
+            assert!(book.named(id));
             book.change(id, |live| live.end(0).unwrap());
-            for change in order {
+            for sent in order {
                 assert_eq!(book.counted(Opener::Peer), 1);
-                book.change(id, change);
+                book.sent(id, sent);
             }
             assert_eq!(book.counted(Opener::Peer), 0);
         }
@@ -3443,12 +3522,13 @@ mod tests {
         let mut book = Book::new(LIMITS);
         let id = book.open();
         book.change(id, |live| {
-            live.write(b"news");
+            assert!(live.write(b"news"));
             live.finish();
-            live.sent_end();
             live.end(0).unwrap();
-            live.said((0, true));
         });
+        let acknowledged = Some((0, true));
+        let end = true;
+        book.sent(id, Sent { acknowledged, end });
         book.change(id, |live| live.ack(4, true).unwrap());
         assert!(matches!(book.stream(id), Some(Stream::Done(_))));
         assert_eq!((book.written, book.acked), (4, 4));
@@ -3564,8 +3644,8 @@ mod tests {
         assert_eq!(drain(frames), [ack(0, true)]);
         assert!(frames.is_closed());
         let link = &bench.pipe.links[&0];
-        assert!(!link.requests.contains_key(&stream.id()));
-        assert!(link.retired.contains(&stream.id()));
+        let carried = link.streams.get(&stream.id());
+        assert!(matches!(carried, Some(Carried::Ended)));
     }
 
     #[tokio::test]
@@ -3614,10 +3694,7 @@ mod tests {
     #[test]
     fn waiting_on_a_streams_ending_again_and_again_keeps_one_waker() {
         let streams = Streams::new(LIMITS);
-        let id = StreamId {
-            opener: Opener::Local,
-            number: 1,
-        };
+        let id = streams.lock().open();
         let mut waiting = std::pin::pin!(until_done(streams.clone(), id));
         let task = Arc::new(Task::default());
         let waker = Waker::from(task.clone());
