@@ -75,6 +75,15 @@ fn transport_config(idle_timeout: Duration, keep_alive: bool) -> TransportConfig
     transport
 }
 
+/// A tunnel's QUIC transport settings. QUIC takes all the pipe gives it: what the pipe gives is
+/// within the session's window (Step 12), and a bound of QUIC's own, across streams, would have
+/// them wait for one another. A Dropspot's connections keep QUIC's bound, since anyone opens them.
+fn tunnel_transport(idle_timeout: Duration) -> TransportConfig {
+    let mut transport = transport_config(idle_timeout, true);
+    transport.send_window(u64::MAX);
+    transport
+}
+
 /// The unspecified address of `peer`'s family, on any port.
 pub(crate) fn unspecified(peer: SocketAddr) -> SocketAddr {
     match peer {
@@ -298,7 +307,8 @@ impl TunnelKey {
     ) -> (quinn::ClientConfig, PinCheck) {
         let check = PinCheck::new(pin_p, self.hash);
         let tls = client_tls(Arc::new(check.clone())).with_client_cert_resolver(self.slot.clone());
-        (finish_client(tls, transport(idle_timeout, true)), check)
+        let transport = Arc::new(tunnel_transport(idle_timeout));
+        (finish_client(tls, transport), check)
     }
 
     /// The pitcher's side of Step 11: present this key and require the catcher's `pin_c`. The
@@ -316,7 +326,7 @@ impl TunnelKey {
             .expect("the provider supports TLS 1.3")
             .with_client_cert_verifier(Arc::new(check.clone()))
             .with_cert_resolver(self.slot.clone());
-        let mut transport = transport_config(idle_timeout, true);
+        let mut transport = tunnel_transport(idle_timeout);
         transport.max_concurrent_bidi_streams(VarInt::from_u64(requests).unwrap_or(VarInt::MAX));
         (finish_server(tls, Arc::new(transport)), check)
     }
@@ -528,6 +538,41 @@ mod tests {
         let _connection = dial(client, address).await.expect("a connection");
         assert!(served.await.unwrap());
         assert!(!server_check.mismatched() && !client_check.mismatched());
+    }
+
+    /// Neither task that runs a connection has a turn while this writes, so nothing is
+    /// acknowledged, and a write waits if QUIC has a bound that it meets.
+    async fn takes_sixteen_full_streams(connection: &quinn::Connection) -> bool {
+        let mut opened = Vec::new();
+        for _ in 0..16 {
+            opened.push(connection.open_bi().await.unwrap().0);
+        }
+        let full = vec![0; 1 << 20];
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        opened.iter_mut().all(|stream| {
+            let write = std::pin::pin!(stream.write_all(&full));
+            write.poll(&mut context).is_ready()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_takes_many_full_streams_at_once_from_either_side() {
+        let (pitcher, catcher) = (
+            TunnelKey::generate(Sha256).unwrap(),
+            TunnelKey::generate(Sha256).unwrap(),
+        );
+        let (server, _) = pitcher.accept_config(*catcher.pin(), IDLE, 16);
+        let endpoint = quinn::Endpoint::server(server, loopback()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let accepted = tokio::spawn(async move {
+            let connection = endpoint.accept().await.unwrap().await.unwrap();
+            (endpoint, connection)
+        });
+        let (client, _) = catcher.dial_config(*pitcher.pin(), IDLE);
+        let caught = dial(client, address).await.expect("a connection");
+        let (_endpoint, pitched) = accepted.await.unwrap();
+        assert!(takes_sixteen_full_streams(&caught).await);
+        assert!(takes_sixteen_full_streams(&pitched).await);
     }
 
     #[tokio::test]
