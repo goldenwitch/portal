@@ -59,6 +59,9 @@ For the streams that are due, a pass:
    *current* one;
 4. does the first and third again for those which that made done.
 
+The current tunnel is one that this side caught, where there is one. What it says on a new stream goes there with the
+stream's request. On a tunnel that it pitched, it has to ask for the request first, which takes a round trip more.
+
 A tunnel that has just come to carry the session has heard of no stream, and one that has just become the current has
 sent none of this side's bytes. The next pass visits every stream for either.
 

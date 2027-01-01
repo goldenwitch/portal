@@ -1192,21 +1192,20 @@ async fn carry_caught_request(
         return false;
     };
     let (send, mut receive) = stream.split();
-    match receive.recv_response().await {
-        Ok(response) if response.status() == StatusCode::OK => {}
-        Ok(_) => {
-            let _ = events.send(Event::Malformed(id)).await;
-            return false;
-        }
-        Err(_) => {
-            let _ = events.send(Event::Down(id)).await;
-            return false;
-        }
-    }
-    let (read, wrote) = tokio::join!(
-        read_frames(id, Some(wire), Receiving::Caught(receive), &events),
-        write_frames(Sending::Caught(send), outgoing),
-    );
+    let read = async {
+        let event = match receive.recv_response().await {
+            Ok(response) if response.status() == StatusCode::OK => {
+                return read_frames(id, Some(wire), Receiving::Caught(receive), &events).await;
+            }
+            Ok(_) => Event::Malformed(id),
+            Err(_) => Event::Down(id),
+        };
+        let _ = events.send(event).await;
+        false
+    };
+    // What is written doesn't wait for the answer, which would take a round trip more. Where the
+    // answer is another, or none, the pipe closes the tunnel, and that ends the writing.
+    let (read, wrote) = tokio::join!(read, write_frames(Sending::Caught(send), outgoing));
     read && wrote
 }
 
@@ -1612,6 +1611,7 @@ struct Pipe {
     /// this side knowing. From then: the session's `rejoin_key` alone.
     keys: Arc<Mutex<Keys>>,
     links: HashMap<u64, Link>,
+    /// The tunnel that carries this side's halves.
     current: Option<u64>,
     /// The connection of every tunnel whose task runs, set up or not.
     connections: HashMap<u64, quinn::Connection>,
@@ -2106,9 +2106,6 @@ impl Pipe {
         if let Some(link) = self.links.get_mut(&id) {
             link.decided = None;
         }
-        if self.current.is_none() {
-            self.current = Some(id);
-        }
     }
 
     fn on_down(&mut self, id: u64) {
@@ -2227,19 +2224,20 @@ impl Pipe {
     /// tunnel, the answer on a done stream's request, and the ends of the bodies once
     /// everything has arrived.
     fn pump(&mut self) {
-        if self
-            .current
-            .is_none_or(|id| !self.links.get(&id).is_some_and(Link::established))
-        {
-            self.current = self
-                .links
-                .iter()
-                .find(|(_, link)| link.established())
-                .map(|(id, _)| *id);
-            // This side's halves go on there from what is acknowledged, which it has yet to hear.
-            if let Some(link) = self.current.and_then(|id| self.links.get_mut(&id)) {
+        // On a tunnel that this side caught, what it says on a new stream goes with the request. On
+        // one that it pitched, it has to ask for the request first.
+        let carrying = |link: &Link| link.established().then_some(!link.pitched);
+        let current = self.current.and_then(|id| self.links.get(&id));
+        let best = self.links.values().filter_map(carrying).max();
+        if current.and_then(carrying) != best {
+            let mut links = self.links.iter_mut();
+            let next = links.find(|(_, link)| carrying(link) == best);
+            self.current = next.filter(|_| best.is_some()).map(|(id, link)| {
+                // This side's halves go on there from what is acknowledged, which it has yet to
+                // hear.
                 link.caught_up = false;
-            }
+                *id
+            });
         }
         let streams = self.streams.clone();
         let mut book = streams.lock();

@@ -170,3 +170,30 @@ async fn a_portal_clock_the_test_moves_emits_rounds_only_when_moved() {
     assert_eq!(second.last_witnessed_ms, Some(START_MS + period as i64));
     assert_eq!(second.status, PublicationStatus::Active);
 }
+
+/// One way across the network is all that it takes, from either side: each sends on the tunnel that
+/// it caught, where it opens the stream's request itself and doesn't wait for the answer.
+#[tokio::test(start_paused = true)]
+async fn what_is_said_on_a_new_stream_arrives_with_its_request() {
+    let latency = Duration::from_millis(100);
+    let network = Network::with_latency(latency);
+    let community = Community::on(&network, settings(2)).unwrap();
+    let sides = [community.portal().unwrap(), community.portal().unwrap()];
+    // The session starts.
+    for (from, to) in [(0, 1), (1, 0)] {
+        let _opened = sides[from].open_stream().await.unwrap();
+        within("a stream", sides[to].accept_stream()).await.unwrap();
+    }
+    tokio::time::sleep(10 * latency).await;
+    for (from, to) in [(0, 1), (1, 0)] {
+        let asked = Instant::now();
+        let mut opened = sides[from].open_stream().await.unwrap();
+        opened.write_all(b"?").await.unwrap();
+        let mut taken = within("the stream", sides[to].accept_stream())
+            .await
+            .unwrap();
+        within("its byte", taken.read_u8()).await.unwrap();
+        let took = asked.elapsed();
+        assert!(took < 2 * latency, "{took:?}");
+    }
+}
