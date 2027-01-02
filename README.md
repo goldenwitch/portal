@@ -48,8 +48,10 @@ composed from these parts:
   stream's `write` waits only once its community's `stream_window_bytes` are
   unacknowledged on it, or `session_window_bytes` across the session: the
   bytes leave when the peer is found.
-- Each stream is its own HTTP/3 request, and so its own QUIC stream. A stream
-  whose reader falls behind holds back only itself, until the writer's
+- Each stream is its own HTTP/3 request, and so its own QUIC stream. HTTP/3
+  [keeps a connection's two-way streams](https://www.rfc-editor.org/rfc/rfc9114.html#section-6.1)
+  for requests, so a stream can't be one of QUIC's without it. A stream whose
+  reader falls behind holds back only itself, until the writer's
   unacknowledged bytes across its streams reach `session_window_bytes`.
 - `read` waits for the peer's next bytes on that stream. A stream carries
   bytes, so one `write` may arrive across several reads. `shutdown` ends this
