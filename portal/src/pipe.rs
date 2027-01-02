@@ -15,6 +15,11 @@
 //!   The writer keeps what is unacknowledged and sends it again on the next tunnel if one fails;
 //!   the reader drops what it already has. `End` gives a half's length, and `Reset` ends a
 //!   stream at once.
+//! - A stream is a request, and not a QUIC stream beside them: HTTP/3 has requests on every
+//!   two-way stream that a client opens, and makes one that a server opens an error of the
+//!   connection, unless an extension allows it (RFC 9114, section 6.1). So a stream that the
+//!   tunnel's pitcher opens waits a round trip, for its `Open` and then the catcher's request,
+//!   before its first byte leaves.
 //! - A portal is at the Dropspots only while no tunnel carries it, as Step 12 lets it be:
 //!   it polls, and publishes where its `Surface` can be reached, until it is `Linked`, then
 //!   retires its publication and stops polling, and starts again when its last established
@@ -226,6 +231,7 @@ impl Decoder {
 }
 
 /// A stream as one tunnel names it: by whether the tunnel's catcher opened it, and its number.
+/// That takes neither peer's key, so a stream has a name before any peer is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Wire {
     by_catcher: bool,

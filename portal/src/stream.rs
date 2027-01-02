@@ -164,6 +164,9 @@ fn reset(code: u64, by_peer: bool) -> io::Error {
 /// are unacknowledged on the stream, or `session_window_bytes` across the session.
 /// `shutdown` ends this side's half; dropping the stream ends it too, and discards whatever of
 /// the peer's half still arrives.
+///
+/// Either side opens streams, and none goes before another. An application that wants an order
+/// schedules its own writes, and one that lets only one side open resets what the other opens.
 pub struct PortalStream {
     id: StreamId,
     streams: Arc<Streams>,
